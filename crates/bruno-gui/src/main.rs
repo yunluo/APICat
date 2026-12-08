@@ -1,4 +1,9 @@
 //! Bruno desktop app, built with the CPUI immediate-mode toolkit.
+//!
+//! Layout follows the official Bruno app: a frameless title bar, a collection
+//! sidebar, request tabs, a request/response split pane and a status bar.
+// The desktop app opens without a console window in release builds.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -11,25 +16,63 @@ use bruno_core::collection::{
 use bruno_core::history::{History, HistoryEntry};
 use bruno_core::model::{AuthMode, BodyKind, Collection, Item, ItemKind, KeyValue, Request};
 use bruno_core::runner::{run_single, RequestRun, RunOptions};
+use bruno_core::settings::{AppearanceMode, Settings};
+use bruno_core::theme::{
+    entries as theme_entries, import_vscode, create_theme_file, themes_dir, ResolvedColors,
+    ThemeSet,
+};
 use cpui::{
-    App, AppControl, Color, FileDialog, FileDialogOutcome, IconName, Options, Shortcut, Ui, Waker,
+    Appearance, App, AppControl, Color, FileDialog, FileDialogOutcome, IconName, Key, Options,
+    Shortcut, Theme, Ui, Waker,
 };
 
 const METHODS: [&str; 8] = [
     "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE",
 ];
-const REQUEST_TABS: [(usize, &str); 8] = [
+/// Tab order mirrors the official request pane: Params, Body, Headers, Auth,
+/// Vars, Script, Assert, Tests, Docs, App, Settings. The App tab is a
+/// placeholder until the official app-preview feature is implemented.
+const REQUEST_TABS: [(usize, &str); 11] = [
     (0, "Params"),
-    (1, "Headers"),
-    (2, "Body"),
+    (1, "Body"),
+    (2, "Headers"),
     (3, "Auth"),
-    (4, "Scripts"),
-    (5, "Tests"),
-    (6, "Docs"),
-    (7, "Settings"),
+    (4, "Vars"),
+    (5, "Script"),
+    (6, "Assert"),
+    (7, "Tests"),
+    (8, "Docs"),
+    (9, "App"),
+    (10, "Settings"),
 ];
+/// Response tabs mirror the official pane: Response, Headers, Timeline, Tests.
 const RESPONSE_TABS: [(usize, &str); 4] =
-    [(0, "Body"), (1, "Headers"), (2, "Tests"), (3, "Request")];
+    [(0, "Response"), (1, "Headers"), (2, "Timeline"), (3, "Tests")];
+
+const PREFS_TABS: [(usize, &str); 5] = [
+    (0, "General"),
+    (1, "Themes"),
+    (2, "Display"),
+    (3, "Key bindings"),
+    (4, "About"),
+];
+
+/// (shortcut, description) shown in the preferences key bindings tab.
+const KEYBINDINGS: [(&str, &str); 7] = [
+    ("Ctrl+S", "Save the current request"),
+    ("Ctrl+N", "New request"),
+    ("Ctrl+Enter", "Send the current request"),
+    ("Ctrl+W", "Close the current tab"),
+    ("Ctrl+Tab", "Next tab"),
+    ("Ctrl+Shift+Tab", "Previous tab"),
+    ("Ctrl+,", "Open preferences"),
+];
+
+const TITLE_BAR_HEIGHT: f32 = 36.0;
+const SIDEBAR_WIDTH: f32 = 260.0;
+const TAB_BAR_HEIGHT: f32 = 36.0;
+const TAB_WIDTH: f32 = 184.0;
+const STATUS_BAR_HEIGHT: f32 = 26.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EditorAction {
@@ -38,12 +81,35 @@ enum EditorAction {
     Send,
 }
 
+/// An action requested from the response pane.
+enum ResponseAction {
+    None,
+    /// Save the response body to a file chosen by the user.
+    Download(String),
+}
+
+/// An action requested from the sidebar tree by a click or a context menu.
+enum SidebarAction {
+    NewRequest(PathBuf),
+    NewFolder(PathBuf),
+    Toggle(PathBuf),
+}
+
+/// An action requested from the tab strip.
+enum TabAction {
+    Activate(usize),
+    Close(usize),
+    CloseOthers(usize),
+    CloseAll,
+}
+
 struct Editor {
     path: PathBuf,
     request: Request,
     original: Request,
     tab: usize,
     response_tab: usize,
+    response_search: String,
     response: Option<RequestRun>,
 }
 
@@ -55,6 +121,7 @@ impl Editor {
             request,
             tab: 0,
             response_tab: 0,
+            response_search: String::new(),
             response: None,
         }
     }
@@ -77,20 +144,32 @@ struct BrunoApp {
     collection: Option<Collection>,
     selected: Option<PathBuf>,
     collapsed: HashSet<PathBuf>,
-    editor: Option<Editor>,
+    editors: Vec<Editor>,
+    active_tab: Option<usize>,
     search: String,
-    split: f32,
-    env_index: usize,
-    environment: Option<String>,
+    split_horizontal: f32,
+    split_vertical: f32,
+    layout_horizontal: bool,
+    settings: Settings,
+    applied_appearance: Option<AppearanceMode>,
+    theme_set: ThemeSet,
+    theme_dirty: bool,
+    repaint_frames: u32,
+    prefs_tab: usize,
+    save_response_body: Option<String>,
     sending: bool,
+    sending_path: Option<PathBuf>,
     rx: Option<Receiver<SendFinished>>,
     status: String,
     status_error: bool,
+    pending_close: Option<usize>,
     new_item_kind: usize,
     new_item_name: String,
     new_item_parent: PathBuf,
     new_collection_name: String,
     new_collection_parent: String,
+    env_index: usize,
+    environment: Option<String>,
     env_edit_index: usize,
     env_edit_vars: Vec<KeyValue>,
 }
@@ -98,20 +177,32 @@ struct BrunoApp {
 impl BrunoApp {
     fn new(initial: Option<PathBuf>) -> Self {
         let history = History::load();
+        let settings = Settings::load();
+        let layout_horizontal = settings.horizontal_layout;
         let mut app = Self {
             history,
             collection: None,
             selected: None,
             collapsed: HashSet::new(),
-            editor: None,
+            editors: Vec::new(),
+            active_tab: None,
             search: String::new(),
-            split: 380.0,
-            env_index: 0,
-            environment: None,
+            split_horizontal: 620.0,
+            split_vertical: 420.0,
+            layout_horizontal,
+            settings,
+            applied_appearance: None,
+            theme_set: ThemeSet::default(),
+            theme_dirty: true,
+            repaint_frames: 0,
+            prefs_tab: 0,
+            save_response_body: None,
             sending: false,
+            sending_path: None,
             rx: None,
             status: "Ready".to_string(),
             status_error: false,
+            pending_close: None,
             new_item_kind: 0,
             new_item_name: String::new(),
             new_item_parent: PathBuf::from("."),
@@ -120,6 +211,8 @@ impl BrunoApp {
                 .unwrap_or_else(|_| PathBuf::from("."))
                 .display()
                 .to_string(),
+            env_index: 0,
+            environment: None,
             env_edit_index: 0,
             env_edit_vars: Vec::new(),
         };
@@ -132,6 +225,42 @@ impl BrunoApp {
     fn set_status(&mut self, message: impl Into<String>, error: bool) {
         self.status = message.into();
         self.status_error = error;
+    }
+
+    fn active_editor(&self) -> Option<&Editor> {
+        self.active_tab.and_then(|index| self.editors.get(index))
+    }
+
+    fn sync_selection(&mut self) {
+        self.selected = self.active_editor().map(|editor| editor.path.clone());
+    }
+
+    fn apply_environment_selection(&mut self) {
+        self.environment = self
+            .env_index
+            .checked_sub(1)
+            .and_then(|index| self.collection.as_ref()?.environments.get(index))
+            .map(|env| env.name.clone());
+        self.history.last_environment = self.environment.clone();
+        let _ = self.history.save();
+    }
+
+    fn open_request(&mut self, path: PathBuf) {
+        self.selected = Some(path.clone());
+        if let Some(index) = self.editors.iter().position(|editor| editor.path == path) {
+            self.active_tab = Some(index);
+            return;
+        }
+        let Some(request) = self
+            .collection
+            .as_ref()
+            .and_then(|collection| collection.find(&path))
+            .and_then(|item| item.request.clone())
+        else {
+            return;
+        };
+        self.editors.push(Editor::new(path, request));
+        self.active_tab = Some(self.editors.len() - 1);
     }
 
     fn open_collection_path(&mut self, path: &Path) {
@@ -159,8 +288,9 @@ impl BrunoApp {
                     .unwrap_or(0);
                 self.collection = Some(collection);
                 self.collapsed.clear();
-                self.selected = first;
-                self.editor = None;
+                self.editors.clear();
+                self.active_tab = None;
+                self.selected = None;
                 self.env_index = env_index;
                 self.environment = self
                     .env_index
@@ -169,7 +299,11 @@ impl BrunoApp {
                     .map(|env| env.name.clone());
                 self.history.remember_collection(root);
                 let _ = self.history.save();
-                self.load_selected();
+                if self.settings.open_first_request {
+                    if let Some(path) = first {
+                        self.open_request(path);
+                    }
+                }
                 self.set_status(format!("Opened {name}"), false);
             }
             Err(error) => self.set_status(format!("Could not open collection: {error}"), true),
@@ -203,29 +337,8 @@ impl BrunoApp {
         }
     }
 
-    fn load_selected(&mut self) {
-        let Some(path) = self.selected.clone() else {
-            self.editor = None;
-            return;
-        };
-        let request = self
-            .collection
-            .as_ref()
-            .and_then(|collection| collection.find(&path))
-            .and_then(|item| item.request.clone());
-        self.editor = request.map(|request| Editor::new(path, request));
-    }
-
-    fn select_path(&mut self, path: PathBuf) {
-        if self.selected.as_ref() == Some(&path) {
-            return;
-        }
-        self.selected = Some(path);
-        self.load_selected();
-    }
-
-    fn save_editor(&mut self) -> bool {
-        let Some(editor) = self.editor.as_mut() else {
+    fn save_editor_at(&mut self, index: usize) -> bool {
+        let Some(editor) = self.editors.get_mut(index) else {
             return false;
         };
         match save_request(&editor.path, &editor.request) {
@@ -243,14 +356,25 @@ impl BrunoApp {
         }
     }
 
+    fn save_editor(&mut self) -> bool {
+        match self.active_tab {
+            Some(index) => self.save_editor_at(index),
+            None => false,
+        }
+    }
+
     fn send_current(&mut self, waker: Waker) {
         if self.sending {
+            self.set_status("A request is already running", true);
             return;
         }
-        let Some(collection) = self.collection.clone() else {
+        let Some(index) = self.active_tab else {
             return;
         };
-        let Some(editor) = self.editor.as_ref() else {
+        let Some(editor) = self.editors.get(index) else {
+            return;
+        };
+        let Some(collection) = self.collection.clone() else {
             return;
         };
         let path = editor.path.clone();
@@ -260,8 +384,9 @@ impl BrunoApp {
         let collection_name = collection.name().to_string();
         let (sender, receiver) = mpsc::channel();
         self.sending = true;
+        self.sending_path = Some(path.clone());
         self.rx = Some(receiver);
-        if let Some(editor) = self.editor.as_mut() {
+        if let Some(editor) = self.editors.get_mut(index) {
             editor.response = None;
         }
         self.set_status("Sending request...", false);
@@ -298,14 +423,13 @@ impl BrunoApp {
             Ok(finished) => {
                 self.rx = None;
                 self.sending = false;
-                let same_request = self
-                    .editor
-                    .as_ref()
-                    .is_some_and(|editor| editor.path == finished.path);
-                if same_request {
-                    if let Some(editor) = self.editor.as_mut() {
-                        editor.response = Some(finished.run.clone());
-                    }
+                self.sending_path = None;
+                if let Some(editor) = self
+                    .editors
+                    .iter_mut()
+                    .find(|editor| editor.path == finished.path)
+                {
+                    editor.response = Some(finished.run.clone());
                 }
                 let mut entry = HistoryEntry::new(
                     &finished.collection_name,
@@ -347,6 +471,7 @@ impl BrunoApp {
             Err(TryRecvError::Disconnected) => {
                 self.rx = None;
                 self.sending = false;
+                self.sending_path = None;
                 self.set_status("Request worker stopped", true);
             }
         }
@@ -390,7 +515,7 @@ impl BrunoApp {
             Ok(path) => {
                 self.reload_collection();
                 if self.new_item_kind == 0 {
-                    self.select_path(path);
+                    self.open_request(path);
                 }
                 self.set_status(format!("Created {name}"), false);
                 true
@@ -476,51 +601,264 @@ impl BrunoApp {
         }
     }
 
-    fn menu_bar(&mut self, ui: &mut Ui<'_>) {
-        ui.menu_bar().children(|ui| {
-            ui.menu("File").children(|ui| {
-                if ui.menu_item("Open collection...").clicked() {
-                    ui.show_file_dialog(
-                        "open-collection",
-                        FileDialog::open_folder().title("Open Bruno collection"),
-                    );
+    fn close_tab_now(&mut self, index: usize) {
+        if index >= self.editors.len() {
+            return;
+        }
+        self.editors.remove(index);
+        if self.editors.is_empty() {
+            self.active_tab = None;
+            self.selected = None;
+            return;
+        }
+        let next = index.min(self.editors.len() - 1);
+        self.active_tab = Some(next);
+        self.selected = Some(self.editors[next].path.clone());
+    }
+
+    fn close_tab(&mut self, index: usize, ui: &mut Ui<'_>) {
+        let Some(editor) = self.editors.get(index) else {
+            return;
+        };
+        if editor.dirty() {
+            self.pending_close = Some(index);
+            ui.open_dialog("close-tab");
+        } else {
+            self.close_tab_now(index);
+        }
+    }
+
+    fn cycle_tab(&mut self, direction: isize) {
+        let count = self.editors.len();
+        if count < 2 {
+            return;
+        }
+        let current = self.active_tab.unwrap_or(0) as isize;
+        let next = (current + direction).rem_euclid(count as isize) as usize;
+        self.active_tab = Some(next);
+        self.sync_selection();
+    }
+
+    fn apply_tab_actions(&mut self, ui: &mut Ui<'_>, actions: Vec<TabAction>) {
+        for action in actions {
+            match action {
+                TabAction::Activate(index) => {
+                    if index < self.editors.len() {
+                        self.active_tab = Some(index);
+                        self.sync_selection();
+                    }
                 }
-                if ui.menu_item("New collection...").clicked() {
-                    ui.open_dialog("new-collection");
+                TabAction::Close(index) => self.close_tab(index, ui),
+                TabAction::CloseOthers(keep) => {
+                    let mut dirty = None;
+                    for index in (0..self.editors.len()).rev() {
+                        if index == keep {
+                            continue;
+                        }
+                        if self.editors[index].dirty() {
+                            dirty = Some(index);
+                            continue;
+                        }
+                        self.close_tab_now(index);
+                    }
+                    self.active_tab = Some(keep.min(self.editors.len().saturating_sub(1)));
+                    self.sync_selection();
+                    if let Some(index) = dirty {
+                        self.close_tab(index, ui);
+                    }
                 }
-                ui.menu_separator();
-                if ui.menu_item("New request").clicked() {
-                    self.begin_new_item(false);
-                    ui.open_dialog("new-item");
+                TabAction::CloseAll => {
+                    let mut dirty = None;
+                    for index in (0..self.editors.len()).rev() {
+                        if self.editors[index].dirty() {
+                            dirty = Some(index);
+                            continue;
+                        }
+                        self.close_tab_now(index);
+                    }
+                    if let Some(index) = dirty {
+                        self.close_tab(index, ui);
+                    }
                 }
-                if ui.menu_item("New folder").clicked() {
-                    self.begin_new_item(true);
-                    ui.open_dialog("new-item");
-                }
-                ui.menu_separator();
-                if ui.menu_item("Save request").clicked() {
-                    self.save_editor();
-                }
-                ui.menu_separator();
-                if ui.menu_item("Quit").clicked() {
-                    ui.quit();
-                }
+            }
+        }
+    }
+
+    fn title_bar(&mut self, ui: &mut Ui<'_>) {
+        let t = ui.theme();
+        let collection_name = self
+            .collection
+            .as_ref()
+            .map(|collection| collection.name().to_string());
+        let collection_root = self
+            .collection
+            .as_ref()
+            .map(|collection| collection.root.display().to_string())
+            .unwrap_or_default();
+        let menu_label = collection_name.unwrap_or_else(|| "Bruno".to_string());
+
+        ui.row()
+            .w_fill()
+            .h(TITLE_BAR_HEIGHT)
+            .bg(t.muted)
+            .items_center()
+            .drag_window()
+            .children(|ui| {
+                // Left: workspace menu.
+                ui.row().pl(10).gap(6).items_center().children(|ui| {
+                    ui.text("B").font_bold().text_color(t.accent);
+                    let trigger = ui
+                        .button(truncate_chars(&menu_label, 24))
+                        .ghost()
+                        .small()
+                        .icon_end(IconName::ChevronDown)
+                        .tooltip(if collection_root.is_empty() {
+                            "Bruno".to_string()
+                        } else {
+                            collection_root.clone()
+                        })
+                        .response();
+                    ui.dropdown_menu(&trigger).children(|ui| {
+                        if ui.menu_item("Open collection...").clicked() {
+                            ui.show_file_dialog(
+                                "open-collection",
+                                FileDialog::open_folder().title("Open Bruno collection"),
+                            );
+                        }
+                        if ui.menu_item("New collection...").clicked() {
+                            ui.open_dialog("new-collection");
+                        }
+                        ui.menu_separator();
+                        if ui.menu_item("New request").clicked() {
+                            self.begin_new_item(false);
+                            ui.open_dialog("new-item");
+                        }
+                        if ui.menu_item("New folder").clicked() {
+                            self.begin_new_item(true);
+                            ui.open_dialog("new-item");
+                        }
+                        ui.menu_separator();
+                        if ui.menu_item("Save request").clicked() {
+                            self.save_editor();
+                        }
+                        ui.menu_separator();
+                        if ui.menu_item("History").clicked() {
+                            ui.open_dialog("history");
+                        }
+                        if ui.menu_item("Environments").clicked() {
+                            self.begin_env_edit();
+                            ui.open_dialog("environments");
+                        }
+                        ui.menu_separator();
+                        if ui.menu_item("Preferences...").clicked() {
+                            self.prefs_tab = 0;
+                            ui.open_dialog("preferences");
+                        }
+                        if ui.menu_item("About Bruno").clicked() {
+                            self.prefs_tab = 4;
+                            ui.open_dialog("preferences");
+                        }
+                        ui.menu_separator();
+                        if ui.menu_item("Quit").danger().clicked() {
+                            ui.quit();
+                        }
+                    });
+                });
+                // Center: branding, as in the official title bar.
+                ui.spacer();
+                ui.text("BRUNO")
+                    .text_sm()
+                    .font_bold()
+                    .text_color(t.muted_foreground);
+                ui.spacer();
+                // Right: settings, theme, history and window controls.
+                ui.row().gap(2).items_center().pr(4).children(|ui| {
+                    if ui
+                        .button("")
+                        .icon(IconName::Gear)
+                        .icon_only()
+                        .ghost()
+                        .small()
+                        .tooltip("Preferences")
+                        .clicked()
+                    {
+                        ui.open_dialog("preferences");
+                    }
+                    let effective_dark = ui.theme().is_dark();
+                    if ui
+                        .button("")
+                        .icon(if effective_dark {
+                            IconName::Sun
+                        } else {
+                            IconName::Moon
+                        })
+                        .icon_only()
+                        .ghost()
+                        .small()
+                        .tooltip("Toggle light/dark")
+                        .clicked()
+                    {
+                        self.settings.appearance = if effective_dark {
+                            AppearanceMode::Light
+                        } else {
+                            AppearanceMode::Dark
+                        };
+                        let _ = self.settings.save();
+                    }
+                    if ui
+                        .button("")
+                        .icon(IconName::History)
+                        .icon_only()
+                        .ghost()
+                        .small()
+                        .tooltip("History")
+                        .clicked()
+                    {
+                        ui.open_dialog("history");
+                    }
+                    if ui
+                        .button("")
+                        .icon(IconName::Minus)
+                        .icon_only()
+                        .ghost()
+                        .small()
+                        .w(40)
+                        .tooltip("Minimize")
+                        .clicked()
+                    {
+                        ui.minimize_window();
+                    }
+                    let maximized = ui.window_maximized();
+                    if ui
+                        .button("")
+                        .icon(if maximized {
+                            IconName::WindowRestore
+                        } else {
+                            IconName::WindowMaximize
+                        })
+                        .icon_only()
+                        .ghost()
+                        .small()
+                        .w(40)
+                        .tooltip(if maximized { "Restore" } else { "Maximize" })
+                        .clicked()
+                    {
+                        ui.set_window_maximized(!maximized);
+                    }
+                    if ui
+                        .button("")
+                        .icon(IconName::Close)
+                        .icon_only()
+                        .ghost()
+                        .small()
+                        .w(40)
+                        .tooltip("Close")
+                        .clicked()
+                    {
+                        ui.close_window();
+                    }
+                });
             });
-            ui.menu("View").children(|ui| {
-                if ui.menu_item("History").clicked() {
-                    ui.open_dialog("history");
-                }
-                if ui.menu_item("Environments").clicked() {
-                    self.begin_env_edit();
-                    ui.open_dialog("environments");
-                }
-            });
-            ui.menu("Help").children(|ui| {
-                if ui.menu_item("About Bruno").clicked() {
-                    ui.open_dialog("about");
-                }
-            });
-        });
     }
 
     fn welcome(&mut self, ui: &mut Ui<'_>) {
@@ -592,101 +930,89 @@ impl BrunoApp {
             });
     }
 
-    fn top_bar(&mut self, ui: &mut Ui<'_>) {
-        let t = ui.theme();
-        let collection_name = self
-            .collection
-            .as_ref()
-            .map(|collection| collection.name().to_string())
-            .unwrap_or_default();
-        let root = self
-            .collection
-            .as_ref()
-            .map(|collection| collection.root.display().to_string())
-            .unwrap_or_default();
-        let env_names: Vec<String> = self
-            .collection
-            .as_ref()
-            .map(|collection| {
-                collection
-                    .environments
-                    .iter()
-                    .map(|env| env.name.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
-        let mut options: Vec<(usize, String)> = vec![(0, "No environment".to_string())];
-        for (index, name) in env_names.iter().enumerate() {
-            options.push((index + 1, name.clone()));
-        }
-        let mut env_changed = false;
-        let mut edit_env = false;
-        ui.row()
-            .w_fill()
-            .p(10)
-            .gap(10)
-            .items_center()
-            .bg(t.surface)
-            .border(1, t.border)
-            .children(|ui| {
-                ui.column().gap(0).children(|ui| {
-                    ui.text(collection_name).font_bold();
-                    ui.text(root).text_sm().muted().truncate();
-                });
-                ui.spacer();
-                ui.text("Environment").text_sm().muted();
-                if ui.select(&mut self.env_index, &options).w(190).changed() {
-                    env_changed = true;
-                }
-                if ui
-                    .button("Edit")
-                    .small()
-                    .outline()
-                    .icon(IconName::Settings)
-                    .clicked()
-                {
-                    edit_env = true;
-                }
-                if ui
-                    .button("History")
-                    .small()
-                    .outline()
-                    .icon(IconName::History)
-                    .clicked()
-                {
-                    ui.open_dialog("history");
-                }
-            });
-        if env_changed {
-            self.environment = self
-                .env_index
-                .checked_sub(1)
-                .and_then(|index| self.collection.as_ref()?.environments.get(index))
-                .map(|env| env.name.clone());
-            self.history.last_environment = self.environment.clone();
-            let _ = self.history.save();
-        }
-        if edit_env {
-            self.begin_env_edit();
-            ui.open_dialog("environments");
-        }
-    }
-
     fn sidebar(&mut self, ui: &mut Ui<'_>) {
         let t = ui.theme();
         ui.column()
-            .w(260)
+            .w(SIDEBAR_WIDTH)
             .h_fill()
-            .p(8)
-            .gap(6)
             .bg(t.muted)
-            .border(1, t.border)
             .children(|ui| {
-                ui.row().gap(6).children(|ui| {
+                // Header.
+                ui.row().w_fill().px(10).pt(10).pb(4).gap(2).items_center().children(|ui| {
+                    ui.text("COLLECTIONS").text_sm().muted().font_bold();
+                });
+                ui.row().w_fill().px(6).pb(6).gap(2).items_center().children(|ui| {
+                    if ui
+                        .button("")
+                        .icon(IconName::FolderOpen)
+                        .icon_only()
+                        .ghost()
+                        .small()
+                        .tooltip("Open collection")
+                        .clicked()
+                    {
+                        ui.show_file_dialog(
+                            "open-collection",
+                            FileDialog::open_folder().title("Open Bruno collection"),
+                        );
+                    }
+                    if ui
+                        .button("")
+                        .icon(IconName::FilePlus)
+                        .icon_only()
+                        .ghost()
+                        .small()
+                        .tooltip("New request")
+                        .clicked()
+                    {
+                        self.begin_new_item(false);
+                        ui.open_dialog("new-item");
+                    }
+                    if ui
+                        .button("")
+                        .icon(IconName::FolderPlus)
+                        .icon_only()
+                        .ghost()
+                        .small()
+                        .tooltip("New folder")
+                        .clicked()
+                    {
+                        self.begin_new_item(true);
+                        ui.open_dialog("new-item");
+                    }
+                    ui.spacer();
+                    let more = ui
+                        .button("")
+                        .icon(IconName::More)
+                        .icon_only()
+                        .ghost()
+                        .small()
+                        .tooltip("More")
+                        .response();
+                    ui.dropdown_menu(&more).children(|ui| {
+                        if ui.menu_item("New collection...").clicked() {
+                            ui.open_dialog("new-collection");
+                        }
+                        if ui.menu_item("Refresh collection").clicked() {
+                            self.reload_collection();
+                        }
+                        ui.menu_separator();
+                        if ui.menu_item("History").clicked() {
+                            ui.open_dialog("history");
+                        }
+                        if ui.menu_item("Environments").clicked() {
+                            self.begin_env_edit();
+                            ui.open_dialog("environments");
+                        }
+                    });
+                });
+                // Search.
+                ui.row().w_fill().px(8).pb(6).children(|ui| {
                     ui.text_input(&mut self.search)
-                        .placeholder("Filter requests")
+                        .placeholder("Search requests")
                         .w_fill();
                 });
+                // Tree.
                 let items = self
                     .collection
                     .as_ref()
@@ -694,66 +1020,222 @@ impl BrunoApp {
                     .unwrap_or_default();
                 let mut selected = self.selected.clone();
                 let mut collapsed = std::mem::take(&mut self.collapsed);
+                let mut action: Option<SidebarAction> = None;
                 let search = self.search.to_lowercase();
-                ui.scroll().h_fill().children(|ui| {
+                ui.scroll().h_fill().px(4).children(|ui| {
                     if items.is_empty() {
                         ui.text("No requests yet.").muted().text_sm();
                     }
                     for item in &items {
                         if item_matches(item, &search) {
-                            render_item(ui, item, 0, &mut collapsed, &mut selected, &search);
+                            render_item(
+                                ui,
+                                item,
+                                0,
+                                &mut collapsed,
+                                &mut selected,
+                                &search,
+                                &mut action,
+                            );
                         }
                     }
                 });
                 self.collapsed = collapsed;
-                if selected != self.selected {
-                    self.selected = selected;
-                    self.load_selected();
-                }
-                ui.row().w_fill().gap(6).children(|ui| {
-                    if ui
-                        .button("Request")
-                        .small()
-                        .outline()
-                        .icon(IconName::Plus)
-                        .clicked()
-                    {
-                        self.begin_new_item(false);
-                        ui.open_dialog("new-item");
+                if let Some(path) = selected {
+                    if self.selected.as_ref() != Some(&path) {
+                        self.open_request(path);
                     }
-                    if ui
-                        .button("Folder")
-                        .small()
-                        .outline()
-                        .icon(IconName::Plus)
-                        .clicked()
-                    {
-                        self.begin_new_item(true);
-                        ui.open_dialog("new-item");
+                }
+                if let Some(action) = action {
+                    match action {
+                        SidebarAction::NewRequest(parent) => {
+                            self.new_item_parent = parent;
+                            self.new_item_kind = 0;
+                            self.new_item_name.clear();
+                            ui.open_dialog("new-item");
+                        }
+                        SidebarAction::NewFolder(parent) => {
+                            self.new_item_parent = parent;
+                            self.new_item_kind = 1;
+                            self.new_item_name.clear();
+                            ui.open_dialog("new-item");
+                        }
+                        SidebarAction::Toggle(path) => {
+                            if !self.collapsed.remove(&path) {
+                                self.collapsed.insert(path);
+                            }
+                        }
+                    }
+                }
+                // Footer: environment selector.
+                ui.spacer();
+                ui.separator();
+                let mut options: Vec<(usize, String)> = vec![(0, "No environment".to_string())];
+                if let Some(collection) = self.collection.as_ref() {
+                    for (index, env) in collection.environments.iter().enumerate() {
+                        options.push((index + 1, env.name.clone()));
+                    }
+                }
+                ui.column().w_fill().p(8).gap(4).children(|ui| {
+                    ui.row().w_fill().gap(4).items_center().children(|ui| {
+                        ui.text("ENVIRONMENT").text_sm().muted().font_bold();
+                        ui.spacer();
+                        if ui
+                            .button("")
+                            .icon(IconName::Settings)
+                            .icon_only()
+                            .ghost()
+                            .small()
+                            .tooltip("Edit environments")
+                            .clicked()
+                        {
+                            self.begin_env_edit();
+                            ui.open_dialog("environments");
+                        }
+                    });
+                    if ui.select(&mut self.env_index, &options).w_fill().changed() {
+                        self.apply_environment_selection();
                     }
                 });
             });
     }
 
+    fn tab_bar(&mut self, ui: &mut Ui<'_>) {
+        let t = ui.theme();
+        let mut actions: Vec<TabAction> = Vec::new();
+        ui.column().w_fill().children(|ui| {
+            ui.scroll()
+                .flex_row()
+                .w_fill()
+                .h(TAB_BAR_HEIGHT)
+                .px(6)
+                .gap(4)
+                .items_center()
+                .children(|ui| {
+                    let count = self.editors.len();
+                    for (index, editor) in self.editors.iter().enumerate() {
+                        let active = self.active_tab == Some(index);
+                        let method = editor.request.method.clone();
+                        let name = truncate_chars(&editor.request.name, 22);
+                        let dirty = editor.dirty();
+                        let (_, response) = ui
+                            .row()
+                            .w(TAB_WIDTH)
+                            .h(30)
+                            .px(8)
+                            .gap(6)
+                            .items_center()
+                            .rounded(t.radius_sm)
+                            .when(active, |row| row.bg(t.background).border(1, t.border))
+                            .when(!active, |row| row.hover(|style| style.bg(t.muted)))
+                            .children_with_response(|ui| {
+                                ui.text(method.clone())
+                                    .text_sm()
+                                    .mono()
+                                    .font_bold()
+                                    .text_color(method_color(&t, &method));
+                                ui.text(name).truncate();
+                                if dirty {
+                                    ui.text("\u{2022}").font_bold().text_color(t.accent);
+                                }
+                                ui.spacer();
+                                if ui
+                                    .button("")
+                                    .icon(IconName::Close)
+                                    .icon_only()
+                                    .ghost()
+                                    .small()
+                                    .tooltip("Close")
+                                    .clicked()
+                                {
+                                    actions.push(TabAction::Close(index));
+                                }
+                            });
+                        if response.clicked() && !active {
+                            actions.push(TabAction::Activate(index));
+                        }
+                        if response.secondary_clicked() {
+                            if !active {
+                                actions.push(TabAction::Activate(index));
+                            }
+                            ui.context_menu(&response).children(|ui| {
+                                if ui.menu_item("Close").clicked() {
+                                    actions.push(TabAction::Close(index));
+                                }
+                                if count > 1 && ui.menu_item("Close others").clicked() {
+                                    actions.push(TabAction::CloseOthers(index));
+                                }
+                                if ui.menu_item("Close all").clicked() {
+                                    actions.push(TabAction::CloseAll);
+                                }
+                            });
+                        }
+                    }
+                    if ui
+                        .button("")
+                        .icon(IconName::Plus)
+                        .icon_only()
+                        .ghost()
+                        .small()
+                        .tooltip("New request")
+                        .clicked()
+                    {
+                        self.begin_new_item(false);
+                        ui.open_dialog("new-item");
+                    }
+                });
+            ui.column().w_fill().h(1).bg(t.border);
+        });
+        let actions = actions;
+        self.apply_tab_actions(ui, actions);
+    }
+
     fn main_panel(&mut self, ui: &mut Ui<'_>) {
-        if self.editor.is_none() {
+        if self.active_editor().is_none() {
             self.empty_state(ui);
             return;
         }
-        let mut action = EditorAction::None;
         let sending = self.sending;
-        let split = &mut self.split;
-        if let Some(editor) = self.editor.as_mut() {
-            ui.resizable(split)
-                .vertical()
-                .min(240)
-                .max(650)
-                .first(|ui| {
-                    action = request_panel(ui, editor);
-                })
-                .second(|ui| {
-                    response_panel(ui, editor, sending);
-                });
+        let sending_path = self.sending_path.clone();
+        let layout_horizontal = self.layout_horizontal;
+        let mut action = EditorAction::None;
+        let mut response_action = ResponseAction::None;
+        {
+            let BrunoApp {
+                split_horizontal,
+                split_vertical,
+                editors,
+                active_tab,
+                ..
+            } = self;
+            let Some(index) = *active_tab else {
+                return;
+            };
+            let Some(editor) = editors.get_mut(index) else {
+                return;
+            };
+            if layout_horizontal {
+                ui.resizable(split_horizontal)
+                    .min(360)
+                    .first(|ui| {
+                        action = request_panel(ui, editor);
+                    })
+                    .second(|ui| {
+                        let sending_here = sending && sending_path.as_ref() == Some(&editor.path);
+                        response_action = response_panel(ui, editor, sending_here);
+                    });
+            } else {
+                ui.resizable(split_vertical)
+                    .vertical()
+                    .min(180)
+                    .first(|ui| {
+                        action = request_panel(ui, editor);
+                    })
+                    .second(|ui| {
+                        let sending_here = sending && sending_path.as_ref() == Some(&editor.path);
+                        response_action = response_panel(ui, editor, sending_here);
+                    });
+            }
         }
         match action {
             EditorAction::Save => {
@@ -764,6 +1246,15 @@ impl BrunoApp {
                 self.send_current(waker);
             }
             EditorAction::None => {}
+        }
+        if let ResponseAction::Download(body) = response_action {
+            self.save_response_body = Some(body);
+            ui.show_file_dialog(
+                "save-response",
+                FileDialog::save_file()
+                    .title("Save response")
+                    .file_name("response.txt"),
+            );
         }
     }
 
@@ -778,8 +1269,8 @@ impl BrunoApp {
                 ui.icon(IconName::File)
                     .size(36)
                     .text_color(t.muted_foreground);
-                ui.text("Select a request from the sidebar").muted();
-                ui.text("or create one with the Request button.")
+                ui.text("No request open").muted();
+                ui.text("Select a request from the sidebar, or create one with the + button.")
                     .text_sm()
                     .muted();
             });
@@ -798,22 +1289,47 @@ impl BrunoApp {
             .as_ref()
             .map(|collection| all_requests(collection).len())
             .unwrap_or(0);
+        let environment = self.environment.clone();
         ui.row()
             .w_fill()
+            .h(STATUS_BAR_HEIGHT)
             .px(10)
-            .py(5)
             .gap(8)
-            .bg(t.surface)
-            .border(1, t.border)
+            .items_center()
+            .bg(t.muted)
             .children(|ui| {
                 ui.text(status).text_sm().text_color(color).truncate();
                 ui.spacer();
                 if self.sending {
                     ui.text("Sending...").text_sm().muted();
                 }
-                if self.collection.is_some() {
+                if let Some(environment) = environment {
+                    ui.text(environment).text_sm().muted();
+                }
+                if count > 0 {
                     ui.text(format_args!("{count} requests")).text_sm().muted();
                 }
+                let layout_icon = if self.layout_horizontal {
+                    IconName::PanelBottom
+                } else {
+                    IconName::PanelRight
+                };
+                if ui
+                    .button("")
+                    .icon(layout_icon)
+                    .icon_only()
+                    .ghost()
+                    .small()
+                    .tooltip("Toggle request/response layout")
+                    .clicked()
+                {
+                    self.layout_horizontal = !self.layout_horizontal;
+                    self.settings.horizontal_layout = self.layout_horizontal;
+                    let _ = self.settings.save();
+                }
+                ui.text(format_args!("v{}", env!("CARGO_PKG_VERSION")))
+                    .text_sm()
+                    .muted();
             });
     }
 
@@ -822,17 +1338,286 @@ impl BrunoApp {
         self.new_collection_dialog(ui);
         self.environments_dialog(ui);
         self.history_sheet(ui);
-        ui.dialog("about").title("About Bruno").children(|ui| {
-            ui.text("Bruno for Rust").font_bold();
-            ui.text("A CPUI desktop client with a .bru compatible core and a CLI.")
-                .muted();
-            ui.text(format_args!("Version {}", env!("CARGO_PKG_VERSION")))
+        self.close_tab_dialog(ui);
+        self.preferences_dialog(ui);
+    }
+
+    fn preferences_dialog(&mut self, ui: &mut Ui<'_>) {
+        if !ui.is_dialog_open("preferences") {
+            return;
+        }
+        let mut close = false;
+        ui.dialog("preferences")
+            .title("Preferences")
+            .children(|ui| {
+                ui.tabs(&mut self.prefs_tab, &PREFS_TABS);
+                ui.separator();
+                match self.prefs_tab {
+                    0 => self.prefs_general(ui),
+                    1 => self.prefs_themes(ui),
+                    2 => self.prefs_display(ui),
+                    3 => self.prefs_keybindings(ui),
+                    _ => self.prefs_about(ui),
+                }
+                ui.row().justify_end().gap(8).children(|ui| {
+                    if ui.button("Close").outline().clicked() {
+                        close = true;
+                    }
+                });
+            });
+        if close {
+            ui.close_dialog("preferences");
+        }
+    }
+
+    fn prefs_general(&mut self, ui: &mut Ui<'_>) {
+        ui.text("Startup").text_sm().muted().font_bold();
+        let mut open_first = self.settings.open_first_request;
+        if ui
+            .checkbox(
+                &mut open_first,
+                "Open the first request when a collection loads",
+            )
+            .changed()
+        {
+            self.settings.open_first_request = open_first;
+            let _ = self.settings.save();
+        }
+        ui.separator();
+        ui.text("History").text_sm().muted().font_bold();
+        let data_dir = History::path()
+            .parent()
+            .map(|path| path.display().to_string())
+            .unwrap_or_default();
+        ui.text(format_args!("Stored in {data_dir}"))
+            .text_sm()
+            .muted();
+        if ui.button("Clear request history").danger().clicked() {
+            self.history.clear();
+            let _ = self.history.save();
+            self.set_status("Request history cleared", false);
+        }
+    }
+
+    fn prefs_themes(&mut self, ui: &mut Ui<'_>) {
+        ui.text("Appearance").text_sm().muted().font_bold();
+        let options: Vec<(AppearanceMode, &str)> = AppearanceMode::ALL
+            .iter()
+            .map(|mode| (*mode, mode.label()))
+            .collect();
+        if ui
+            .select(&mut self.settings.appearance, &options)
+            .w_fill()
+            .changed()
+        {
+            let _ = self.settings.save();
+        }
+        ui.separator();
+        // Reload user themes so newly dropped files show up.
+        self.theme_set = ThemeSet::load(&themes_dir());
+        ui.text("Light theme").text_sm().muted().font_bold();
+        let light: Vec<(String, String)> =
+            theme_entries(&self.theme_set, false)
+                .into_iter()
+                .map(|entry| (entry.id.clone(), entry.name.clone()))
+                .collect();
+        let light_ref: Vec<(String, &str)> = light
+            .iter()
+            .map(|(id, name)| (id.clone(), name.as_str()))
+            .collect();
+        if ui
+            .select(&mut self.settings.light_theme, &light_ref)
+            .w_fill()
+            .changed()
+        {
+            self.theme_dirty = true;
+            let _ = self.settings.save();
+        }
+        ui.text("Dark theme").text_sm().muted().font_bold();
+        let dark: Vec<(String, String)> = theme_entries(&self.theme_set, true)
+            .into_iter()
+            .map(|entry| (entry.id.clone(), entry.name.clone()))
+            .collect();
+        let dark_ref: Vec<(String, &str)> = dark
+            .iter()
+            .map(|(id, name)| (id.clone(), name.as_str()))
+            .collect();
+        if ui
+            .select(&mut self.settings.dark_theme, &dark_ref)
+            .w_fill()
+            .changed()
+        {
+            self.theme_dirty = true;
+            let _ = self.settings.save();
+        }
+        ui.separator();
+        let dir = themes_dir();
+        let effective_dark = ui.theme().is_dark();
+        let slot_id = if effective_dark {
+            self.settings.dark_theme.clone()
+        } else {
+            self.settings.light_theme.clone()
+        };
+        let slot_entry = self.theme_set.entry(&slot_id, effective_dark);
+        if ui
+            .button("New theme file...")
+            .small()
+            .outline()
+            .icon(IconName::Plus)
+            .clicked()
+        {
+            match create_theme_file(&dir, "My Theme", &slot_entry.id) {
+                Ok((id, path)) => {
+                    if effective_dark {
+                        self.settings.dark_theme = id.clone();
+                    } else {
+                        self.settings.light_theme = id.clone();
+                    }
+                    let _ = self.settings.save();
+                    self.theme_dirty = true;
+                    self.set_status(
+                        format!("Created theme file {}", path.display()),
+                        false,
+                    );
+                }
+                Err(error) => self.set_status(format!("Could not create theme: {error}"), true),
+            }
+        }
+        if ui
+            .button("Import VS Code theme...")
+            .small()
+            .outline()
+            .icon(IconName::FileOpen)
+            .clicked()
+        {
+            ui.show_file_dialog(
+                "import-theme",
+                FileDialog::open_file()
+                    .title("Import VS Code theme")
+                    .filter("VS Code theme", &["json"]),
+            );
+        }
+        ui.text(format_args!("Themes folder: {}", dir.display()))
+            .text_sm()
+            .muted();
+        if ui.button("Copy folder path").small().ghost().clicked() {
+            ui.copy_text(dir.display().to_string());
+            self.set_status("Themes folder path copied", false);
+        }
+    }
+
+    fn prefs_display(&mut self, ui: &mut Ui<'_>) {
+        ui.text("Layout").text_sm().muted().font_bold();
+        let mut horizontal = self.settings.horizontal_layout;
+        if ui
+            .checkbox(
+                &mut horizontal,
+                "Place the response beside the request (horizontal)",
+            )
+            .changed()
+        {
+            self.settings.horizontal_layout = horizontal;
+            self.layout_horizontal = horizontal;
+            let _ = self.settings.save();
+        }
+        ui.separator();
+        ui.text("Text size").text_sm().muted().font_bold();
+        ui.row().gap(10).items_center().children(|ui| {
+            let font_size = &mut self.settings.font_size;
+            if ui.slider(font_size, 12.0..=16.0).w(240).changed() {
+                self.theme_dirty = true;
+                let _ = self.settings.save();
+            }
+            ui.text(format_args!("{:.0} px", self.settings.font_size))
                 .text_sm()
                 .muted();
-            if ui.button("Close").outline().clicked() {
-                ui.close_dialog("about");
-            }
         });
+        ui.separator();
+        if ui.button("Reset to defaults").outline().clicked() {
+            let defaults = Settings::default();
+            self.settings.appearance = defaults.appearance;
+            self.settings.light_theme = defaults.light_theme;
+            self.settings.dark_theme = defaults.dark_theme;
+            self.settings.font_size = defaults.font_size;
+            self.settings.horizontal_layout = defaults.horizontal_layout;
+            self.settings.open_first_request = defaults.open_first_request;
+            self.layout_horizontal = defaults.horizontal_layout;
+            self.theme_dirty = true;
+            let _ = self.settings.save();
+            self.set_status("Preferences reset to defaults", false);
+        }
+    }
+
+    fn prefs_keybindings(&mut self, ui: &mut Ui<'_>) {
+        for (shortcut, description) in KEYBINDINGS {
+            ui.row().w_fill().gap(16).items_center().children(|ui| {
+                ui.text(shortcut)
+                    .mono()
+                    .text_sm()
+                    .font_bold()
+                    .w(140);
+                ui.text(description).text_sm().muted();
+            });
+        }
+    }
+
+    fn prefs_about(&mut self, ui: &mut Ui<'_>) {
+        ui.text("Bruno for Rust").font_bold();
+        ui.text("A CPUI desktop client with a .bru compatible core and a CLI.")
+            .muted();
+        ui.text(format_args!("Version {}", env!("CARGO_PKG_VERSION")))
+            .text_sm()
+            .muted();
+    }
+
+    fn close_tab_dialog(&mut self, ui: &mut Ui<'_>) {
+        if !ui.is_dialog_open("close-tab") {
+            self.pending_close = None;
+            return;
+        }
+        let Some(index) = self.pending_close else {
+            ui.close_dialog("close-tab");
+            return;
+        };
+        let Some(name) = self.editors.get(index).map(|e| e.request.name.clone()) else {
+            self.pending_close = None;
+            ui.close_dialog("close-tab");
+            return;
+        };
+        let mut choice = 0usize;
+        ui.dialog("close-tab").title("Unsaved changes").children(|ui| {
+            ui.text(format_args!("Save changes to \u{201c}{name}\u{201d} before closing?"));
+            ui.row().justify_end().gap(8).children(|ui| {
+                if ui.button("Cancel").outline().clicked() {
+                    choice = 3;
+                }
+                if ui.button("Discard").danger().clicked() {
+                    choice = 2;
+                }
+                if ui.button("Save and close").primary().icon(IconName::Save).clicked() {
+                    choice = 1;
+                }
+            });
+        });
+        match choice {
+            1 => {
+                if self.save_editor_at(index) {
+                    self.close_tab_now(index);
+                    self.pending_close = None;
+                    ui.close_dialog("close-tab");
+                }
+            }
+            2 => {
+                self.close_tab_now(index);
+                self.pending_close = None;
+                ui.close_dialog("close-tab");
+            }
+            3 => {
+                self.pending_close = None;
+                ui.close_dialog("close-tab");
+            }
+            _ => {}
+        }
     }
 
     fn new_item_dialog(&mut self, ui: &mut Ui<'_>) {
@@ -1030,7 +1815,7 @@ impl BrunoApp {
                     .as_ref()
                     .is_some_and(|collection| collection.find(&request_path).is_some())
                 {
-                    self.select_path(request_path);
+                    self.open_request(request_path);
                 }
             }
         }
@@ -1054,14 +1839,90 @@ impl App for BrunoApp {
                 _ => {}
             }
         }
+        if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("save-response") {
+            if let Some(path) = paths.first() {
+                let body = self.save_response_body.take().unwrap_or_default();
+                match std::fs::write(path, &body) {
+                    Ok(()) => {
+                        self.set_status(format!("Response saved to {}", path.display()), false)
+                    }
+                    Err(error) => self.set_status(format!("Could not save response: {error}"), true),
+                }
+            }
+        }
+        if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("import-theme") {
+            if let Some(path) = paths.first() {
+                match import_vscode(path, &themes_dir()) {
+                    Ok(imported) => {
+                        if imported.dark {
+                            self.settings.dark_theme = imported.id.clone();
+                        } else {
+                            self.settings.light_theme = imported.id.clone();
+                        }
+                        let _ = self.settings.save();
+                        self.theme_dirty = true;
+                        let note = if imported.skipped > 0 {
+                            format!(" ({} keys skipped)", imported.skipped)
+                        } else {
+                            String::new()
+                        };
+                        self.set_status(
+                            format!("Imported theme \u{201c}{}\u{201d}{note}", imported.name),
+                            false,
+                        );
+                    }
+                    Err(error) => self.set_status(format!("Import failed: {error}"), true),
+                }
+            }
+        }
+        // Shortcuts.
         if ui.shortcut_pressed(Shortcut::command('s')) {
             self.save_editor();
         }
-        if ui.shortcut_pressed(Shortcut::command('n')) {
-            if self.collection.is_some() {
-                self.begin_new_item(false);
-                ui.open_dialog("new-item");
+        if ui.shortcut_pressed(Shortcut::command('n')) && self.collection.is_some() {
+            self.begin_new_item(false);
+            ui.open_dialog("new-item");
+        }
+        if ui.shortcut_pressed(Shortcut::command(Key::Enter)) && self.active_tab.is_some() {
+            let waker = ui.waker();
+            self.send_current(waker);
+        }
+        if ui.shortcut_pressed(Shortcut::command('w')) {
+            if let Some(index) = self.active_tab {
+                self.close_tab(index, ui);
             }
+        }
+        if ui.shortcut_pressed(Shortcut::command(',')) {
+            ui.open_dialog("preferences");
+        }
+        if ui.shortcut_pressed(Shortcut::command(Key::Tab).shift()) {
+            self.cycle_tab(-1);
+        } else if ui.shortcut_pressed(Shortcut::command(Key::Tab)) {
+            self.cycle_tab(1);
+        }
+        // Theme: rebuilt from the selected theme files when preferences change.
+        if self.theme_dirty {
+            self.theme_set = ThemeSet::load(&themes_dir());
+            let font_size = self.settings.font_size;
+            let light = self.theme_set.resolve(&self.settings.light_theme, false);
+            let dark = self.theme_set.resolve(&self.settings.dark_theme, true);
+            ui.set_themes(
+                build_theme(&light, false, font_size),
+                build_theme(&dark, true, font_size),
+            );
+            self.theme_dirty = false;
+            self.repaint_frames = 120;
+        }
+        if self.applied_appearance != Some(self.settings.appearance) {
+            ui.set_appearance(cpui_appearance(self.settings.appearance));
+            self.applied_appearance = Some(self.settings.appearance);
+            self.repaint_frames = 120;
+        }
+        // A theme fade advances by the real time between frames; frames
+        // requested at once all land in the same instant, so space them out.
+        if self.repaint_frames > 0 {
+            ui.request_repaint_after(std::time::Duration::from_millis(16));
+            self.repaint_frames -= 1;
         }
 
         let t = ui.theme();
@@ -1070,12 +1931,13 @@ impl App for BrunoApp {
             .h_fill()
             .bg(t.background)
             .children(|ui| {
-                self.menu_bar(ui);
+                self.title_bar(ui);
                 if self.collection.is_some() {
-                    self.top_bar(ui);
                     ui.row().w_fill().h_fill().children(|ui| {
                         self.sidebar(ui);
+                        ui.column().w(1).h_fill().bg(t.border);
                         ui.column().w_fill().h_fill().children(|ui| {
+                            self.tab_bar(ui);
                             self.main_panel(ui);
                         });
                     });
@@ -1103,6 +1965,7 @@ fn item_matches(item: &Item, query: &str) -> bool {
         || item.children.iter().any(|child| item_matches(child, query))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_item(
     ui: &mut Ui<'_>,
     item: &Item,
@@ -1110,6 +1973,7 @@ fn render_item(
     collapsed: &mut HashSet<PathBuf>,
     selected: &mut Option<PathBuf>,
     search: &str,
+    action: &mut Option<SidebarAction>,
 ) {
     let t = ui.theme();
     let indent = depth as f32 * 12.0;
@@ -1125,6 +1989,7 @@ fn render_item(
             .items_center()
             .rounded(t.radius_sm)
             .when(is_selected, |row| row.bg(t.selection))
+            .when(!is_selected, |row| row.hover(|style| style.bg(t.surface)))
             .children_with_response(|ui| {
                 ui.icon(if open {
                     IconName::ChevronDown
@@ -1140,15 +2005,30 @@ fn render_item(
                     .text_sm()
                     .muted();
             });
-        if response.clicked() {
-            if !collapsed.remove(&item.path) {
+        if response.clicked()
+            && !collapsed.remove(&item.path) {
                 collapsed.insert(item.path.clone());
             }
+        if response.secondary_clicked() {
+            ui.context_menu(&response).children(|ui| {
+                if ui.menu_item("New request").clicked() {
+                    *action = Some(SidebarAction::NewRequest(item.path.clone()));
+                }
+                if ui.menu_item("New folder").clicked() {
+                    *action = Some(SidebarAction::NewFolder(item.path.clone()));
+                }
+                if ui
+                    .menu_item(if open { "Collapse" } else { "Expand" })
+                    .clicked()
+                {
+                    *action = Some(SidebarAction::Toggle(item.path.clone()));
+                }
+            });
         }
         if open {
             for child in &item.children {
                 if item_matches(child, search) {
-                    render_item(ui, child, depth + 1, collapsed, selected, search);
+                    render_item(ui, child, depth + 1, collapsed, selected, search, action);
                 }
             }
         }
@@ -1167,7 +2047,7 @@ fn render_item(
             .items_center()
             .rounded(t.radius_sm)
             .when(is_selected, |row| row.bg(t.selection))
-            .hover(|row| row.bg(t.surface))
+            .when(!is_selected, |row| row.hover(|row| row.bg(t.surface)))
             .children_with_response(|ui| {
                 ui.text(method.clone())
                     .text_sm()
@@ -1176,8 +2056,20 @@ fn render_item(
                     .text_color(method_color(&t, &method));
                 ui.text(item.name.clone()).truncate();
             });
-        if response.clicked() {
+        if response.clicked() || response.secondary_clicked() {
             *selected = Some(item.path.clone());
+        }
+        if response.secondary_clicked() {
+            ui.context_menu(&response).children(|ui| {
+                if ui.menu_item("Open").clicked() {
+                    *selected = Some(item.path.clone());
+                }
+                if let Some(parent) = item.path.parent().map(Path::to_path_buf) {
+                    if ui.menu_item("New request here").clicked() {
+                        *action = Some(SidebarAction::NewRequest(parent));
+                    }
+                }
+            });
         }
     }
 }
@@ -1297,11 +2189,11 @@ fn request_panel(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
                 ui.text("Path parameters").text_sm().muted().font_bold();
                 kv_editor(ui, &mut editor.request.path_params, "Name", "Value");
             }
-            1 => {
+            1 => body_tab(ui, editor),
+            2 => {
                 ui.text("Headers").text_sm().muted().font_bold();
                 kv_editor(ui, &mut editor.request.headers, "Header", "Value");
             }
-            2 => body_tab(ui, editor),
             3 => auth_tab(ui, editor),
             4 => {
                 ui.text("Pre-request variables")
@@ -1309,25 +2201,25 @@ fn request_panel(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
                     .muted()
                     .font_bold();
                 kv_editor(ui, &mut editor.request.vars_pre, "Variable", "Value");
-                ui.text("Pre-request script").text_sm().muted().font_bold();
-                ui.text_input(&mut editor.request.script_pre)
-                    .multiline(8)
-                    .w_fill();
                 ui.separator();
                 ui.text("Post-response variables")
                     .text_sm()
                     .muted()
                     .font_bold();
                 kv_editor(ui, &mut editor.request.vars_post, "Variable", "Value");
-                ui.text("Post-response script")
-                    .text_sm()
-                    .muted()
-                    .font_bold();
-                ui.text_input(&mut editor.request.script_post)
-                    .multiline(8)
-                    .w_fill();
             }
             5 => {
+                ui.text("Pre-request script").text_sm().muted().font_bold();
+                ui.text_input(&mut editor.request.script_pre)
+                    .multiline(10)
+                    .w_fill();
+                ui.separator();
+                ui.text("Post-response script").text_sm().muted().font_bold();
+                ui.text_input(&mut editor.request.script_post)
+                    .multiline(10)
+                    .w_fill();
+            }
+            6 => {
                 ui.text("Assertions").text_sm().muted().font_bold();
                 ui.text(
                     "Examples: res.status: eq 200, res.body.id: eq 1, res.body.name: contains bob",
@@ -1340,17 +2232,27 @@ fn request_panel(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
                     "Expression",
                     "Operator value",
                 );
-                ui.separator();
+            }
+            7 => {
                 ui.text("Tests").text_sm().muted().font_bold();
                 ui.text_input(&mut editor.request.tests)
                     .multiline(14)
                     .w_fill();
             }
-            6 => {
+            8 => {
                 ui.text("Documentation").text_sm().muted().font_bold();
                 ui.text_input(&mut editor.request.docs)
                     .multiline(16)
                     .w_fill();
+            }
+            9 => {
+                ui.text("App").text_sm().muted().font_bold();
+                ui.text("The official app preview turns a request into a small interface.")
+                    .muted()
+                    .text_sm();
+                ui.text("This feature is not implemented in the Rust version yet.")
+                    .muted()
+                    .text_sm();
             }
             _ => settings_tab(ui, editor),
         });
@@ -1373,8 +2275,8 @@ fn body_tab(ui: &mut Ui<'_>, editor: &mut Editor) {
         if ui.select(&mut index, &labels).w(190).changed() {
             editor.request.body_kind = BodyKind::ALL[index];
         }
-        if editor.request.body_kind == BodyKind::Json {
-            if ui.button("Format JSON").small().outline().clicked() {
+        if editor.request.body_kind == BodyKind::Json
+            && ui.button("Format JSON").small().outline().clicked() {
                 if let Ok(value) =
                     serde_json::from_str::<serde_json::Value>(&editor.request.body_text)
                 {
@@ -1383,7 +2285,6 @@ fn body_tab(ui: &mut Ui<'_>, editor: &mut Editor) {
                     }
                 }
             }
-        }
     });
     match editor.request.body_kind {
         BodyKind::None => {
@@ -1548,8 +2449,9 @@ fn settings_tab(ui: &mut Ui<'_>, editor: &mut Editor) {
         .text_color(t.muted_foreground);
 }
 
-fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool) {
+fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool) -> ResponseAction {
     let t = ui.theme();
+    let mut action = ResponseAction::None;
     ui.column()
         .w_fill()
         .h_fill()
@@ -1587,37 +2489,102 @@ fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool) {
             });
             if let Some(run) = response {
                 ui.tabs(response_tab, &RESPONSE_TABS).line();
-                ui.scroll().h_fill().children(|ui| match *response_tab {
-                    0 => response_body(ui, run),
+                match *response_tab {
+                    0 => action = response_body(ui, run, &mut editor.response_search),
                     1 => response_headers(ui, run),
-                    2 => response_tests(ui, run),
-                    _ => response_request(ui, run),
-                });
+                    2 => response_timeline(ui, run),
+                    _ => response_tests(ui, run),
+                }
             } else {
                 ui.text("No response yet. Press Send to make a request.")
                     .muted()
                     .text_sm();
             }
         });
+    action
 }
 
-fn response_body(ui: &mut Ui<'_>, run: &RequestRun) {
+/// The response body with a copy/download toolbar and a line filter.
+fn response_body(ui: &mut Ui<'_>, run: &RequestRun, search: &mut String) -> ResponseAction {
     let t = ui.theme();
-    if let Some(error) = &run.error {
-        ui.text(error).text_color(t.danger);
-        ui.separator();
-    }
-    if let Some(response) = &run.response {
-        let body = response.pretty_body();
+    let mut action = ResponseAction::None;
+    let body = run
+        .response
+        .as_ref()
+        .map(|response| response.pretty_body())
+        .unwrap_or_default();
+    ui.row().w_fill().gap(6).items_center().children(|ui| {
+        if ui
+            .button("Copy")
+            .small()
+            .outline()
+            .icon(IconName::Copy)
+            .clicked()
+        {
+            ui.copy_text(body.clone());
+        }
+        if ui
+            .button("Download")
+            .small()
+            .outline()
+            .icon(IconName::Download)
+            .clicked()
+        {
+            action = ResponseAction::Download(body.clone());
+        }
+        ui.spacer();
+        ui.text_input(search).placeholder("Filter lines").w(180);
+    });
+    ui.scroll().h_fill().children(|ui| {
+        if let Some(error) = &run.error {
+            ui.text(error).text_color(t.danger);
+            ui.separator();
+        }
         if body.trim().is_empty() {
             ui.text("(empty response body)").muted().text_sm();
-        } else {
+            return;
+        }
+        let needle = search.trim().to_lowercase();
+        if needle.is_empty() {
             ui.text(truncate_for_display(&body))
                 .mono()
                 .text_sm()
                 .selectable();
+            return;
         }
-    }
+        let lines: Vec<&str> = body.lines().collect();
+        let matches: Vec<(usize, &str)> = lines
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| line.to_lowercase().contains(&needle))
+            .map(|(index, line)| (index, *line))
+            .collect();
+        ui.text(format_args!(
+            "{}/{} lines match \u{201c}{}\u{201d}",
+            matches.len(),
+            lines.len(),
+            search.trim()
+        ))
+        .text_sm()
+        .muted();
+        ui.separator();
+        for (index, line) in matches.iter().take(500) {
+            ui.row().w_fill().gap(8).children(|ui| {
+                ui.text(format_args!("{}", index + 1))
+                    .mono()
+                    .text_sm()
+                    .text_color(t.muted_foreground)
+                    .w(48);
+                ui.text((*line).to_string()).mono().text_sm().selectable();
+            });
+        }
+        if matches.len() > 500 {
+            ui.text(format_args!("... and {} more lines", matches.len() - 500))
+                .text_sm()
+                .muted();
+        }
+    });
+    action
 }
 
 fn response_headers(ui: &mut Ui<'_>, run: &RequestRun) {
@@ -1687,21 +2654,67 @@ fn response_tests(ui: &mut Ui<'_>, run: &RequestRun) {
     }
 }
 
-fn response_request(ui: &mut Ui<'_>, run: &RequestRun) {
-    ui.text(format_args!("{} {}", run.method, run.url))
-        .mono()
-        .font_bold();
+/// The official Timeline tab: request metadata followed by what was sent.
+fn response_timeline(ui: &mut Ui<'_>, run: &RequestRun) {
+    let t = ui.theme();
+    ui.text("Summary").text_sm().muted().font_bold();
+    ui.row().w_fill().gap(8).children(|ui| {
+        ui.text("Method").text_sm().muted().w(120);
+        ui.text(run.method.clone()).mono().text_sm();
+    });
+    ui.row().w_fill().gap(8).children(|ui| {
+        ui.text("URL").text_sm().muted().w(120);
+        ui.text(run.url.clone()).mono().text_sm().selectable();
+    });
+    ui.row().w_fill().gap(8).children(|ui| {
+        ui.text("Status").text_sm().muted().w(120);
+        match run.status {
+            Some(status) => {
+                let color = if (200..300).contains(&status) {
+                    t.success
+                } else if (400..500).contains(&status) {
+                    t.warning
+                } else {
+                    t.danger
+                };
+                ui.text(format_args!("{status} {}", run.status_text))
+                    .mono()
+                    .text_sm()
+                    .text_color(color);
+            }
+            None => {
+                let label = run
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| "no response".to_string());
+                ui.text(label).text_sm().text_color(t.danger);
+            }
+        }
+    });
+    ui.row().w_fill().gap(8).children(|ui| {
+        ui.text("Duration").text_sm().muted().w(120);
+        ui.text(format_args!("{} ms", run.duration_ms)).mono().text_sm();
+    });
+    ui.row().w_fill().gap(8).children(|ui| {
+        ui.text("Response size").text_sm().muted().w(120);
+        ui.text(human_size(run.response_size)).mono().text_sm();
+    });
     ui.separator();
-    ui.text("Headers").text_sm().muted().font_bold();
+    ui.text("Sent headers").text_sm().muted().font_bold();
     for (name, value) in &run.sent_headers {
-        ui.text(format_args!("{name}: {value}"))
-            .mono()
-            .text_sm()
-            .selectable();
+        ui.row().w_fill().gap(8).children(|ui| {
+            ui.text(name.clone())
+                .mono()
+                .text_sm()
+                .font_bold()
+                .text_color(t.muted_foreground)
+                .w(220);
+            ui.text(value.clone()).mono().text_sm().selectable();
+        });
     }
     if !run.sent_body.trim().is_empty() {
         ui.separator();
-        ui.text("Body").text_sm().muted().font_bold();
+        ui.text("Sent body").text_sm().muted().font_bold();
         ui.text(truncate_for_display(&run.sent_body))
             .mono()
             .text_sm()
@@ -1721,6 +2734,14 @@ fn truncate_for_display(text: &str) -> String {
     format!("{}\n\n... response truncated for display ...", &text[..end])
 }
 
+fn truncate_chars(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let cut: String = text.chars().take(max.saturating_sub(1)).collect();
+    format!("{cut}\u{2026}")
+}
+
 fn human_size(bytes: usize) -> String {
     if bytes < 1024 {
         format!("{bytes} B")
@@ -1731,10 +2752,114 @@ fn human_size(bytes: usize) -> String {
     }
 }
 
+/// Builds the interface theme from resolved theme colors.
+fn build_theme(colors: &ResolvedColors, dark: bool, font_size: f32) -> Theme {
+    let base = if dark { Theme::dark() } else { Theme::light() };
+    let mut theme = Theme {
+        background: Color::hex(colors.frame),
+        foreground: Color::hex(colors.text),
+        surface: Color::hex(colors.card),
+        muted: Color::hex(colors.panel),
+        muted_foreground: Color::hex(colors.text_muted),
+        border: Color::hex(colors.border),
+        border_strong: Color::hex(colors.border_strong),
+        danger: Color::hex(colors.danger),
+        success: Color::hex(colors.success),
+        warning: Color::hex(colors.warning),
+        radius: 4.0,
+        radius_sm: 3.0,
+        radius_lg: 6.0,
+        ..base
+    };
+    theme = theme.with_accent(Color::hex(colors.accent));
+    if let Some(selection) = colors.selection {
+        theme.selection = Color::hex(selection).alpha(0.30);
+    }
+    theme.with_font_size(font_size)
+}
+
+fn cpui_appearance(mode: AppearanceMode) -> Appearance {
+    match mode {
+        AppearanceMode::System => Appearance::System,
+        AppearanceMode::Light => Appearance::Light,
+        AppearanceMode::Dark => Appearance::Dark,
+    }
+}
+
+#[cfg(test)]
+fn color_hex(color: Color) -> u32 {
+    let byte = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u32;
+    (byte(color.r) << 16) | (byte(color.g) << 8) | byte(color.b)
+}
+
+#[cfg(test)]
+mod render_tests {
+    use super::*;
+    use bruno_core::theme::{ResolvedColors, ThemeSet};
+    use cpui::{Context, Offscreen};
+
+    struct Demo {
+        text: String,
+    }
+
+    impl App for Demo {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            let t = ui.theme();
+            ui.column()
+                .w_fill()
+                .h_fill()
+                .bg(t.background)
+                .children(|ui| {
+                    ui.row().w_fill().gap(8).children(|ui| {
+                        ui.text_input(&mut self.text).placeholder("url").w_fill();
+                    });
+                    ui.scroll().h_fill().children(|ui| {
+                        ui.text("Query parameters").text_sm();
+                    });
+                });
+        }
+    }
+
+    #[test]
+    fn dark_theme_renders_dark_inputs() {
+        let light = ThemeSet::default().resolve("bruno-light", false);
+        let dark = ThemeSet::default().resolve("bruno-dark", true);
+        let mut ctx = Context::new(Theme::light());
+        ctx.set_themes(
+            build_theme(&light, false, 13.0),
+            build_theme(&dark, true, 13.0),
+        );
+        ctx.set_appearance(Appearance::Dark);
+        assert!(
+            ctx.theme().is_dark(),
+            "context theme should be dark after set_appearance"
+        );
+        let mut target = Offscreen::new(800.0, 600.0, 1.0).expect("target");
+        let mut app = Demo {
+            text: String::new(),
+        };
+        for _ in 0..30 {
+            ctx.frame(&mut target, &mut app);
+        }
+        let snap = target.snapshot();
+        // Sample the center of the text input row near the top.
+        let sample = |x: usize, y: usize| snap.pixels[y * snap.width as usize + x];
+        let px = sample(400usize, 16usize);
+        let (r, g, b) = ((px >> 16) & 0xff, (px >> 8) & 0xff, px & 0xff);
+        assert!(
+            r < 0x60 && g < 0x60 && b < 0x60,
+            "text input should be dark, got {r:02x}{g:02x}{b:02x}"
+        );
+    }
+}
+
 fn main() -> Result<(), cpui::Error> {
     let initial = std::env::args().nth(1).map(PathBuf::from);
     cpui::run(
-        Options::new("Bruno").size(1280, 820),
+        Options::new("Bruno")
+            .size(1360, 860)
+            .min_size(960, 600)
+            .decorations(false),
         BrunoApp::new(initial),
     )
 }
