@@ -2,9 +2,9 @@
 
 **中文** | [English](#english)
 
-一个用 Rust 重写的 [Bruno](https://www.usebruno.com/) API 客户端：一个兼容 `.bru` 文件的核心引擎、一个命令行运行器 `bru`，以及一个基于 [CPUI](https://crates.io/crates/cpui) 的即时模式桌面应用 `bruno`。集合仍然只是磁盘上的纯文本文件，可以像代码一样用 Git 管理。
+一个用 Rust 重写的 [Bruno](https://www.usebruno.com/) API 客户端：一个兼容 `.bru` 文件的核心引擎，以及一个基于 [CPUI](https://crates.io/crates/cpui) 的即时模式桌面应用 `bruno`。集合仍然只是磁盘上的纯文本文件，可以像代码一样用 Git 管理。
 
-A Rust reimplementation of the [Bruno](https://www.usebruno.com/) API client: a `.bru`-compatible core engine, a CLI runner named `bru`, and an immediate-mode desktop app named `bruno` built with [CPUI](https://crates.io/crates/cpui). Collections stay plain text on disk and version cleanly with Git.
+A Rust reimplementation of the [Bruno](https://www.usebruno.com/) API client: a `.bru`-compatible core engine and an immediate-mode desktop app named `bruno` built with [CPUI](https://crates.io/crates/cpui). Collections stay plain text on disk and version cleanly with Git.
 
 ---
 
@@ -12,155 +12,96 @@ A Rust reimplementation of the [Bruno](https://www.usebruno.com/) API client: a 
 
 ### 功能特性
 
+- **官方风格的桌面界面**：无边框标题栏、集合侧栏、多请求标签页、请求在左/响应在右的布局、状态栏，以及亮/暗/跟随系统主题与自定义主题。
 - **`.bru` 格式**：读取和写回请求、文件夹、集合、环境变量和 `bruno.json`。
 - **HTTP 请求**：GET / POST / PUT / PATCH / DELETE / HEAD / OPTIONS 等，支持查询参数、路径参数、请求头和多种请求体。
 - **请求体**：JSON、文本、XML、SPARQL、GraphQL（含 variables）、`x-www-form-urlencoded`、`multipart/form-data`、单文件上传。
 - **鉴权**：Basic、Bearer Token、API Key（Header 或查询参数），以及从文件夹/集合继承的鉴权配置。
-- **变量**：递归解析 `{{变量}}`，支持集合、文件夹、环境、请求、CLI 覆盖和运行时变量，以及 `process.env` 和常用内置函数。
+- **变量**：递归解析 `{{变量}}`，支持集合、文件夹、环境、请求和运行时变量，以及 `process.env` 和常用内置函数。
 - **脚本与测试**：使用纯 Rust 的 [Boa](https://crates.io/crates/boa_engine) 引擎运行 Bruno 预请求脚本、后置脚本和测试；提供 `bru`、`req`、`res`、`expect`、`test`、`console`。
 - **断言**：在 `.bru` 中用简洁语法做状态码、响应体字段、响应头等校验。
-- **运行器**：递归或非递归运行集合/文件夹/单个请求，支持失败即停、延迟、超时、仅跑带测试的请求。
-- **报告**：JSON 与 JUnit XML；Bruno 兼容的退出码。
-- **桌面应用**：集合树、请求编辑器、环境切换与编辑、发送请求、响应查看、历史记录、最近打开的集合。
+- **偏好设置**：外观与主题、正文字号、默认布局、历史管理等，持久化到本机用户目录。
 - **本地优先**：无需账号、无需云端；历史和最近集合仅保存在本机用户目录。
 
 ### 项目结构
 
 | 路径 | 说明 |
 | --- | --- |
-| `crates/bruno-core` | 核心库：`.bru` 解析/写入、集合加载、变量、HTTP、脚本、运行器、历史、报告 |
-| `crates/bruno-cli` | 命令行工具，二进制名 `bru` |
+| `crates/bruno-core` | 核心库：`.bru` 解析/写入、集合加载、变量、HTTP、脚本、运行器、主题、历史 |
 | `crates/bruno-gui` | CPUI 桌面应用，二进制名 `bruno` |
 | `examples/demo-collection` | 可直接打开的示例集合（使用 JSONPlaceholder，需要联网） |
 
 ### 环境要求
 
 - Rust **1.89+**（CPUI 的最低支持版本；本项目在 Rust 1.100 上构建验证）。
-- Windows 10/11 是主要开发和验证平台。核心库与 CLI 使用跨平台依赖，但桌面应用只在 Windows 上做过冒烟测试。
+- Windows 10/11 是唯一的目标平台。
 - 示例集合会访问 `https://jsonplaceholder.typicode.com`。
 
 ### 构建
 
 ```powershell
-cargo build --release
+.\build-windows.ps1
 ```
 
-产物：
+或手动构建：
 
-- `target\release\bru.exe` — CLI
-- `target\release\bruno.exe` — 桌面应用
+```powershell
+cargo build --release -p bruno-gui
+```
+
+产物：`dist\bruno.exe`（桌面应用，Windows x64）。
 
 开发时也可以直接：
 
 ```powershell
-cargo run -p bruno-cli -- --help
 cargo run -p bruno-gui -- examples\demo-collection
 ```
 
 ### 桌面应用
 
-```powershell
-cargo run -p bruno-gui -- examples\demo-collection
-```
-
 不带参数启动会显示欢迎页，可以打开一个集合文件夹，或从最近集合列表中选择。文件夹必须包含 `bruno.json`。
 
 主要操作：
 
-- 左侧集合树选择请求；顶部下拉框切换环境。
+- 左侧集合树选择请求（右键可新建请求/文件夹、折叠展开）。
+- 多标签页：每个请求一个标签，带未保存标记，可关闭/关闭其他/全部关闭。
 - 方法 + URL 栏；在 URL 输入框按 Enter 或点 **Send** 发送。
-- 请求标签页：Params、Headers、Body、Auth、Scripts、Tests、Docs、Settings。
-- 响应标签页：Body、Headers、Tests、Request（实际发送的 URL、请求头和请求体）。
-- **File** 菜单：打开/新建集合、新建请求/文件夹、保存、退出。
-- **View** 菜单：历史记录、环境变量编辑。
-- 快捷键：`Ctrl+S` 保存当前请求，`Ctrl+N` 新建请求。
+- 请求标签页（与官方一致）：Params、Body、Headers、Auth、Vars、Script、Assert、Tests、Docs、App、Settings。
+- 响应标签页：Response（复制/下载/按行过滤）、Headers、Timeline、Tests。
+- 标题栏：工作区菜单、偏好设置（`Ctrl+,`）、主题切换、历史。
+- 偏好设置：外观（跟随系统/浅色/深色）、浅色与深色主题选择、新建主题文件、导入 VS Code 配色、正文字号、默认布局、清空历史、快捷键一览。
+- 状态栏：请求状态、环境、请求数、布局切换（左右/上下）、版本号。
+- 快捷键：`Ctrl+S` 保存、`Ctrl+N` 新建请求、`Ctrl+Enter` 发送、`Ctrl+W` 关闭标签、`Ctrl+Tab` / `Ctrl+Shift+Tab` 切换标签、`Ctrl+,` 偏好设置。
 - 发送请求在后台线程执行，UI 不会卡住；结果会写入本地历史。
 
-历史与最近集合位于：
+### 自定义主题
+
+主题文件是 JSON，放在 `%APPDATA%\bruno-rust\themes\`：
+
+```json
+{
+  "name": "My Theme",
+  "base": "bruno-dark",
+  "dark": true,
+  "colors": {
+    "frame": "#17101F",
+    "accent": "#A78BFA"
+  }
+}
+```
+
+- `base` 指向内置主题（`bruno-light` / `bruno-dark`），未列出的颜色继承基础主题。
+- 可用颜色键：`frame`、`card`、`panel`、`text`、`textMuted`、`border`、`borderStrong`、`accent`、`selection`、`success`、`error`、`warning`，支持 `#RGB` 与 `#RRGGBB`。
+- 在偏好设置中可以一键新建主题文件（写出全部颜色，改哪行改哪个色），或直接导入 VS Code 配色主题（`.json`，自动跟随 `include` 链并合成透明色）。
+- 保存后通过偏好设置重新选择即可生效；文件位置可用「Copy folder path」复制。
+
+历史、最近集合与设置位于：
 
 ```text
 %APPDATA%\bruno-rust\history.json
+%APPDATA%\bruno-rust\settings.json
+%APPDATA%\bruno-rust\themes\
 ```
-
-### 命令行
-
-```powershell
-bru --help
-bru list examples\demo-collection
-bru info examples\demo-collection
-bru run examples\demo-collection -r --env Local
-bru history --limit 10
-```
-
-#### `bru run`
-
-```text
-Usage: bru run [OPTIONS] [PATH]
-
-Arguments:
-  [PATH]  Collection, folder or request file (defaults to the current directory)
-
-Options:
-  -r                           Walk into subfolders
-      --env <NAME>             Environment name from the collection's environments folder
-      --env-var <NAME=VALUE>   Override one environment variable (repeatable)
-  -o, --output <FILE>          Write the report to this file
-  -f, --format <FORMAT>        Report format: json or junit [default: json]
-      --reporter-json <FILE>   Write a JSON report to this file
-      --reporter-junit <FILE>  Write a JUnit report to this file
-      --insecure               Allow insecure TLS connections
-      --tests-only             Only run requests that have tests or assertions
-      --bail                   Stop after the first failed request
-      --delay <MS>             Milliseconds to wait between requests [default: 0]
-      --timeout <MS>           Request timeout in milliseconds
-```
-
-**递归规则**（与 Bruno CLI 对齐）：
-
-- 不传 `PATH` 时，默认运行当前目录所属集合的全部请求。
-- 显式传入集合根目录且不加 `-r` 时，只运行根目录下的请求，不进入子文件夹。
-- 显式传入文件夹且不加 `-r` 时，只运行该文件夹的直接子请求。
-- 需要遍历子文件夹时加 `-r`。
-
-示例：
-
-```powershell
-# 运行整个集合（递归），使用 Local 环境
-bru run examples\demo-collection -r --env Local
-
-# 只运行带测试/断言的请求，并写出两份报告
-bru run examples\demo-collection -r --env Local --tests-only `
-  --reporter-json out\results.json --reporter-junit out\results.xml
-
-# 覆盖环境变量
-bru run examples\demo-collection -r --env Local --env-var "host=https://example.com"
-
-# 失败即停，请求间隔 200ms
-bru run examples\demo-collection -r --bail --delay 200
-```
-
-报告输出目录必须已经存在（不会自动创建），否则以退出码 2 结束。
-
-#### 退出码
-
-| 退出码 | 含义 |
-| --- | --- |
-| 0 | 全部运行成功 |
-| 1 | 请求或测试/断言失败 |
-| 2 | 报告输出目录不存在 |
-| 4 | 路径不在 Bruno 集合内 |
-| 5 | 输入路径不存在 |
-| 6 | 指定的环境不存在 |
-| 8 | `--env-var` 格式错误 |
-| 9 | 报告格式不是 `json` 或 `junit` |
-| 255 | 其他错误 |
-
-#### 其他命令
-
-- `bru list [PATH]`：以树形列出集合中的请求。
-- `bru info [PATH]`：显示集合名称、根目录、请求数、环境列表。
-- `bru init [PATH] -n NAME`：新建一个包含 `bruno.json`、`collection.bru` 和 `environments/` 的集合。
-- `bru history [--collection PATH] [-l LIMIT]`：查看最近运行记录（保存在用户数据目录）。
 
 ### `.bru` 支持范围
 
@@ -186,8 +127,7 @@ bru run examples\demo-collection -r --bail --delay 200
 从低到高：
 
 ```text
-集合默认值 < 文件夹默认值 < 环境变量 < 请求变量
-          < CLI --env-var 覆盖 < 运行时变量（脚本捕获、响应提取）
+集合默认值 < 文件夹默认值 < 环境变量 < 请求变量 < 运行时变量（脚本捕获、响应提取）
 ```
 
 变量值会递归展开，最多迭代若干轮以解析 `{{a}}` 中引用 `{{b}}` 的情况。未解析的变量会保留原样，便于发现拼写错误。
@@ -225,7 +165,7 @@ assert {
 
 - `req`：`method`、`url`、`headers`、`body`，以及 `getUrl/setUrl`、`getMethod/setMethod`、`getHeader/setHeader/removeHeader`、`getBody/setBody`。
 - `res`：`status`、`statusText`、`body`、`headers`、`responseTime`、`size`，以及 `getStatus`、`getBody`、`getHeader`、`getHeaders`、`getResponseTime`、`getSize`。
-- `bru`：`setVar`、`getVar`、`deleteVar`、`setEnvVar`、`getEnvVar`、`deleteEnvVar`、`cwd`、`bru.runner.stopExecution()`、`bru.runner.skipRequest()`。
+- `bru`：`setVar`、`getVar`、`deleteVar`、`setEnvVar`、`getEnvVar`、`deleteEnvVar`、`cwd`。
 - `expect`：`to.equal/equals/eql`、`include/contain`、`match`、`property`、`lengthOf`、`above/below/atLeast/atMost`、`a/an`、`true/false/null/undefined/ok/empty`，以及 `.not` 取反。
 - `test(name, fn)` / `it(name, fn)` 与 `console.log/info/warn/error`。
 
@@ -255,8 +195,7 @@ cargo test --workspace
 
 - 尚未实现 Digest、OAuth 2.0、AWS 签名、代理、Cookie 罐和客户端证书。
 - 脚本运行时不加载 Node 模块；`bru.setNextRequest` 目前只是记录，运行器还不会跳转。
-- 桌面应用尚未内置集合运行器和导入功能（Bruno/Postman/OpenAPI），批量运行请使用 CLI。
-- 图形界面以 Windows 为主要目标；其他平台的构建和文件对话框行为未验证。
+- 桌面应用尚未内置集合运行器和导入功能（Bruno/Postman/OpenAPI），已在计划中。
 - `.bru` 解析器覆盖常用语法，但并非 Bruno 上游全部边缘语法的逐字节复刻。
 
 ### 许可证
@@ -269,153 +208,94 @@ MIT，见 [LICENSE](LICENSE)。
 
 ### Highlights
 
+- **Official-style desktop UI**: frameless title bar, collection sidebar, multi-tab requests, request-beside-response layout, status bar, and light/dark/system themes with custom theme support.
 - **`.bru` format**: reads and writes requests, folders, collections, environments and `bruno.json`.
 - **HTTP**: GET / POST / PUT / PATCH / DELETE / HEAD / OPTIONS with query params, path params, headers and many body types.
 - **Bodies**: JSON, text, XML, SPARQL, GraphQL (with variables), `x-www-form-urlencoded`, `multipart/form-data` and raw file upload.
 - **Auth**: Basic, Bearer and API Key (header or query), with inheritance from folders and the collection.
-- **Variables**: recursive `{{var}}` interpolation across collection, folders, environments, requests, CLI overrides and runtime values, plus `process.env` and built-ins.
+- **Variables**: recursive `{{var}}` interpolation across collection, folders, environments, requests and runtime values, plus `process.env` and built-ins.
 - **Scripts and tests**: Bruno pre-request scripts, post-response scripts and tests run in the pure-Rust [Boa](https://crates.io/crates/boa_engine) engine, exposing `bru`, `req`, `res`, `expect`, `test` and `console`.
 - **Assertions**: concise checks for status, response body fields, headers and more.
-- **Runner**: recursive or non-recursive collection/folder/request runs, bail, delay, timeout and tests-only mode.
-- **Reports**: JSON and JUnit XML with Bruno-compatible exit codes.
-- **Desktop app**: collection tree, request editor, environment switching/editing, send, response viewer, history and recent collections.
+- **Preferences**: appearance and themes, text size, default layout and history management, persisted locally.
 - **Local-first**: no account or cloud; history lives only on your machine.
 
 ### Layout
 
 | Path | Purpose |
 | --- | --- |
-| `crates/bruno-core` | Core library: `.bru` parser/writer, collection loading, variables, HTTP, scripts, runner, history, reports |
-| `crates/bruno-cli` | CLI tool, binary `bru` |
+| `crates/bruno-core` | Core library: `.bru` parser/writer, collection loading, variables, HTTP, scripts, runner, themes, history |
 | `crates/bruno-gui` | CPUI desktop app, binary `bruno` |
 | `examples/demo-collection` | Ready-to-open demo collection (uses JSONPlaceholder; needs internet) |
 
 ### Requirements
 
 - Rust **1.89+** (CPUI's MSRV; verified with Rust 1.100).
-- Windows 10/11 is the primary development and verification platform. The core and CLI use cross-platform crates, but the desktop app has only been smoke-tested on Windows.
+- Windows 10/11 is the only target platform.
 - The demo collection calls `https://jsonplaceholder.typicode.com`.
 
 ### Build
 
 ```powershell
-cargo build --release
+.\build-windows.ps1
 ```
 
-Outputs:
+or manually:
 
-- `target\release\bru.exe` — CLI
-- `target\release\bruno.exe` — desktop app
+```powershell
+cargo build --release -p bruno-gui
+```
+
+Output: `dist\bruno.exe` (desktop app, Windows x64).
 
 During development:
 
 ```powershell
-cargo run -p bruno-cli -- --help
 cargo run -p bruno-gui -- examples\demo-collection
 ```
 
 ### Desktop app
 
-```powershell
-cargo run -p bruno-gui -- examples\demo-collection
-```
-
 Starting without an argument shows a welcome page with an open button and recent collections. A collection folder must contain `bruno.json`.
 
-- Pick a request in the left tree; switch environments in the top bar.
+- Pick a request in the left tree (right-click for new request/folder, collapse and expand).
+- Multi-tab: one tab per request, dirty markers, close / close others / close all.
 - Method + URL bar; press Enter in the URL field or click **Send**.
-- Request tabs: Params, Headers, Body, Auth, Scripts, Tests, Docs, Settings.
-- Response tabs: Body, Headers, Tests, Request (the actual URL, headers and body sent).
-- **File** menu: open/create collection, create request/folder, save, quit.
-- **View** menu: history and environment editor.
-- Shortcuts: `Ctrl+S` saves the current request, `Ctrl+N` creates a request.
+- Request tabs (matching official Bruno): Params, Body, Headers, Auth, Vars, Script, Assert, Tests, Docs, App, Settings.
+- Response tabs: Response (copy / download / line filter), Headers, Timeline, Tests.
+- Title bar: workspace menu, preferences (`Ctrl+,`), theme toggle, history.
+- Preferences: appearance (system/light/dark), light and dark theme pickers, new theme file, VS Code theme import, text size, default layout, clear history, key bindings list.
+- Status bar: request status, environment, request count, layout toggle (side-by-side / stacked), version.
+- Shortcuts: `Ctrl+S` save, `Ctrl+N` new request, `Ctrl+Enter` send, `Ctrl+W` close tab, `Ctrl+Tab` / `Ctrl+Shift+Tab` switch tabs, `Ctrl+,` preferences.
 - Sends run on a background thread and repaint when finished; results are recorded in local history.
 
-History and recent collections:
+### Custom themes
+
+Theme files are JSON in `%APPDATA%\bruno-rust\themes\`:
+
+```json
+{
+  "name": "My Theme",
+  "base": "bruno-dark",
+  "dark": true,
+  "colors": {
+    "frame": "#17101F",
+    "accent": "#A78BFA"
+  }
+}
+```
+
+- `base` refers to a built-in theme (`bruno-light` / `bruno-dark`); colors you omit are inherited.
+- Color keys: `frame`, `card`, `panel`, `text`, `textMuted`, `border`, `borderStrong`, `accent`, `selection`, `success`, `error`, `warning`; `#RGB` and `#RRGGBB` are accepted.
+- Preferences can create a theme file for you (every color written out, edit one line to change one color) or import a VS Code color theme (`.json`, following `include` chains and compositing alpha).
+- Pick the theme in Preferences to apply it; use "Copy folder path" to locate the folder.
+
+History, recent collections and settings:
 
 ```text
 %APPDATA%\bruno-rust\history.json
+%APPDATA%\bruno-rust\settings.json
+%APPDATA%\bruno-rust\themes\
 ```
-
-### CLI
-
-```powershell
-bru --help
-bru list examples\demo-collection
-bru info examples\demo-collection
-bru run examples\demo-collection -r --env Local
-bru history --limit 10
-```
-
-#### `bru run`
-
-```text
-Usage: bru run [OPTIONS] [PATH]
-
-Arguments:
-  [PATH]  Collection, folder or request file (defaults to the current directory)
-
-Options:
-  -r                           Walk into subfolders
-      --env <NAME>             Environment name from the collection's environments folder
-      --env-var <NAME=VALUE>   Override one environment variable (repeatable)
-  -o, --output <FILE>          Write the report to this file
-  -f, --format <FORMAT>        Report format: json or junit [default: json]
-      --reporter-json <FILE>   Write a JSON report to this file
-      --reporter-junit <FILE>  Write a JUnit report to this file
-      --insecure               Allow insecure TLS connections
-      --tests-only             Only run requests that have tests or assertions
-      --bail                   Stop after the first failed request
-      --delay <MS>             Milliseconds to wait between requests [default: 0]
-      --timeout <MS>           Request timeout in milliseconds
-```
-
-**Recursion rules** (matching the Bruno CLI):
-
-- With no `PATH`, run the whole collection containing the current directory.
-- An explicit collection root without `-r` runs only root-level requests.
-- An explicit folder without `-r` runs only its direct child requests.
-- Pass `-r` to walk into subfolders.
-
-Examples:
-
-```powershell
-# Whole collection, recursive, Local environment
-bru run examples\demo-collection -r --env Local
-
-# Only requests with tests/assertions, writing both report formats
-bru run examples\demo-collection -r --env Local --tests-only `
-  --reporter-json out\results.json --reporter-junit out\results.xml
-
-# Override an environment variable
-bru run examples\demo-collection -r --env Local --env-var "host=https://example.com"
-
-# Stop on first failure, wait 200 ms between requests
-bru run examples\demo-collection -r --bail --delay 200
-```
-
-Report directories must already exist (they are not created automatically), otherwise the process exits with code 2.
-
-#### Exit codes
-
-| Code | Meaning |
-| --- | --- |
-| 0 | All runs passed |
-| 1 | A request or test/assertion failed |
-| 2 | Report output directory does not exist |
-| 4 | Path is not inside a Bruno collection |
-| 5 | Input path does not exist |
-| 6 | Requested environment does not exist |
-| 8 | Malformed `--env-var` value |
-| 9 | Report format is not `json` or `junit` |
-| 255 | Other error |
-
-#### Other commands
-
-- `bru list [PATH]` — print the collection tree.
-- `bru info [PATH]` — collection name, root, request count and environments.
-- `bru init [PATH] -n NAME` — create a collection with `bruno.json`, `collection.bru` and `environments/`.
-- `bru history [--collection PATH] [-l LIMIT]` — recent runs stored in the user data directory.
 
 ### `.bru` coverage
 
@@ -441,8 +321,7 @@ List rows support `~` (disabled) and `@` (local) prefixes. Text blocks support B
 Low to high:
 
 ```text
-collection defaults < folder defaults < environment < request
-                    < CLI --env-var overrides < runtime values (scripts, response capture)
+collection defaults < folder defaults < environment < request < runtime values (scripts, response capture)
 ```
 
 Values are interpolated recursively over several passes so `{{a}}` can reference `{{b}}`. Unknown variables are left intact, which makes typos easy to spot.
@@ -480,7 +359,7 @@ Scripts run in Boa on a dedicated 32 MB-stack thread (the Windows main thread's 
 
 - `req`: `method`, `url`, `headers`, `body`, plus `getUrl/setUrl`, `getMethod/setMethod`, `getHeader/setHeader/removeHeader`, `getBody/setBody`.
 - `res`: `status`, `statusText`, `body`, `headers`, `responseTime`, `size`, plus `getStatus`, `getBody`, `getHeader`, `getHeaders`, `getResponseTime`, `getSize`.
-- `bru`: `setVar`, `getVar`, `deleteVar`, `setEnvVar`, `getEnvVar`, `deleteEnvVar`, `cwd`, `bru.runner.stopExecution()`, `bru.runner.skipRequest()`.
+- `bru`: `setVar`, `getVar`, `deleteVar`, `setEnvVar`, `getEnvVar`, `deleteEnvVar`, `cwd`.
 - `expect`: `to.equal/equals/eql`, `include/contain`, `match`, `property`, `lengthOf`, `above/below/atLeast/atMost`, `a/an`, `true/false/null/undefined/ok/empty`, and `.not`.
 - `test(name, fn)` / `it(name, fn)` and `console.log/info/warn/error`.
 
@@ -510,8 +389,7 @@ The core integration tests start a local TCP HTTP server and do not need externa
 
 - Digest, OAuth 2.0, AWS signing, proxies, cookie jars and client certificates are not implemented.
 - The script runtime cannot load Node modules; `bru.setNextRequest` is recorded but the runner does not jump yet.
-- The desktop app has no built-in collection runner or importers (Bruno/Postman/OpenAPI); use the CLI for batch runs.
-- The GUI targets Windows first; other platforms and native file dialogs are unverified.
+- The desktop app has no built-in collection runner or importers (Bruno/Postman/OpenAPI) yet; both are planned.
 - The `.bru` parser covers common syntax but is not a byte-for-byte clone of every upstream edge case.
 
 ### License

@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/bruno-core", "crates/bruno-cli", "crates/bruno-gui"]
+members = ["crates/bruno-core", "crates/bruno-gui"]
 resolver = "2"
 
 [workspace.package]
@@ -13,7 +13,6 @@ anyhow = "1"
 base64 = "0.22"
 boa_engine = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
-clap = { version = "4", features = ["derive"] }
 cpui = "0.1.4"
 dirs = "6"
 percent-encoding = "2"
