@@ -18,7 +18,7 @@ use bruno_core::history::{History, HistoryEntry};
 use bruno_core::model::{
     AuthMode, BodyKind, Collection, Item, ItemKind, KeyValue, Request, RequestDefaults,
 };
-use bruno_core::runner::{run_single, RequestRun, RunOptions};
+use bruno_core::runner::{run_path, run_single, RequestRun, RunOptions, RunSummary};
 use bruno_core::settings::{AppearanceMode, Settings};
 use bruno_core::theme::{
     entries as theme_entries, import_vscode, create_theme_file, themes_dir, ResolvedColors,
@@ -100,6 +100,7 @@ enum SidebarAction {
     Duplicate(PathBuf),
     Delete(PathBuf, bool),
     FolderSettings(PathBuf),
+    RunFolder(PathBuf),
 }
 
 /// Which collection item the settings dialog is editing.
@@ -126,6 +127,7 @@ enum TabAction {
     Close(usize),
     CloseOthers(usize),
     CloseAll,
+    CloseRunner,
 }
 
 struct Editor {
@@ -164,6 +166,16 @@ struct SendFinished {
     run: RequestRun,
 }
 
+/// A collection/folder run shown in the Runner tab.
+struct RunnerState {
+    target: PathBuf,
+    label: String,
+    environment: Option<String>,
+    running: bool,
+    summary: Option<RunSummary>,
+    error: Option<String>,
+}
+
 struct BrunoApp {
     history: History,
     collection: Option<Collection>,
@@ -185,6 +197,9 @@ struct BrunoApp {
     pending_rename: Option<(PathBuf, bool)>,
     rename_name: String,
     pending_delete: Option<(PathBuf, bool)>,
+    runner: Option<RunnerState>,
+    runner_active: bool,
+    runner_rx: Option<Receiver<Result<RunSummary, String>>>,
     settings_target: Option<SettingsTarget>,
     settings_tab: usize,
     settings_defaults: RequestDefaults,
@@ -238,6 +253,9 @@ impl BrunoApp {
             pending_rename: None,
             rename_name: String::new(),
             pending_delete: None,
+            runner: None,
+            runner_active: false,
+            runner_rx: None,
             settings_target: None,
             settings_tab: 0,
             settings_defaults: RequestDefaults::default(),
@@ -794,6 +812,67 @@ impl BrunoApp {
         }
     }
 
+    /// Starts a collection or folder run in the background.
+    fn start_runner(&mut self, target: PathBuf, label: String, waker: Waker) {
+        if self.runner.as_ref().is_some_and(|runner| runner.running) {
+            self.set_status("A run is already in progress", true);
+            return;
+        }
+        let environment = self.environment.clone();
+        self.runner = Some(RunnerState {
+            target: target.clone(),
+            label,
+            environment: environment.clone(),
+            running: true,
+            summary: None,
+            error: None,
+        });
+        self.runner_active = true;
+        let (sender, receiver) = mpsc::channel();
+        self.runner_rx = Some(receiver);
+        self.set_status("Running...", false);
+        std::thread::spawn(move || {
+            let options = RunOptions {
+                environment: environment.clone(),
+                ..RunOptions::default()
+            };
+            let result = run_path(&target, &options).map_err(|error| error.to_string());
+            let _ = sender.send(result);
+            waker.wake();
+        });
+    }
+
+    fn poll_runner(&mut self) {
+        let Some(receiver) = &self.runner_rx else {
+            return;
+        };
+        match receiver.try_recv() {
+            Ok(Ok(summary)) => {
+                self.runner_rx = None;
+                if let Some(runner) = self.runner.as_mut() {
+                    runner.running = false;
+                    runner.summary = Some(summary);
+                }
+                self.set_status("Run finished", false);
+            }
+            Ok(Err(error)) => {
+                self.runner_rx = None;
+                if let Some(runner) = self.runner.as_mut() {
+                    runner.running = false;
+                    runner.error = Some(error.clone());
+                }
+                self.set_status(format!("Run failed: {error}"), true);
+            }
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => {
+                self.runner_rx = None;
+                if let Some(runner) = self.runner.as_mut() {
+                    runner.running = false;
+                }
+            }
+        }
+    }
+
     fn close_tab_now(&mut self, index: usize) {
         if index >= self.editors.len() {
             return;
@@ -838,6 +917,7 @@ impl BrunoApp {
                 TabAction::Activate(index) => {
                     if index < self.editors.len() {
                         self.active_tab = Some(index);
+                        self.runner_active = false;
                         self.sync_selection();
                     }
                 }
@@ -871,6 +951,18 @@ impl BrunoApp {
                     }
                     if let Some(index) = dirty {
                         self.close_tab(index, ui);
+                    }
+                }
+                TabAction::CloseRunner => {
+                    if self
+                        .runner
+                        .as_ref()
+                        .is_some_and(|runner| runner.running)
+                    {
+                        self.set_status("A run is in progress; wait for it to finish", true);
+                    } else {
+                        self.runner = None;
+                        self.runner_active = false;
                     }
                 }
             }
@@ -1193,6 +1285,21 @@ impl BrunoApp {
                         if ui.menu_item("Collection settings").clicked() {
                             self.open_settings(SettingsTarget::Collection);
                         }
+                        if ui.menu_item("Run collection").clicked() {
+                            let target = self
+                                .collection
+                                .as_ref()
+                                .map(|collection| collection.root.clone());
+                            if let Some(target) = target {
+                                let label = self
+                                    .collection
+                                    .as_ref()
+                                    .map(|collection| collection.name().to_string())
+                                    .unwrap_or_else(|| "Collection".to_string());
+                                let waker = ui.waker();
+                                self.start_runner(target, label, waker);
+                            }
+                        }
                         if ui.menu_item("History").clicked() {
                             ui.open_dialog("history");
                         }
@@ -1294,6 +1401,11 @@ impl BrunoApp {
                         SidebarAction::FolderSettings(path) => {
                             self.open_settings(SettingsTarget::Folder(path));
                         }
+                        SidebarAction::RunFolder(path) => {
+                            let label = self.display_name(&path);
+                            let waker = ui.waker();
+                            self.start_runner(path, label, waker);
+                        }
                     }
                 }
                 // Footer: environment selector.
@@ -1382,6 +1494,7 @@ impl BrunoApp {
                             });
                         if response.clicked() && !active {
                             actions.push(TabAction::Activate(index));
+                            self.runner_active = false;
                         }
                         if response.secondary_clicked() {
                             if !active {
@@ -1396,6 +1509,47 @@ impl BrunoApp {
                                 }
                                 if ui.menu_item("Close all").clicked() {
                                     actions.push(TabAction::CloseAll);
+                                }
+                            });
+                        }
+                    }
+                    if self.runner.is_some() {
+                        let active = self.runner_active;
+                        let (_, tab_response) = ui
+                            .row()
+                            .w(TAB_WIDTH)
+                            .h(30)
+                            .px(8)
+                            .gap(6)
+                            .items_center()
+                            .rounded(t.radius_sm)
+                            .when(active, |row| row.bg(t.background).border(1, t.border))
+                            .when(!active, |row| row.hover(|style| style.bg(t.muted)))
+                            .children_with_response(|ui| {
+                                ui.icon(IconName::Play)
+                                    .size(14)
+                                    .text_color(t.success);
+                                ui.text("Runner").truncate();
+                                ui.spacer();
+                                if ui
+                                    .button("")
+                                    .icon(IconName::Close)
+                                    .icon_only()
+                                    .ghost()
+                                    .small()
+                                    .tooltip("Close runner")
+                                    .clicked()
+                                {
+                                    actions.push(TabAction::CloseRunner);
+                                }
+                            });
+                        if tab_response.clicked() && !active {
+                            self.runner_active = true;
+                        }
+                        if tab_response.secondary_clicked() {
+                            ui.context_menu(&tab_response).children(|ui| {
+                                if ui.menu_item("Close runner").clicked() {
+                                    actions.push(TabAction::CloseRunner);
                                 }
                             });
                         }
@@ -1420,6 +1574,10 @@ impl BrunoApp {
     }
 
     fn main_panel(&mut self, ui: &mut Ui<'_>) {
+        if self.runner_active && self.runner.is_some() {
+            self.runner_panel(ui);
+            return;
+        }
         if self.active_editor().is_none() {
             self.empty_state(ui);
             return;
@@ -1485,6 +1643,149 @@ impl BrunoApp {
                     .file_name("response.txt"),
             );
         }
+    }
+
+    /// The Runner tab: summary and per-request results of a run.
+    fn runner_panel(&mut self, ui: &mut Ui<'_>) {
+        let t = ui.theme();
+        let running = self.runner.as_ref().is_some_and(|runner| runner.running);
+        let rerun = ui.column().w_fill().h_fill().bg(t.surface).children(|ui| {
+            let Some(runner) = self.runner.as_ref() else {
+                return false;
+            };
+            ui.row().w_fill().p(10).gap(8).items_center().children(|ui| {
+                ui.icon(IconName::Play).size(16).text_color(t.success);
+                ui.text("Runner").font_bold();
+                ui.text(runner.label.clone()).muted().truncate();
+                if runner.running {
+                    ui.text("Running...").text_sm().muted();
+                }
+                if let Some(environment) = &runner.environment {
+                    ui.text(environment).text_sm().muted();
+                }
+                ui.spacer();
+            });
+            if let Some(error) = &runner.error {
+                ui.row().w_fill().px(10).children(|ui| {
+                    ui.text(error.clone()).text_sm().text_color(t.danger);
+                });
+            }
+            if let Some(summary) = &runner.summary {
+                ui.row().w_fill().px(10).gap(12).items_center().children(|ui| {
+                    ui.text(format_args!(
+                        "Passed {}",
+                        summary.passed()
+                    ))
+                    .text_sm()
+                    .text_color(t.success);
+                    ui.text(format_args!("Failed {}", summary.failed()))
+                        .text_sm()
+                        .text_color(if summary.failed() > 0 {
+                            t.danger
+                        } else {
+                            t.muted_foreground
+                        });
+                    ui.text(format_args!("Skipped {}", summary.skipped()))
+                        .text_sm()
+                        .muted();
+                    ui.text(format_args!("{} ms", summary.duration_ms))
+                        .text_sm()
+                        .muted();
+                    ui.spacer();
+                });
+                ui.separator();
+                ui.scroll().h_fill().px(10).children(|ui| {
+                    for run in &summary.runs {
+                        let status_label = if run.skipped {
+                            "SKIP".to_string()
+                        } else if let Some(status) = run.status {
+                            format!("{status} {}", run.status_text)
+                        } else {
+                            "ERR".to_string()
+                        };
+                        let status_color = if run.skipped {
+                            t.muted_foreground
+                        } else if run.success {
+                            t.success
+                        } else {
+                            t.danger
+                        };
+                        let failures = run.assertion_failures() + run.test_failures();
+                        ui.row()
+                            .w_fill()
+                            .p(4)
+                            .gap(8)
+                            .items_center()
+                            .rounded(t.radius_sm)
+                            .hover(|style| style.bg(t.muted))
+                            .children(|ui| {
+                                ui.text(run.method.clone())
+                                    .text_sm()
+                                    .mono()
+                                    .font_bold()
+                                    .text_color(method_color(&t, &run.method));
+                                ui.text(run.name.clone()).truncate();
+                                ui.spacer();
+                                if failures > 0 {
+                                    ui.text(format_args!("{failures} failed"))
+                                        .text_sm()
+                                        .text_color(t.danger);
+                                }
+                                ui.text(status_label)
+                                    .text_sm()
+                                    .mono()
+                                    .text_color(status_color);
+                                ui.text(format_args!("{} ms", run.duration_ms))
+                                    .text_sm()
+                                    .muted();
+                            });
+                        if let Some(error) = &run.error {
+                            ui.row().w_fill().pl(40).children(|ui| {
+                                ui.text(error.clone())
+                                    .text_sm()
+                                    .text_color(t.danger)
+                                    .truncate();
+                            });
+                        }
+                    }
+                    if summary.runs.is_empty() {
+                        ui.text("No requests were run.").muted().text_sm();
+                    }
+                });
+            } else if running {
+                ui.spacer();
+                ui.text("Running the requests. Results appear when the run finishes.")
+                    .muted()
+                    .text_sm();
+                ui.spacer();
+            }
+            ui.spacer();
+            let rerun = ui
+                .row()
+                .w_fill()
+                .px(10)
+                .pb(10)
+                .justify_end()
+                .gap(8)
+                .children(|ui| {
+                    ui.button("Run again")
+                        .small()
+                        .outline()
+                        .icon(IconName::Play)
+                        .disabled(running)
+                        .clicked()
+                });
+            rerun
+        });
+        if rerun {
+            if let Some(runner) = self.runner.as_ref() {
+                let target = runner.target.clone();
+                let label = runner.label.clone();
+                let waker = ui.waker();
+                self.start_runner(target, label, waker);
+            }
+        }
+        let _ = running;
     }
 
     fn empty_state(&mut self, ui: &mut Ui<'_>) {
@@ -2230,6 +2531,7 @@ impl BrunoApp {
 impl App for BrunoApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         self.poll_send();
+        self.poll_runner();
         if let Some(outcome) = ui.file_dialog_outcome("open-collection") {
             match outcome {
                 FileDialogOutcome::Chosen(paths) => {
@@ -2356,6 +2658,7 @@ impl App for BrunoApp {
 
     fn update(&mut self, app: &mut AppControl<'_>) {
         self.poll_send();
+        self.poll_runner();
         if app.windows().is_empty() {
             app.quit();
         }
@@ -2486,6 +2789,9 @@ fn render_row(
                     *action = Some(SidebarAction::Toggle(item.path.clone()));
                 }
                 ui.menu_separator();
+                if ui.menu_item("Run folder").clicked() {
+                    *action = Some(SidebarAction::RunFolder(item.path.clone()));
+                }
                 if ui.menu_item("Rename").clicked() {
                     *action = Some(SidebarAction::Rename(item.path.clone(), true));
                 }
