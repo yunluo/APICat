@@ -10,11 +10,14 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use bruno_core::collection::{
-    all_requests, create_collection, create_folder, create_request, load_collection,
-    save_environment, save_request,
+    all_requests, create_collection, create_folder, create_request, delete_folder, delete_request,
+    duplicate_request, load_collection, rename_collection, rename_folder, rename_request,
+    save_defaults, save_environment, save_request,
 };
 use bruno_core::history::{History, HistoryEntry};
-use bruno_core::model::{AuthMode, BodyKind, Collection, Item, ItemKind, KeyValue, Request};
+use bruno_core::model::{
+    AuthMode, BodyKind, Collection, Item, ItemKind, KeyValue, Request, RequestDefaults,
+};
 use bruno_core::runner::{run_single, RequestRun, RunOptions};
 use bruno_core::settings::{AppearanceMode, Settings};
 use bruno_core::theme::{
@@ -93,7 +96,29 @@ enum SidebarAction {
     NewRequest(PathBuf),
     NewFolder(PathBuf),
     Toggle(PathBuf),
+    Rename(PathBuf, bool),
+    Duplicate(PathBuf),
+    Delete(PathBuf, bool),
+    FolderSettings(PathBuf),
 }
+
+/// Which collection item the settings dialog is editing.
+#[derive(Clone)]
+enum SettingsTarget {
+    Collection,
+    Folder(PathBuf),
+}
+
+/// Tabs of the collection and folder settings dialogs.
+const SETTINGS_TABS: [(usize, &str); 7] = [
+    (0, "Overview"),
+    (1, "Headers"),
+    (2, "Auth"),
+    (3, "Vars"),
+    (4, "Script"),
+    (5, "Tests"),
+    (6, "Docs"),
+];
 
 /// An action requested from the tab strip.
 enum TabAction {
@@ -157,6 +182,13 @@ struct BrunoApp {
     repaint_frames: u32,
     prefs_tab: usize,
     save_response_body: Option<String>,
+    pending_rename: Option<(PathBuf, bool)>,
+    rename_name: String,
+    pending_delete: Option<(PathBuf, bool)>,
+    settings_target: Option<SettingsTarget>,
+    settings_tab: usize,
+    settings_defaults: RequestDefaults,
+    settings_name: String,
     sending: bool,
     sending_path: Option<PathBuf>,
     rx: Option<Receiver<SendFinished>>,
@@ -203,6 +235,13 @@ impl BrunoApp {
             status: "Ready".to_string(),
             status_error: false,
             pending_close: None,
+            pending_rename: None,
+            rename_name: String::new(),
+            pending_delete: None,
+            settings_target: None,
+            settings_tab: 0,
+            settings_defaults: RequestDefaults::default(),
+            settings_name: String::new(),
             new_item_kind: 0,
             new_item_name: String::new(),
             new_item_parent: PathBuf::from("."),
@@ -596,6 +635,160 @@ impl BrunoApp {
             }
             Err(error) => {
                 self.set_status(format!("Could not save environment: {error}"), true);
+                false
+            }
+        }
+    }
+
+    /// The display name of a tree item, falling back to the file name.
+    fn display_name(&self, path: &Path) -> String {
+        self.collection
+            .as_ref()
+            .and_then(|collection| collection.find(path))
+            .map(|item| item.name.clone())
+            .unwrap_or_else(|| {
+                path.file_stem()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("Item")
+                    .to_string()
+            })
+    }
+
+    /// Opens the settings dialog for the collection or a folder.
+    fn open_settings(&mut self, target: SettingsTarget) {
+        let (name, defaults) = match &target {
+            SettingsTarget::Collection => {
+                let Some(collection) = self.collection.as_ref() else {
+                    return;
+                };
+                (
+                    collection.config.name.clone(),
+                    collection.defaults.clone(),
+                )
+            }
+            SettingsTarget::Folder(path) => {
+                let Some(item) = self
+                    .collection
+                    .as_ref()
+                    .and_then(|collection| collection.find(path))
+                else {
+                    return;
+                };
+                (item.name.clone(), item.defaults.clone())
+            }
+        };
+        self.settings_target = Some(target);
+        self.settings_tab = 0;
+        self.settings_name = name;
+        self.settings_defaults = defaults;
+    }
+
+    /// Saves the settings dialog back to collection.bru / folder.bru.
+    fn save_settings(&mut self) -> bool {
+        self.settings_defaults.name = self.settings_name.clone();
+        let Some(target) = self.settings_target.clone() else {
+            return false;
+        };
+        let result = match target {
+            SettingsTarget::Collection => {
+                let Some(collection) = self.collection.as_ref() else {
+                    return false;
+                };
+                let root = collection.root.clone();
+                rename_collection(&root, &self.settings_name)
+                    .and_then(|()| save_defaults(&root.join("collection.bru"), &self.settings_defaults, true))
+            }
+            SettingsTarget::Folder(path) => {
+                save_defaults(&path.join("folder.bru"), &self.settings_defaults, false)
+            }
+        };
+        match result {
+            Ok(()) => {
+                self.reload_collection();
+                self.set_status("Settings saved", false);
+                true
+            }
+            Err(error) => {
+                self.set_status(format!("Could not save settings: {error}"), true);
+                false
+            }
+        }
+    }
+
+    /// Applies a rename from the rename dialog.
+    fn apply_rename(&mut self) -> bool {
+        let Some((path, is_folder)) = self.pending_rename.clone() else {
+            return false;
+        };
+        let name = self.rename_name.trim().to_string();
+        if name.is_empty() {
+            self.set_status("Enter a new name", true);
+            return false;
+        }
+        let result = if is_folder {
+            rename_folder(&path, &name)
+        } else {
+            rename_request(&path, &name)
+        };
+        match result {
+            Ok(new_path) => {
+                self.reload_collection();
+                if is_folder {
+                    for editor in &mut self.editors {
+                        if editor.path.starts_with(&path) {
+                            if let Ok(rest) = editor.path.strip_prefix(&path) {
+                                editor.path = new_path.join(rest);
+                            }
+                        }
+                    }
+                } else if let Some(editor) =
+                    self.editors.iter_mut().find(|editor| editor.path == path)
+                {
+                    editor.path = new_path.clone();
+                }
+                if self.selected.as_ref() == Some(&path) {
+                    self.selected = Some(new_path);
+                }
+                self.set_status(format!("Renamed to {name}"), false);
+                true
+            }
+            Err(error) => {
+                self.set_status(format!("Could not rename: {error}"), true);
+                false
+            }
+        }
+    }
+
+    /// Applies a delete from the confirm dialog.
+    fn apply_delete(&mut self) -> bool {
+        let Some((path, is_folder)) = self.pending_delete.clone() else {
+            return false;
+        };
+        let result = if is_folder {
+            delete_folder(&path)
+        } else {
+            delete_request(&path)
+        };
+        match result {
+            Ok(()) => {
+                self.reload_collection();
+                // Close tabs that pointed at the removed item.
+                self.editors.retain(|editor| {
+                    !(editor.path == path || (is_folder && editor.path.starts_with(&path)))
+                });
+                if self.editors.is_empty() {
+                    self.active_tab = None;
+                } else if let Some(index) = self.active_tab {
+                    if index >= self.editors.len() {
+                        self.active_tab = Some(self.editors.len() - 1);
+                    }
+                }
+                self.sync_selection();
+                self.set_status("Deleted", false);
+                true
+            }
+            Err(error) => {
+                self.set_status(format!("Could not delete: {error}"), true);
                 false
             }
         }
@@ -997,6 +1190,9 @@ impl BrunoApp {
                             self.reload_collection();
                         }
                         ui.menu_separator();
+                        if ui.menu_item("Collection settings").clicked() {
+                            self.open_settings(SettingsTarget::Collection);
+                        }
                         if ui.menu_item("History").clicked() {
                             ui.open_dialog("history");
                         }
@@ -1064,6 +1260,31 @@ impl BrunoApp {
                             if !self.collapsed.remove(&path) {
                                 self.collapsed.insert(path);
                             }
+                        }
+                        SidebarAction::Rename(path, is_folder) => {
+                            let name = self.display_name(&path);
+                            self.pending_rename = Some((path, is_folder));
+                            self.rename_name = name;
+                            ui.open_dialog("rename-item");
+                        }
+                        SidebarAction::Duplicate(path) => {
+                            match duplicate_request(&path) {
+                                Ok(new_path) => {
+                                    self.reload_collection();
+                                    self.open_request(new_path);
+                                    self.set_status("Request duplicated", false);
+                                }
+                                Err(error) => {
+                                    self.set_status(format!("Could not duplicate: {error}"), true)
+                                }
+                            }
+                        }
+                        SidebarAction::Delete(path, is_folder) => {
+                            self.pending_delete = Some((path, is_folder));
+                            ui.open_dialog("delete-item");
+                        }
+                        SidebarAction::FolderSettings(path) => {
+                            self.open_settings(SettingsTarget::Folder(path));
                         }
                     }
                 }
@@ -1339,7 +1560,183 @@ impl BrunoApp {
         self.environments_dialog(ui);
         self.history_sheet(ui);
         self.close_tab_dialog(ui);
+        self.rename_item_dialog(ui);
+        self.delete_item_dialog(ui);
+        self.settings_dialog(ui);
         self.preferences_dialog(ui);
+    }
+
+    fn rename_item_dialog(&mut self, ui: &mut Ui<'_>) {
+        if !ui.is_dialog_open("rename-item") {
+            self.pending_rename = None;
+            return;
+        }
+        let Some((_path, is_folder)) = self.pending_rename.clone() else {
+            ui.close_dialog("rename-item");
+            return;
+        };
+        let kind = if is_folder { "folder" } else { "request" };
+        let mut rename = false;
+        let mut cancel = false;
+        ui.dialog("rename-item")
+            .title(format_args!("Rename {kind}"))
+            .children(|ui| {
+                ui.text_input(&mut self.rename_name).w_fill();
+                ui.row().justify_end().gap(8).children(|ui| {
+                    if ui.button("Cancel").outline().clicked() {
+                        cancel = true;
+                    }
+                    if ui.button("Rename").primary().clicked() {
+                        rename = true;
+                    }
+                });
+            });
+        if cancel {
+            self.pending_rename = None;
+            ui.close_dialog("rename-item");
+        }
+        if rename && self.apply_rename() {
+            self.pending_rename = None;
+            ui.close_dialog("rename-item");
+        }
+    }
+
+    fn delete_item_dialog(&mut self, ui: &mut Ui<'_>) {
+        if !ui.is_dialog_open("delete-item") {
+            self.pending_delete = None;
+            return;
+        }
+        let Some((path, is_folder)) = self.pending_delete.clone() else {
+            ui.close_dialog("delete-item");
+            return;
+        };
+        let name = self.display_name(&path);
+        let kind = if is_folder { "folder" } else { "request" };
+        let mut delete = false;
+        let mut cancel = false;
+        ui.dialog("delete-item")
+            .title(format_args!("Delete {kind}"))
+            .children(|ui| {
+                if is_folder {
+                    ui.text(format_args!(
+                        "Delete the folder \u{201c}{name}\u{201d} and everything in it?"
+                    ));
+                } else {
+                    ui.text(format_args!("Delete the request \u{201c}{name}\u{201d}?"));
+                }
+                ui.text("This cannot be undone.").muted().text_sm();
+                ui.row().justify_end().gap(8).children(|ui| {
+                    if ui.button("Cancel").outline().clicked() {
+                        cancel = true;
+                    }
+                    if ui.button("Delete").danger().clicked() {
+                        delete = true;
+                    }
+                });
+            });
+        if cancel {
+            self.pending_delete = None;
+            ui.close_dialog("delete-item");
+        }
+        if delete && self.apply_delete() {
+            self.pending_delete = None;
+            ui.close_dialog("delete-item");
+        }
+    }
+
+    /// Collection and folder settings: headers, auth, vars, scripts, tests
+    /// and docs, persisted to collection.bru / folder.bru.
+    fn settings_dialog(&mut self, ui: &mut Ui<'_>) {
+        if self.settings_target.is_none() {
+            return;
+        }
+        let title = match &self.settings_target {
+            Some(SettingsTarget::Collection) => "Collection settings".to_string(),
+            Some(SettingsTarget::Folder(path)) => {
+                format!("Folder settings: {}", self.display_name(path))
+            }
+            None => return,
+        };
+        let scope_label = if matches!(self.settings_target, Some(SettingsTarget::Collection)) {
+            "collection"
+        } else {
+            "folder"
+        };
+        let mut save = false;
+        let mut close = false;
+        ui.dialog("settings-dialog")
+            .title(title)
+            .children(|ui| {
+                ui.tabs(&mut self.settings_tab, &SETTINGS_TABS).line();
+                ui.separator();
+                let defaults = &mut self.settings_defaults;
+                match self.settings_tab {
+                    0 => {
+                        ui.text("Name").text_sm().muted().font_bold();
+                        ui.text_input(&mut self.settings_name).w_fill();
+                        ui.text(format_args!(
+                            "Stored in the {scope_label} settings file."
+                        ))
+                        .text_sm()
+                        .muted();
+                    }
+                    1 => {
+                        ui.text("Headers").text_sm().muted().font_bold();
+                        kv_editor(ui, &mut defaults.headers, "Header", "Value");
+                    }
+                    2 => {
+                        auth_editor(ui, &mut defaults.auth_mode, &mut defaults.auth_fields);
+                    }
+                    3 => {
+                        ui.text("Pre-request variables")
+                            .text_sm()
+                            .muted()
+                            .font_bold();
+                        kv_editor(ui, &mut defaults.vars_pre, "Variable", "Value");
+                        ui.separator();
+                        ui.text("Post-response variables")
+                            .text_sm()
+                            .muted()
+                            .font_bold();
+                        kv_editor(ui, &mut defaults.vars_post, "Variable", "Value");
+                    }
+                    4 => {
+                        ui.text("Pre-request script").text_sm().muted().font_bold();
+                        ui.text_input(&mut defaults.script_pre)
+                            .multiline(8)
+                            .w_fill();
+                        ui.separator();
+                        ui.text("Post-response script").text_sm().muted().font_bold();
+                        ui.text_input(&mut defaults.script_post)
+                            .multiline(8)
+                            .w_fill();
+                    }
+                    5 => {
+                        ui.text("Tests").text_sm().muted().font_bold();
+                        ui.text_input(&mut defaults.tests).multiline(12).w_fill();
+                    }
+                    _ => {
+                        ui.text("Documentation").text_sm().muted().font_bold();
+                        ui.text_input(&mut defaults.docs).multiline(14).w_fill();
+                    }
+                }
+                ui.row().justify_end().gap(8).children(|ui| {
+                    if ui.button("Cancel").outline().clicked() {
+                        close = true;
+                    }
+                    if ui.button("Save").primary().icon(IconName::Save).clicked() {
+                        save = true;
+                    }
+                });
+            });
+        if save && self.save_settings() {
+            self.settings_target = None;
+            ui.close_dialog("settings-dialog");
+        }
+        if close {
+            self.settings_target = None;
+            ui.close_dialog("settings-dialog");
+        }
     }
 
     fn preferences_dialog(&mut self, ui: &mut Ui<'_>) {
@@ -2023,6 +2420,17 @@ fn render_item(
                 {
                     *action = Some(SidebarAction::Toggle(item.path.clone()));
                 }
+                ui.menu_separator();
+                if ui.menu_item("Rename").clicked() {
+                    *action = Some(SidebarAction::Rename(item.path.clone(), true));
+                }
+                if ui.menu_item("Settings").clicked() {
+                    *action = Some(SidebarAction::FolderSettings(item.path.clone()));
+                }
+                ui.menu_separator();
+                if ui.menu_item("Delete").danger().clicked() {
+                    *action = Some(SidebarAction::Delete(item.path.clone(), true));
+                }
             });
         }
         if open {
@@ -2068,6 +2476,17 @@ fn render_item(
                     if ui.menu_item("New request here").clicked() {
                         *action = Some(SidebarAction::NewRequest(parent));
                     }
+                }
+                ui.menu_separator();
+                if ui.menu_item("Duplicate").clicked() {
+                    *action = Some(SidebarAction::Duplicate(item.path.clone()));
+                }
+                if ui.menu_item("Rename").clicked() {
+                    *action = Some(SidebarAction::Rename(item.path.clone(), false));
+                }
+                ui.menu_separator();
+                if ui.menu_item("Delete").danger().clicked() {
+                    *action = Some(SidebarAction::Delete(item.path.clone(), false));
                 }
             });
         }
@@ -2124,19 +2543,20 @@ fn kv_editor(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>, key_hint: &str, value_hi
     });
 }
 
-fn auth_value_mut<'a>(request: &'a mut Request, key: &str) -> &'a mut String {
-    let index = request
-        .auth_fields
+
+
+fn auth_field_mut<'a>(fields: &'a mut Vec<KeyValue>, key: &str) -> &'a mut String {
+    let index = fields
         .iter()
         .position(|field| field.key.eq_ignore_ascii_case(key));
     let index = match index {
         Some(index) => index,
         None => {
-            request.auth_fields.push(KeyValue::new(key, ""));
-            request.auth_fields.len() - 1
+            fields.push(KeyValue::new(key, ""));
+            fields.len() - 1
         }
     };
-    &mut request.auth_fields[index].value
+    &mut fields[index].value
 }
 
 fn request_panel(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
@@ -2316,6 +2736,15 @@ fn body_tab(ui: &mut Ui<'_>, editor: &mut Editor) {
 }
 
 fn auth_tab(ui: &mut Ui<'_>, editor: &mut Editor) {
+    auth_editor(
+        ui,
+        &mut editor.request.auth_mode,
+        &mut editor.request.auth_fields,
+    );
+}
+
+/// The auth editor shared by the request pane and the settings dialogs.
+fn auth_editor(ui: &mut Ui<'_>, mode: &mut AuthMode, fields: &mut Vec<KeyValue>) {
     let modes = AuthMode::BASIC_MODES;
     let labels: Vec<(usize, &str)> = modes
         .iter()
@@ -2324,16 +2753,16 @@ fn auth_tab(ui: &mut Ui<'_>, editor: &mut Editor) {
         .collect();
     let mut index = modes
         .iter()
-        .position(|mode| *mode == editor.request.auth_mode)
+        .position(|candidate| *candidate == *mode)
         .unwrap_or(0);
     ui.row().w_fill().gap(8).items_center().children(|ui| {
         ui.text("Auth").text_sm().muted().font_bold();
         if ui.select(&mut index, &labels).w(200).changed() {
-            editor.request.auth_mode = modes[index];
+            *mode = modes[index];
         }
     });
     ui.separator();
-    match editor.request.auth_mode {
+    match mode {
         AuthMode::None => {
             ui.text("No authentication is added by this request.")
                 .muted()
@@ -2346,37 +2775,32 @@ fn auth_tab(ui: &mut Ui<'_>, editor: &mut Editor) {
         }
         AuthMode::Basic => {
             ui.text("Username").text_sm().muted();
-            ui.text_input(auth_value_mut(&mut editor.request, "username"))
-                .w_fill();
+            ui.text_input(auth_field_mut(fields, "username")).w_fill();
             ui.text("Password").text_sm().muted();
-            ui.text_input(auth_value_mut(&mut editor.request, "password"))
+            ui.text_input(auth_field_mut(fields, "password"))
                 .password()
                 .w_fill();
         }
         AuthMode::Bearer => {
             ui.text("Token").text_sm().muted();
-            ui.text_input(auth_value_mut(&mut editor.request, "token"))
+            ui.text_input(auth_field_mut(fields, "token"))
                 .password()
                 .w_fill();
         }
         AuthMode::ApiKey => {
             ui.text("Key").text_sm().muted();
-            ui.text_input(auth_value_mut(&mut editor.request, "key"))
-                .w_fill();
+            ui.text_input(auth_field_mut(fields, "key")).w_fill();
             ui.text("Value").text_sm().muted();
-            ui.text_input(auth_value_mut(&mut editor.request, "value"))
+            ui.text_input(auth_field_mut(fields, "value"))
                 .password()
                 .w_fill();
             ui.text("Placement").text_sm().muted();
-            let mut placement = if editor
-                .request
-                .auth_field("placement")
-                .eq_ignore_ascii_case("queryparams")
-            {
-                1
-            } else {
-                0
-            };
+            let mut placement =
+                if auth_field_str(fields, "placement").eq_ignore_ascii_case("queryparams") {
+                    1
+                } else {
+                    0
+                };
             if ui
                 .select(
                     &mut placement,
@@ -2385,14 +2809,12 @@ fn auth_tab(ui: &mut Ui<'_>, editor: &mut Editor) {
                 .w_fill()
                 .changed()
             {
-                editor.request.set_auth_field(
-                    "placement",
-                    if placement == 1 {
-                        "queryparams"
-                    } else {
-                        "header"
-                    },
-                );
+                let target = if placement == 1 {
+                    "queryparams"
+                } else {
+                    "header"
+                };
+                *auth_field_mut(fields, "placement") = target.to_string();
             }
         }
         _ => {
@@ -2400,6 +2822,15 @@ fn auth_tab(ui: &mut Ui<'_>, editor: &mut Editor) {
                 .muted();
         }
     }
+}
+
+/// Reads one auth field's value without creating it.
+fn auth_field_str(fields: &[KeyValue], key: &str) -> String {
+    fields
+        .iter()
+        .find(|field| field.key.eq_ignore_ascii_case(key))
+        .map(|field| field.value.clone())
+        .unwrap_or_default()
 }
 
 fn settings_tab(ui: &mut Ui<'_>, editor: &mut Editor) {

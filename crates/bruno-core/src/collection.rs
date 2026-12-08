@@ -361,6 +361,99 @@ pub fn create_collection(root: &Path, name: &str) -> Result<()> {
 }
 
 /// Names of every request in the collection, for import conflict checks.
+/// Renames a request: updates its `meta name` and moves the file to the
+/// matching file name. Returns the new path (which may be the old one when
+/// the sanitized name did not change).
+pub fn rename_request(path: &Path, new_name: &str) -> Result<PathBuf> {
+    let mut request = read_request(path)?;
+    request.name = new_name.trim().to_string();
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let stem = sanitize_file_name(&request.name);
+    let candidate = dir.join(format!("{stem}.bru"));
+    let target = if candidate == path {
+        path.to_path_buf()
+    } else {
+        unique_path(dir, &stem, "bru")
+    };
+    save_request(&target, &request)?;
+    if target != path {
+        fs::remove_file(path).with_context(|| format!("removing {}", path.display()))?;
+    }
+    Ok(target)
+}
+
+/// Renames a folder: updates the name in `folder.bru` and moves the
+/// directory. Returns the new folder path.
+pub fn rename_folder(path: &Path, new_name: &str) -> Result<PathBuf> {
+    let folder_file = path.join("folder.bru");
+    let mut defaults = if folder_file.is_file() {
+        let text = fs::read_to_string(&folder_file)
+            .with_context(|| format!("reading {}", folder_file.display()))?;
+        bru::parse_defaults(&text)
+    } else {
+        RequestDefaults {
+            name: path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default()
+                .to_string(),
+            ..RequestDefaults::default()
+        }
+    };
+    defaults.name = new_name.trim().to_string();
+    let parent = path.parent().unwrap_or(Path::new("."));
+    let stem = sanitize_file_name(&defaults.name);
+    let mut target = parent.join(&stem);
+    let mut index = 2;
+    while target.exists() && target != path {
+        target = parent.join(format!("{stem} {index}"));
+        index += 1;
+    }
+    if target != path {
+        fs::rename(path, &target)
+            .with_context(|| format!("moving {} to {}", path.display(), target.display()))?;
+    }
+    save_defaults(&target.join("folder.bru"), &defaults, false)?;
+    Ok(target)
+}
+
+/// Deletes a `.bru` request file.
+pub fn delete_request(path: &Path) -> Result<()> {
+    fs::remove_file(path).with_context(|| format!("deleting {}", path.display()))
+}
+
+/// Deletes a folder and everything in it.
+pub fn delete_folder(path: &Path) -> Result<()> {
+    fs::remove_dir_all(path).with_context(|| format!("deleting {}", path.display()))
+}
+
+/// Copies a request next to the original with "` copy`" appended to its name.
+pub fn duplicate_request(path: &Path) -> Result<PathBuf> {
+    let mut request = read_request(path)?;
+    let dir = path.parent().unwrap_or(Path::new("."));
+    request.name = format!("{} copy", request.name);
+    request.seq = next_seq(dir);
+    let stem = sanitize_file_name(&request.name);
+    let target = unique_path(dir, &stem, "bru");
+    save_request(&target, &request)?;
+    Ok(target)
+}
+
+/// Updates the collection name in `bruno.json` (the folder itself keeps its
+/// name on disk).
+pub fn rename_collection(root: &Path, new_name: &str) -> Result<()> {
+    let config_path = root.join("bruno.json");
+    let mut config = if config_path.is_file() {
+        let text = fs::read_to_string(&config_path)
+            .with_context(|| format!("reading {}", config_path.display()))?;
+        bru::parse_collection_config(&text)
+    } else {
+        CollectionConfig::default()
+    };
+    config.name = new_name.trim().to_string();
+    save_collection_config(root, &config)
+}
+
 pub fn request_names(collection: &Collection) -> HashSet<String> {
     all_requests(collection)
         .into_iter()
@@ -371,4 +464,65 @@ pub fn request_names(collection: &Collection) -> HashSet<String> {
 pub fn read_request(path: &Path) -> Result<Request> {
     let text = fs::read_to_string(path)?;
     Ok(bru::parse_request(&text))
+}
+
+#[cfg(test)]
+mod manage_tests {
+    use super::*;
+    use std::env;
+
+    fn temp_collection() -> PathBuf {
+        let dir = env::temp_dir().join(format!("bruno-manage-{}", uuid::Uuid::new_v4()));
+        create_collection(&dir, "Demo").expect("create");
+        create_request(&dir, "First").expect("request");
+        create_folder(&dir, "Group").expect("folder");
+        dir
+    }
+
+    #[test]
+    fn renames_a_request_and_its_file() {
+        let root = temp_collection();
+        let path = root.join("first.bru");
+        let renamed = rename_request(&path, "Renamed Req").expect("rename");
+        assert_eq!(renamed, root.join("Renamed Req.bru"));
+        assert!(!path.exists());
+        let request = read_request(&renamed).expect("read");
+        assert_eq!(request.name, "Renamed Req");
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn deletes_requests_and_folders() {
+        let root = temp_collection();
+        let request = root.join("first.bru");
+        let folder = root.join("group");
+        delete_request(&request).expect("delete request");
+        delete_folder(&folder).expect("delete folder");
+        assert!(!request.exists());
+        assert!(!folder.exists());
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn duplicates_and_renames_folders() {
+        let root = temp_collection();
+        let folder = root.join("group");
+        let renamed = rename_folder(&folder, "Renamed Group").expect("rename folder");
+        assert_eq!(renamed, root.join("Renamed Group"));
+        assert!(renamed.join("folder.bru").is_file());
+        let copy = duplicate_request(&root.join("first.bru")).expect("duplicate");
+        let request = read_request(&copy).expect("read copy");
+        assert!(request.name.ends_with("copy"));
+        assert!(copy.exists());
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn renames_the_collection_config() {
+        let root = temp_collection();
+        rename_collection(&root, "Renamed Collection").expect("rename collection");
+        let collection = load_collection(&root).expect("load");
+        assert_eq!(collection.config.name, "Renamed Collection");
+        fs::remove_dir_all(&root).ok();
+    }
 }
