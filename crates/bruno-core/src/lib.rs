@@ -11,6 +11,8 @@ pub mod model;
 pub mod report;
 pub mod runner;
 pub mod script;
+pub mod settings;
+pub mod theme;
 pub mod vars;
 
 pub use collection::{
@@ -25,4 +27,5 @@ pub use model::{
     Request, RequestDefaults,
 };
 pub use runner::{run_path, run_single, CheckResult, RequestRun, RunError, RunOptions, RunSummary};
+pub use settings::{AppearanceMode, Settings};
 pub use vars::{interpolate, Vars};
