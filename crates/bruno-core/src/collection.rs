@@ -439,7 +439,34 @@ pub fn duplicate_request(path: &Path) -> Result<PathBuf> {
     Ok(target)
 }
 
+/// Persists one item's `seq` to its file (request meta or folder.bru).
+pub fn save_item_seq(item: &Item) -> Result<()> {
+    match item.kind {
+        ItemKind::Request => {
+            let mut request = read_request(&item.path)?;
+            request.seq = item.seq;
+            save_request(&item.path, &request)
+        }
+        ItemKind::Folder => {
+            let folder_file = item.path.join("folder.bru");
+            let mut defaults = if folder_file.is_file() {
+                let text = fs::read_to_string(&folder_file)
+                    .with_context(|| format!("reading {}", folder_file.display()))?;
+                bru::parse_defaults(&text)
+            } else {
+                RequestDefaults {
+                    name: item.name.clone(),
+                    ..RequestDefaults::default()
+                }
+            };
+            defaults.seq = item.seq;
+            save_defaults(&folder_file, &defaults, false)
+        }
+    }
+}
+
 /// Updates the collection name in `bruno.json` (the folder itself keeps its
+/// name on disk)./// Updates the collection name in `bruno.json` (the folder itself keeps its
 /// name on disk).
 pub fn rename_collection(root: &Path, new_name: &str) -> Result<()> {
     let config_path = root.join("bruno.json");

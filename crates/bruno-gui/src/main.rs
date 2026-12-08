@@ -12,7 +12,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use bruno_core::collection::{
     all_requests, create_collection, create_folder, create_request, delete_folder, delete_request,
     duplicate_request, load_collection, rename_collection, rename_folder, rename_request,
-    save_defaults, save_environment, save_request,
+    save_defaults, save_environment, save_item_seq, save_request,
 };
 use bruno_core::history::{History, HistoryEntry};
 use bruno_core::model::{
@@ -26,7 +26,7 @@ use bruno_core::theme::{
 };
 use cpui::{
     Appearance, App, AppControl, Color, FileDialog, FileDialogOutcome, IconName, Key, Options,
-    Shortcut, Theme, Ui, Waker,
+    Response, Shortcut, Theme, Ui, Waker,
 };
 
 const METHODS: [&str; 8] = [
@@ -1208,8 +1208,8 @@ impl BrunoApp {
                         .placeholder("Search requests")
                         .w_fill();
                 });
-                // Tree.
-                let items = self
+                // Tree. Items are a mutable clone so rows can be reordered.
+                let mut items = self
                     .collection
                     .as_ref()
                     .map(|collection| collection.items.clone())
@@ -1217,26 +1217,34 @@ impl BrunoApp {
                 let mut selected = self.selected.clone();
                 let mut collapsed = std::mem::take(&mut self.collapsed);
                 let mut action: Option<SidebarAction> = None;
+                let mut order_changed = false;
                 let search = self.search.to_lowercase();
                 ui.scroll().h_fill().px(4).children(|ui| {
                     if items.is_empty() {
                         ui.text("No requests yet.").muted().text_sm();
                     }
-                    for item in &items {
-                        if item_matches(item, &search) {
-                            render_item(
-                                ui,
-                                item,
-                                0,
-                                &mut collapsed,
-                                &mut selected,
-                                &search,
-                                &mut action,
-                            );
-                        }
-                    }
+                    render_level(
+                        ui,
+                        &mut items,
+                        0,
+                        &mut collapsed,
+                        &mut selected,
+                        &search,
+                        &mut action,
+                        &mut order_changed,
+                    );
                 });
                 self.collapsed = collapsed;
+                if order_changed {
+                    let mut changed = false;
+                    if let Some(collection) = self.collection.as_ref() {
+                        persist_seq_diff(&collection.items, &items, &mut changed);
+                    }
+                    if changed {
+                        self.reload_collection();
+                        self.set_status("Order saved", false);
+                    }
+                }
                 if let Some(path) = selected {
                     if self.selected.as_ref() != Some(&path) {
                         self.open_request(path);
@@ -2362,22 +2370,78 @@ fn item_matches(item: &Item, query: &str) -> bool {
         || item.children.iter().any(|child| item_matches(child, query))
 }
 
+/// One level of the collection tree. Rows live in a reorderable list, so
+/// dragging reorders within the level (disabled while filtering).
 #[allow(clippy::too_many_arguments)]
-fn render_item(
+fn render_level(
     ui: &mut Ui<'_>,
-    item: &Item,
+    items: &mut [Item],
     depth: usize,
     collapsed: &mut HashSet<PathBuf>,
     selected: &mut Option<PathBuf>,
     search: &str,
     action: &mut Option<SidebarAction>,
+    order_changed: &mut bool,
+) {
+    if !search.trim().is_empty() {
+        for item in items.iter_mut() {
+            if item_matches(item, search) {
+                render_row(
+                    ui,
+                    item,
+                    depth,
+                    collapsed,
+                    selected,
+                    search,
+                    action,
+                    None,
+                    order_changed,
+                );
+            }
+        }
+        return;
+    }
+    let moved = ui
+        .reorderable(items, |item| item.path.clone())
+        .w_fill()
+        .show(|ui, item, response| {
+            render_row(
+                ui,
+                item,
+                depth,
+                collapsed,
+                selected,
+                search,
+                action,
+                Some(*response),
+                order_changed,
+            );
+        });
+    if moved.is_some() {
+        *order_changed = true;
+    }
+}
+
+/// One tree row. `response` comes from the reorderable list when reordering
+/// is on; otherwise the row makes its own response.
+#[allow(clippy::too_many_arguments)]
+fn render_row(
+    ui: &mut Ui<'_>,
+    item: &mut Item,
+    depth: usize,
+    collapsed: &mut HashSet<PathBuf>,
+    selected: &mut Option<PathBuf>,
+    search: &str,
+    action: &mut Option<SidebarAction>,
+    given: Option<Response>,
+    order_changed: &mut bool,
 ) {
     let t = ui.theme();
     let indent = depth as f32 * 12.0;
     let is_selected = selected.as_ref() == Some(&item.path);
     if item.kind == ItemKind::Folder {
         let open = !collapsed.contains(&item.path);
-        let (_, response) = ui
+        let (_, row_response) = ui
             .row()
             .w_fill()
             .pl(indent)
@@ -2402,6 +2466,7 @@ fn render_item(
                     .text_sm()
                     .muted();
             });
+        let response = given.unwrap_or(row_response);
         if response.clicked()
             && !collapsed.remove(&item.path) {
                 collapsed.insert(item.path.clone());
@@ -2434,11 +2499,16 @@ fn render_item(
             });
         }
         if open {
-            for child in &item.children {
-                if item_matches(child, search) {
-                    render_item(ui, child, depth + 1, collapsed, selected, search, action);
-                }
-            }
+            render_level(
+                ui,
+                &mut item.children,
+                depth + 1,
+                collapsed,
+                selected,
+                search,
+                action,
+                order_changed,
+            );
         }
     } else {
         let method = item
@@ -2446,7 +2516,7 @@ fn render_item(
             .as_ref()
             .map(|request| request.method.clone())
             .unwrap_or_else(|| "GET".to_string());
-        let (_, response) = ui
+        let (_, row_response) = ui
             .row()
             .w_fill()
             .pl(indent + 16.0)
@@ -2464,6 +2534,7 @@ fn render_item(
                     .text_color(method_color(&t, &method));
                 ui.text(item.name.clone()).truncate();
             });
+        let response = given.unwrap_or(row_response);
         if response.clicked() || response.secondary_clicked() {
             *selected = Some(item.path.clone());
         }
@@ -2490,6 +2561,16 @@ fn render_item(
                 }
             });
         }
+    }
+}
+
+/// Persists rows whose `seq` changed after a drag, level by level.
+fn persist_seq_diff(old: &[Item], new: &[Item], changed: &mut bool) {
+    for (o, n) in old.iter().zip(new.iter()) {
+        if o.seq != n.seq && save_item_seq(n).is_ok() {
+            *changed = true;
+        }
+        persist_seq_diff(&o.children, &n.children, changed);
     }
 }
 
