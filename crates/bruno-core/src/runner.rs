@@ -1,0 +1,1139 @@
+//! Builds and runs requests with inheritance, variables, scripts, assertions and tests.
+
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use base64::Engine as _;
+use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
+
+use crate::collection::{all_requests, load_collection, requests_in};
+use crate::http::{self, HttpOptions, HttpResponse, MultipartPart, PreparedBody, PreparedRequest};
+use crate::model::{AuthMode, BodyKind, Collection, Item, KeyValue, Request};
+use crate::script::{self, ScriptRequest, ScriptResponse, TestResult};
+use crate::vars::{self, Vars};
+
+#[derive(Debug, thiserror::Error)]
+pub enum RunError {
+    #[error("path does not exist: {0}")]
+    PathNotFound(String),
+    #[error("environment not found: {0}")]
+    EnvironmentNotFound(String),
+    #[error("not inside a Bruno collection: {0}")]
+    NotACollection(String),
+    #[error(transparent)]
+    Other(#[from] anyhow::Error),
+}
+
+#[derive(Debug, Clone)]
+pub struct RunOptions {
+    pub environment: Option<String>,
+    pub env_overrides: Vec<(String, String)>,
+    pub bail: bool,
+    pub delay_ms: u64,
+    pub tests_only: bool,
+    pub insecure: bool,
+    pub timeout_ms: Option<u64>,
+    pub follow_redirects: Option<bool>,
+    /// Walk into subfolders. The CLI sets this for -r and for runs without an explicit path.
+    pub recursive: bool,
+}
+
+impl Default for RunOptions {
+    fn default() -> Self {
+        Self {
+            environment: None,
+            env_overrides: Vec::new(),
+            bail: false,
+            delay_ms: 0,
+            tests_only: false,
+            insecure: false,
+            timeout_ms: None,
+            follow_redirects: None,
+            recursive: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct CheckResult {
+    pub name: String,
+    pub expected: String,
+    pub actual: String,
+    pub passed: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct RequestRun {
+    pub name: String,
+    pub path: PathBuf,
+    pub method: String,
+    pub url: String,
+    pub status: Option<u16>,
+    pub status_text: String,
+    pub success: bool,
+    pub skipped: bool,
+    pub error: Option<String>,
+    pub duration_ms: u128,
+    pub response_size: usize,
+    pub assertions: Vec<CheckResult>,
+    pub tests: Vec<TestResult>,
+    pub logs: Vec<String>,
+    pub response: Option<HttpResponse>,
+    pub sent_headers: Vec<(String, String)>,
+    pub sent_body: String,
+}
+
+impl RequestRun {
+    pub fn assertion_failures(&self) -> usize {
+        self.assertions.iter().filter(|a| !a.passed).count()
+    }
+
+    pub fn test_failures(&self) -> usize {
+        self.tests.iter().filter(|t| !t.passed).count()
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct RunSummary {
+    pub collection: String,
+    pub environment: Option<String>,
+    pub runs: Vec<RequestRun>,
+    pub duration_ms: u128,
+}
+
+impl RunSummary {
+    pub fn passed(&self) -> usize {
+        self.runs.iter().filter(|r| r.success && !r.skipped).count()
+    }
+
+    pub fn failed(&self) -> usize {
+        self.runs
+            .iter()
+            .filter(|r| !r.success && !r.skipped)
+            .count()
+    }
+
+    pub fn skipped(&self) -> usize {
+        self.runs.iter().filter(|r| r.skipped).count()
+    }
+
+    pub fn success(&self) -> bool {
+        self.failed() == 0
+    }
+}
+
+/// Runs a collection, folder or single request file.
+pub fn run_path(path: &Path, options: &RunOptions) -> Result<RunSummary, RunError> {
+    if !path.exists() {
+        return Err(RunError::PathNotFound(path.display().to_string()));
+    }
+    let collection = load_collection(path).map_err(RunError::Other)?;
+    if let Some(env) = &options.environment {
+        if collection.environment(env).is_none() {
+            return Err(RunError::EnvironmentNotFound(env.clone()));
+        }
+    }
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let root = std::fs::canonicalize(&collection.root).unwrap_or_else(|_| collection.root.clone());
+    let targets: Vec<&Item> = if target == root {
+        if options.recursive {
+            all_requests(&collection)
+        } else {
+            collection
+                .items
+                .iter()
+                .filter(|item| !item.is_folder())
+                .collect()
+        }
+    } else if target.is_dir() {
+        let mut found: Vec<&Item> = Vec::new();
+        for item in &collection.items {
+            let item_path = std::fs::canonicalize(&item.path).unwrap_or_else(|_| item.path.clone());
+            if item_path == target {
+                if options.recursive {
+                    found.extend(requests_in(item));
+                } else if item.is_folder() {
+                    found.extend(item.children.iter().filter(|child| !child.is_folder()));
+                } else {
+                    found.push(item);
+                }
+            }
+        }
+        if found.is_empty() {
+            found = all_requests(&collection)
+                .into_iter()
+                .filter(|item| {
+                    let item_path =
+                        std::fs::canonicalize(&item.path).unwrap_or_else(|_| item.path.clone());
+                    if options.recursive {
+                        item_path.starts_with(&target)
+                    } else {
+                        item_path.parent() == Some(target.as_path())
+                    }
+                })
+                .collect();
+        }
+        found
+    } else {
+        all_requests(&collection)
+            .into_iter()
+            .filter(|item| {
+                let item_path =
+                    std::fs::canonicalize(&item.path).unwrap_or_else(|_| item.path.clone());
+                item_path == target
+            })
+            .collect()
+    };
+    if targets.is_empty() && path.is_file() {
+        // A single .bru outside a collection still runs.
+        let text = std::fs::read_to_string(path).map_err(|error| RunError::Other(error.into()))?;
+        let request = crate::bru::parse_request(&text);
+        let mut runtime = Vars::new();
+        let run = execute_request(
+            &collection,
+            path,
+            &request,
+            options.environment.as_deref(),
+            &options.env_overrides,
+            options,
+            &mut runtime,
+        );
+        return Ok(RunSummary {
+            collection: collection.name().to_string(),
+            environment: options.environment.clone(),
+            runs: vec![run],
+            duration_ms: 0,
+        });
+    }
+
+    let started = Instant::now();
+    let mut runtime = Vars::new();
+    let mut runs = Vec::new();
+    let mut first = true;
+    for item in targets {
+        let Some(request) = &item.request else {
+            continue;
+        };
+        if options.tests_only && !has_executable_tests(&collection, item, request) {
+            continue;
+        }
+        if !first && options.delay_ms > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(options.delay_ms));
+        }
+        first = false;
+        let run = execute_request(
+            &collection,
+            &item.path,
+            request,
+            options.environment.as_deref(),
+            &options.env_overrides,
+            options,
+            &mut runtime,
+        );
+        let stop = options.bail && !run.success;
+        runs.push(run);
+        if stop {
+            break;
+        }
+    }
+    Ok(RunSummary {
+        collection: collection.name().to_string(),
+        environment: options.environment.clone(),
+        runs,
+        duration_ms: started.elapsed().as_millis(),
+    })
+}
+
+/// Runs one in-memory request, used by the desktop app for its Send button.
+pub fn run_single(
+    collection: &Collection,
+    path: &Path,
+    request: &Request,
+    environment: Option<&str>,
+    overrides: &[(String, String)],
+    options: &RunOptions,
+) -> RequestRun {
+    let mut runtime = Vars::new();
+    execute_request(
+        collection,
+        path,
+        request,
+        environment,
+        overrides,
+        options,
+        &mut runtime,
+    )
+}
+
+fn execute_request(
+    collection: &Collection,
+    path: &Path,
+    request: &Request,
+    environment: Option<&str>,
+    overrides: &[(String, String)],
+    options: &RunOptions,
+    runtime: &mut Vars,
+) -> RequestRun {
+    let mut run = RequestRun {
+        name: request.name.clone(),
+        path: path.to_path_buf(),
+        method: request.method.clone(),
+        url: String::new(),
+        status: None,
+        status_text: String::new(),
+        success: false,
+        skipped: false,
+        error: None,
+        duration_ms: 0,
+        response_size: 0,
+        assertions: Vec::new(),
+        tests: Vec::new(),
+        logs: Vec::new(),
+        response: None,
+        sent_headers: Vec::new(),
+        sent_body: String::new(),
+    };
+    let env = environment.and_then(|name| collection.environment(name));
+    let chain = collection.defaults_for(path);
+    let mut vars = build_vars(collection, &chain, request, env, overrides, runtime);
+
+    // Pre-request scripts run against an interpolated view of the request, and can change it.
+    let mut script_req = ScriptRequest {
+        method: request.method.clone(),
+        url: vars::interpolate(&request.url, &vars),
+        headers: effective_headers(collection, &chain, request, &vars),
+        body: vars::interpolate(&request.body_text, &vars),
+    };
+    let pre_script = inherited_scripts(collection, &chain, |d| &d.script_pre, &request.script_pre);
+    for source in &pre_script {
+        match script::run(source, &script_req, None, &vars, &cwd(path)) {
+            Ok(outcome) => {
+                run.logs.extend(outcome.logs);
+                run.logs
+                    .extend(outcome.errors.iter().map(|e| format!("script error: {e}")));
+                for (key, value) in &outcome.vars {
+                    vars.insert(key.clone(), value.clone());
+                    runtime.insert(key.clone(), value);
+                }
+                for key in &outcome.remove_vars {
+                    vars.remove(key);
+                    runtime.remove(key);
+                }
+                if let Some(updated) = outcome.request {
+                    script_req = updated;
+                }
+                if outcome.stop {
+                    run.skipped = true;
+                    run.success = true;
+                    return run;
+                }
+            }
+            Err(error) => {
+                run.logs.push(format!("script error: {error}"));
+            }
+        }
+    }
+
+    let prepared = match prepare_request(
+        request,
+        &chain,
+        collection,
+        &vars,
+        &script_req,
+        options,
+        path,
+    ) {
+        Ok(prepared) => prepared,
+        Err(error) => {
+            run.error = Some(format!("building request: {error}"));
+            return run;
+        }
+    };
+    run.method = prepared.method.clone();
+    run.url = prepared.url.clone();
+    run.sent_headers = prepared.headers.clone();
+    run.sent_body = prepared.body.body_text();
+    let http_options = HttpOptions {
+        timeout_ms: request.timeout_ms.or(options.timeout_ms).unwrap_or(30_000),
+        follow_redirects: request
+            .follow_redirects
+            .or(options.follow_redirects)
+            .unwrap_or(true),
+        verify_tls: request.verify_tls.unwrap_or(true),
+        insecure: options.insecure,
+        ..HttpOptions::default()
+    };
+    let response = match http::send(&prepared, &http_options) {
+        Ok(response) => response,
+        Err(error) => {
+            run.error = Some(format!("request failed: {error}"));
+            return run;
+        }
+    };
+    run.status = Some(response.status);
+    run.status_text = response.status_text.clone();
+    run.duration_ms = response.duration_ms;
+    run.response_size = response.body.len();
+    run.url = response.final_url.clone();
+
+    let parsed_json = serde_json::from_slice::<serde_json::Value>(&response.body).ok();
+    run.assertions = evaluate_assertions(
+        collection,
+        &chain,
+        request,
+        &response,
+        parsed_json.as_ref(),
+        &vars,
+    );
+
+    let script_response = ScriptResponse {
+        status: response.status,
+        status_text: response.status_text.clone(),
+        headers: response.headers.clone(),
+        body: parsed_json.clone().unwrap_or(serde_json::Value::Null),
+        body_text: response.text.clone(),
+        response_time_ms: response.duration_ms,
+        size: response.body.len(),
+    };
+    let mut script_req_final = ScriptRequest {
+        method: prepared.method.clone(),
+        url: prepared.url.clone(),
+        headers: prepared.headers.clone(),
+        body: prepared.body.body_text(),
+    };
+    let post_scripts =
+        inherited_scripts(collection, &chain, |d| &d.script_post, &request.script_post);
+    for source in &post_scripts {
+        match script::run(
+            source,
+            &script_req_final,
+            Some(&script_response),
+            &vars,
+            &cwd(path),
+        ) {
+            Ok(outcome) => {
+                apply_script_outcome(&mut vars, runtime, &mut run, &mut script_req_final, outcome);
+            }
+            Err(error) => run.logs.push(format!("script error: {error}")),
+        }
+    }
+    let tests = inherited_scripts(collection, &chain, |d| &d.tests, &request.tests);
+    for source in &tests {
+        match script::run(
+            source,
+            &script_req_final,
+            Some(&script_response),
+            &vars,
+            &cwd(path),
+        ) {
+            Ok(outcome) => {
+                run.tests.extend(outcome.tests.clone());
+                for test in &outcome.tests {
+                    if !test.passed {
+                        run.logs.push(format!(
+                            "test failed: {} {}",
+                            test.name,
+                            test.error.clone().unwrap_or_default()
+                        ));
+                    }
+                }
+                apply_script_outcome(&mut vars, runtime, &mut run, &mut script_req_final, outcome);
+            }
+            Err(error) => run.logs.push(format!("tests error: {error}")),
+        }
+    }
+
+    // Variables captured from the response, such as token: $res.body.token.
+    for row in inherited_vars(collection, &chain, |d| &d.vars_post, &request.vars_post) {
+        if !row.enabled || row.key.is_empty() {
+            continue;
+        }
+        let value = resolve_value_expression(&row.value, &response, parsed_json.as_ref(), &vars);
+        match value {
+            Some(value) => {
+                vars.insert(row.key.clone(), value.clone());
+                runtime.insert(row.key.clone(), value);
+            }
+            None => run.logs.push(format!(
+                "could not resolve variable {} from {}",
+                row.key, row.value
+            )),
+        }
+    }
+
+    run.success = run.assertion_failures() == 0
+        && run.test_failures() == 0
+        && run.error.is_none()
+        && run.logs.iter().all(|l| !l.starts_with("script error"));
+    run.response = Some(response);
+    run
+}
+
+fn apply_script_outcome(
+    vars: &mut Vars,
+    runtime: &mut Vars,
+    run: &mut RequestRun,
+    script_req: &mut ScriptRequest,
+    outcome: script::ScriptOutcome,
+) {
+    run.logs.extend(outcome.logs);
+    for error in &outcome.errors {
+        run.logs.push(format!("script error: {error}"));
+    }
+    for (key, value) in &outcome.vars {
+        vars.insert(key.clone(), value.clone());
+        runtime.insert(key.clone(), value);
+    }
+    for key in &outcome.remove_vars {
+        if let Some(name) = key.strip_prefix("env:") {
+            vars.remove(name);
+            runtime.remove(name);
+        } else {
+            vars.remove(key);
+            runtime.remove(key);
+        }
+    }
+    if let Some(updated) = outcome.request {
+        *script_req = updated;
+    }
+    if outcome.stop {
+        run.skipped = true;
+    }
+}
+
+fn has_executable_tests(collection: &Collection, item: &Item, request: &Request) -> bool {
+    fn checks(script: &str) -> bool {
+        script.contains("test(") || script.contains("expect(")
+    }
+    if !request.tests.trim().is_empty() && checks(&request.tests) {
+        return true;
+    }
+    if !request.script_pre.trim().is_empty() && checks(&request.script_pre) {
+        return true;
+    }
+    if !request.script_post.trim().is_empty() && checks(&request.script_post) {
+        return true;
+    }
+    if request.asserts.iter().any(|row| row.enabled) {
+        return true;
+    }
+    let mut defaults = vec![&collection.defaults];
+    defaults.extend(collection.defaults_for(&item.path));
+    defaults.into_iter().any(|d| {
+        (!d.tests.trim().is_empty() && checks(&d.tests))
+            || (!d.script_pre.trim().is_empty() && checks(&d.script_pre))
+            || (!d.script_post.trim().is_empty() && checks(&d.script_post))
+            || d.asserts.iter().any(|row| row.enabled)
+    })
+}
+
+fn cwd(path: &Path) -> String {
+    path.parent()
+        .unwrap_or_else(|| Path::new("."))
+        .display()
+        .to_string()
+}
+
+fn build_vars(
+    collection: &Collection,
+    chain: &[&crate::model::RequestDefaults],
+    request: &Request,
+    env: Option<&crate::model::Environment>,
+    overrides: &[(String, String)],
+    runtime: &Vars,
+) -> Vars {
+    let mut vars = Vars::new();
+    vars.merge_kv(&collection.defaults.vars_pre);
+    for defaults in chain {
+        vars.merge_kv(&defaults.vars_pre);
+    }
+    if let Some(env) = env {
+        vars.merge_kv(&env.vars);
+    }
+    vars.merge_kv(&request.vars_pre);
+    for (key, value) in overrides {
+        vars.insert(key.clone(), value.clone());
+    }
+    for (key, value) in runtime.iter() {
+        vars.insert(key.clone(), value.clone());
+    }
+    // Resolve variables that refer to other variables, deepest first, a few times.
+    for _ in 0..4 {
+        let snapshot: Vec<(String, String)> = vars
+            .iter()
+            .map(|(k, v)| (k.clone(), vars::interpolate(v, &vars)))
+            .collect();
+        for (key, value) in snapshot {
+            vars.insert(key, value);
+        }
+    }
+    vars
+}
+
+fn inherited_scripts<'a>(
+    collection: &'a Collection,
+    chain: &'a [&crate::model::RequestDefaults],
+    pick: impl Fn(&'a crate::model::RequestDefaults) -> &'a String,
+    request_script: &'a String,
+) -> Vec<&'a str> {
+    let mut scripts = Vec::new();
+    let root = pick(&collection.defaults);
+    if !root.trim().is_empty() {
+        scripts.push(root.as_str());
+    }
+    for defaults in chain {
+        let script = pick(defaults);
+        if !script.trim().is_empty() {
+            scripts.push(script.as_str());
+        }
+    }
+    if !request_script.trim().is_empty() {
+        scripts.push(request_script.as_str());
+    }
+    scripts
+}
+
+fn inherited_vars<'a>(
+    collection: &'a Collection,
+    chain: &'a [&crate::model::RequestDefaults],
+    pick: impl Fn(&'a crate::model::RequestDefaults) -> &'a Vec<KeyValue>,
+    request_rows: &'a [KeyValue],
+) -> Vec<&'a KeyValue> {
+    let mut rows = Vec::new();
+    rows.extend(pick(&collection.defaults).iter());
+    for defaults in chain {
+        rows.extend(pick(defaults).iter());
+    }
+    rows.extend(request_rows.iter());
+    rows
+}
+
+fn effective_headers(
+    collection: &Collection,
+    chain: &[&crate::model::RequestDefaults],
+    request: &Request,
+    vars: &Vars,
+) -> Vec<(String, String)> {
+    let mut rows: Vec<(String, String)> = Vec::new();
+    let mut push = |name: &str, value: &str| {
+        let value = vars::interpolate(value, vars);
+        if let Some(existing) = rows
+            .iter_mut()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+        {
+            existing.1 = value;
+        } else {
+            rows.push((name.to_string(), value));
+        }
+    };
+    for header in &collection.defaults.headers {
+        if header.enabled && !header.key.is_empty() {
+            push(&header.key, &header.value);
+        }
+    }
+    for defaults in chain {
+        for header in &defaults.headers {
+            if header.enabled && !header.key.is_empty() {
+                push(&header.key, &header.value);
+            }
+        }
+    }
+    for header in &request.headers {
+        if header.enabled && !header.key.is_empty() {
+            push(&header.key, &header.value);
+        }
+    }
+    rows
+}
+
+fn resolve_auth<'a>(
+    collection: &'a Collection,
+    chain: &'a [&crate::model::RequestDefaults],
+    request: &'a Request,
+) -> (AuthMode, Vec<KeyValue>) {
+    if request.auth_mode != AuthMode::Inherit {
+        return (request.auth_mode, request.auth_fields.clone());
+    }
+    for defaults in chain.iter().rev() {
+        if defaults.auth_mode != AuthMode::Inherit {
+            return (defaults.auth_mode, defaults.auth_fields.clone());
+        }
+    }
+    (
+        collection.defaults.auth_mode,
+        collection.defaults.auth_fields.clone(),
+    )
+}
+
+fn prepare_request(
+    request: &Request,
+    chain: &[&crate::model::RequestDefaults],
+    collection: &Collection,
+    vars: &Vars,
+    script_req: &ScriptRequest,
+    options: &RunOptions,
+    path: &Path,
+) -> anyhow::Result<PreparedRequest> {
+    let method = vars::interpolate(
+        if script_req.method.trim().is_empty() {
+            &request.method
+        } else {
+            &script_req.method
+        },
+        vars,
+    );
+    let mut url_text = vars::interpolate(
+        if script_req.url.trim().is_empty() {
+            &request.url
+        } else {
+            &script_req.url
+        },
+        vars,
+    );
+    for param in &request.path_params {
+        if param.enabled && !param.key.is_empty() {
+            let value = vars::interpolate(&param.value, vars);
+            let encoded: String = utf8_percent_encode(&value, NON_ALPHANUMERIC).to_string();
+            url_text = url_text.replace(&format!(":{}", param.key), &encoded);
+        }
+    }
+    let mut url = url::Url::parse(&url_text)
+        .map_err(|error| anyhow::anyhow!("invalid URL {url_text}: {error}"))?;
+    let mut prepared = PreparedRequest::new(method, url.as_str());
+    let mut headers = if script_req.headers.is_empty() {
+        effective_headers(collection, chain, request, vars)
+    } else {
+        script_req
+            .headers
+            .iter()
+            .map(|(k, v)| (k.clone(), vars::interpolate(v, vars)))
+            .collect()
+    };
+    let (auth_mode, auth_fields) = resolve_auth(collection, chain, request);
+    if auth_mode == AuthMode::ApiKey {
+        let key = auth_field(&auth_fields, "key", vars);
+        let value = auth_field(&auth_fields, "value", vars);
+        let placement = auth_field(&auth_fields, "placement", vars);
+        if !key.is_empty() {
+            if placement.eq_ignore_ascii_case("queryparams") {
+                url.query_pairs_mut().append_pair(&key, &value);
+            } else {
+                upsert_header(&mut headers, &key, &value);
+            }
+        }
+    }
+    for (name, value) in &headers {
+        prepared.header(name.clone(), value.clone());
+    }
+    if let Some(params) = query_params(request, vars) {
+        for (key, value) in params {
+            url.query_pairs_mut().append_pair(&key, &value);
+        }
+    }
+    prepared.url = url.to_string();
+
+    if !prepared.has_header("content-type") {
+        if let Some((body, content_type)) = build_body(request, vars, path, &script_req.body)? {
+            if let Some(content_type) = content_type {
+                prepared.header("content-type", content_type);
+            }
+            prepared.body = body;
+        }
+    } else {
+        if let Some((body, _)) = build_body(request, vars, path, &script_req.body)? {
+            prepared.body = body;
+        }
+    }
+
+    match auth_mode {
+        AuthMode::Basic => {
+            let username = auth_field(&auth_fields, "username", vars);
+            let password = auth_field(&auth_fields, "password", vars);
+            let token =
+                base64::engine::general_purpose::STANDARD.encode(format!("{username}:{password}"));
+            upsert_header(
+                &mut prepared.headers,
+                "Authorization",
+                &format!("Basic {token}"),
+            );
+        }
+        AuthMode::Bearer => {
+            let token = auth_field(&auth_fields, "token", vars);
+            if !token.is_empty() {
+                upsert_header(
+                    &mut prepared.headers,
+                    "Authorization",
+                    &format!("Bearer {token}"),
+                );
+            }
+        }
+        _ => {}
+    }
+    let _ = options;
+    Ok(prepared)
+}
+
+fn query_params(request: &Request, vars: &Vars) -> Option<Vec<(String, String)>> {
+    let rows: Vec<(String, String)> = request
+        .query
+        .iter()
+        .filter(|row| row.enabled && !row.key.is_empty())
+        .map(|row| {
+            (
+                vars::interpolate(&row.key, vars),
+                vars::interpolate(&row.value, vars),
+            )
+        })
+        .collect();
+    if rows.is_empty() {
+        None
+    } else {
+        Some(rows)
+    }
+}
+
+fn auth_field(fields: &[KeyValue], name: &str, vars: &Vars) -> String {
+    fields
+        .iter()
+        .find(|f| f.key.eq_ignore_ascii_case(name) && f.enabled)
+        .map(|f| vars::interpolate(&f.value, vars))
+        .unwrap_or_default()
+}
+
+fn upsert_header(headers: &mut Vec<(String, String)>, name: &str, value: &str) {
+    if let Some(existing) = headers
+        .iter_mut()
+        .find(|(key, _)| key.eq_ignore_ascii_case(name))
+    {
+        existing.1 = value.to_string();
+    } else {
+        headers.push((name.to_string(), value.to_string()));
+    }
+}
+
+fn build_body(
+    request: &Request,
+    vars: &Vars,
+    path: &Path,
+    script_body: &str,
+) -> anyhow::Result<Option<(PreparedBody, Option<String>)>> {
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let body = match request.body_kind {
+        BodyKind::None => return Ok(None),
+        BodyKind::Json => {
+            let text = if script_body.is_empty() {
+                vars::interpolate(&request.body_text, vars)
+            } else {
+                script_body.to_string()
+            };
+            (
+                PreparedBody::Text(text.into_bytes()),
+                Some("application/json".to_string()),
+            )
+        }
+        BodyKind::Text => {
+            let text = vars::interpolate(&request.body_text, vars);
+            (
+                PreparedBody::Text(text.into_bytes()),
+                Some("text/plain".to_string()),
+            )
+        }
+        BodyKind::Xml => {
+            let text = vars::interpolate(&request.body_text, vars);
+            (
+                PreparedBody::Text(text.into_bytes()),
+                Some("application/xml".to_string()),
+            )
+        }
+        BodyKind::Sparql => {
+            let text = vars::interpolate(&request.body_text, vars);
+            (
+                PreparedBody::Text(text.into_bytes()),
+                Some("application/sparql-query".to_string()),
+            )
+        }
+        BodyKind::Graphql => {
+            let query = vars::interpolate(&request.body_text, vars);
+            let variables = vars::interpolate(&request.graphql_vars, vars);
+            let variables: serde_json::Value = if variables.trim().is_empty() {
+                serde_json::json!({})
+            } else {
+                serde_json::from_str(&variables)
+                    .map_err(|error| anyhow::anyhow!("invalid GraphQL variables JSON: {error}"))?
+            };
+            let body = serde_json::json!({ "query": query, "variables": variables });
+            (
+                PreparedBody::Text(serde_json::to_vec(&body)?),
+                Some("application/json".to_string()),
+            )
+        }
+        BodyKind::FormUrlEncoded => {
+            let pairs: Vec<(String, String)> = request
+                .body_form
+                .iter()
+                .filter(|row| row.enabled && !row.key.is_empty())
+                .map(|row| {
+                    (
+                        vars::interpolate(&row.key, vars),
+                        vars::interpolate(&row.value, vars),
+                    )
+                })
+                .collect();
+            let encoded = url::form_urlencoded::Serializer::new(String::new())
+                .extend_pairs(pairs)
+                .finish();
+            (
+                PreparedBody::Text(encoded.into_bytes()),
+                Some("application/x-www-form-urlencoded".to_string()),
+            )
+        }
+        BodyKind::MultipartForm => {
+            let mut parts = Vec::new();
+            for row in &request.body_form {
+                if !row.enabled || row.key.is_empty() {
+                    continue;
+                }
+                let name = vars::interpolate(&row.key, vars);
+                let value = vars::interpolate(&row.value, vars);
+                if let Some((file, content_type)) = parse_file_annotation(&value) {
+                    let file = vars::interpolate(&file, vars);
+                    parts.push(MultipartPart {
+                        name,
+                        value: None,
+                        file: Some(resolve_path(dir, &file)),
+                        content_type,
+                    });
+                } else {
+                    parts.push(MultipartPart {
+                        name,
+                        value: Some(value),
+                        file: None,
+                        content_type: row.content_type.clone(),
+                    });
+                }
+            }
+            (PreparedBody::Multipart(parts), None)
+        }
+        BodyKind::File => {
+            let value = request
+                .body_form
+                .iter()
+                .find(|row| row.enabled && !row.key.is_empty())
+                .map(|row| row.value.clone())
+                .unwrap_or_default();
+            let (file, content_type) = parse_file_annotation(&value)
+                .map(|(file, content_type)| (file, content_type))
+                .unwrap_or((value, None));
+            (
+                PreparedBody::File {
+                    path: resolve_path(dir, &vars::interpolate(&file, vars)),
+                    content_type,
+                },
+                None,
+            )
+        }
+    };
+    Ok(Some(body))
+}
+
+trait BodyText {
+    fn body_text(&self) -> String;
+}
+
+impl BodyText for PreparedBody {
+    fn body_text(&self) -> String {
+        match self {
+            PreparedBody::None => String::new(),
+            PreparedBody::Text(bytes) => String::from_utf8_lossy(bytes).to_string(),
+            PreparedBody::File { path, .. } => format!("<file {}>", path.display()),
+            PreparedBody::Multipart(parts) => parts
+                .iter()
+                .map(|part| {
+                    part.value.clone().unwrap_or_else(|| {
+                        part.file
+                            .as_ref()
+                            .map(|p| format!("<file {}>", p.display()))
+                            .unwrap_or_default()
+                    })
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+        }
+    }
+}
+
+fn parse_file_annotation(value: &str) -> Option<(String, Option<String>)> {
+    let file_start = value.find("@file(")?;
+    let after = &value[file_start + 6..];
+    let file_end = after.find(')')?;
+    let file = after[..file_end].to_string();
+    let content_type = value
+        .find("@contentType(")
+        .map(|start| {
+            let rest = &value[start + 13..];
+            rest.find(')')
+                .map(|end| rest[..end].to_string())
+                .unwrap_or_default()
+        })
+        .filter(|s| !s.is_empty());
+    Some((file, content_type))
+}
+
+fn resolve_path(dir: &Path, path: &str) -> PathBuf {
+    let path = PathBuf::from(path.trim());
+    if path.is_absolute() {
+        path
+    } else {
+        dir.join(path)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Assertions and response values
+// ---------------------------------------------------------------------------
+
+fn evaluate_assertions(
+    collection: &Collection,
+    chain: &[&crate::model::RequestDefaults],
+    request: &Request,
+    response: &HttpResponse,
+    json: Option<&serde_json::Value>,
+    vars: &Vars,
+) -> Vec<CheckResult> {
+    inherited_vars(collection, chain, |d| &d.asserts, &request.asserts)
+        .into_iter()
+        .filter(|row| row.enabled && !row.key.is_empty())
+        .map(|row| {
+            let name = row.key.clone();
+            let expected = vars::interpolate(&row.value, vars);
+            let actual = resolve_response_value(&name, response, json);
+            match actual {
+                Some(actual) => {
+                    let (passed, error) = compare(&actual, &expected);
+                    CheckResult {
+                        name,
+                        expected,
+                        actual,
+                        passed,
+                        error,
+                    }
+                }
+                None => CheckResult {
+                    name,
+                    expected,
+                    actual: "<not found>".to_string(),
+                    passed: false,
+                    error: Some("response value not found".to_string()),
+                },
+            }
+        })
+        .collect()
+}
+
+fn resolve_response_value(
+    raw: &str,
+    response: &HttpResponse,
+    json: Option<&serde_json::Value>,
+) -> Option<String> {
+    let key = raw.trim().trim_start_matches('$');
+    let key = key
+        .strip_prefix("res.")
+        .or_else(|| key.strip_prefix("response."))?;
+    if key == "status" {
+        return Some(response.status.to_string());
+    }
+    if key == "statusText" || key == "status_text" {
+        return Some(response.status_text.clone());
+    }
+    if key == "responseTime" || key == "response_time" {
+        return Some(response.duration_ms.to_string());
+    }
+    if key == "size" {
+        return Some(response.body.len().to_string());
+    }
+    if key == "body" {
+        return Some(response.text.clone());
+    }
+    if let Some(path) = key.strip_prefix("body.") {
+        let value = json?;
+        let parts: Vec<&str> = path.split('.').filter(|p| !p.is_empty()).collect();
+        return vars::json_path(value, &parts).map(vars::value_to_string);
+    }
+    if let Some(header) = key.strip_prefix("headers.") {
+        return response.header(header).map(ToString::to_string);
+    }
+    None
+}
+
+fn compare(actual: &str, expected: &str) -> (bool, Option<String>) {
+    let expected = expected.trim();
+    let (operator, operand) = if let Some(rest) = expected.strip_prefix("eq ") {
+        ("eq", rest.trim())
+    } else if let Some(rest) = expected.strip_prefix("neq ") {
+        ("neq", rest.trim())
+    } else if let Some(rest) = expected.strip_prefix("not contains ") {
+        ("not_contains", rest.trim())
+    } else if let Some(rest) = expected.strip_prefix("contains ") {
+        ("contains", rest.trim())
+    } else if let Some(rest) = expected.strip_prefix("gt ") {
+        ("gt", rest.trim())
+    } else if let Some(rest) = expected.strip_prefix("lt ") {
+        ("lt", rest.trim())
+    } else if let Some(rest) = expected.strip_prefix("gte ") {
+        ("gte", rest.trim())
+    } else if let Some(rest) = expected.strip_prefix("lte ") {
+        ("lte", rest.trim())
+    } else {
+        ("eq", expected)
+    };
+    let pass = match operator {
+        "contains" => actual.contains(operand),
+        "not_contains" => !actual.contains(operand),
+        "gt" | "lt" | "gte" | "lte" => match (actual.parse::<f64>(), operand.parse::<f64>()) {
+            (Ok(a), Ok(b)) => match operator {
+                "gt" => a > b,
+                "lt" => a < b,
+                "gte" => a >= b,
+                _ => a <= b,
+            },
+            _ => false,
+        },
+        "neq" => !equal_values(actual, operand),
+        _ => equal_values(actual, operand),
+    };
+    let error = if pass {
+        None
+    } else {
+        Some(format!("expected {operand:?}, got {actual:?}"))
+    };
+    (pass, error)
+}
+
+fn equal_values(actual: &str, expected: &str) -> bool {
+    if actual == expected {
+        return true;
+    }
+    if let (Ok(a), Ok(b)) = (actual.trim().parse::<f64>(), expected.trim().parse::<f64>()) {
+        return (a - b).abs() < f64::EPSILON;
+    }
+    match (actual.trim(), expected.trim()) {
+        ("true", "true") | ("false", "false") => true,
+        _ => false,
+    }
+}
+
+fn resolve_value_expression(
+    expression: &str,
+    response: &HttpResponse,
+    json: Option<&serde_json::Value>,
+    vars: &Vars,
+) -> Option<String> {
+    let expression = vars::interpolate(expression, vars);
+    let trimmed = expression.trim();
+    if trimmed.starts_with("$res.") || trimmed.starts_with("res.") {
+        resolve_response_value(trimmed, response, json)
+    } else {
+        Some(expression)
+    }
+}

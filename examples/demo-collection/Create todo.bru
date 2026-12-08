@@ -1,0 +1,30 @@
+meta {
+  name: Create todo
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{host}}/todos
+  body: json
+  auth: inherit
+}
+
+headers {
+  content-type: application/json
+}
+
+body:json {
+  {
+    "title": "{{title}}",
+    "completed": false,
+    "userId": 1
+  }
+}
+
+tests {
+  test("created", function() {
+    expect(res.getStatus()).to.equal(201);
+    expect(res.getBody().title).to.equal(bru.getVar("title"));
+  });
+}

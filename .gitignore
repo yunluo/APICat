@@ -1,0 +1,19 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Reports and local test output
+/out/
+*.log
+
+# Editors
+.vscode/
+.idea/
+*.iml
+*.swp
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+Desktop.ini

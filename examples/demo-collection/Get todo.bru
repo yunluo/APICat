@@ -1,0 +1,30 @@
+meta {
+  name: Get todo
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{host}}/todos/1
+  body: none
+  auth: inherit
+}
+
+assert {
+  res.status: eq 200
+  res.body.id: eq 1
+}
+
+tests {
+  test("returns a todo", function() {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody().id).to.equal(1);
+    expect(res.getBody().title).to.be.a("string");
+  });
+}
+
+docs {
+  Fetches a single todo from JSONPlaceholder.
+
+  Try changing the environment from Local to Staging in the top bar.
+}

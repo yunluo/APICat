@@ -1,0 +1,28 @@
+//! Core engine for the Bruno API client.
+//!
+//! The crate reads and writes the plain-text .bru format, builds and sends HTTP requests,
+//! evaluates Bruno scripts and tests in Boa, and reports results for the CLI and the desktop app.
+
+pub mod bru;
+pub mod collection;
+pub mod history;
+pub mod http;
+pub mod model;
+pub mod report;
+pub mod runner;
+pub mod script;
+pub mod vars;
+
+pub use collection::{
+    all_requests, create_collection, create_folder, create_request, find_collection_root,
+    is_collection_root, load_collection, read_request, save_collection_config, save_defaults,
+    save_environment, save_request,
+};
+pub use history::{History, HistoryEntry};
+pub use http::{HttpOptions, HttpResponse, PreparedBody, PreparedRequest};
+pub use model::{
+    AuthMode, BodyKind, Collection, CollectionConfig, Environment, Item, ItemKind, KeyValue,
+    Request, RequestDefaults,
+};
+pub use runner::{run_path, run_single, CheckResult, RequestRun, RunError, RunOptions, RunSummary};
+pub use vars::{interpolate, Vars};

@@ -1,0 +1,21 @@
+[package]
+name = "bruno-gui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Bruno desktop app built with CPUI"
+
+[[bin]]
+name = "bruno"
+path = "src/main.rs"
+
+[dependencies]
+bruno-core = { path = "../bruno-core" }
+anyhow.workspace = true
+chrono.workspace = true
+cpui.workspace = true
+dirs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true

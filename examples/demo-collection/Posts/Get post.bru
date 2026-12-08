@@ -1,0 +1,21 @@
+meta {
+  name: Get post
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{host}}/posts/1
+  body: none
+  auth: inherit
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("post has an id", function() {
+    expect(res.getBody().id).to.equal(1);
+  });
+}

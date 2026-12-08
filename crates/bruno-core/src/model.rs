@@ -1,0 +1,496 @@
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+/// A key/value row in a Bruno file. Disabled rows are prefixed with ~ in the file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyValue {
+    pub key: String,
+    pub value: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// A @ prefixed variable: it lives only for this run instead of being persisted.
+    #[serde(default)]
+    pub local: bool,
+    /// text or file for multipart fields.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_type: Option<String>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl KeyValue {
+    pub fn new(key: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            key: key.into(),
+            value: value.into(),
+            enabled: true,
+            description: None,
+            local: false,
+            kind: None,
+            content_type: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum BodyKind {
+    #[default]
+    None,
+    Json,
+    Text,
+    Xml,
+    Sparql,
+    FormUrlEncoded,
+    MultipartForm,
+    Graphql,
+    File,
+}
+
+impl BodyKind {
+    pub const ALL: [BodyKind; 9] = [
+        BodyKind::None,
+        BodyKind::Json,
+        BodyKind::Text,
+        BodyKind::Xml,
+        BodyKind::Sparql,
+        BodyKind::FormUrlEncoded,
+        BodyKind::MultipartForm,
+        BodyKind::Graphql,
+        BodyKind::File,
+    ];
+
+    /// The token used in a body: line.
+    pub fn token(self) -> &'static str {
+        match self {
+            BodyKind::None => "none",
+            BodyKind::Json => "json",
+            BodyKind::Text => "text",
+            BodyKind::Xml => "xml",
+            BodyKind::Sparql => "sparql",
+            BodyKind::FormUrlEncoded => "form-urlencoded",
+            BodyKind::MultipartForm => "multipart-form",
+            BodyKind::Graphql => "graphql",
+            BodyKind::File => "file",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            BodyKind::None => "None",
+            BodyKind::Json => "JSON",
+            BodyKind::Text => "Text",
+            BodyKind::Xml => "XML",
+            BodyKind::Sparql => "SPARQL",
+            BodyKind::FormUrlEncoded => "Form URL Encoded",
+            BodyKind::MultipartForm => "Multipart Form",
+            BodyKind::Graphql => "GraphQL",
+            BodyKind::File => "File",
+        }
+    }
+
+    pub fn from_token(token: &str) -> BodyKind {
+        match token {
+            "json" => BodyKind::Json,
+            "text" => BodyKind::Text,
+            "xml" => BodyKind::Xml,
+            "sparql" => BodyKind::Sparql,
+            "form-urlencoded" => BodyKind::FormUrlEncoded,
+            "multipart-form" => BodyKind::MultipartForm,
+            "graphql" => BodyKind::Graphql,
+            "file" => BodyKind::File,
+            _ => BodyKind::None,
+        }
+    }
+
+    pub fn is_form(self) -> bool {
+        matches!(
+            self,
+            BodyKind::FormUrlEncoded | BodyKind::MultipartForm | BodyKind::File
+        )
+    }
+
+    pub fn has_text(self) -> bool {
+        matches!(
+            self,
+            BodyKind::Json | BodyKind::Text | BodyKind::Xml | BodyKind::Sparql | BodyKind::Graphql
+        )
+    }
+}
+
+/// The authentication mode of a request, folder or collection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum AuthMode {
+    #[default]
+    None,
+    Inherit,
+    Basic,
+    Bearer,
+    ApiKey,
+    Digest,
+    OAuth2,
+    AwsV4,
+    Wsse,
+}
+
+impl AuthMode {
+    pub const BASIC_MODES: [AuthMode; 5] = [
+        AuthMode::None,
+        AuthMode::Inherit,
+        AuthMode::Basic,
+        AuthMode::Bearer,
+        AuthMode::ApiKey,
+    ];
+
+    pub fn token(self) -> &'static str {
+        match self {
+            AuthMode::None => "none",
+            AuthMode::Inherit => "inherit",
+            AuthMode::Basic => "basic",
+            AuthMode::Bearer => "bearer",
+            AuthMode::ApiKey => "apikey",
+            AuthMode::Digest => "digest",
+            AuthMode::OAuth2 => "oauth2",
+            AuthMode::AwsV4 => "awsv4",
+            AuthMode::Wsse => "wsse",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            AuthMode::None => "No Auth",
+            AuthMode::Inherit => "Inherit",
+            AuthMode::Basic => "Basic Auth",
+            AuthMode::Bearer => "Bearer Token",
+            AuthMode::ApiKey => "API Key",
+            AuthMode::Digest => "Digest Auth",
+            AuthMode::OAuth2 => "OAuth 2.0",
+            AuthMode::AwsV4 => "AWS Signature v4",
+            AuthMode::Wsse => "WSSE",
+        }
+    }
+
+    pub fn from_token(token: &str) -> AuthMode {
+        match token {
+            "inherit" => AuthMode::Inherit,
+            "basic" => AuthMode::Basic,
+            "bearer" => AuthMode::Bearer,
+            "apikey" => AuthMode::ApiKey,
+            "digest" => AuthMode::Digest,
+            "oauth2" => AuthMode::OAuth2,
+            "awsv4" => AuthMode::AwsV4,
+            "wsse" => AuthMode::Wsse,
+            _ => AuthMode::None,
+        }
+    }
+}
+
+/// A parsed .bru request. The same model is used by the app and the CLI.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Request {
+    pub name: String,
+    #[serde(default)]
+    pub seq: Option<i64>,
+    #[serde(default)]
+    pub method: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub body_kind: BodyKind,
+    #[serde(default)]
+    pub body_text: String,
+    #[serde(default)]
+    pub body_form: Vec<KeyValue>,
+    #[serde(default)]
+    pub graphql_vars: String,
+    #[serde(default)]
+    pub auth_mode: AuthMode,
+    #[serde(default)]
+    pub auth_fields: Vec<KeyValue>,
+    #[serde(default)]
+    pub query: Vec<KeyValue>,
+    #[serde(default)]
+    pub path_params: Vec<KeyValue>,
+    #[serde(default)]
+    pub headers: Vec<KeyValue>,
+    #[serde(default)]
+    pub vars_pre: Vec<KeyValue>,
+    #[serde(default)]
+    pub vars_post: Vec<KeyValue>,
+    #[serde(default)]
+    pub asserts: Vec<KeyValue>,
+    #[serde(default)]
+    pub script_pre: String,
+    #[serde(default)]
+    pub script_post: String,
+    #[serde(default)]
+    pub tests: String,
+    #[serde(default)]
+    pub docs: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
+    #[serde(default)]
+    pub follow_redirects: Option<bool>,
+    #[serde(default)]
+    pub verify_tls: Option<bool>,
+    #[serde(default)]
+    pub encode_url: Option<bool>,
+}
+
+impl Request {
+    pub fn new(name: impl Into<String>, method: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            method: method.into().to_uppercase(),
+            url: String::new(),
+            auth_mode: AuthMode::None,
+            ..Self::default()
+        }
+    }
+
+    pub fn auth_field(&self, key: &str) -> String {
+        self.auth_fields
+            .iter()
+            .find(|f| f.key.eq_ignore_ascii_case(key))
+            .map(|f| f.value.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn set_auth_field(&mut self, key: &str, value: impl Into<String>) {
+        let value = value.into();
+        if let Some(field) = self
+            .auth_fields
+            .iter_mut()
+            .find(|f| f.key.eq_ignore_ascii_case(key))
+        {
+            field.value = value;
+        } else {
+            self.auth_fields.push(KeyValue::new(key, value));
+        }
+    }
+}
+
+/// Headers, auth, variables and scripts inherited by every request below a folder or collection.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RequestDefaults {
+    pub name: String,
+    pub seq: Option<i64>,
+    pub headers: Vec<KeyValue>,
+    pub auth_mode: AuthMode,
+    pub auth_fields: Vec<KeyValue>,
+    pub vars_pre: Vec<KeyValue>,
+    pub vars_post: Vec<KeyValue>,
+    pub asserts: Vec<KeyValue>,
+    pub script_pre: String,
+    pub script_post: String,
+    pub tests: String,
+    pub docs: String,
+}
+
+impl RequestDefaults {
+    pub fn auth_field(&self, key: &str) -> String {
+        self.auth_fields
+            .iter()
+            .find(|f| f.key.eq_ignore_ascii_case(key))
+            .map(|f| f.value.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn set_auth_field(&mut self, key: &str, value: impl Into<String>) {
+        let value = value.into();
+        if let Some(field) = self
+            .auth_fields
+            .iter_mut()
+            .find(|f| f.key.eq_ignore_ascii_case(key))
+        {
+            field.value = value;
+        } else {
+            self.auth_fields.push(KeyValue::new(key, value));
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.headers.is_empty()
+            && self.auth_mode == AuthMode::None
+            && self.auth_fields.is_empty()
+            && self.vars_pre.is_empty()
+            && self.vars_post.is_empty()
+            && self.asserts.is_empty()
+            && self.script_pre.is_empty()
+            && self.script_post.is_empty()
+            && self.tests.is_empty()
+    }
+}
+
+/// bruno.json. Unknown fields are preserved so opening and saving keeps generator metadata.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CollectionConfig {
+    #[serde(default = "default_version")]
+    pub version: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(rename = "type", default = "default_collection_type")]
+    pub kind: String,
+    #[serde(default, flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+fn default_version() -> String {
+    "1".to_string()
+}
+
+fn default_collection_type() -> String {
+    "collection".to_string()
+}
+
+impl Default for CollectionConfig {
+    fn default() -> Self {
+        Self {
+            version: default_version(),
+            name: String::new(),
+            kind: default_collection_type(),
+            extra: serde_json::Map::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Environment {
+    pub name: String,
+    #[serde(skip)]
+    pub path: PathBuf,
+    #[serde(default)]
+    pub vars: Vec<KeyValue>,
+    #[serde(default)]
+    pub secrets: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemKind {
+    Folder,
+    Request,
+}
+
+#[derive(Debug, Clone)]
+pub struct Item {
+    pub name: String,
+    pub path: PathBuf,
+    pub seq: Option<i64>,
+    pub kind: ItemKind,
+    pub defaults: RequestDefaults,
+    pub request: Option<Request>,
+    pub children: Vec<Item>,
+}
+
+impl Item {
+    pub fn is_folder(&self) -> bool {
+        self.kind == ItemKind::Folder
+    }
+
+    pub fn find(&self, path: &std::path::Path) -> Option<&Item> {
+        if self.path == path {
+            return Some(self);
+        }
+        for child in &self.children {
+            if let Some(found) = child.find(path) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    pub fn find_mut(&mut self, path: &std::path::Path) -> Option<&mut Item> {
+        if self.path == path {
+            return Some(self);
+        }
+        for child in &mut self.children {
+            if let Some(found) = child.find_mut(path) {
+                return Some(found);
+            }
+        }
+        None
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Collection {
+    pub root: PathBuf,
+    pub config: CollectionConfig,
+    pub defaults: RequestDefaults,
+    pub items: Vec<Item>,
+    pub environments: Vec<Environment>,
+}
+
+impl Collection {
+    pub fn name(&self) -> &str {
+        if self.config.name.is_empty() {
+            self.root
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("Collection")
+        } else {
+            &self.config.name
+        }
+    }
+
+    pub fn find(&self, path: &std::path::Path) -> Option<&Item> {
+        for item in &self.items {
+            if let Some(found) = item.find(path) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    pub fn find_mut(&mut self, path: &std::path::Path) -> Option<&mut Item> {
+        for item in &mut self.items {
+            if let Some(found) = item.find_mut(path) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    pub fn environment(&self, name: &str) -> Option<&Environment> {
+        self.environments.iter().find(|e| e.name == name)
+    }
+
+    /// The defaults inherited by a request, from the collection root down to its parent folder.
+    pub fn defaults_for(&self, path: &std::path::Path) -> Vec<&RequestDefaults> {
+        fn walk<'a>(
+            items: &'a [Item],
+            path: &std::path::Path,
+            chain: &mut Vec<&'a RequestDefaults>,
+        ) -> bool {
+            for item in items {
+                if item.path == path {
+                    chain.push(&item.defaults);
+                    return true;
+                }
+                if item.is_folder() {
+                    let len = chain.len();
+                    chain.push(&item.defaults);
+                    if walk(&item.children, path, chain) {
+                        return true;
+                    }
+                    chain.truncate(len);
+                }
+            }
+            false
+        }
+
+        let mut chain = Vec::new();
+        walk(&self.items, path, &mut chain);
+        chain
+    }
+}
