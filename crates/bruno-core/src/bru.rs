@@ -347,7 +347,7 @@ pub fn parse_request(text: &str) -> Request {
         req.name = entry_value(&meta.entries, "name");
         req.seq = entry_value(&meta.entries, "seq").parse::<i64>().ok();
         req.tags = entry_value(&meta.entries, "tags")
-            .split(|c| c == ',' || c == '\n')
+            .split([',', '\n'])
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .collect();
@@ -670,8 +670,7 @@ pub fn write_defaults(defaults: &RequestDefaults, is_collection: bool) -> String
             &defaults.auth_fields,
         );
     } else if defaults.auth_mode == AuthMode::Inherit || defaults.auth_mode == AuthMode::None {
-        let mut auth = Vec::new();
-        auth.push(KeyValue::new("mode", defaults.auth_mode.token()));
+        let auth = vec![KeyValue::new("mode", defaults.auth_mode.token())];
         write_kv_section(&mut out, "auth", &auth);
     }
     write_kv_section(&mut out, "vars:pre-request", &defaults.vars_pre);

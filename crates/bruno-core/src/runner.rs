@@ -575,7 +575,7 @@ fn inherited_scripts<'a>(
     collection: &'a Collection,
     chain: &'a [&crate::model::RequestDefaults],
     pick: impl Fn(&'a crate::model::RequestDefaults) -> &'a String,
-    request_script: &'a String,
+    request_script: &'a str,
 ) -> Vec<&'a str> {
     let mut scripts = Vec::new();
     let root = pick(&collection.defaults);
@@ -589,7 +589,7 @@ fn inherited_scripts<'a>(
         }
     }
     if !request_script.trim().is_empty() {
-        scripts.push(request_script.as_str());
+        scripts.push(request_script);
     }
     scripts
 }
@@ -923,7 +923,6 @@ fn build_body(
                 .map(|row| row.value.clone())
                 .unwrap_or_default();
             let (file, content_type) = parse_file_annotation(&value)
-                .map(|(file, content_type)| (file, content_type))
                 .unwrap_or((value, None));
             (
                 PreparedBody::File {
@@ -1117,10 +1116,10 @@ fn equal_values(actual: &str, expected: &str) -> bool {
     if let (Ok(a), Ok(b)) = (actual.trim().parse::<f64>(), expected.trim().parse::<f64>()) {
         return (a - b).abs() < f64::EPSILON;
     }
-    match (actual.trim(), expected.trim()) {
-        ("true", "true") | ("false", "false") => true,
-        _ => false,
-    }
+    matches!(
+        (actual.trim(), expected.trim()),
+        ("true", "true") | ("false", "false")
+    )
 }
 
 fn resolve_value_expression(

@@ -176,7 +176,7 @@ fn load_environments(root: &Path) -> Result<Vec<Environment>> {
         env.path = path;
         environments.push(env);
     }
-    environments.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    environments.sort_by_key(|a| a.name.to_lowercase());
     Ok(environments)
 }
 
@@ -303,10 +303,12 @@ pub fn create_folder(dir: &Path, name: &str) -> Result<PathBuf> {
         index += 1;
     }
     fs::create_dir_all(&path)?;
-    let mut defaults = RequestDefaults::default();
-    defaults.name = name.trim().to_string();
-    defaults.seq = next_seq(dir);
-    defaults.auth_mode = crate::model::AuthMode::Inherit;
+    let defaults = RequestDefaults {
+        name: name.trim().to_string(),
+        seq: next_seq(dir),
+        auth_mode: crate::model::AuthMode::Inherit,
+        ..RequestDefaults::default()
+    };
     save_defaults(&path.join("folder.bru"), &defaults, false)?;
     Ok(path)
 }
@@ -332,8 +334,10 @@ pub fn create_collection(root: &Path, name: &str) -> Result<()> {
         extra: serde_json::Map::new(),
     };
     save_collection_config(root, &config)?;
-    let mut defaults = RequestDefaults::default();
-    defaults.name = name;
+    let defaults = RequestDefaults {
+        name,
+        ..RequestDefaults::default()
+    };
     save_defaults(&root.join("collection.bru"), &defaults, true)?;
     let env_dir = root.join("environments");
     fs::create_dir_all(&env_dir)?;
