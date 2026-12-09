@@ -131,9 +131,9 @@ impl ResolvedColors {
                     "border" => self.border,
                     "borderStrong" => self.border_strong,
                     "accent" => self.accent,
-                    "selection" => self.selection.unwrap_or_else(|| {
-                        mix(self.accent, self.frame, 0.22)
-                    }),
+                    "selection" => self
+                        .selection
+                        .unwrap_or_else(|| mix(self.accent, self.frame, 0.22)),
                     "success" => self.success,
                     "error" => self.danger,
                     "warning" => self.warning,
@@ -164,15 +164,15 @@ pub fn themes_dir() -> PathBuf {
 
 /// All selectable themes for an appearance: built-ins first, then user files.
 pub fn entries(set: &ThemeSet, dark: bool) -> Vec<ThemeEntry> {
-    let mut list = vec![builtin_entry(BRUNO_LIGHT, dark), builtin_entry(BRUNO_DARK, dark)];
+    let mut list = vec![
+        builtin_entry(BRUNO_LIGHT, dark),
+        builtin_entry(BRUNO_DARK, dark),
+    ];
     list.retain(|entry| entry.dark == dark);
     for (path, file) in &set.user {
-        let effective_dark = file.dark.unwrap_or_else(|| {
-            file.base
-                .as_deref()
-                .and_then(builtin_dark)
-                .unwrap_or(dark)
-        });
+        let effective_dark = file
+            .dark
+            .unwrap_or_else(|| file.base.as_deref().and_then(builtin_dark).unwrap_or(dark));
         if effective_dark != dark {
             continue;
         }
@@ -232,12 +232,12 @@ impl ThemeSet {
             paths.sort();
             for path in paths {
                 match fs::read_to_string(&path) {
-                    Ok(text) => match serde_json::from_str::<ThemeFile>(&strip_json_comments(
-                        &text,
-                    )) {
-                        Ok(file) => user.push((path, file)),
-                        Err(_) => continue,
-                    },
+                    Ok(text) => {
+                        match serde_json::from_str::<ThemeFile>(&strip_json_comments(&text)) {
+                            Ok(file) => user.push((path, file)),
+                            Err(_) => continue,
+                        }
+                    }
                     Err(_) => continue,
                 }
             }
@@ -255,7 +255,8 @@ impl ThemeSet {
         {
             return resolve_colors(file, dark);
         }
-        ResolvedColors::builtin(id).unwrap_or_else(|| ResolvedColors::builtin(default_id(dark)).expect("default exists"))
+        ResolvedColors::builtin(id)
+            .unwrap_or_else(|| ResolvedColors::builtin(default_id(dark)).expect("default exists"))
     }
 
     /// The entry for an id, if known.
@@ -275,9 +276,7 @@ pub fn resolve_colors(file: &ThemeFile, dark_fallback: bool) -> ResolvedColors {
         .base
         .as_deref()
         .and_then(ResolvedColors::builtin)
-        .unwrap_or_else(|| {
-            ResolvedColors::builtin(default_id(dark)).expect("default exists")
-        });
+        .unwrap_or_else(|| ResolvedColors::builtin(default_id(dark)).expect("default exists"));
     for (key, value) in &file.colors {
         let Some(color) = parse_hex(value) else {
             continue;
@@ -328,7 +327,9 @@ pub fn parse_hex_over(text: &str, bottom: u32) -> Option<u32> {
         if long {
             u32::from_str_radix(&digits[index * 2..index * 2 + 2], 16).ok()
         } else {
-            u32::from_str_radix(&digits[index..index + 1], 16).ok().map(|n| n * 17)
+            u32::from_str_radix(&digits[index..index + 1], 16)
+                .ok()
+                .map(|n| n * 17)
         }
     };
     let red = byte(0)?;
@@ -342,7 +343,11 @@ pub fn parse_hex_over(text: &str, bottom: u32) -> Option<u32> {
     if alpha == 255 {
         return Some((red << 16) | (green << 8) | blue);
     }
-    Some(mix((red << 16) | (green << 8) | blue, bottom, alpha as f32 / 255.0))
+    Some(mix(
+        (red << 16) | (green << 8) | blue,
+        bottom,
+        alpha as f32 / 255.0,
+    ))
 }
 
 /// Blends two opaque colors: `top` at `alpha` over `bottom`.
@@ -423,10 +428,7 @@ pub fn template(name: &str, base_id: &str) -> String {
     ];
     let count = COLOR_KEYS.len();
     for (index, key) in COLOR_KEYS.iter().enumerate() {
-        let value = colors
-            .get(*key)
-            .map(String::as_str)
-            .unwrap_or("#000000");
+        let value = colors.get(*key).map(String::as_str).unwrap_or("#000000");
         let comma = if index + 1 == count { "" } else { "," };
         lines.push(format!("    \"{key}\": \"{value}\"{comma}"));
     }
@@ -498,7 +500,8 @@ pub fn import_vscode(path: &Path, dir: &Path) -> Result<ImportedTheme> {
             .map(str::to_owned)
     };
     let over_frame = |hex: &Option<String>| -> Option<u32> {
-        hex.as_deref().and_then(|value| parse_hex_over(value, frame))
+        hex.as_deref()
+            .and_then(|value| parse_hex_over(value, frame))
     };
     let mut colors = BTreeMap::new();
     let mut set = |key: &str, hex: &Option<String>| {
@@ -506,12 +509,12 @@ pub fn import_vscode(path: &Path, dir: &Path) -> Result<ImportedTheme> {
             colors.insert(key.to_string(), format!("#{color:06X}"));
         }
     };
-    set(
-        "frame",
-        &take(&["editor.background"]),
-    );
+    set("frame", &take(&["editor.background"]));
     set("card", &take(&["editor.background"]));
-    set("panel", &take(&["sideBar.background", "activityBar.background"]));
+    set(
+        "panel",
+        &take(&["sideBar.background", "activityBar.background"]),
+    );
     set("text", &take(&["editor.foreground", "foreground"]));
     set(
         "textMuted",
@@ -527,30 +530,38 @@ pub fn import_vscode(path: &Path, dir: &Path) -> Result<ImportedTheme> {
         &take(&["focusBorder", "button.background", "tab.activeBorderTop"]),
     );
     set("selection", &take(&["editor.selectionBackground"]));
-    set("error", &take(&["errorForeground", "editorError.foreground"]));
+    set(
+        "error",
+        &take(&["errorForeground", "editorError.foreground"]),
+    );
     set("warning", &take(&["editorWarning.foreground"]));
     set(
         "success",
-        &take(&["testing.iconPassed", "terminal.ansiGreen", "gitDecoration.addedResourceForeground"]),
+        &take(&[
+            "testing.iconPassed",
+            "terminal.ansiGreen",
+            "gitDecoration.addedResourceForeground",
+        ]),
     );
     let mapped = colors.len();
     let skipped = layers.colors.len().saturating_sub(mapped);
-    let name = layers
-        .name
-        .clone()
-        .unwrap_or_else(|| {
-            path.file_stem()
-                .and_then(|stem| stem.to_str())
-                .unwrap_or("Imported")
-                .to_string()
-        });
+    let name = layers.name.clone().unwrap_or_else(|| {
+        path.file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("Imported")
+            .to_string()
+    });
     let stem: String = name
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect::<String>()
         .trim_matches('-')
         .to_lowercase();
-    let stem = if stem.is_empty() { "imported".to_string() } else { stem };
+    let stem = if stem.is_empty() {
+        "imported".to_string()
+    } else {
+        stem
+    };
     let id = free_id(dir, &stem);
     let target = dir.join(format!("{id}.json"));
     let file = ThemeFile {
@@ -676,8 +687,7 @@ mod tests {
     #[test]
     fn template_round_trips_to_the_same_colors() {
         let text = template("Round Trip", BRUNO_LIGHT);
-        let file: ThemeFile =
-            serde_json::from_str(&text).expect("template parses");
+        let file: ThemeFile = serde_json::from_str(&text).expect("template parses");
         let colors = resolve_colors(&file, false);
         let source = ResolvedColors::builtin(BRUNO_LIGHT).expect("exists");
         let template_colors = resolve_colors(

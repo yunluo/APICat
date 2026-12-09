@@ -12,7 +12,11 @@ fn official_dir() -> Option<PathBuf> {
     let dir = std::env::var("OFFICIAL_BRUNO_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("D:\\DOWNLOAD\\Compressed\\bruno-main\\bruno-main"));
-    let dir = dir.join("packages").join("bruno-lang").join("v2").join("tests");
+    let dir = dir
+        .join("packages")
+        .join("bruno-lang")
+        .join("v2")
+        .join("tests");
     if dir.is_dir() {
         Some(dir)
     } else {
@@ -46,7 +50,10 @@ fn parses_the_official_request_fixture() {
         .query
         .iter()
         .any(|row| row.key == "disabled:colon:parameter" && !row.enabled));
-    assert!(req.query.iter().any(|row| row.key == "message" && !row.enabled));
+    assert!(req
+        .query
+        .iter()
+        .any(|row| row.key == "message" && !row.enabled));
 
     assert_eq!(req.path_params.len(), 1);
     assert_eq!(req.path_params[0].key, "id");
@@ -61,7 +68,11 @@ fn parses_the_official_request_fixture() {
     // The request activates bearer auth; every other auth block must survive.
     assert_eq!(req.auth_mode, AuthMode::Bearer);
     assert_eq!(req.auth_field("token"), "123");
-    let extra_tokens: Vec<&str> = req.extra_auth.iter().map(|(token, _)| token.as_str()).collect();
+    let extra_tokens: Vec<&str> = req
+        .extra_auth
+        .iter()
+        .map(|(token, _)| token.as_str())
+        .collect();
     assert_eq!(
         extra_tokens,
         vec!["awsv4", "basic", "wsse", "digest", "oauth2"],
@@ -74,10 +85,19 @@ fn parses_the_official_request_fixture() {
 
     // vars / asserts rows, including ~ and @ prefixes
     assert_eq!(req.vars_pre.len(), 2);
-    assert!(req.vars_pre.iter().any(|row| row.key == "returningDate" && !row.enabled));
+    assert!(req
+        .vars_pre
+        .iter()
+        .any(|row| row.key == "returningDate" && !row.enabled));
     assert_eq!(req.vars_post.len(), 4);
-    assert!(req.vars_post.iter().any(|row| row.local && row.key == "orderNumber"));
-    assert!(req.vars_post.iter().any(|row| row.key == "petId" && !row.enabled));
+    assert!(req
+        .vars_post
+        .iter()
+        .any(|row| row.local && row.key == "orderNumber"));
+    assert!(req
+        .vars_post
+        .iter()
+        .any(|row| row.key == "petId" && !row.enabled));
     assert_eq!(req.asserts.len(), 2);
     assert!(req.asserts.iter().any(|row| !row.enabled));
     assert!(req.script_pre.contains("const foo = 'bar';"));

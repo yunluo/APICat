@@ -148,15 +148,24 @@ pub enum AuthMode {
     OAuth2,
     AwsV4,
     Wsse,
+    Ntlm,
+    Oauth1,
+    EdgeGrid,
 }
 
 impl AuthMode {
-    pub const BASIC_MODES: [AuthMode; 5] = [
+    /// Modes the Rust core can actually execute.
+    pub const SUPPORTED_MODES: [AuthMode; 10] = [
         AuthMode::None,
         AuthMode::Inherit,
         AuthMode::Basic,
         AuthMode::Bearer,
         AuthMode::ApiKey,
+        AuthMode::Digest,
+        AuthMode::OAuth2,
+        AuthMode::AwsV4,
+        AuthMode::Wsse,
+        AuthMode::EdgeGrid,
     ];
 
     pub fn token(self) -> &'static str {
@@ -170,6 +179,9 @@ impl AuthMode {
             AuthMode::OAuth2 => "oauth2",
             AuthMode::AwsV4 => "awsv4",
             AuthMode::Wsse => "wsse",
+            AuthMode::Ntlm => "ntlm",
+            AuthMode::Oauth1 => "oauth1",
+            AuthMode::EdgeGrid => "akamai-edgegrid",
         }
     }
 
@@ -184,6 +196,9 @@ impl AuthMode {
             AuthMode::OAuth2 => "OAuth 2.0",
             AuthMode::AwsV4 => "AWS Signature v4",
             AuthMode::Wsse => "WSSE",
+            AuthMode::Ntlm => "NTLM",
+            AuthMode::Oauth1 => "OAuth 1.0",
+            AuthMode::EdgeGrid => "Akamai EdgeGrid",
         }
     }
 
@@ -197,6 +212,9 @@ impl AuthMode {
             "oauth2" => AuthMode::OAuth2,
             "awsv4" => AuthMode::AwsV4,
             "wsse" => AuthMode::Wsse,
+            "ntlm" => AuthMode::Ntlm,
+            "oauth1" => AuthMode::Oauth1,
+            "akamai-edgegrid" | "edgegrid" => AuthMode::EdgeGrid,
             _ => AuthMode::None,
         }
     }

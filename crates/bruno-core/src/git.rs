@@ -93,7 +93,10 @@ fn parse_branch_line(rest: &str) -> (String, u32, u32) {
                 let Some(kind) = parts.next() else {
                     continue;
                 };
-                let count = parts.next().and_then(|n| n.parse::<u32>().ok()).unwrap_or(0);
+                let count = parts
+                    .next()
+                    .and_then(|n| n.parse::<u32>().ok())
+                    .unwrap_or(0);
                 match kind {
                     "ahead" => ahead = count,
                     "behind" => behind = count,
@@ -164,12 +167,28 @@ fn temp_repo() -> PathBuf {
     run(&dir, &["init"]).expect("init");
     run(
         &dir,
-        &["-c", "user.name=t", "-c", "user.email=t@t", "config", "user.name", "t"],
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "config",
+            "user.name",
+            "t",
+        ],
     )
     .expect("config name");
     run(
         &dir,
-        &["-c", "user.name=t", "-c", "user.email=t@t", "config", "user.email", "t@t"],
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "config",
+            "user.email",
+            "t@t",
+        ],
     )
     .expect("config email");
     dir

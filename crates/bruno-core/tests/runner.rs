@@ -155,3 +155,147 @@ fn reports_failed_assertions() {
     assert_eq!(summary.runs[0].assertion_failures(), 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn retries_digest_auth_after_a_401_challenge() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let dir = temp_collection();
+    std::fs::write(
+        dir.join("bruno.json"),
+        r#"{ "version": "1", "name": "Digest", "type": "collection" }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Digest.bru"),
+        format!(
+            "meta {{\n  name: Digest\n  type: http\n  seq: 1\n}}\n\nget {{\n  url: http://127.0.0.1:{port}/protected\n  body: none\n  auth: digest\n}}\n\nauth:digest {{\n  username: Mufasa\n  password: secret\n}}\n"
+        ),
+    )
+    .unwrap();
+
+    let server = thread::spawn(move || {
+        // First request: no credentials, answer with a challenge.
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buffer = [0u8; 8192];
+        let read = stream.read(&mut buffer).unwrap();
+        let first = String::from_utf8_lossy(&buffer[..read]).to_lowercase();
+        assert!(
+            !first.contains("authorization:"),
+            "first request should be unauthenticated: {first}"
+        );
+        write!(
+            stream,
+            "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Digest realm=\"bruno\", nonce=\"abcdef\", qop=\"auth\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        drop(stream);
+
+        // Second request: the runner retries with a computed digest header.
+        let (mut stream, _) = listener.accept().unwrap();
+        let read = stream.read(&mut buffer).unwrap();
+        let second = String::from_utf8_lossy(&buffer[..read]).to_lowercase();
+        assert!(
+            second.contains("authorization: digest username=\"mufasa\""),
+            "missing digest header: {second}"
+        );
+        assert!(
+            second.contains("realm=\"bruno\""),
+            "missing realm: {second}"
+        );
+        assert!(second.contains("response=\""), "missing response: {second}");
+        let body = r#"{"ok":true}"#;
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        )
+        .unwrap();
+    });
+
+    let summary = run_path(&dir, &RunOptions::default()).unwrap();
+    server.join().unwrap();
+    assert_eq!(summary.runs.len(), 1);
+    let run = &summary.runs[0];
+    assert!(run.success, "run failed: {:?}", run.error);
+    assert_eq!(run.status, Some(200));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn fetches_an_oauth2_token_and_sends_the_bearer_header() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let dir = temp_collection();
+    std::fs::write(
+        dir.join("bruno.json"),
+        r#"{ "version": "1", "name": "OAuth2", "type": "collection" }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("OAuth.bru"),
+        format!(
+            "meta {{\n  name: OAuth\n  type: http\n  seq: 1\n}}\n\nget {{\n  url: http://127.0.0.1:{port}/resource\n  body: none\n  auth: oauth2\n}}\n\nauth:oauth2 {{\n  grant_type: client_credentials\n  access_token_url: http://127.0.0.1:{port}/token\n  client_id: cid\n  client_secret: csecret\n  scope: read\n}}\n"
+        ),
+    )
+    .unwrap();
+
+    let server = thread::spawn(move || {
+        // Token endpoint.
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buffer = [0u8; 8192];
+        let read = stream.read(&mut buffer).unwrap();
+        let token_request = String::from_utf8_lossy(&buffer[..read]).to_lowercase();
+        assert!(
+            token_request.starts_with("post /token "),
+            "unexpected token request: {token_request}"
+        );
+        assert!(
+            token_request.contains("grant_type=client_credentials"),
+            "missing grant: {token_request}"
+        );
+        assert!(
+            token_request.contains("client_id=cid"),
+            "missing client id: {token_request}"
+        );
+        let body = r#"{"access_token":"tok-123","token_type":"Bearer","expires_in":3600}"#;
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        )
+        .unwrap();
+        drop(stream);
+
+        // Protected resource.
+        let (mut stream, _) = listener.accept().unwrap();
+        let read = stream.read(&mut buffer).unwrap();
+        let resource = String::from_utf8_lossy(&buffer[..read]).to_lowercase();
+        assert!(
+            resource.starts_with("get /resource "),
+            "unexpected resource request: {resource}"
+        );
+        assert!(
+            resource.contains("authorization: bearer tok-123"),
+            "missing bearer token: {resource}"
+        );
+        let body = r#"{"ok":true}"#;
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        )
+        .unwrap();
+    });
+
+    let summary = run_path(&dir, &RunOptions::default()).unwrap();
+    server.join().unwrap();
+    assert_eq!(summary.runs.len(), 1);
+    let run = &summary.runs[0];
+    assert!(run.success, "run failed: {:?}", run.error);
+    assert_eq!(run.status, Some(200));
+    let _ = std::fs::remove_dir_all(&dir);
+}

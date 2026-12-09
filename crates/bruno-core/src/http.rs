@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
+use anyhow::{anyhow, Context, Result};
 use reqwest::blocking::multipart::{Form, Part};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, CONTENT_TYPE};
 use reqwest::{Method, StatusCode};
@@ -27,12 +27,42 @@ pub struct MultipartPart {
     pub content_type: Option<String>,
 }
 
+/// Cached OAuth2 tokens: key -> (token, expiry).
+fn oauth2_cache(
+) -> &'static std::sync::Mutex<std::collections::HashMap<String, (String, std::time::Instant)>> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, (String, std::time::Instant)>>,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// Auth schemes that need work at transport time (a 401 handshake or a
+/// token fetch). Everything else is plain headers applied by the runner.
+#[derive(Debug, Clone)]
+pub enum AuthExecution {
+    None,
+    Digest {
+        username: String,
+        password: String,
+    },
+    OAuth2 {
+        grant_type: String,
+        token_url: String,
+        client_id: String,
+        client_secret: String,
+        scope: String,
+        username: String,
+        password: String,
+    },
+}
+
 #[derive(Debug, Clone)]
 pub struct PreparedRequest {
     pub method: String,
     pub url: String,
     pub headers: Vec<(String, String)>,
     pub body: PreparedBody,
+    pub auth: AuthExecution,
 }
 
 impl PreparedRequest {
@@ -42,11 +72,23 @@ impl PreparedRequest {
             url: url.into(),
             headers: Vec::new(),
             body: PreparedBody::None,
+            auth: AuthExecution::None,
         }
     }
 
+    /// Adds a header, replacing any existing value with the same name.
     pub fn header(&mut self, name: impl Into<String>, value: impl Into<String>) {
-        self.headers.push((name.into(), value.into()));
+        let name = name.into();
+        let value = value.into();
+        if let Some(existing) = self
+            .headers
+            .iter_mut()
+            .find(|(key, _)| key.eq_ignore_ascii_case(&name))
+        {
+            existing.1 = value;
+        } else {
+            self.headers.push((name, value));
+        }
     }
 
     pub fn has_header(&self, name: &str) -> bool {
@@ -122,24 +164,93 @@ impl HttpResponse {
 }
 
 pub fn send(request: &PreparedRequest, options: &HttpOptions) -> Result<HttpResponse> {
-    let method = Method::from_bytes(request.method.trim().to_ascii_uppercase().as_bytes())
-        .with_context(|| format!("invalid HTTP method: {}", request.method))?;
-    let mut headers = HeaderMap::new();
-    for (name, value) in &request.headers {
-        let Ok(name) = HeaderName::from_bytes(name.trim().as_bytes()) else {
-            continue;
-        };
-        let Ok(value) = HeaderValue::from_str(value) else {
-            continue;
-        };
-        headers.append(name, value);
-    }
-    if !headers.contains_key("user-agent") {
-        if let Ok(value) = HeaderValue::from_str(&options.user_agent) {
-            headers.insert("user-agent", value);
+    let client = build_client(options)?;
+    match &request.auth {
+        AuthExecution::None => execute_once(&client, request, &options.user_agent),
+        AuthExecution::Digest { username, password } => {
+            let first = execute_once(&client, request, &options.user_agent)?;
+            if first.status != 401 {
+                return Ok(first);
+            }
+            let Some(challenge_header) = first.header("www-authenticate") else {
+                return Ok(first);
+            };
+            if !challenge_header.to_ascii_lowercase().starts_with("digest") {
+                return Ok(first);
+            }
+            let url = url::Url::parse(&request.url)?;
+            let uri = match url.query() {
+                Some(query) => format!("{}?{}", url.path(), query),
+                None => url.path().to_string(),
+            };
+            let challenge = crate::auth::parse_digest_challenge(challenge_header);
+            let value = crate::auth::digest_authorization(
+                username,
+                password,
+                &request.method,
+                &uri,
+                &challenge,
+                &crate::auth::fresh_cnonce(),
+                "00000001",
+            )?;
+            let mut retry = request.clone();
+            retry.header("Authorization", value);
+            execute_once(&client, &retry, &options.user_agent)
+        }
+        AuthExecution::OAuth2 {
+            grant_type,
+            token_url,
+            client_id,
+            client_secret,
+            scope,
+            username,
+            password,
+        } => {
+            if token_url.trim().is_empty() {
+                return Err(anyhow!("OAuth2 access token URL is not configured"));
+            }
+            let cache_key = format!(
+                "{token_url}\u{1f}{grant_type}\u{1f}{client_id}\u{1f}{scope}\u{1f}{username}"
+            );
+            let now = std::time::Instant::now();
+            if let Some((token, expires_at)) = oauth2_cache()
+                .lock()
+                .ok()
+                .and_then(|cache| cache.get(&cache_key).cloned())
+            {
+                if expires_at > now {
+                    let mut authorized = request.clone();
+                    authorized.header("Authorization", format!("Bearer {token}"));
+                    return execute_once(&client, &authorized, &options.user_agent);
+                }
+            }
+            let body = crate::auth::oauth2_token_request_body(
+                grant_type,
+                client_id,
+                client_secret,
+                scope,
+                username,
+                password,
+            );
+            let token_response = client
+                .post(token_url)
+                .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(body)
+                .send()
+                .context("requesting OAuth2 token")?;
+            let token_body = token_response.text().context("reading token response")?;
+            let (token, ttl) = crate::auth::oauth2_access_token_with_expiry(&token_body)?;
+            if let Ok(mut cache) = oauth2_cache().lock() {
+                cache.insert(cache_key, (token.clone(), now + ttl));
+            }
+            let mut authorized = request.clone();
+            authorized.header("Authorization", format!("Bearer {token}"));
+            execute_once(&client, &authorized, &options.user_agent)
         }
     }
+}
 
+fn build_client(options: &HttpOptions) -> Result<reqwest::blocking::Client> {
     let timeout = if options.timeout_ms == 0 {
         None
     } else {
@@ -155,7 +266,31 @@ pub fn send(request: &PreparedRequest, options: &HttpOptions) -> Result<HttpResp
     if let Some(timeout) = timeout {
         builder = builder.timeout(timeout);
     }
-    let client = builder.build().context("creating HTTP client")?;
+    builder.build().context("creating HTTP client")
+}
+
+fn execute_once(
+    client: &reqwest::blocking::Client,
+    request: &PreparedRequest,
+    user_agent: &str,
+) -> Result<HttpResponse> {
+    let method = Method::from_bytes(request.method.trim().to_ascii_uppercase().as_bytes())
+        .with_context(|| format!("invalid HTTP method: {}", request.method))?;
+    let mut headers = HeaderMap::new();
+    for (name, value) in &request.headers {
+        let Ok(name) = HeaderName::from_bytes(name.trim().as_bytes()) else {
+            continue;
+        };
+        let Ok(value) = HeaderValue::from_str(value) else {
+            continue;
+        };
+        headers.append(name, value);
+    }
+    if !headers.contains_key("user-agent") {
+        if let Ok(value) = HeaderValue::from_str(user_agent) {
+            headers.insert("user-agent", value);
+        }
+    }
 
     let mut request_builder = client.request(method, &request.url).headers(headers);
     match &request.body {

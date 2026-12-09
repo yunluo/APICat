@@ -11,16 +11,18 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, Context, Result};
 use serde_json::{json, Value};
 
-use crate::collection::{create_collection, create_folder, create_request, read_request, save_request};
+use crate::collection::{
+    create_collection, create_folder, create_request, read_request, save_request,
+};
 use crate::model::{KeyValue, Request};
 
 /// Imports the OpenAPI document at `source` into a new folder inside
 /// `output_dir`. Returns the created collection root.
 pub fn import_openapi(source: &Path, output_dir: &Path) -> Result<PathBuf> {
-    let text = fs::read_to_string(source)
-        .with_context(|| format!("reading {}", source.display()))?;
-    let root: Value = parse_document(&text)
-        .with_context(|| format!("parsing {}", source.display()))?;
+    let text =
+        fs::read_to_string(source).with_context(|| format!("reading {}", source.display()))?;
+    let root: Value =
+        parse_document(&text).with_context(|| format!("parsing {}", source.display()))?;
     let title = root
         .get("info")
         .and_then(|info| info.get("title"))
@@ -45,7 +47,12 @@ pub fn import_openapi(source: &Path, output_dir: &Path) -> Result<PathBuf> {
     let paths = root
         .get("paths")
         .and_then(Value::as_object)
-        .ok_or_else(|| anyhow!("{}: no paths object; is this an OpenAPI document?", source.display()))?;
+        .ok_or_else(|| {
+            anyhow!(
+                "{}: no paths object; is this an OpenAPI document?",
+                source.display()
+            )
+        })?;
 
     let target = unique_dir(output_dir, &crate::collection::sanitize_file_name(&title));
     create_collection(&target, &title)?;
@@ -195,7 +202,11 @@ fn apply_parameters(operation: &Value, request: &mut Request) {
         let location = parameter.get("in").and_then(Value::as_str);
         let value = parameter
             .get("example")
-            .or_else(|| parameter.get("schema").and_then(|schema| schema.get("example")))
+            .or_else(|| {
+                parameter
+                    .get("schema")
+                    .and_then(|schema| schema.get("example"))
+            })
             .and_then(value_text)
             .unwrap_or_default();
         match location {

@@ -18,11 +18,14 @@ static LANG: AtomicU8 = AtomicU8::new(0);
 
 /// Sets the active language.
 pub fn set_lang(lang: Lang) {
-    LANG.store(match lang {
-        Lang::English => 0,
-        Lang::SimplifiedChinese => 1,
-        Lang::TraditionalChinese => 2,
-    }, Ordering::Relaxed);
+    LANG.store(
+        match lang {
+            Lang::English => 0,
+            Lang::SimplifiedChinese => 1,
+            Lang::TraditionalChinese => 2,
+        },
+        Ordering::Relaxed,
+    );
 }
 
 pub fn lang() -> Lang {
@@ -43,7 +46,11 @@ pub fn resolve(setting: &str, system_tag: &str) -> Lang {
         _ => {
             let tag = system_tag.to_ascii_lowercase().replace('_', "-");
             if tag.starts_with("zh") {
-                if tag.contains("hant") || tag.contains("tw") || tag.contains("hk") || tag.contains("mo") {
+                if tag.contains("hant")
+                    || tag.contains("tw")
+                    || tag.contains("hk")
+                    || tag.contains("mo")
+                {
                     Lang::TraditionalChinese
                 } else {
                     Lang::SimplifiedChinese
@@ -147,12 +154,33 @@ fn hans(key: &str) -> Option<&'static str> {
         "Key" => "键",
         "Value" => "值",
         "Placement" => "位置",
+        "Grant type" => "授权类型",
+        "Client Credentials" => "客户端凭证",
+        "Password Credentials" => "密码凭证",
+        "Access token URL" => "令牌地址",
+        "Client ID" => "客户端 ID",
+        "Client secret" => "客户端密钥",
+        "Scope" => "作用域",
+        "Access key ID" => "访问密钥 ID",
+        "Secret access key" => "访问密钥",
+        "Session token" => "会话令牌",
+        "Service" => "服务",
+        "Region" => "区域",
+        "Client token" => "客户端令牌",
+        "Access token" => "访问令牌",
+        "Nonce" => "随机数",
+        "Timestamp" => "时间戳",
+        "Auto-generated" => "自动生成",
         "Header" => "请求头",
         "Query parameters " => "查询参数",
         "This request has no body." => "此请求没有请求体。",
-        "This auth mode is not supported by the Rust core yet." => "Rust 版内核尚不支持此认证模式。",
+        "This auth mode is not supported by the Rust core yet." => {
+            "Rust 版内核尚不支持此认证模式。"
+        }
         "No authentication is added by this request." => "此请求不附加任何认证。",
-        "Uses the auth configured on the parent folder or collection." => "使用上级文件夹或集合配置的认证。",
+        "Uses the auth configured on the parent folder or collection." => {
+            "使用上级文件夹或集合配置的认证。"
+        }
         // Response pane
         "Response" => "响应",
         "Timeline" => "时间线",
@@ -177,7 +205,9 @@ fn hans(key: &str) -> Option<&'static str> {
         "FAIL" => "失败",
         // Runner
         "Run again" => "再次运行",
-        "Running the requests. Results appear when the run finishes." => "正在运行请求。运行结束后显示结果。",
+        "Running the requests. Results appear when the run finishes." => {
+            "正在运行请求。运行结束后显示结果。"
+        }
         "No requests were run." => "没有运行任何请求。",
         "Passed" => "通过",
         "Failed" => "失败",
@@ -341,11 +371,32 @@ fn hant(key: &str) -> Option<&'static str> {
         "Key" => "鍵",
         "Value" => "值",
         "Placement" => "位置",
+        "Grant type" => "授權類型",
+        "Client Credentials" => "用戶端憑證",
+        "Password Credentials" => "密碼憑證",
+        "Access token URL" => "權杖網址",
+        "Client ID" => "用戶端 ID",
+        "Client secret" => "用戶端密鑰",
+        "Scope" => "作用域",
+        "Access key ID" => "存取金鑰 ID",
+        "Secret access key" => "存取金鑰",
+        "Session token" => "工作階段權杖",
+        "Service" => "服務",
+        "Region" => "區域",
+        "Client token" => "用戶端權杖",
+        "Access token" => "存取權杖",
+        "Nonce" => "隨機數",
+        "Timestamp" => "時間戳記",
+        "Auto-generated" => "自動產生",
         "Header" => "標頭",
         "This request has no body." => "此請求沒有主體。",
-        "This auth mode is not supported by the Rust core yet." => "Rust 版核心尚不支援此驗證模式。",
+        "This auth mode is not supported by the Rust core yet." => {
+            "Rust 版核心尚不支援此驗證模式。"
+        }
         "No authentication is added by this request." => "此請求不附加任何驗證。",
-        "Uses the auth configured on the parent folder or collection." => "使用上層資料夾或集合設定的驗證。",
+        "Uses the auth configured on the parent folder or collection." => {
+            "使用上層資料夾或集合設定的驗證。"
+        }
         "Response" => "回應",
         "Timeline" => "時間軸",
         "Sending..." => "傳送中…",
@@ -367,7 +418,9 @@ fn hant(key: &str) -> Option<&'static str> {
         "PASS" => "通過",
         "FAIL" => "失敗",
         "Run again" => "再次執行",
-        "Running the requests. Results appear when the run finishes." => "正在執行請求。執行結束後顯示結果。",
+        "Running the requests. Results appear when the run finishes." => {
+            "正在執行請求。執行結束後顯示結果。"
+        }
         "No requests were run." => "沒有執行任何請求。",
         "Passed" => "通過",
         "Failed" => "失敗",

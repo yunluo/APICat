@@ -392,8 +392,10 @@ pub fn parse_request(text: &str) -> Request {
                 req.encode_url = parse_bool(&entry_value(&section.entries, "encodeUrl"));
             }
             "body:graphql:vars" => {
-                body_blocks
-                    .push(("graphql:vars".into(), BodyContent::Text(section.text.clone())));
+                body_blocks.push((
+                    "graphql:vars".into(),
+                    BodyContent::Text(section.text.clone()),
+                ));
             }
             name if name.starts_with("body:") => {
                 let token = name[5..].to_string();
@@ -424,7 +426,7 @@ pub fn parse_request(text: &str) -> Request {
                 let auth = entry_value(entries, "auth");
                 if !auth.is_empty() {
                     auth_token = auth;
-                    }
+                }
                 if name == "http" {
                     let method = entry_value(entries, "method");
                     if !method.is_empty() {
@@ -962,6 +964,66 @@ tests {
         assert_eq!(again.auth_mode, req.auth_mode);
         assert_eq!(again.query.len(), req.query.len());
         assert_eq!(again.tests.trim(), req.tests.trim());
+    }
+
+    #[test]
+    fn round_trips_extended_auth_blocks() {
+        let input = r#"meta {
+  name: Extended auth
+  type: http
+}
+
+get {
+  url: https://example.com/resource
+  auth: akamai-edgegrid
+}
+
+auth:akamai-edgegrid {
+  accessToken: access
+  clientToken: client
+  clientSecret: secret
+}
+
+auth:awsv4 {
+  accessKeyId: AKIDEXAMPLE
+  secretAccessKey: secret
+  service: execute-api
+  region: us-east-1
+}
+
+auth:oauth2 {
+  grant_type: client_credentials
+  access_token_url: https://example.com/token
+  client_id: id
+  client_secret: secret
+  scope: read
+}
+"#;
+        let req = parse_request(input);
+        assert_eq!(req.auth_mode, AuthMode::EdgeGrid);
+        assert_eq!(req.auth_field("clientToken"), "client");
+        assert_eq!(req.extra_auth.len(), 2);
+
+        let text = write_request(&req);
+        assert!(text.contains("auth: akamai-edgegrid"));
+        assert!(text.contains("auth:akamai-edgegrid {"));
+        assert!(text.contains("auth:awsv4 {"));
+        assert!(text.contains("auth:oauth2 {"));
+
+        let again = parse_request(&text);
+        assert_eq!(again.auth_mode, AuthMode::EdgeGrid);
+        assert_eq!(again.auth_field("clientSecret"), "secret");
+        assert_eq!(again.extra_auth.len(), 2);
+
+        // The OAuth2 block selected explicitly uses the official snake_case keys.
+        let oauth = input.replace("auth: akamai-edgegrid", "auth: oauth2");
+        let oauth_req = parse_request(&oauth);
+        assert_eq!(oauth_req.auth_mode, AuthMode::OAuth2);
+        assert_eq!(oauth_req.auth_field("grant_type"), "client_credentials");
+        assert_eq!(
+            oauth_req.auth_field("access_token_url"),
+            "https://example.com/token"
+        );
     }
 
     #[test]

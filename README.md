@@ -116,7 +116,7 @@ cargo run -p bruno-gui -- examples\demo-collection
 - `params:query`、`params:path`、`headers`
 - `body:json`、`body:text`、`body:xml`、`body:sparql`、`body:graphql`、`body:graphql:vars`
 - `body:form-urlencoded`、`body:multipart-form`、`body:file`
-- `auth:basic`、`auth:bearer`、`auth:apikey`、`auth:none`、`auth:inherit`
+- `auth:basic`、`auth:bearer`、`auth:apikey`、`auth:digest`、`auth:oauth2`、`auth:awsv4`、`auth:wsse`、`auth:akamai-edgegrid`、`auth:none`、`auth:inherit`
 - `vars:pre-request`、`vars:post-response`
 - `script:pre-request`、`script:post-response`、`tests`、`docs`
 - `assert` / `asserts`
@@ -197,7 +197,7 @@ cargo test --workspace
 
 ### 已知限制
 
-- 尚未实现 Digest、OAuth 2.0、AWS 签名、代理、Cookie 罐和客户端证书。
+- 尚未实现 NTLM、OAuth 1.0、代理、Cookie 罐和客户端证书；OAuth 2.0 支持客户端凭证与密码授权，授权码 / 隐式流程尚未实现。
 - 脚本运行时不加载 Node 模块；`bru.setNextRequest` 目前只是记录，运行器还不会跳转。
 - 拖拽仅支持同层排序，跨文件夹移动尚未实现。
 - `.bru` 解析器覆盖常用语法，但并非 Bruno 上游全部边缘语法的逐字节复刻。
@@ -216,7 +216,7 @@ MIT，见 [LICENSE](LICENSE)。
 - **`.bru` format**: reads and writes requests, folders, collections, environments and `bruno.json`.
 - **HTTP**: GET / POST / PUT / PATCH / DELETE / HEAD / OPTIONS with query params, path params, headers and many body types.
 - **Bodies**: JSON, text, XML, SPARQL, GraphQL (with variables), `x-www-form-urlencoded`, `multipart/form-data` and raw file upload.
-- **Auth**: Basic, Bearer and API Key (header or query), with inheritance from folders and the collection.
+- **Auth**: Basic, Bearer, API Key (header or query), Digest (401 challenge), OAuth 2.0 (client credentials and password grants, cached tokens), AWS Signature v4, WSSE and Akamai EdgeGrid, with inheritance from folders and the collection.
 - **Variables**: recursive `{{var}}` interpolation across collection, folders, environments, requests and runtime values, plus `process.env` and built-ins.
 - **Scripts and tests**: Bruno pre-request scripts, post-response scripts and tests run in the pure-Rust [Boa](https://crates.io/crates/boa_engine) engine, exposing `bru`, `req`, `res`, `expect`, `test` and `console`.
 - **Assertions**: concise checks for status, response body fields, headers and more.
@@ -314,7 +314,7 @@ Supported sections:
 - `params:query`, `params:path`, `headers`
 - `body:json`, `body:text`, `body:xml`, `body:sparql`, `body:graphql`, `body:graphql:vars`
 - `body:form-urlencoded`, `body:multipart-form`, `body:file`
-- `auth:basic`, `auth:bearer`, `auth:apikey`, `auth:none`, `auth:inherit`
+- `auth:basic`, `auth:bearer`, `auth:apikey`, `auth:digest`, `auth:oauth2`, `auth:awsv4`, `auth:wsse`, `auth:akamai-edgegrid`, `auth:none`, `auth:inherit`
 - `vars:pre-request`, `vars:post-response`
 - `script:pre-request`, `script:post-response`, `tests`, `docs`
 - `assert` / `asserts`
@@ -395,7 +395,7 @@ The core integration tests start a local TCP HTTP server and do not need externa
 
 ### Known limitations
 
-- Digest, OAuth 2.0, AWS signing, proxies, cookie jars and client certificates are not implemented.
+- NTLM, OAuth 1.0, proxies, cookie jars and client certificates are not implemented; OAuth 2.0 supports client credentials and password grants, not authorization code or implicit flows.
 - The script runtime cannot load Node modules; `bru.setNextRequest` is recorded but the runner does not jump yet.
 - Sidebar drag reorders within one level; moving items across folders is not implemented yet.
 - The `.bru` parser covers common syntax but is not a byte-for-byte clone of every upstream edge case.

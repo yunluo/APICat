@@ -3,6 +3,7 @@
 //! The crate reads and writes the plain-text .bru format, builds and sends HTTP requests,
 //! evaluates Bruno scripts and tests in Boa, and reports results for the CLI and the desktop app.
 
+pub mod auth;
 pub mod bru;
 pub mod collection;
 pub mod git;

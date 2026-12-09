@@ -6,8 +6,11 @@ use std::time::Instant;
 use base64::Engine as _;
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 
+use crate::auth;
 use crate::collection::{all_requests, load_collection, requests_in};
-use crate::http::{self, HttpOptions, HttpResponse, MultipartPart, PreparedBody, PreparedRequest};
+use crate::http::{
+    self, AuthExecution, HttpOptions, HttpResponse, MultipartPart, PreparedBody, PreparedRequest,
+};
 use crate::model::{AuthMode, BodyKind, Collection, Item, KeyValue, Request};
 use crate::script::{self, ScriptRequest, ScriptResponse, TestResult};
 use crate::vars::{self, Vars};
@@ -768,6 +771,97 @@ fn prepare_request(
                 );
             }
         }
+        AuthMode::Digest => {
+            prepared.auth = AuthExecution::Digest {
+                username: auth_field(&auth_fields, "username", vars),
+                password: auth_field(&auth_fields, "password", vars),
+            };
+        }
+        AuthMode::OAuth2 => {
+            let grant_type = auth_field_first(&auth_fields, &["grant_type", "grantType"], vars);
+            let token_url =
+                auth_field_first(&auth_fields, &["access_token_url", "accessTokenUrl"], vars);
+            prepared.auth = AuthExecution::OAuth2 {
+                grant_type,
+                token_url,
+                client_id: auth_field_first(&auth_fields, &["client_id", "clientId"], vars),
+                client_secret: auth_field_first(
+                    &auth_fields,
+                    &["client_secret", "clientSecret"],
+                    vars,
+                ),
+                scope: auth_field(&auth_fields, "scope", vars),
+                username: auth_field(&auth_fields, "username", vars),
+                password: auth_field(&auth_fields, "password", vars),
+            };
+        }
+        AuthMode::AwsV4 => {
+            let access_key_id = auth_field(&auth_fields, "accessKeyId", vars);
+            let secret_access_key = auth_field(&auth_fields, "secretAccessKey", vars);
+            let session_token = auth_field(&auth_fields, "sessionToken", vars);
+            let service = auth_field(&auth_fields, "service", vars);
+            let region = auth_field(&auth_fields, "region", vars);
+            if !access_key_id.is_empty() && !secret_access_key.is_empty() {
+                let body = prepared_body_bytes(&prepared.body);
+                let signed = auth::awsv4_headers(
+                    &prepared.method,
+                    &url,
+                    &prepared.headers,
+                    &body,
+                    &access_key_id,
+                    &secret_access_key,
+                    &session_token,
+                    if service.is_empty() {
+                        "execute-api"
+                    } else {
+                        &service
+                    },
+                    if region.is_empty() {
+                        "us-east-1"
+                    } else {
+                        &region
+                    },
+                    chrono::Utc::now(),
+                )?;
+                for (name, value) in signed {
+                    upsert_header(&mut prepared.headers, &name, &value);
+                }
+            }
+        }
+        AuthMode::Wsse => {
+            let username = auth_field(&auth_fields, "username", vars);
+            let password = auth_field(&auth_fields, "password", vars);
+            if !username.is_empty() {
+                for (name, value) in auth::wsse_header(&username, &password)? {
+                    upsert_header(&mut prepared.headers, &name, &value);
+                }
+            }
+        }
+        AuthMode::EdgeGrid => {
+            let client_token = auth_field(&auth_fields, "clientToken", vars);
+            let access_token = auth_field(&auth_fields, "accessToken", vars);
+            let client_secret = auth_field(&auth_fields, "clientSecret", vars);
+            if !client_token.is_empty() && !access_token.is_empty() && !client_secret.is_empty() {
+                let mut nonce = auth_field(&auth_fields, "nonce", vars);
+                if nonce.is_empty() {
+                    nonce = auth::fresh_cnonce();
+                }
+                let mut timestamp = auth_field(&auth_fields, "timestamp", vars);
+                if timestamp.is_empty() {
+                    timestamp = auth::edgegrid_timestamp(chrono::Utc::now());
+                }
+                let body = prepared_body_bytes(&prepared.body);
+                let value = auth::edgegrid_authorization(
+                    &client_token,
+                    &access_token,
+                    &client_secret,
+                    &nonce,
+                    &timestamp,
+                    &body,
+                )?;
+                upsert_header(&mut prepared.headers, "Authorization", &value);
+            }
+        }
         _ => {}
     }
     let _ = options;
@@ -799,6 +893,25 @@ fn auth_field(fields: &[KeyValue], name: &str, vars: &Vars) -> String {
         .find(|f| f.key.eq_ignore_ascii_case(name) && f.enabled)
         .map(|f| vars::interpolate(&f.value, vars))
         .unwrap_or_default()
+}
+
+/// Reads the first non-empty field among `names` (aliases across formats).
+fn auth_field_first(fields: &[KeyValue], names: &[&str], vars: &Vars) -> String {
+    for name in names {
+        let value = auth_field(fields, name, vars);
+        if !value.is_empty() {
+            return value;
+        }
+    }
+    String::new()
+}
+
+/// The bytes a signing scheme sees for the request body.
+fn prepared_body_bytes(body: &PreparedBody) -> Vec<u8> {
+    match body {
+        PreparedBody::Text(bytes) => bytes.clone(),
+        _ => Vec::new(),
+    }
 }
 
 fn upsert_header(headers: &mut Vec<(String, String)>, name: &str, value: &str) {
@@ -922,8 +1035,7 @@ fn build_body(
                 .find(|row| row.enabled && !row.key.is_empty())
                 .map(|row| row.value.clone())
                 .unwrap_or_default();
-            let (file, content_type) = parse_file_annotation(&value)
-                .unwrap_or((value, None));
+            let (file, content_type) = parse_file_annotation(&value).unwrap_or((value, None));
             (
                 PreparedBody::File {
                     path: resolve_path(dir, &vars::interpolate(&file, vars)),

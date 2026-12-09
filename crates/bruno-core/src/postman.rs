@@ -18,8 +18,8 @@ use crate::model::{AuthMode, BodyKind, CollectionConfig, KeyValue, Request};
 /// Imports the Postman collection at `source` into a new folder inside
 /// `output_dir`. Returns the created collection root.
 pub fn import_postman(source: &Path, output_dir: &Path) -> Result<PathBuf> {
-    let text = fs::read_to_string(source)
-        .with_context(|| format!("reading {}", source.display()))?;
+    let text =
+        fs::read_to_string(source).with_context(|| format!("reading {}", source.display()))?;
     let root: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))
         .with_context(|| format!("parsing {}", source.display()))?;
     let name = root
@@ -34,10 +34,12 @@ pub fn import_postman(source: &Path, output_dir: &Path) -> Result<PathBuf> {
                 .unwrap_or("Imported")
                 .to_string()
         });
-    let items = root
-        .get("item")
-        .and_then(Value::as_array)
-        .ok_or_else(|| anyhow!("{}: no item array; is this a Postman v2 collection?", source.display()))?;
+    let items = root.get("item").and_then(Value::as_array).ok_or_else(|| {
+        anyhow!(
+            "{}: no item array; is this a Postman v2 collection?",
+            source.display()
+        )
+    })?;
 
     let target = unique_dir(output_dir, &crate::collection::sanitize_file_name(&name));
     create_collection(&target, &name)?;
@@ -160,7 +162,11 @@ fn import_request(name: &str, request: &Value) -> Result<Request> {
                 out.path_params = variables
                     .iter()
                     .filter_map(|row| {
-                        let key = row.get("key")?.as_str()?.trim_start_matches(':').to_string();
+                        let key = row
+                            .get("key")?
+                            .as_str()?
+                            .trim_start_matches(':')
+                            .to_string();
                         let value = row
                             .get("value")
                             .and_then(Value::as_str)
@@ -190,44 +196,44 @@ fn import_request(name: &str, request: &Value) -> Result<Request> {
     }
 
     if let Some(body) = request.get("body") {
-            let mode = body.get("mode").and_then(Value::as_str).unwrap_or("raw");
-            match mode {
-                "raw" => {
-                    let raw = body.get("raw").and_then(Value::as_str).unwrap_or_default();
-                    let language = body
-                        .get("options")
-                        .and_then(|options| options.get("raw"))
-                        .and_then(|options| options.get("language"))
-                        .and_then(Value::as_str)
-                        .unwrap_or("text");
-                    out.body_kind = if language == "json" {
-                        BodyKind::Json
-                    } else if language == "xml" {
-                        BodyKind::Xml
-                    } else {
-                        BodyKind::Text
-                    };
-                    out.body_text = raw.to_string();
-                }
-                "urlencoded" => {
-                    out.body_kind = BodyKind::FormUrlEncoded;
-                    out.body_form = params_list(body.get("urlencoded"));
-                }
-                "formdata" => {
-                    out.body_kind = BodyKind::MultipartForm;
-                    out.body_form = params_list(body.get("formdata"));
-                }
-                "file" => {
-                    out.body_kind = BodyKind::File;
-                    let src = body
-                        .get("file")
-                        .and_then(|file| file.get("src"))
-                        .and_then(Value::as_str)
-                        .unwrap_or_default();
-                    out.body_form = vec![KeyValue::new("file", src)];
-                }
-                _ => {}
+        let mode = body.get("mode").and_then(Value::as_str).unwrap_or("raw");
+        match mode {
+            "raw" => {
+                let raw = body.get("raw").and_then(Value::as_str).unwrap_or_default();
+                let language = body
+                    .get("options")
+                    .and_then(|options| options.get("raw"))
+                    .and_then(|options| options.get("language"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("text");
+                out.body_kind = if language == "json" {
+                    BodyKind::Json
+                } else if language == "xml" {
+                    BodyKind::Xml
+                } else {
+                    BodyKind::Text
+                };
+                out.body_text = raw.to_string();
             }
+            "urlencoded" => {
+                out.body_kind = BodyKind::FormUrlEncoded;
+                out.body_form = params_list(body.get("urlencoded"));
+            }
+            "formdata" => {
+                out.body_kind = BodyKind::MultipartForm;
+                out.body_form = params_list(body.get("formdata"));
+            }
+            "file" => {
+                out.body_kind = BodyKind::File;
+                let src = body
+                    .get("file")
+                    .and_then(|file| file.get("src"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                out.body_form = vec![KeyValue::new("file", src)];
+            }
+            _ => {}
+        }
     }
 
     if let Some(auth) = request.get("auth") {
@@ -265,7 +271,10 @@ fn auth_field(auth: &Value, group: &str, key: &str) -> String {
         .and_then(|list| {
             list.iter().find_map(|entry| {
                 if entry.get("key").and_then(Value::as_str) == Some(key) {
-                    entry.get("value").and_then(Value::as_str).map(str::to_string)
+                    entry
+                        .get("value")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
                 } else {
                     None
                 }

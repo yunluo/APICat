@@ -14,25 +14,25 @@ use bruno_core::collection::{
     duplicate_request, load_collection, rename_collection, rename_folder, rename_request,
     save_defaults, save_environment, save_item_seq, save_request,
 };
+use bruno_core::git;
 use bruno_core::history::{History, HistoryEntry};
 use bruno_core::model::{
     AuthMode, BodyKind, Collection, Item, ItemKind, KeyValue, Request, RequestDefaults,
 };
-use bruno_core::git;
 use bruno_core::openapi::import_openapi;
 use bruno_core::postman::import_postman;
 use bruno_core::runner::{run_path, run_single, RequestRun, RunOptions, RunSummary};
 use bruno_core::settings::{AppearanceMode, Settings, UiLanguage};
 mod i18n;
-use i18n::tr;
 use bruno_core::theme::{
-    entries as theme_entries, import_vscode, create_theme_file, themes_dir, ResolvedColors,
+    create_theme_file, entries as theme_entries, import_vscode, themes_dir, ResolvedColors,
     ThemeSet,
 };
 use cpui::{
-    Appearance, App, AppControl, Color, FileDialog, FileDialogOutcome, IconName, Key, Options,
+    App, AppControl, Appearance, Color, FileDialog, FileDialogOutcome, IconName, Key, Options,
     Response, Shortcut, Theme, Ui, Waker,
 };
+use i18n::tr;
 
 const METHODS: [&str; 8] = [
     "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE",
@@ -753,10 +753,7 @@ impl BrunoApp {
                 let Some(collection) = self.collection.as_ref() else {
                     return;
                 };
-                (
-                    collection.config.name.clone(),
-                    collection.defaults.clone(),
-                )
+                (collection.config.name.clone(), collection.defaults.clone())
             }
             SettingsTarget::Folder(path) => {
                 let Some(item) = self
@@ -787,8 +784,9 @@ impl BrunoApp {
                     return false;
                 };
                 let root = collection.root.clone();
-                rename_collection(&root, &self.settings_name)
-                    .and_then(|()| save_defaults(&root.join("collection.bru"), &self.settings_defaults, true))
+                rename_collection(&root, &self.settings_name).and_then(|()| {
+                    save_defaults(&root.join("collection.bru"), &self.settings_defaults, true)
+                })
             }
             SettingsTarget::Folder(path) => {
                 save_defaults(&path.join("folder.bru"), &self.settings_defaults, false)
@@ -1028,11 +1026,7 @@ impl BrunoApp {
                     }
                 }
                 TabAction::CloseRunner => {
-                    if self
-                        .runner
-                        .as_ref()
-                        .is_some_and(|runner| runner.running)
-                    {
+                    if self.runner.as_ref().is_some_and(|runner| runner.running) {
                         self.set_status("A run is in progress; wait for it to finish", true);
                     } else {
                         self.runner = None;
@@ -1199,7 +1193,11 @@ impl BrunoApp {
                         .ghost()
                         .small()
                         .w(40)
-                        .tooltip(if maximized { tr("Restore") } else { tr("Maximize") })
+                        .tooltip(if maximized {
+                            tr("Restore")
+                        } else {
+                            tr("Maximize")
+                        })
                         .clicked()
                     {
                         ui.set_window_maximized(!maximized);
@@ -1300,115 +1298,128 @@ impl BrunoApp {
             .bg(t.muted)
             .children(|ui| {
                 // Header.
-                ui.row().w_fill().px(10).pt(10).pb(4).gap(2).items_center().children(|ui| {
-                    ui.text(tr("COLLECTIONS")).text_sm().muted().font_bold();
-                });
-                ui.row().w_fill().px(6).pb(6).gap(2).items_center().children(|ui| {
-                    if ui
-                        .button("")
-                        .icon(IconName::FolderOpen)
-                        .icon_only()
-                        .ghost()
-                        .small()
-                        .tooltip("Open collection")
-                        .clicked()
-                    {
-                        ui.show_file_dialog(
-                            "open-collection",
-                            FileDialog::open_folder().title("Open Bruno collection"),
-                        );
-                    }
-                    if ui
-                        .button("")
-                        .icon(IconName::FilePlus)
-                        .icon_only()
-                        .ghost()
-                        .small()
-                        .tooltip(tr("New request"))
-                        .clicked()
-                    {
-                        self.begin_new_item(false);
-                        ui.open_dialog("new-item");
-                    }
-                    if ui
-                        .button("")
-                        .icon(IconName::FolderPlus)
-                        .icon_only()
-                        .ghost()
-                        .small()
-                        .tooltip(tr("New folder"))
-                        .clicked()
-                    {
-                        self.begin_new_item(true);
-                        ui.open_dialog("new-item");
-                    }
-                    ui.spacer();
-                    let more = ui
-                        .button("")
-                        .icon(IconName::More)
-                        .icon_only()
-                        .ghost()
-                        .small()
-                        .tooltip(tr("More"))
-                        .response();
-                    ui.dropdown_menu(&more).children(|ui| {
-                        if ui.menu_item(tr("New collection...")).clicked() {
-                            ui.open_dialog("new-collection");
-                        }
-                        if ui.menu_item(tr("Refresh collection")).clicked() {
-                            self.reload_collection();
-                        }
-                        ui.menu_separator();
-                        if ui.menu_item(tr("Collection settings")).clicked() {
-                            self.open_settings(SettingsTarget::Collection);
-                        }
-                        if ui.menu_item(tr("Import Postman collection...")).clicked() {
+                ui.row()
+                    .w_fill()
+                    .px(10)
+                    .pt(10)
+                    .pb(4)
+                    .gap(2)
+                    .items_center()
+                    .children(|ui| {
+                        ui.text(tr("COLLECTIONS")).text_sm().muted().font_bold();
+                    });
+                ui.row()
+                    .w_fill()
+                    .px(6)
+                    .pb(6)
+                    .gap(2)
+                    .items_center()
+                    .children(|ui| {
+                        if ui
+                            .button("")
+                            .icon(IconName::FolderOpen)
+                            .icon_only()
+                            .ghost()
+                            .small()
+                            .tooltip("Open collection")
+                            .clicked()
+                        {
                             ui.show_file_dialog(
-                                "import-postman",
-                                FileDialog::open_file()
-                                    .title("Import Postman collection")
-                                    .filter("Postman collection", &["json"]),
+                                "open-collection",
+                                FileDialog::open_folder().title("Open Bruno collection"),
                             );
                         }
-                        if ui.menu_item(tr("Import OpenAPI document...")).clicked() {
-                            ui.show_file_dialog(
-                                "import-openapi",
-                                FileDialog::open_file()
-                                    .title("Import OpenAPI document")
-                                    .filter("OpenAPI document", &["json", "yaml", "yml"]),
-                            );
+                        if ui
+                            .button("")
+                            .icon(IconName::FilePlus)
+                            .icon_only()
+                            .ghost()
+                            .small()
+                            .tooltip(tr("New request"))
+                            .clicked()
+                        {
+                            self.begin_new_item(false);
+                            ui.open_dialog("new-item");
                         }
-                        if ui.menu_item(tr("Run collection")).clicked() {
-                            let target = self
-                                .collection
-                                .as_ref()
-                                .map(|collection| collection.root.clone());
-                            if let Some(target) = target {
-                                let label = self
+                        if ui
+                            .button("")
+                            .icon(IconName::FolderPlus)
+                            .icon_only()
+                            .ghost()
+                            .small()
+                            .tooltip(tr("New folder"))
+                            .clicked()
+                        {
+                            self.begin_new_item(true);
+                            ui.open_dialog("new-item");
+                        }
+                        ui.spacer();
+                        let more = ui
+                            .button("")
+                            .icon(IconName::More)
+                            .icon_only()
+                            .ghost()
+                            .small()
+                            .tooltip(tr("More"))
+                            .response();
+                        ui.dropdown_menu(&more).children(|ui| {
+                            if ui.menu_item(tr("New collection...")).clicked() {
+                                ui.open_dialog("new-collection");
+                            }
+                            if ui.menu_item(tr("Refresh collection")).clicked() {
+                                self.reload_collection();
+                            }
+                            ui.menu_separator();
+                            if ui.menu_item(tr("Collection settings")).clicked() {
+                                self.open_settings(SettingsTarget::Collection);
+                            }
+                            if ui.menu_item(tr("Import Postman collection...")).clicked() {
+                                ui.show_file_dialog(
+                                    "import-postman",
+                                    FileDialog::open_file()
+                                        .title("Import Postman collection")
+                                        .filter("Postman collection", &["json"]),
+                                );
+                            }
+                            if ui.menu_item(tr("Import OpenAPI document...")).clicked() {
+                                ui.show_file_dialog(
+                                    "import-openapi",
+                                    FileDialog::open_file()
+                                        .title("Import OpenAPI document")
+                                        .filter("OpenAPI document", &["json", "yaml", "yml"]),
+                                );
+                            }
+                            if ui.menu_item(tr("Run collection")).clicked() {
+                                let target = self
                                     .collection
                                     .as_ref()
-                                    .map(|collection| collection.name().to_string())
-                                    .unwrap_or_else(|| "Collection".to_string());
-                                let waker = ui.waker();
-                                self.start_runner(target, label, waker);
+                                    .map(|collection| collection.root.clone());
+                                if let Some(target) = target {
+                                    let label = self
+                                        .collection
+                                        .as_ref()
+                                        .map(|collection| collection.name().to_string())
+                                        .unwrap_or_else(|| "Collection".to_string());
+                                    let waker = ui.waker();
+                                    self.start_runner(target, label, waker);
+                                }
                             }
-                        }
-                        if ui.menu_item(tr("History")).clicked() {
-                            ui.open_dialog("history");
-                        }
-                        if ui.menu_item(tr("Environments")).clicked() {
-                            self.begin_env_edit();
-                            ui.open_dialog("environments");
-                        }
-                        ui.menu_separator();
-                        if ui.menu_item(tr("Git...")).clicked() {
-                            self.git_loaded = false;
-                            self.git_error = None;
-                            self.git_status = None;
-                            ui.open_dialog("git");
-                        }
+                            if ui.menu_item(tr("History")).clicked() {
+                                ui.open_dialog("history");
+                            }
+                            if ui.menu_item(tr("Environments")).clicked() {
+                                self.begin_env_edit();
+                                ui.open_dialog("environments");
+                            }
+                            ui.menu_separator();
+                            if ui.menu_item(tr("Git...")).clicked() {
+                                self.git_loaded = false;
+                                self.git_error = None;
+                                self.git_status = None;
+                                ui.open_dialog("git");
+                            }
+                        });
                     });
-                });
                 // Search.
                 ui.row().w_fill().px(8).pb(6).children(|ui| {
                     ui.text_input(&mut self.search)
@@ -1482,18 +1493,16 @@ impl BrunoApp {
                             self.rename_name = name;
                             ui.open_dialog("rename-item");
                         }
-                        SidebarAction::Duplicate(path) => {
-                            match duplicate_request(&path) {
-                                Ok(new_path) => {
-                                    self.reload_collection();
-                                    self.open_request(new_path);
-                                    self.set_status("Request duplicated", false);
-                                }
-                                Err(error) => {
-                                    self.set_status(format!("Could not duplicate: {error}"), true)
-                                }
+                        SidebarAction::Duplicate(path) => match duplicate_request(&path) {
+                            Ok(new_path) => {
+                                self.reload_collection();
+                                self.open_request(new_path);
+                                self.set_status("Request duplicated", false);
                             }
-                        }
+                            Err(error) => {
+                                self.set_status(format!("Could not duplicate: {error}"), true)
+                            }
+                        },
                         SidebarAction::Delete(path, is_folder) => {
                             self.pending_delete = Some((path, is_folder));
                             ui.open_dialog("delete-item");
@@ -1626,9 +1635,7 @@ impl BrunoApp {
                             .when(active, |row| row.bg(t.background).border(1, t.border))
                             .when(!active, |row| row.hover(|style| style.bg(t.muted)))
                             .children_with_response(|ui| {
-                                ui.icon(IconName::Play)
-                                    .size(14)
-                                    .text_color(t.success);
+                                ui.icon(IconName::Play).size(14).text_color(t.success);
                                 ui.text(tr("Runner")).truncate();
                                 ui.spacer();
                                 if ui
@@ -1748,7 +1755,10 @@ impl BrunoApp {
     /// Loads (or reloads) the git status and recent log, synchronously:
     /// local queries are fast.
     fn refresh_git(&mut self) {
-        let Some(root) = self.collection.as_ref().map(|collection| collection.root.clone())
+        let Some(root) = self
+            .collection
+            .as_ref()
+            .map(|collection| collection.root.clone())
         else {
             return;
         };
@@ -1834,7 +1844,10 @@ impl BrunoApp {
             return;
         }
         let t = ui.theme();
-        let Some(root) = self.collection.as_ref().map(|collection| collection.root.clone())
+        let Some(root) = self
+            .collection
+            .as_ref()
+            .map(|collection| collection.root.clone())
         else {
             ui.close_dialog("git");
             return;
@@ -2012,46 +2025,53 @@ impl BrunoApp {
             let Some(runner) = self.runner.as_ref() else {
                 return false;
             };
-            ui.row().w_fill().p(10).gap(8).items_center().children(|ui| {
-                ui.icon(IconName::Play).size(16).text_color(t.success);
-                ui.text(tr("Runner")).font_bold();
-                ui.text(runner.label.clone()).muted().truncate();
-                if runner.running {
-                    ui.text("Running...").text_sm().muted();
-                }
-                if let Some(environment) = &runner.environment {
-                    ui.text(environment).text_sm().muted();
-                }
-                ui.spacer();
-            });
+            ui.row()
+                .w_fill()
+                .p(10)
+                .gap(8)
+                .items_center()
+                .children(|ui| {
+                    ui.icon(IconName::Play).size(16).text_color(t.success);
+                    ui.text(tr("Runner")).font_bold();
+                    ui.text(runner.label.clone()).muted().truncate();
+                    if runner.running {
+                        ui.text("Running...").text_sm().muted();
+                    }
+                    if let Some(environment) = &runner.environment {
+                        ui.text(environment).text_sm().muted();
+                    }
+                    ui.spacer();
+                });
             if let Some(error) = &runner.error {
                 ui.row().w_fill().px(10).children(|ui| {
                     ui.text(error.clone()).text_sm().text_color(t.danger);
                 });
             }
             if let Some(summary) = &runner.summary {
-                ui.row().w_fill().px(10).gap(12).items_center().children(|ui| {
-                    ui.text(format_args!(
-                        "Passed {}",
-                        summary.passed()
-                    ))
-                    .text_sm()
-                    .text_color(t.success);
-                    ui.text(format_args!("Failed {}", summary.failed()))
-                        .text_sm()
-                        .text_color(if summary.failed() > 0 {
-                            t.danger
-                        } else {
-                            t.muted_foreground
-                        });
-                    ui.text(format_args!("Skipped {}", summary.skipped()))
-                        .text_sm()
-                        .muted();
-                    ui.text(format_args!("{} ms", summary.duration_ms))
-                        .text_sm()
-                        .muted();
-                    ui.spacer();
-                });
+                ui.row()
+                    .w_fill()
+                    .px(10)
+                    .gap(12)
+                    .items_center()
+                    .children(|ui| {
+                        ui.text(format_args!("Passed {}", summary.passed()))
+                            .text_sm()
+                            .text_color(t.success);
+                        ui.text(format_args!("Failed {}", summary.failed()))
+                            .text_sm()
+                            .text_color(if summary.failed() > 0 {
+                                t.danger
+                            } else {
+                                t.muted_foreground
+                            });
+                        ui.text(format_args!("Skipped {}", summary.skipped()))
+                            .text_sm()
+                            .muted();
+                        ui.text(format_args!("{} ms", summary.duration_ms))
+                            .text_sm()
+                            .muted();
+                        ui.spacer();
+                    });
                 ui.separator();
                 ui.scroll().h_fill().px(10).children(|ui| {
                     for run in &summary.runs {
@@ -2287,8 +2307,10 @@ impl BrunoApp {
             .title(format_args!("Delete {kind}"))
             .children(|ui| {
                 if is_folder {
-                    ui.text(tr("Delete the folder {name} and everything in it?")
-                        .replace("{name}", &name));
+                    ui.text(
+                        tr("Delete the folder {name} and everything in it?")
+                            .replace("{name}", &name),
+                    );
                 } else {
                     ui.text(tr("Delete the request {name}?").replace("{name}", &name));
                 }
@@ -2332,72 +2354,79 @@ impl BrunoApp {
         };
         let mut save = false;
         let mut close = false;
-        ui.dialog("settings-dialog")
-            .title(title)
-            .children(|ui| {
-                let tabs = settings_tabs();
-                ui.tabs(&mut self.settings_tab, &tabs).line();
-                ui.separator();
-                let defaults = &mut self.settings_defaults;
-                match self.settings_tab {
-                    0 => {
-                        ui.text(tr("Name")).text_sm().muted().font_bold();
-                        ui.text_input(&mut self.settings_name).w_fill();
-                        ui.text(format_args!(
-                            "Stored in the {scope_label} settings file."
-                        ))
+        ui.dialog("settings-dialog").title(title).children(|ui| {
+            let tabs = settings_tabs();
+            ui.tabs(&mut self.settings_tab, &tabs).line();
+            ui.separator();
+            let defaults = &mut self.settings_defaults;
+            match self.settings_tab {
+                0 => {
+                    ui.text(tr("Name")).text_sm().muted().font_bold();
+                    ui.text_input(&mut self.settings_name).w_fill();
+                    ui.text(format_args!("Stored in the {scope_label} settings file."))
                         .text_sm()
                         .muted();
-                    }
-                    1 => {
-                        ui.text(tr("Headers")).text_sm().muted().font_bold();
-                        kv_editor(ui, &mut defaults.headers, "Header", tr("Value"));
-                    }
-                    2 => {
-                        auth_editor(ui, &mut defaults.auth_mode, &mut defaults.auth_fields);
-                    }
-                    3 => {
-                        ui.text(tr("Pre-request variables"))
-                            .text_sm()
-                            .muted()
-                            .font_bold();
-                        kv_editor(ui, &mut defaults.vars_pre, "Variable", tr("Value"));
-                        ui.separator();
-                        ui.text(tr("Post-response variables"))
-                            .text_sm()
-                            .muted()
-                            .font_bold();
-                        kv_editor(ui, &mut defaults.vars_post, "Variable", tr("Value"));
-                    }
-                    4 => {
-                        ui.text(tr("Pre-request script")).text_sm().muted().font_bold();
-                        ui.text_input(&mut defaults.script_pre)
-                            .multiline(8)
-                            .w_fill();
-                        ui.separator();
-                        ui.text(tr("Post-response script")).text_sm().muted().font_bold();
-                        ui.text_input(&mut defaults.script_post)
-                            .multiline(8)
-                            .w_fill();
-                    }
-                    5 => {
-                        ui.text(tr("Tests")).text_sm().muted().font_bold();
-                        ui.text_input(&mut defaults.tests).multiline(12).w_fill();
-                    }
-                    _ => {
-                        ui.text(tr("Documentation")).text_sm().muted().font_bold();
-                        ui.text_input(&mut defaults.docs).multiline(14).w_fill();
-                    }
                 }
-                ui.row().justify_end().gap(8).children(|ui| {
-                    if ui.button(tr("Cancel")).outline().clicked() {
-                        close = true;
-                    }
-                    if ui.button(tr("Save")).primary().icon(IconName::Save).clicked() {
-                        save = true;
-                    }
-                });
+                1 => {
+                    ui.text(tr("Headers")).text_sm().muted().font_bold();
+                    kv_editor(ui, &mut defaults.headers, "Header", tr("Value"));
+                }
+                2 => {
+                    auth_editor(ui, &mut defaults.auth_mode, &mut defaults.auth_fields);
+                }
+                3 => {
+                    ui.text(tr("Pre-request variables"))
+                        .text_sm()
+                        .muted()
+                        .font_bold();
+                    kv_editor(ui, &mut defaults.vars_pre, "Variable", tr("Value"));
+                    ui.separator();
+                    ui.text(tr("Post-response variables"))
+                        .text_sm()
+                        .muted()
+                        .font_bold();
+                    kv_editor(ui, &mut defaults.vars_post, "Variable", tr("Value"));
+                }
+                4 => {
+                    ui.text(tr("Pre-request script"))
+                        .text_sm()
+                        .muted()
+                        .font_bold();
+                    ui.text_input(&mut defaults.script_pre)
+                        .multiline(8)
+                        .w_fill();
+                    ui.separator();
+                    ui.text(tr("Post-response script"))
+                        .text_sm()
+                        .muted()
+                        .font_bold();
+                    ui.text_input(&mut defaults.script_post)
+                        .multiline(8)
+                        .w_fill();
+                }
+                5 => {
+                    ui.text(tr("Tests")).text_sm().muted().font_bold();
+                    ui.text_input(&mut defaults.tests).multiline(12).w_fill();
+                }
+                _ => {
+                    ui.text(tr("Documentation")).text_sm().muted().font_bold();
+                    ui.text_input(&mut defaults.docs).multiline(14).w_fill();
+                }
+            }
+            ui.row().justify_end().gap(8).children(|ui| {
+                if ui.button(tr("Cancel")).outline().clicked() {
+                    close = true;
+                }
+                if ui
+                    .button(tr("Save"))
+                    .primary()
+                    .icon(IconName::Save)
+                    .clicked()
+                {
+                    save = true;
+                }
             });
+        });
         if save && self.save_settings() {
             self.settings_target = None;
             ui.close_dialog("settings-dialog");
@@ -2506,11 +2535,10 @@ impl BrunoApp {
         // Reload user themes so newly dropped files show up.
         self.theme_set = ThemeSet::load(&themes_dir());
         ui.text(tr("Light theme")).text_sm().muted().font_bold();
-        let light: Vec<(String, String)> =
-            theme_entries(&self.theme_set, false)
-                .into_iter()
-                .map(|entry| (entry.id.clone(), entry.name.clone()))
-                .collect();
+        let light: Vec<(String, String)> = theme_entries(&self.theme_set, false)
+            .into_iter()
+            .map(|entry| (entry.id.clone(), entry.name.clone()))
+            .collect();
         let light_ref: Vec<(String, &str)> = light
             .iter()
             .map(|(id, name)| (id.clone(), name.as_str()))
@@ -2565,10 +2593,7 @@ impl BrunoApp {
                     }
                     let _ = self.settings.save();
                     self.theme_dirty = true;
-                    self.set_status(
-                        format!("Created theme file {}", path.display()),
-                        false,
-                    );
+                    self.set_status(format!("Created theme file {}", path.display()), false);
                 }
                 Err(error) => self.set_status(format!("Could not create theme: {error}"), true),
             }
@@ -2642,11 +2667,7 @@ impl BrunoApp {
     fn prefs_keybindings(&mut self, ui: &mut Ui<'_>) {
         for (shortcut, description) in keybindings() {
             ui.row().w_fill().gap(16).items_center().children(|ui| {
-                ui.text(shortcut)
-                    .mono()
-                    .text_sm()
-                    .font_bold()
-                    .w(140);
+                ui.text(shortcut).mono().text_sm().font_bold().w(140);
                 ui.text(description).text_sm().muted();
             });
         }
@@ -2676,20 +2697,27 @@ impl BrunoApp {
             return;
         };
         let mut choice = 0usize;
-        ui.dialog("close-tab").title(tr("Unsaved changes")).children(|ui| {
-            ui.text(tr("Save changes to {name} before closing?").replace("{name}", &name));
-            ui.row().justify_end().gap(8).children(|ui| {
-                if ui.button(tr("Cancel")).outline().clicked() {
-                    choice = 3;
-                }
-                if ui.button(tr("Discard")).danger().clicked() {
-                    choice = 2;
-                }
-                if ui.button(tr("Save and close")).primary().icon(IconName::Save).clicked() {
-                    choice = 1;
-                }
+        ui.dialog("close-tab")
+            .title(tr("Unsaved changes"))
+            .children(|ui| {
+                ui.text(tr("Save changes to {name} before closing?").replace("{name}", &name));
+                ui.row().justify_end().gap(8).children(|ui| {
+                    if ui.button(tr("Cancel")).outline().clicked() {
+                        choice = 3;
+                    }
+                    if ui.button(tr("Discard")).danger().clicked() {
+                        choice = 2;
+                    }
+                    if ui
+                        .button(tr("Save and close"))
+                        .primary()
+                        .icon(IconName::Save)
+                        .clicked()
+                    {
+                        choice = 1;
+                    }
+                });
             });
-        });
         match choice {
             1 => {
                 if self.save_editor_at(index) {
@@ -2727,12 +2755,11 @@ impl BrunoApp {
                 &mut self.new_item_kind,
                 &[(0usize, tr("Request")), (1, tr("Folder"))],
             );
-            ui.text_input(&mut self.new_item_name).placeholder(tr("Name"));
-            ui.text(
-                tr("in {}").replace("{}", &self.new_item_parent.display().to_string()),
-            )
-            .text_sm()
-            .muted();
+            ui.text_input(&mut self.new_item_name)
+                .placeholder(tr("Name"));
+            ui.text(tr("in {}").replace("{}", &self.new_item_parent.display().to_string()))
+                .text_sm()
+                .muted();
             ui.row().justify_end().gap(8).children(|ui| {
                 if ui.button(tr("Cancel")).outline().clicked() {
                     cancel = true;
@@ -2835,7 +2862,12 @@ impl BrunoApp {
                     if ui.button(tr("Cancel")).outline().clicked() {
                         cancel = true;
                     }
-                    if ui.button(tr("Save")).primary().icon(IconName::Save).clicked() {
+                    if ui
+                        .button(tr("Save"))
+                        .primary()
+                        .icon(IconName::Save)
+                        .clicked()
+                    {
                         save = true;
                     }
                 });
@@ -2951,7 +2983,9 @@ impl App for BrunoApp {
                     Ok(()) => {
                         self.set_status(format!("Response saved to {}", path.display()), false)
                     }
-                    Err(error) => self.set_status(format!("Could not save response: {error}"), true),
+                    Err(error) => {
+                        self.set_status(format!("Could not save response: {error}"), true)
+                    }
                 }
             }
         }
@@ -3007,7 +3041,10 @@ impl App for BrunoApp {
         }
         // Language: resolve once per frame, then feed the framework locale.
         {
-            let tag = cpui::preferred_languages().first().cloned().unwrap_or_default();
+            let tag = cpui::preferred_languages()
+                .first()
+                .cloned()
+                .unwrap_or_default();
             i18n::set_lang(i18n::resolve(self.settings.language.setting(), &tag));
         }
         ui.set_locale(match self.settings.language {
@@ -3181,10 +3218,9 @@ fn render_row(
                     .muted();
             });
         let response = given.unwrap_or(row_response);
-        if response.clicked()
-            && !collapsed.remove(&item.path) {
-                collapsed.insert(item.path.clone());
-            }
+        if response.clicked() && !collapsed.remove(&item.path) {
+            collapsed.insert(item.path.clone());
+        }
         if response.secondary_clicked() {
             ui.context_menu(&response).children(|ui| {
                 if ui.menu_item(tr("New request")).clicked() {
@@ -3341,8 +3377,6 @@ fn kv_editor(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>, key_hint: &str, value_hi
     });
 }
 
-
-
 fn auth_field_mut<'a>(fields: &'a mut Vec<KeyValue>, key: &str) -> &'a mut String {
     let index = fields
         .iter()
@@ -3380,7 +3414,11 @@ fn request_panel(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
                 .w_fill();
             let submitted = url.submitted();
             if ui
-                .button(if editor.dirty() { tr("Save *") } else { tr("Save") })
+                .button(if editor.dirty() {
+                    tr("Save *")
+                } else {
+                    tr("Save")
+                })
                 .small()
                 .outline()
                 .icon(IconName::Save)
@@ -3389,7 +3427,11 @@ fn request_panel(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
                 action = EditorAction::Save;
             }
             if ui
-                .button(if editor.dirty() { tr("Send *") } else { tr("Send") })
+                .button(if editor.dirty() {
+                    tr("Send *")
+                } else {
+                    tr("Send")
+                })
                 .primary()
                 .icon(IconName::Send)
                 .clicked()
@@ -3402,7 +3444,10 @@ fn request_panel(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
         ui.tabs(&mut editor.tab, &tabs).line();
         ui.scroll().h_fill().children(|ui| match editor.tab {
             0 => {
-                ui.text(tr("Query parameters")).text_sm().muted().font_bold();
+                ui.text(tr("Query parameters"))
+                    .text_sm()
+                    .muted()
+                    .font_bold();
                 kv_editor(ui, &mut editor.request.query, tr("Key"), tr("Value"));
                 ui.separator();
                 ui.text(tr("Path parameters")).text_sm().muted().font_bold();
@@ -3428,12 +3473,18 @@ fn request_panel(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
                 kv_editor(ui, &mut editor.request.vars_post, "Variable", tr("Value"));
             }
             5 => {
-                ui.text(tr("Pre-request script")).text_sm().muted().font_bold();
+                ui.text(tr("Pre-request script"))
+                    .text_sm()
+                    .muted()
+                    .font_bold();
                 ui.text_input(&mut editor.request.script_pre)
                     .multiline(10)
                     .w_fill();
                 ui.separator();
-                ui.text(tr("Post-response script")).text_sm().muted().font_bold();
+                ui.text(tr("Post-response script"))
+                    .text_sm()
+                    .muted()
+                    .font_bold();
                 ui.text_input(&mut editor.request.script_post)
                     .multiline(10)
                     .w_fill();
@@ -3495,15 +3546,15 @@ fn body_tab(ui: &mut Ui<'_>, editor: &mut Editor) {
             editor.request.body_kind = BodyKind::ALL[index];
         }
         if editor.request.body_kind == BodyKind::Json
-            && ui.button(tr("Format JSON")).small().outline().clicked() {
-                if let Ok(value) =
-                    serde_json::from_str::<serde_json::Value>(&editor.request.body_text)
-                {
-                    if let Ok(pretty) = serde_json::to_string_pretty(&value) {
-                        editor.request.body_text = pretty;
-                    }
+            && ui.button(tr("Format JSON")).small().outline().clicked()
+        {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&editor.request.body_text)
+            {
+                if let Ok(pretty) = serde_json::to_string_pretty(&value) {
+                    editor.request.body_text = pretty;
                 }
             }
+        }
     });
     match editor.request.body_kind {
         BodyKind::None => {
@@ -3544,7 +3595,12 @@ fn auth_tab(ui: &mut Ui<'_>, editor: &mut Editor) {
 
 /// The auth editor shared by the request pane and the settings dialogs.
 fn auth_editor(ui: &mut Ui<'_>, mode: &mut AuthMode, fields: &mut Vec<KeyValue>) {
-    let modes = AuthMode::BASIC_MODES;
+    let mut modes = AuthMode::SUPPORTED_MODES.to_vec();
+    // Keep modes found in existing files selectable even when the core
+    // cannot execute them yet, so opening a file never silently rewrites it.
+    if !modes.contains(mode) {
+        modes.push(*mode);
+    }
     let labels: Vec<(usize, &str)> = modes
         .iter()
         .enumerate()
@@ -3568,9 +3624,11 @@ fn auth_editor(ui: &mut Ui<'_>, mode: &mut AuthMode, fields: &mut Vec<KeyValue>)
                 .text_sm();
         }
         AuthMode::Inherit => {
-            ui.text(tr("Uses the auth configured on the parent folder or collection."))
-                .muted()
-                .text_sm();
+            ui.text(tr(
+                "Uses the auth configured on the parent folder or collection.",
+            ))
+            .muted()
+            .text_sm();
         }
         AuthMode::Basic => {
             ui.text(tr("Username")).text_sm().muted();
@@ -3616,6 +3674,98 @@ fn auth_editor(ui: &mut Ui<'_>, mode: &mut AuthMode, fields: &mut Vec<KeyValue>)
                 *auth_field_mut(fields, "placement") = target.to_string();
             }
         }
+        AuthMode::Digest | AuthMode::Wsse => {
+            ui.text(tr("Username")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "username")).w_fill();
+            ui.text(tr("Password")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "password"))
+                .password()
+                .w_fill();
+        }
+        AuthMode::OAuth2 => {
+            ui.text(tr("Grant type")).text_sm().muted();
+            let mut grant = if auth_field_str(fields, "grant_type").eq_ignore_ascii_case("password")
+            {
+                1
+            } else {
+                0
+            };
+            if ui
+                .select(
+                    &mut grant,
+                    &[
+                        (0usize, tr("Client Credentials")),
+                        (1, tr("Password Credentials")),
+                    ],
+                )
+                .w_fill()
+                .changed()
+            {
+                *auth_field_mut(fields, "grant_type") = if grant == 1 {
+                    "password".to_string()
+                } else {
+                    "client_credentials".to_string()
+                };
+            }
+            ui.text(tr("Access token URL")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "access_token_url"))
+                .w_fill();
+            ui.text(tr("Client ID")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "client_id")).w_fill();
+            ui.text(tr("Client secret")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "client_secret"))
+                .password()
+                .w_fill();
+            ui.text(tr("Scope")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "scope")).w_fill();
+            if auth_field_str(fields, "grant_type").eq_ignore_ascii_case("password") {
+                ui.text(tr("Username")).text_sm().muted();
+                ui.text_input(auth_field_mut(fields, "username")).w_fill();
+                ui.text(tr("Password")).text_sm().muted();
+                ui.text_input(auth_field_mut(fields, "password"))
+                    .password()
+                    .w_fill();
+            }
+        }
+        AuthMode::AwsV4 => {
+            ui.text(tr("Access key ID")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "accessKeyId"))
+                .w_fill();
+            ui.text(tr("Secret access key")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "secretAccessKey"))
+                .password()
+                .w_fill();
+            ui.text(tr("Session token")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "sessionToken"))
+                .password()
+                .w_fill();
+            ui.text(tr("Service")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "service")).w_fill();
+            ui.text(tr("Region")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "region")).w_fill();
+        }
+        AuthMode::EdgeGrid => {
+            ui.text(tr("Client token")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "clientToken"))
+                .password()
+                .w_fill();
+            ui.text(tr("Access token")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "accessToken"))
+                .password()
+                .w_fill();
+            ui.text(tr("Client secret")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "clientSecret"))
+                .password()
+                .w_fill();
+            ui.text(tr("Nonce")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "nonce"))
+                .placeholder(tr("Auto-generated"))
+                .w_fill();
+            ui.text(tr("Timestamp")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "timestamp"))
+                .placeholder("20260101T00:00:00+0000")
+                .w_fill();
+        }
         _ => {
             ui.text(tr("This auth mode is not supported by the Rust core yet."))
                 .muted();
@@ -3634,13 +3784,19 @@ fn auth_field_str(fields: &[KeyValue], key: &str) -> String {
 
 fn settings_tab(ui: &mut Ui<'_>, editor: &mut Editor) {
     let t = ui.theme();
-    ui.text(tr("Request settings")).text_sm().muted().font_bold();
+    ui.text(tr("Request settings"))
+        .text_sm()
+        .muted()
+        .font_bold();
     let mut follow = editor.request.follow_redirects.unwrap_or(true);
     if ui.checkbox(&mut follow, tr("Follow redirects")).changed() {
         editor.request.follow_redirects = Some(follow);
     }
     let mut verify = editor.request.verify_tls.unwrap_or(true);
-    if ui.checkbox(&mut verify, tr("Verify TLS certificate")).changed() {
+    if ui
+        .checkbox(&mut verify, tr("Verify TLS certificate"))
+        .changed()
+    {
         editor.request.verify_tls = Some(verify);
     }
     let mut encode = editor.request.encode_url.unwrap_or(false);
@@ -3852,10 +4008,14 @@ fn response_tests(ui: &mut Ui<'_>, run: &RequestRun) {
             t.danger
         };
         ui.row().w_fill().gap(8).children(|ui| {
-            ui.text(if assertion.passed { tr("PASS") } else { tr("FAIL") })
-                .mono()
-                .text_sm()
-                .text_color(color);
+            ui.text(if assertion.passed {
+                tr("PASS")
+            } else {
+                tr("FAIL")
+            })
+            .mono()
+            .text_sm()
+            .text_color(color);
             ui.text(format_args!("{} = {}", assertion.name, assertion.expected))
                 .mono();
         });
@@ -3924,7 +4084,9 @@ fn response_timeline(ui: &mut Ui<'_>, run: &RequestRun) {
     });
     ui.row().w_fill().gap(8).children(|ui| {
         ui.text(tr("Duration")).text_sm().muted().w(120);
-        ui.text(format_args!("{} ms", run.duration_ms)).mono().text_sm();
+        ui.text(format_args!("{} ms", run.duration_ms))
+            .mono()
+            .text_sm();
     });
     ui.row().w_fill().gap(8).children(|ui| {
         ui.text(tr("Response size")).text_sm().muted().w(120);
@@ -4017,16 +4179,23 @@ fn cpui_appearance(mode: AppearanceMode) -> Appearance {
     }
 }
 
-#[cfg(test)]
-fn color_hex(color: Color) -> u32 {
-    let byte = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u32;
-    (byte(color.r) << 16) | (byte(color.g) << 8) | byte(color.b)
+fn main() -> Result<(), cpui::Error> {
+    let initial = std::env::args().nth(1).map(PathBuf::from);
+    let icon = cpui::Bitmap::from_png(LOGO_PNG).ok();
+    let mut options = Options::new("Bruno")
+        .size(1360, 860)
+        .min_size(960, 600)
+        .decorations(false);
+    if let Some(icon) = icon {
+        options = options.icon(icon);
+    }
+    cpui::run(options, BrunoApp::new(initial))
 }
 
 #[cfg(test)]
 mod render_tests {
     use super::*;
-    use bruno_core::theme::{ResolvedColors, ThemeSet};
+    use bruno_core::theme::ThemeSet;
     use cpui::{Context, Offscreen};
 
     struct Demo {
@@ -4082,17 +4251,4 @@ mod render_tests {
             "text input should be dark, got {r:02x}{g:02x}{b:02x}"
         );
     }
-}
-
-fn main() -> Result<(), cpui::Error> {
-    let initial = std::env::args().nth(1).map(PathBuf::from);
-    let icon = cpui::Bitmap::from_png(LOGO_PNG).ok();
-    let mut options = Options::new("Bruno")
-        .size(1360, 860)
-        .min_size(960, 600)
-        .decorations(false);
-    if let Some(icon) = icon {
-        options = options.icon(icon);
-    }
-    cpui::run(options, BrunoApp::new(initial))
 }

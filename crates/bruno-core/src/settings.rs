@@ -149,12 +149,14 @@ mod tests {
     fn round_trips_settings() {
         let path = std::env::temp_dir().join("bruno-settings-test.json");
         let _ = fs::remove_file(&path);
-        let mut settings = Settings::default();
-        settings.appearance = AppearanceMode::Dark;
-        settings.light_theme = "solar-light".to_string();
-        settings.dark_theme = "solar-dark".to_string();
-        settings.font_size = 14.0;
-        settings.horizontal_layout = false;
+        let settings = Settings {
+            appearance: AppearanceMode::Dark,
+            light_theme: "solar-light".to_string(),
+            dark_theme: "solar-dark".to_string(),
+            font_size: 14.0,
+            horizontal_layout: false,
+            ..Settings::default()
+        };
         settings.save_to(&path).expect("save");
         let loaded = Settings::load_from(&path).expect("load");
         assert_eq!(loaded, settings);
