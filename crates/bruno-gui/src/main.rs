@@ -28,6 +28,7 @@ use bruno_core::model::{
 use bruno_core::openapi::import_openapi;
 use bruno_core::postman::import_postman;
 use bruno_core::runner::{run_path, run_single, RequestRun, RunOptions, RunSummary};
+use bruno_core::search::search;
 use bruno_core::settings::{AppearanceMode, Settings, UiLanguage};
 use bruno_core::sse::SseEvent;
 mod i18n;
@@ -135,6 +136,7 @@ fn keybindings() -> Vec<(&'static str, String)> {
         ("Ctrl+Tab", tr("Next tab")),
         ("Ctrl+Shift+Tab", tr("Previous tab")),
         ("Ctrl+,", tr("Open preferences")),
+        ("Ctrl+Shift+F", tr("Global search")),
     ]
     .into_iter()
     .map(|(key, text)| (key, text.to_string()))
@@ -303,6 +305,8 @@ struct BrunoApp {
     rename_name: String,
     pending_delete: Option<(PathBuf, bool)>,
     runner: Option<RunnerState>,
+    global_search_open: bool,
+    global_search_query: String,
     runner_active: bool,
     runner_rx: Option<Receiver<Result<RunSummary, String>>>,
     git_status: Option<git::GitStatus>,
@@ -395,6 +399,8 @@ impl BrunoApp {
             settings_http_version: String::new(),
             settings_location: PathBuf::new(),
             settings_stats: (0, 0, 0),
+            global_search_open: false,
+            global_search_query: String::new(),
             settings_proxy: ProxyConfig::default(),
             settings_proxy_port: String::new(),
             settings_certs: ClientCertificateSettings::default(),
@@ -1562,6 +1568,18 @@ impl BrunoApp {
                             self.begin_new_item(true);
                             ui.open_dialog("new-item");
                         }
+                        if ui
+                            .button("")
+                            .icon(IconName::Search)
+                            .icon_only()
+                            .ghost()
+                            .small()
+                            .tooltip(tr("Global search"))
+                            .clicked()
+                        {
+                            self.global_search_open = true;
+                            ui.open_dialog("global-search");
+                        }
                         ui.spacer();
                         let more = ui
                             .button("")
@@ -2481,6 +2499,7 @@ impl BrunoApp {
         self.new_collection_dialog(ui);
         self.environments_dialog(ui);
         self.history_sheet(ui);
+        self.global_search_dialog(ui);
         self.close_tab_dialog(ui);
         self.rename_item_dialog(ui);
         self.delete_item_dialog(ui);
@@ -3161,6 +3180,79 @@ impl BrunoApp {
         }
     }
 
+    /// The cross-request global search modal.
+    fn global_search_dialog(&mut self, ui: &mut Ui<'_>) {
+        if !self.global_search_open {
+            return;
+        }
+        let mut chosen: Option<PathBuf> = None;
+        ui.dialog("global-search")
+            .title(tr("Global search"))
+            .children(|ui| {
+                ui.text_input(&mut self.global_search_query)
+                    .placeholder(tr("Search names, URLs, headers and bodies"))
+                    .w_fill();
+                let Some(collection) = self.collection.as_ref() else {
+                    ui.text(tr("Open a collection to search inside it."))
+                        .text_sm()
+                        .muted();
+                    return;
+                };
+                let hits = search(collection, &self.global_search_query);
+                if self.global_search_query.trim().is_empty() {
+                    ui.text(tr("Type to search across every request in the collection."))
+                        .text_sm()
+                        .muted();
+                    return;
+                }
+                if hits.is_empty() {
+                    ui.text(tr("No matching requests.")).text_sm().muted();
+                    return;
+                }
+                ui.scroll().h(360).w_fill().children(|ui| {
+                    let t = ui.theme();
+                    for hit in &hits {
+                        let (_, response) = ui
+                            .row()
+                            .w_fill()
+                            .p(6)
+                            .gap(8)
+                            .items_center()
+                            .rounded(t.radius_sm)
+                            .hover(|style| style.bg(t.muted))
+                            .children_with_response(|ui| {
+                                ui.text(hit.method.clone())
+                                    .mono()
+                                    .font_bold()
+                                    .w(44)
+                                    .text_color(method_color(&t, &hit.method));
+                                ui.column().gap(1).children(|ui| {
+                                    ui.text(hit.name.clone()).font_bold();
+                                    ui.text(format_args!(
+                                        "{}: {}",
+                                        tr(hit.field.label()),
+                                        hit.snippet
+                                    ))
+                                    .text_sm()
+                                    .muted()
+                                    .truncate();
+                                });
+                                ui.spacer();
+                            });
+                        if response.clicked() {
+                            chosen = Some(hit.path.clone());
+                        }
+                    }
+                });
+            });
+        if let Some(path) = chosen {
+            ui.close_dialog("global-search");
+            self.global_search_open = false;
+            self.global_search_query.clear();
+            self.open_request(path);
+        }
+    }
+
     fn history_sheet(&mut self, ui: &mut Ui<'_>) {
         let mut chosen: Option<usize> = None;
         let entries = &self.history.entries;
@@ -3311,6 +3403,10 @@ impl App for BrunoApp {
         }
         if ui.shortcut_pressed(Shortcut::command(',')) {
             ui.open_dialog("preferences");
+        }
+        if ui.shortcut_pressed(Shortcut::command('f').shift()) && self.collection.is_some() {
+            self.global_search_open = true;
+            ui.open_dialog("global-search");
         }
         if ui.shortcut_pressed(Shortcut::command(Key::Tab).shift()) {
             self.cycle_tab(-1);

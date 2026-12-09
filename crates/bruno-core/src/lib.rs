@@ -17,6 +17,7 @@ pub mod postman;
 pub mod report;
 pub mod runner;
 pub mod script;
+pub mod search;
 pub mod settings;
 pub mod sse;
 pub mod theme;
