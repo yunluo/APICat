@@ -332,6 +332,34 @@ pub fn run_single(
     )
 }
 
+/// The effective HTTP options for one request, shared by the runner and the
+/// desktop app's GraphQL schema introspection.
+pub fn http_options_for(
+    collection: &Collection,
+    request: &Request,
+    options: &RunOptions,
+) -> HttpOptions {
+    HttpOptions {
+        timeout_ms: request.timeout_ms.or(options.timeout_ms).unwrap_or(30_000),
+        follow_redirects: request
+            .follow_redirects
+            .or(options.follow_redirects)
+            .unwrap_or(true),
+        verify_tls: request.verify_tls.unwrap_or(true),
+        insecure: options.insecure,
+        proxy: collection.config.proxy.clone(),
+        client_certificates: collection.config.client_certificates.clone(),
+        collection_root: Some(collection.root.clone()),
+        http_version: collection
+            .config
+            .http
+            .as_ref()
+            .and_then(|http| http.version.clone()),
+        cancel: options.cancel.clone(),
+        ..HttpOptions::default()
+    }
+}
+
 fn execute_request(
     collection: &Collection,
     path: &Path,
@@ -421,25 +449,7 @@ fn execute_request(
     run.url = prepared.url.clone();
     run.sent_headers = prepared.headers.clone();
     run.sent_body = prepared.body.body_text();
-    let http_options = HttpOptions {
-        timeout_ms: request.timeout_ms.or(options.timeout_ms).unwrap_or(30_000),
-        follow_redirects: request
-            .follow_redirects
-            .or(options.follow_redirects)
-            .unwrap_or(true),
-        verify_tls: request.verify_tls.unwrap_or(true),
-        insecure: options.insecure,
-        proxy: collection.config.proxy.clone(),
-        client_certificates: collection.config.client_certificates.clone(),
-        collection_root: Some(collection.root.clone()),
-        http_version: collection
-            .config
-            .http
-            .as_ref()
-            .and_then(|http| http.version.clone()),
-        cancel: options.cancel.clone(),
-        ..HttpOptions::default()
-    };
+    let http_options = http_options_for(collection, request, options);
     let response =
         match http::send_with_events(&prepared, &http_options, options.on_event.as_deref()) {
             Ok(response) => response,

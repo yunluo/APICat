@@ -8,6 +8,7 @@ pub mod bru;
 pub mod collection;
 pub mod cookies;
 pub mod git;
+pub mod graphql;
 pub mod history;
 pub mod http;
 pub mod model;

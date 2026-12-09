@@ -27,3 +27,21 @@
 - **v1 旧格式**（`body(type=json)` 平铺语法）：不支持，官方 2.0 亦以 v2 为主。
 - **多个 auth 段的激活规则**：无 `auth:` 选择器时我们激活第一个块（上游行为待进一步确认）。
 - 变量行的 `@description` 注解在写回时不保留（解析时丢弃）。
+
+## 功能批次核对记录
+
+### GraphQL Schema 内省（2026-12-09）
+
+对照官方源码：`bruno-electron/src/ipc/network/prepare-gql-introspection-request.js`、`RequestPane/GraphQLRequestPane`、`GraphQLSchemaActions`。
+
+| 项 | 官方 | 我们 | 结果 |
+|---|---|---|---|
+| 内省请求 | POST + `Content-Type: application/json`，body 只有 `{ query }` | 同（曾多送 operationName/variables，已修正） | ✅ 已对齐 |
+| Accept 头 | `Accept: application/json` | 同（已补） | ✅ 已对齐 |
+| 认证头 | `setAuthHeaders` 重放认证 | 复用已发送请求的头（内含认证结果，Digest/NTLM 已协商完成） | ✅ 等价 |
+| 端点 | 变量插值后的 endpoint | `run.url`（插值后） | ✅ 等价 |
+| 内省查询 | `getIntrospectionQuery()`（graphql.js 完整版） | 标准精简版（不含废弃字段细节） | 🟡 功能等价 |
+| UI | Docs 面板 + QueryBuilder（CodeMirror，可点击字段插入查询） | 响应区 **Schema** 标签页：Query/Mutation/Subscription 分节 + 类型列表 + 过滤搜索 | 🟡 功能对应（无编辑器增强） |
+| Schema 加载时机 | 发送后自动 | 发送成功后自动 | ✅ 一致 |
+
+差异已记入 `feature-parity.md` 的 GraphQL 行。

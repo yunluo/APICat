@@ -35,7 +35,7 @@
 | HTTP/1.1 | ✅ | ✅ reqwest | ✅ | — |
 | HTTP/2 | ✅ | ✅ 集合设置可选 auto / HTTP/1.1 / HTTP/2（h2 prior knowledge），兼容官方 `http.version` | ✅ | S |
 | GraphQL（查询 + 变量） | ✅ | ✅ 基础 | 🟡 | S |
-| GraphQL Schema 内省 / 文档浏览器 | ✅ | 无 | ❌ | M |
+| GraphQL Schema 内省 / 文档浏览器 | ✅ | 🟡 内省 + Schema 标签页浏览（标准精简内省查询；无点击插入/自动补全） | 🟡 | M |
 | gRPC（unary + streaming + proto） | ✅ | 无 | ❌ | L |
 | WebSocket | ✅ | 无 | ❌ | L |
 | SSE / EventSource | ✅ | ✅ 自动识别 `text/event-stream`，实时事件流 | ✅ | M |

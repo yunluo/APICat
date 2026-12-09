@@ -18,6 +18,7 @@ use bruno_core::collection::{
 };
 use bruno_core::cookies;
 use bruno_core::git;
+use bruno_core::graphql::{GqlField, GqlSchema};
 use bruno_core::history::{History, HistoryEntry};
 use bruno_core::model::{
     AuthMode, BodyKind, ClientCertificate, ClientCertificateSettings, Collection, Item, ItemKind,
@@ -64,8 +65,8 @@ fn request_tabs() -> Vec<(usize, String)> {
     .collect()
 }
 /// Response tabs mirror the official pane: Response, Headers, Timeline, Tests.
-/// Streams add an Events tab.
-fn response_tabs(has_events: bool) -> Vec<(usize, String)> {
+/// Streams add an Events tab and GraphQL requests a Schema tab.
+fn response_tabs(has_events: bool, has_schema: bool) -> Vec<(usize, String)> {
     let mut tabs: Vec<(usize, String)> = [
         (0, tr("Response")),
         (1, tr("Headers")),
@@ -77,6 +78,9 @@ fn response_tabs(has_events: bool) -> Vec<(usize, String)> {
     .collect();
     if has_events {
         tabs.push((4, tr("Events").to_string()));
+    }
+    if has_schema {
+        tabs.push((5, tr("Schema").to_string()));
     }
     tabs
 }
@@ -193,6 +197,10 @@ struct Editor {
     response: Option<RequestRun>,
     /// Server-sent events received while the request is streaming.
     events: Vec<SseEvent>,
+    /// GraphQL schema from introspection, after a successful send.
+    gql_schema: Option<GqlSchema>,
+    gql_schema_error: Option<String>,
+    gql_schema_search: String,
 }
 
 impl Editor {
@@ -206,6 +214,9 @@ impl Editor {
             response_search: String::new(),
             response: None,
             events: Vec::new(),
+            gql_schema: None,
+            gql_schema_error: None,
+            gql_schema_search: String::new(),
         }
     }
 
@@ -223,6 +234,9 @@ enum SendMessage {
         collection_root: PathBuf,
         collection_name: String,
         environment: Option<String>,
+        /// The introspected GraphQL schema, when the request was GraphQL.
+        schema: Option<GqlSchema>,
+        schema_error: Option<String>,
         run: Box<RequestRun>,
     },
 }
@@ -565,11 +579,23 @@ impl BrunoApp {
                 &[],
                 &options,
             );
+            let mut schema = None;
+            let mut schema_error = None;
+            if run.success && request.body_kind == BodyKind::Graphql {
+                let http_options =
+                    bruno_core::runner::http_options_for(&collection, &request, &options);
+                match bruno_core::graphql::introspect(&run.url, &run.sent_headers, &http_options) {
+                    Ok(parsed) => schema = Some(parsed),
+                    Err(error) => schema_error = Some(error.to_string()),
+                }
+            }
             let _ = sender.send(SendMessage::Done {
                 path,
                 collection_root,
                 collection_name,
                 environment,
+                schema,
+                schema_error,
                 run: Box::new(run),
             });
             waker.wake();
@@ -609,6 +635,8 @@ impl BrunoApp {
                 collection_root,
                 collection_name,
                 environment,
+                schema,
+                schema_error,
                 run,
             }) => {
                 self.rx = None;
@@ -617,6 +645,8 @@ impl BrunoApp {
                 self.cancel_flag = None;
                 if let Some(editor) = self.editors.iter_mut().find(|editor| editor.path == path) {
                     editor.response = Some((*run).clone());
+                    editor.gql_schema = schema;
+                    editor.gql_schema_error = schema_error;
                 }
                 let mut entry = HistoryEntry::new(
                     &collection_name,
@@ -4300,6 +4330,7 @@ fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool) -> Respon
         .map(|run| run.events.clone())
         .unwrap_or_default();
     let has_events = !run_events.is_empty() || !live_events.is_empty();
+    let show_schema = editor.request.body_kind == BodyKind::Graphql;
     ui.column()
         .w_fill()
         .h_fill()
@@ -4341,19 +4372,34 @@ fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool) -> Respon
                 ui.spacer();
             });
             if let Some(run) = response {
-                let tabs = response_tabs(has_events);
+                let tabs = response_tabs(has_events, show_schema);
                 ui.tabs(response_tab, &tabs).line();
                 match *response_tab {
                     0 => action = response_body(ui, run, &mut editor.response_search),
                     1 => response_headers(ui, run),
                     2 => response_timeline(ui, run),
                     3 => response_tests(ui, run),
-                    _ => response_events(ui, &run_events),
+                    4 => response_events(ui, &run_events),
+                    _ => gql_schema_panel(
+                        ui,
+                        &mut editor.gql_schema_search,
+                        editor.gql_schema.as_ref(),
+                        editor.gql_schema_error.as_ref(),
+                    ),
                 }
-            } else if has_events {
-                let tabs = response_tabs(true);
+            } else if has_events || show_schema {
+                let tabs = response_tabs(has_events, show_schema);
                 ui.tabs(response_tab, &tabs).line();
-                response_events(ui, &live_events);
+                if *response_tab == 4 {
+                    response_events(ui, &live_events);
+                } else {
+                    gql_schema_panel(
+                        ui,
+                        &mut editor.gql_schema_search,
+                        editor.gql_schema.as_ref(),
+                        editor.gql_schema_error.as_ref(),
+                    );
+                }
             } else {
                 ui.text(tr("No response yet. Press Send to make a request."))
                     .muted()
@@ -4361,6 +4407,128 @@ fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool) -> Respon
             }
         });
     action
+}
+
+/// The GraphQL schema browser built from the introspected schema.
+fn gql_schema_panel(
+    ui: &mut Ui<'_>,
+    search: &mut String,
+    schema: Option<&GqlSchema>,
+    error: Option<&String>,
+) {
+    let t = ui.theme();
+    if let Some(error) = error {
+        ui.text(tr("Failed to load the GraphQL schema."))
+            .text_sm()
+            .text_color(t.danger);
+        ui.text(error.clone()).text_sm().muted();
+        return;
+    }
+    let Some(schema) = schema else {
+        ui.text(tr("Send the request to load the GraphQL schema."))
+            .text_sm()
+            .muted();
+        return;
+    };
+    ui.row().w_fill().gap(8).items_center().children(|ui| {
+        ui.text_input(search)
+            .placeholder(tr("Filter types and fields"))
+            .w_fill();
+    });
+    let filter = search.trim().to_ascii_lowercase();
+    let visible = |name: &str| filter.is_empty() || name.to_ascii_lowercase().contains(&filter);
+    ui.scroll().h_fill().children(|ui| {
+        for (title, root_name) in [
+            ("Query", &schema.query_type),
+            ("Mutation", &schema.mutation_type),
+            ("Subscription", &schema.subscription_type),
+        ] {
+            let Some(type_def) = schema.root(root_name) else {
+                continue;
+            };
+            let fields: Vec<&GqlField> = type_def
+                .fields
+                .iter()
+                .filter(|field| {
+                    visible(&field.name) || field.args.iter().any(|arg| visible(&arg.name))
+                })
+                .collect();
+            if !filter.is_empty() && fields.is_empty() {
+                continue;
+            }
+            ui.text(title).font_bold().text_color(t.accent);
+            for field in fields {
+                gql_field_line(ui, field);
+            }
+            ui.separator();
+        }
+        ui.text(tr("Types")).font_bold();
+        let mut shown_any = false;
+        for ty in &schema.types {
+            let is_root = Some(&ty.name) == schema.query_type.as_ref()
+                || Some(&ty.name) == schema.mutation_type.as_ref()
+                || Some(&ty.name) == schema.subscription_type.as_ref();
+            if is_root {
+                continue;
+            }
+            let type_visible = visible(&ty.name)
+                || ty.fields.iter().any(|field| visible(&field.name))
+                || ty.input_fields.iter().any(|field| visible(&field.name))
+                || ty.enum_values.iter().any(|value| visible(value));
+            if !type_visible {
+                continue;
+            }
+            shown_any = true;
+            ui.text(format_args!("{} · {}", ty.name, ty.kind))
+                .font_bold()
+                .text_color(t.accent);
+            match ty.kind.as_str() {
+                "ENUM" => {
+                    for value in &ty.enum_values {
+                        ui.text(value.as_str()).mono().text_sm();
+                    }
+                }
+                "INPUT_OBJECT" => {
+                    for field in &ty.input_fields {
+                        gql_field_line(ui, field);
+                    }
+                }
+                "SCALAR" => {
+                    if let Some(description) = &ty.description {
+                        ui.text(description.clone()).text_sm().muted();
+                    }
+                }
+                _ => {
+                    for field in &ty.fields {
+                        gql_field_line(ui, field);
+                    }
+                }
+            }
+            ui.separator();
+        }
+        if !shown_any && !filter.is_empty() {
+            ui.text(tr("No types match the filter.")).text_sm().muted();
+        }
+    });
+}
+
+/// One field line in the schema browser: `name(arg: Type = default): ReturnType`.
+fn gql_field_line(ui: &mut Ui<'_>, field: &GqlField) {
+    let mut line = format!("{}(", field.name);
+    for (index, arg) in field.args.iter().enumerate() {
+        if index > 0 {
+            line.push_str(", ");
+        }
+        line.push_str(&arg.name);
+        line.push_str(": ");
+        line.push_str(&arg.type_ref);
+        if let Some(default) = &arg.default_value {
+            line.push_str(&format!(" = {default}"));
+        }
+    }
+    line.push_str("): ");
+    line.push_str(&field.type_ref);
+    ui.text(line).mono().text_sm();
 }
 
 /// The server-sent events received while the response was streamed.

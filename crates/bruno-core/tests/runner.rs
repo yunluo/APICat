@@ -816,3 +816,56 @@ fn cancels_a_batch_and_marks_remaining_skipped() {
     assert_eq!(summary.skipped(), 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn introspects_a_graphql_schema() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let payload = r#"{"data":{"__schema":{"queryType":{"name":"Query"},"mutationType":null,"subscriptionType":null,"types":[{"kind":"OBJECT","name":"Query","fields":[{"name":"hello","args":[{"name":"name","type":{"kind":"SCALAR","name":"String"},"defaultValue":"\"world\""}],"type":{"kind":"NON_NULL","name":null,"ofType":{"kind":"SCALAR","name":"String"}}}],"inputFields":[],"enumValues":[],"interfaces":[]}]}}}"#;
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buffer = [0u8; 8192];
+        let read = stream.read(&mut buffer).unwrap();
+        let request = String::from_utf8_lossy(&buffer[..read]).to_lowercase();
+        assert!(
+            request.starts_with("post /graphql"),
+            "not a POST: {request}"
+        );
+        assert!(
+            request.contains("content-type: application/json"),
+            "missing JSON content type: {request}"
+        );
+        assert!(
+            request.contains("\"query\""),
+            "body missing the query field: {request}"
+        );
+        let body = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            payload.len(),
+            payload
+        );
+        write!(stream, "{body}").unwrap();
+    });
+
+    let options = RunOptions::default();
+    let collection = bruno_core::collection::load_collection(&temp_collection()).unwrap();
+    let request = bruno_core::bru::parse_request(
+        "meta {\n  name: x\n  type: http\n}\n\nget {\n  url: about:blank\n  body: none\n}\n",
+    );
+    let http_options = bruno_core::runner::http_options_for(&collection, &request, &options);
+    let schema = bruno_core::graphql::introspect(
+        &format!("http://127.0.0.1:{port}/graphql"),
+        &[("authorization".to_string(), "Bearer token".to_string())],
+        &http_options,
+    )
+    .unwrap();
+    server.join().unwrap();
+    assert_eq!(schema.query_type.as_deref(), Some("Query"));
+    let query = schema.types.iter().find(|ty| ty.name == "Query").unwrap();
+    assert_eq!(query.fields[0].name, "hello");
+    assert_eq!(query.fields[0].type_ref, "String!");
+    assert_eq!(
+        query.fields[0].args[0].default_value.as_deref(),
+        Some("\"world\"")
+    );
+}

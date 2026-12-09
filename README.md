@@ -16,6 +16,7 @@ A Rust reimplementation of the [Bruno](https://www.usebruno.com/) API client: a 
 - **`.bru` 格式**：读取和写回请求、文件夹、集合、环境变量和 `bruno.json`。
 - **HTTP 请求**：GET / POST / PUT / PATCH / DELETE / HEAD / OPTIONS 等，支持查询参数、路径参数、请求头和多种请求体。
 - **请求体**：JSON、文本、XML、SPARQL、GraphQL（含 variables）、`x-www-form-urlencoded`、`multipart/form-data`、单文件上传。
+- **GraphQL Schema 内省**：发送成功后自动向同一端点发送内省查询，响应区 **Schema** 标签页可按类型/字段过滤浏览 Query/Mutation/Subscription 及全部类型。
 - **鉴权**：Basic、Bearer Token、API Key（Header 或查询参数），以及从文件夹/集合继承的鉴权配置。
 - **变量**：递归解析 `{{变量}}`，支持集合、文件夹、环境、请求和运行时变量，以及 `process.env` 和常用内置函数。
 - **脚本与测试**：使用纯 Rust 的 [Boa](https://crates.io/crates/boa_engine) 引擎运行 Bruno 预请求脚本、后置脚本和测试；提供 `bru`、`req`、`res`、`expect`、`test`、`console`。
@@ -220,6 +221,7 @@ MIT，见 [LICENSE](LICENSE)。
 - **`.bru` format**: reads and writes requests, folders, collections, environments and `bruno.json`.
 - **HTTP**: GET / POST / PUT / PATCH / DELETE / HEAD / OPTIONS with query params, path params, headers and many body types.
 - **Bodies**: JSON, text, XML, SPARQL, GraphQL (with variables), `x-www-form-urlencoded`, `multipart/form-data` and raw file upload.
+- **GraphQL schema introspection**: after a successful send, the introspection query goes to the same endpoint, and the **Schema** tab in the response pane browses Query/Mutation/Subscription and every type with a filter.
 - **Auth**: Basic, Bearer, API Key (header or query), Digest (401 challenge), OAuth 1.0 (HMAC-SHA1/SHA-256/PLAINTEXT), OAuth 2.0 (client credentials and password grants, cached tokens), NTLMv2, AWS Signature v4, WSSE and Akamai EdgeGrid, with inheritance from folders and the collection.
 - **Variables**: recursive `{{var}}` interpolation across collection, folders, environments, requests and runtime values, plus `process.env` and built-ins.
 - **Scripts and tests**: Bruno pre-request scripts, post-response scripts and tests run in the pure-Rust [Boa](https://crates.io/crates/boa_engine) engine, exposing `bru`, `req`, `res`, `expect`, `test` and `console`.
