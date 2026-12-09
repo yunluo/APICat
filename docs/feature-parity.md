@@ -256,7 +256,7 @@
 | P3 | 认证补全：Digest/NTLM/OAuth1/OAuth2/AWS/WSSE/EdgeGrid | 企业 API 覆盖 | 1 周 |
 | P4 | GUI Runner + 数据驱动迭代 | 测试工作流闭环 | 1 周 |
 | P5 | 导入/导出 + 文档生成（Postman/OpenAPI/Insomnia/WSDL） | 迁移与生态 | 1–2 周 |
-| P6 | Git 集成 | 团队协作 | 1–2 周 |
+| P6 | Git 集成 | ✅ 已完成：调用系统 git 客户端（状态/暂存/提交/拉取/推送） | 已交付 |
 | P7 | ~~CLI 增强~~ | 已移除：不再提供 CLI，只保留桌面应用 | — |
 | P8 | 协议扩展（GraphQL 增强、SSE、WebSocket、gRPC） | 协议覆盖 | 2–4 周 |
 | P9 | Mock Server、AI、OpenAPI 同步、App 预览 | 高级/商业能力 | 长期 |

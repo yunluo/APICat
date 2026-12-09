@@ -18,6 +18,7 @@ use bruno_core::history::{History, HistoryEntry};
 use bruno_core::model::{
     AuthMode, BodyKind, Collection, Item, ItemKind, KeyValue, Request, RequestDefaults,
 };
+use bruno_core::git;
 use bruno_core::openapi::import_openapi;
 use bruno_core::postman::import_postman;
 use bruno_core::runner::{run_path, run_single, RequestRun, RunOptions, RunSummary};
@@ -202,6 +203,13 @@ struct BrunoApp {
     runner: Option<RunnerState>,
     runner_active: bool,
     runner_rx: Option<Receiver<Result<RunSummary, String>>>,
+    git_status: Option<git::GitStatus>,
+    git_log: Vec<String>,
+    git_error: Option<String>,
+    git_message: String,
+    git_busy: bool,
+    git_loaded: bool,
+    git_rx: Option<Receiver<(&'static str, Result<String, String>)>>,
     settings_target: Option<SettingsTarget>,
     settings_tab: usize,
     settings_defaults: RequestDefaults,
@@ -258,6 +266,13 @@ impl BrunoApp {
             runner: None,
             runner_active: false,
             runner_rx: None,
+            git_status: None,
+            git_log: Vec::new(),
+            git_error: None,
+            git_message: String::new(),
+            git_busy: false,
+            git_loaded: false,
+            git_rx: None,
             settings_target: None,
             settings_tab: 0,
             settings_defaults: RequestDefaults::default(),
@@ -1345,6 +1360,13 @@ impl BrunoApp {
                             self.begin_env_edit();
                             ui.open_dialog("environments");
                         }
+                        ui.menu_separator();
+                        if ui.menu_item("Git...").clicked() {
+                            self.git_loaded = false;
+                            self.git_error = None;
+                            self.git_status = None;
+                            ui.open_dialog("git");
+                        }
                     });
                 });
                 // Search.
@@ -1683,6 +1705,265 @@ impl BrunoApp {
         }
     }
 
+    /// Loads (or reloads) the git status and recent log, synchronously:
+    /// local queries are fast.
+    fn refresh_git(&mut self) {
+        let Some(root) = self.collection.as_ref().map(|collection| collection.root.clone())
+        else {
+            return;
+        };
+        if !git::is_repo(&root) {
+            self.git_status = None;
+            self.git_log = Vec::new();
+            self.git_error = None;
+            self.git_loaded = true;
+            return;
+        }
+        match git::status(&root) {
+            Ok(status) => self.git_status = Some(status),
+            Err(error) => self.git_error = Some(error.to_string()),
+        }
+        match git::recent_log(&root, 5) {
+            Ok(log) => self.git_log = log,
+            Err(_) => self.git_log = Vec::new(),
+        }
+        self.git_error = None;
+        self.git_loaded = true;
+    }
+
+    /// Runs a git operation on a background thread; poll_git picks it up.
+    fn start_git_job<F>(&mut self, kind: &'static str, job: F)
+    where
+        F: FnOnce() -> Result<String, String> + Send + 'static,
+    {
+        if self.git_busy {
+            return;
+        }
+        self.git_busy = true;
+        let (sender, receiver) = mpsc::channel();
+        self.git_rx = Some(receiver);
+        std::thread::spawn(move || {
+            let _ = sender.send((kind, job()));
+        });
+    }
+
+    fn poll_git(&mut self) {
+        let Some(receiver) = &self.git_rx else {
+            return;
+        };
+        let outcome = receiver.try_recv();
+        match outcome {
+            Ok((kind, result)) => {
+                self.git_rx = None;
+                self.git_busy = false;
+                match result {
+                    Ok(text) => {
+                        if kind == "commit" {
+                            self.git_message.clear();
+                        }
+                        if !text.trim().is_empty() {
+                            self.set_status(
+                                format!("git {kind}: {}", text.trim().lines().next().unwrap_or("")),
+                                false,
+                            );
+                        } else {
+                            self.set_status(format!("git {kind} done"), false);
+                        }
+                    }
+                    Err(error) => {
+                        self.set_status(format!("git {kind} failed: {error}"), true);
+                    }
+                }
+                self.refresh_git();
+            }
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => {
+                self.git_rx = None;
+                self.git_busy = false;
+            }
+        }
+    }
+
+    /// The git dialog: status, changed files, staging, commit, push, pull.
+    fn git_dialog(&mut self, ui: &mut Ui<'_>) {
+        if !ui.is_dialog_open("git") {
+            self.git_status = None;
+            self.git_log = Vec::new();
+            self.git_loaded = false;
+            self.git_error = None;
+            return;
+        }
+        let t = ui.theme();
+        let Some(root) = self.collection.as_ref().map(|collection| collection.root.clone())
+        else {
+            ui.close_dialog("git");
+            return;
+        };
+        if !self.git_loaded && !self.git_busy {
+            self.refresh_git();
+        }
+        let mut close = false;
+        ui.dialog("git").title("Git").children(|ui| {
+            if let Some(error) = &self.git_error {
+                ui.text(error.clone()).text_sm().text_color(t.danger);
+            }
+            let git_status = self.git_status.clone();
+            match git_status {
+                Some(status) => {
+                    ui.row().w_fill().gap(8).items_center().children(|ui| {
+                        ui.icon(IconName::GitBranch)
+                            .size(14)
+                            .text_color(t.muted_foreground);
+                        ui.text(status.branch.clone()).mono().font_bold();
+                        if status.ahead > 0 {
+                            ui.text(format_args!("↑{}", status.ahead))
+                                .text_sm()
+                                .text_color(t.warning);
+                        }
+                        if status.behind > 0 {
+                            ui.text(format_args!("↓{}", status.behind))
+                                .text_sm()
+                                .text_color(t.warning);
+                        }
+                        ui.spacer();
+                        if ui
+                            .button("")
+                            .icon(IconName::Refresh)
+                            .icon_only()
+                            .ghost()
+                            .small()
+                            .tooltip("Refresh")
+                            .disabled(self.git_busy)
+                            .clicked()
+                        {
+                            self.refresh_git();
+                        }
+                    });
+                    ui.scroll().h_fill().children(|ui| {
+                        if status.entries.is_empty() {
+                            ui.text("Working tree clean.").muted().text_sm();
+                        }
+                        for entry in status.entries.iter().take(200) {
+                            let color = match entry.status.as_str() {
+                                "??" => t.muted_foreground,
+                                "D" => t.danger,
+                                _ => t.warning,
+                            };
+                            ui.row().w_fill().gap(8).children(|ui| {
+                                ui.text(entry.status.clone())
+                                    .mono()
+                                    .text_sm()
+                                    .font_bold()
+                                    .text_color(color)
+                                    .w(24);
+                                ui.text(entry.path.clone())
+                                    .mono()
+                                    .text_sm()
+                                    .truncate();
+                            });
+                        }
+                    });
+                    ui.separator();
+                    ui.text("Commit message").text_sm().muted().font_bold();
+                    ui.text_input(&mut self.git_message)
+                        .placeholder("What changed?")
+                        .w_fill();
+                    ui.row().w_fill().gap(6).children(|ui| {
+                        if ui
+                            .button("Stage all")
+                            .small()
+                            .outline()
+                            .disabled(self.git_busy)
+                            .clicked()
+                        {
+                            self.start_git_job("stage", {
+                                let root = root.clone();
+                                move || git::stage_all(&root).map(|_| String::new()).map_err(|e| e.to_string())
+                            });
+                        }
+                        if ui
+                            .button("Commit")
+                            .small()
+                            .primary()
+                            .icon(IconName::Commit)
+                            .disabled(self.git_busy || self.git_message.trim().is_empty())
+                            .clicked()
+                        {
+                            let message = self.git_message.trim().to_string();
+                            self.start_git_job("commit", {
+                                let root = root.clone();
+                                move || git::commit(&root, &message).map(|_| String::new()).map_err(|e| e.to_string())
+                            });
+                        }
+                        ui.spacer();
+                        if ui
+                            .button("Pull")
+                            .small()
+                            .outline()
+                            .icon(IconName::ArrowDownLeft)
+                            .disabled(self.git_busy)
+                            .clicked()
+                        {
+                            self.start_git_job("pull", {
+                                let root = root.clone();
+                                move || git::pull(&root).map_err(|e| e.to_string())
+                            });
+                        }
+                        if ui
+                            .button("Push")
+                            .small()
+                            .outline()
+                            .icon(IconName::ArrowUpRight)
+                            .disabled(self.git_busy)
+                            .clicked()
+                        {
+                            self.start_git_job("push", {
+                                let root = root.clone();
+                                move || git::push(&root).map_err(|e| e.to_string())
+                            });
+                        }
+                    });
+                    if !self.git_log.is_empty() {
+                        ui.separator();
+                        ui.text("Recent commits").text_sm().muted().font_bold();
+                        for line in &self.git_log {
+                            ui.text(line.clone()).mono().text_sm().muted().truncate();
+                        }
+                    }
+                }
+                None => {
+                    ui.text("This folder is not a git repository yet.").muted();
+                    ui.text("Initializing adds a .git folder here; you still need a remote (git remote add origin ...) before Push works.")
+                        .text_sm()
+                        .muted();
+                    if ui
+                        .button("Initialize repository")
+                        .primary()
+                        .icon(IconName::GitBranch)
+                        .disabled(self.git_busy)
+                        .clicked()
+                    {
+                        self.start_git_job("init", {
+                            let root = root.clone();
+                            move || git::init(&root).map(|_| String::new()).map_err(|e| e.to_string())
+                        });
+                    }
+                }
+            }
+            if self.git_busy {
+                ui.text("Working...").text_sm().muted();
+            }
+            ui.row().justify_end().gap(8).children(|ui| {
+                if ui.button("Close").outline().clicked() {
+                    close = true;
+                }
+            });
+        });
+        if close {
+            ui.close_dialog("git");
+        }
+    }
+
     /// The Runner tab: summary and per-request results of a run.
     fn runner_panel(&mut self, ui: &mut Ui<'_>) {
         let t = ui.theme();
@@ -1910,6 +2191,7 @@ impl BrunoApp {
         self.rename_item_dialog(ui);
         self.delete_item_dialog(ui);
         self.settings_dialog(ui);
+        self.git_dialog(ui);
         self.preferences_dialog(ui);
     }
 
@@ -2570,6 +2852,7 @@ impl App for BrunoApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         self.poll_send();
         self.poll_runner();
+        self.poll_git();
         if let Some(outcome) = ui.file_dialog_outcome("open-collection") {
             match outcome {
                 FileDialogOutcome::Chosen(paths) => {
@@ -2707,6 +2990,7 @@ impl App for BrunoApp {
     fn update(&mut self, app: &mut AppControl<'_>) {
         self.poll_send();
         self.poll_runner();
+        self.poll_git();
         if app.windows().is_empty() {
             app.quit();
         }

@@ -21,6 +21,9 @@ A Rust reimplementation of the [Bruno](https://www.usebruno.com/) API client: a 
 - **脚本与测试**：使用纯 Rust 的 [Boa](https://crates.io/crates/boa_engine) 引擎运行 Bruno 预请求脚本、后置脚本和测试；提供 `bru`、`req`、`res`、`expect`、`test`、`console`。
 - **断言**：在 `.bru` 中用简洁语法做状态码、响应体字段、响应头等校验。
 - **偏好设置**：外观与主题、正文字号、默认布局、历史管理等，持久化到本机用户目录。
+- **集合运行器**：在 Runner 标签页中运行整个集合或文件夹，查看通过/失败/跳过与耗时。
+- **导入**：Postman v2.1 与 OpenAPI 3（JSON/YAML）一键导入为 `.bru` 集合。
+- **Git**：查看分支与变更文件、暂存、提交、拉取、推送（调用系统 git 客户端）。
 - **本地优先**：无需账号、无需云端；历史和最近集合仅保存在本机用户目录。
 
 ### 项目结构
@@ -195,7 +198,7 @@ cargo test --workspace
 
 - 尚未实现 Digest、OAuth 2.0、AWS 签名、代理、Cookie 罐和客户端证书。
 - 脚本运行时不加载 Node 模块；`bru.setNextRequest` 目前只是记录，运行器还不会跳转。
-- 桌面应用尚未内置集合运行器和导入功能（Bruno/Postman/OpenAPI），已在计划中。
+- 拖拽仅支持同层排序，跨文件夹移动尚未实现。
 - `.bru` 解析器覆盖常用语法，但并非 Bruno 上游全部边缘语法的逐字节复刻。
 
 ### 许可证
@@ -217,6 +220,9 @@ MIT，见 [LICENSE](LICENSE)。
 - **Scripts and tests**: Bruno pre-request scripts, post-response scripts and tests run in the pure-Rust [Boa](https://crates.io/crates/boa_engine) engine, exposing `bru`, `req`, `res`, `expect`, `test` and `console`.
 - **Assertions**: concise checks for status, response body fields, headers and more.
 - **Preferences**: appearance and themes, text size, default layout and history management, persisted locally.
+- **Collection runner**: run the collection or a folder in a Runner tab with per-request results.
+- **Import**: Postman v2.1 and OpenAPI 3 (JSON/YAML) become `.bru` collections in one click.
+- **Git**: branch, changed files, stage, commit, pull and push via the system git client.
 - **Local-first**: no account or cloud; history lives only on your machine.
 
 ### Layout
@@ -389,7 +395,7 @@ The core integration tests start a local TCP HTTP server and do not need externa
 
 - Digest, OAuth 2.0, AWS signing, proxies, cookie jars and client certificates are not implemented.
 - The script runtime cannot load Node modules; `bru.setNextRequest` is recorded but the runner does not jump yet.
-- The desktop app has no built-in collection runner or importers (Bruno/Postman/OpenAPI) yet; both are planned.
+- Sidebar drag reorders within one level; moving items across folders is not implemented yet.
 - The `.bru` parser covers common syntax but is not a byte-for-byte clone of every upstream edge case.
 
 ### License
