@@ -51,6 +51,12 @@ A Rust reimplementation of the [Bruno](https://www.usebruno.com/) API client: a 
 .\build-windows.ps1
 ```
 
+或使用不依赖 PowerShell 的批处理脚本：
+
+```bat
+.\build-windows.bat
+```
+
 或手动构建：
 
 ```powershell
