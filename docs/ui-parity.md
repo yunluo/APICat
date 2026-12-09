@@ -1,0 +1,49 @@
+# 界面一致性对照（官方 v4.4.0 vs Rust 版）
+
+对照方式：并排启动官方可执行版（`D:\GreenSoftware\bruno\Bruno.exe`，Electron）与 `dist\bruno.exe`（打开 `examples/demo-collection`），PrintWindow 截图比对；组件清单取自官方源码 `packages/bruno-app/src/components`。截图存于 `%TEMP%\opencode\ui-compare\`。
+
+## 总体架构差异（最大差距）
+
+| | 官方 | Rust 版 |
+|---|---|---|
+| 顶层模型 | **工作区优先**：My Workspace → Overview / Environments 工作区标签，集合挂在工作区下 | **集合优先**：直接打开集合文件夹，无工作区概念 |
+| 侧栏分区 | Collections 树 + **API Specs** + **Mock Servers**，底部 设置/帮助/通知/Ultimate 图标 | 集合 新建/打开/导入 + 搜索 + 请求树 + 底部环境选择器 |
+| 状态栏 | 全局 Search、Cookies、Dev Tools、版本 | 消息、环境、请求数、布局切换、版本 |
+| 空状态 | 居中图标 + 主行动按钮（Create Environment / Import Environment 等） | 纯文字提示 |
+
+## 逐页面差距清单
+
+| # | 页面/区域 | 官方 | Rust 版 | 差距 | 优先级 |
+|---|---|---|---|---|---|
+| 1 | 请求标签条 | 标签适配宽度，无截断 | 11 个标签在窄窗口下被截断（截图可见「设置」被切） | **标签条溢出处理（收缩/滚动）** | **高（可用性）** |
+| 2 | 全局搜索 | GlobalSearchModal：跨集合搜内容（URL/头/体） | 仅侧栏按请求名过滤 | 全局搜索弹窗（内容级） | 高 |
+| 3 | 集合 Overview | 集合信息、运行入口、描述 | 设置对话框里有名字/默认值，无独立 Overview 页 | 集合 Overview 页 | 中 |
+| 4 | 环境管理 | 工作区 Environments 标签：创建/导入/.env 文件区 | 侧栏底部下拉切换；编辑走请求变量/设置 | 环境列表管理页（新建/重命名/删除入口） | 中 |
+| 5 | 响应示例 | ResponseExample（2.0， examples 段） | 无（.bru 解析时丢弃 examples） | 响应示例查看/编辑 | 中 |
+| 6 | 响应体呈现 | CodeMirror 高亮 + 折行控制 + 预览 | 纯文本 + JSON 美化 | 语法高亮、图片/HTML 预览 | 中 |
+| 7 | 表格批量编辑 | BulkEditor（粘贴多行/Excel） | 逐行 KV 编辑器 | 批量粘贴编辑 | 中 |
+| 8 | Cookies 入口 | 状态栏 Cookies 弹窗（全局） | 集合设置→网络里查看/清除 | 状态栏快捷入口（功能已有） | 低 |
+| 9 | 变量提示 | SetAsVariable 菜单、VariableScopeIcon | 无 | 右键设为变量 | 低 |
+| 10 | 分享/迁移 | ShareCollection、MigrateCollectionToYml | 无 | 导出/分享 | 低 |
+| 11 | 安全设置 | SecuritySettings（集合级） | 无 | 安全设置页 | 低 |
+| 12 | Git 面板 | Git 组件（内嵌 Git 视图） | 无（git 命令集成在菜单） | Git 状态/提交面板 | 中 |
+| 13 | 工作区 | WorkspaceHome/Sidebar/ManageWorkspace | 无 | 工作区模型（涉及存储结构） | P9/大 |
+| 14 | API Specs | ApiSpecPanel/Tab（OpenAPI 管理） | 无 | P9/大 |
+| 15 | Mock Servers | MockServer 组件 | 无 | P9/大 |
+| 16 | AI 请求 | AiChatSidebar/AIAssist | 无 | P9/大（需 API key） |
+| 17 | App 预览标签 | AppWebviewPane（webview 渲染) | 「应用」标签占位 | P9/大 |
+| 18 | 编辑器 | CodeMirror：高亮/补全/折叠/查找 | 多行文本框 | 已知核心差距，分批补 |
+
+## Rust 版已有而官方没有/不同的点
+
+- 响应区 **Events**（SSE 流）与 **Schema**（GraphQL 内省）标签：官方在独立面板，我们收进响应区，功能对应。
+- 主题系统（JSON 主题文件、VS Code 配色导入）、三语界面：官方为英文 + 少量 i18n。
+- 取消发送/取消 Runner 批次：官方 Runner 有停止，单请求取消入口不同。
+
+## 建议排期（下一批起）
+
+1. **请求标签条溢出修复**（高，纯 UI）
+2. **全局搜索弹窗**（高，跨请求搜内容）
+3. 集合 Overview 页 + 环境管理页（中）
+4. 响应高亮/预览、BulkEditor（中）
+5. 工作区/API Specs/Mock Servers/AI（P9，需先定存储模型）
