@@ -1,6 +1,8 @@
 //! Builds and runs requests with inheritance, variables, scripts, assertions and tests.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use std::time::Instant;
 
 use base64::Engine as _;
@@ -42,6 +44,8 @@ pub struct RunOptions {
     pub recursive: bool,
     /// Receives server-sent events while a streaming response is consumed.
     pub on_event: Option<crate::sse::EventSink>,
+    /// Set to true to ask the running request to abort itself.
+    pub cancel: Option<Arc<AtomicBool>>,
 }
 
 impl std::fmt::Debug for RunOptions {
@@ -67,6 +71,7 @@ impl Default for RunOptions {
             follow_redirects: None,
             recursive: true,
             on_event: None,
+            cancel: None,
         }
     }
 }
@@ -385,6 +390,7 @@ fn execute_request(
         proxy: collection.config.proxy.clone(),
         client_certificates: collection.config.client_certificates.clone(),
         collection_root: Some(collection.root.clone()),
+        cancel: options.cancel.clone(),
         ..HttpOptions::default()
     };
     let response =

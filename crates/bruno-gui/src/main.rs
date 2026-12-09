@@ -7,6 +7,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
 
@@ -123,6 +124,8 @@ enum EditorAction {
     None,
     Save,
     Send,
+    /// The user asked to cancel the running request.
+    Cancel,
 }
 
 /// An action requested from the response pane.
@@ -276,6 +279,8 @@ struct BrunoApp {
     settings_cookies: Vec<cookies::CookieSummary>,
     sending: bool,
     sending_path: Option<PathBuf>,
+    /// Shared with the running request so it can abort itself.
+    cancel_flag: Option<Arc<AtomicBool>>,
     rx: Option<Receiver<SendMessage>>,
     status: String,
     status_error: bool,
@@ -318,6 +323,7 @@ impl BrunoApp {
             save_response_body: None,
             sending: false,
             sending_path: None,
+            cancel_flag: None,
             rx: None,
             status: "Ready".to_string(),
             status_error: false,
@@ -523,6 +529,8 @@ impl BrunoApp {
         let collection_root = collection.root.clone();
         let collection_name = collection.name().to_string();
         let (sender, receiver) = mpsc::channel();
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        self.cancel_flag = Some(Arc::clone(&cancel_flag));
         self.sending = true;
         self.sending_path = Some(path.clone());
         self.rx = Some(receiver);
@@ -536,6 +544,7 @@ impl BrunoApp {
             let event_path = path.clone();
             let options = RunOptions {
                 environment: environment.clone(),
+                cancel: Some(cancel_flag),
                 on_event: Some(Arc::new(move |event| {
                     let _ = event_sender.send(SendMessage::Event {
                         path: event_path.clone(),
@@ -561,6 +570,18 @@ impl BrunoApp {
             });
             waker.wake();
         });
+    }
+
+    /// Cancels the running request: asks the kernel to abort itself, unlocks
+    /// the UI right away and discards any results that still arrive.
+    fn cancel_send(&mut self) {
+        if let Some(flag) = self.cancel_flag.take() {
+            flag.store(true, Ordering::Relaxed);
+        }
+        self.rx = None;
+        self.sending = false;
+        self.sending_path = None;
+        self.set_status("Request cancelled", true);
     }
 
     fn poll_send(&mut self) {
@@ -589,6 +610,7 @@ impl BrunoApp {
                 self.rx = None;
                 self.sending = false;
                 self.sending_path = None;
+                self.cancel_flag = None;
                 if let Some(editor) = self.editors.iter_mut().find(|editor| editor.path == path) {
                     editor.response = Some((*run).clone());
                 }
@@ -1803,7 +1825,11 @@ impl BrunoApp {
                 ui.resizable(split_horizontal)
                     .min(360)
                     .first(|ui| {
-                        action = request_panel(ui, editor);
+                        action = request_panel(
+                            ui,
+                            editor,
+                            sending && sending_path.as_ref() == Some(&editor.path),
+                        );
                     })
                     .second(|ui| {
                         let sending_here = sending && sending_path.as_ref() == Some(&editor.path);
@@ -1814,7 +1840,11 @@ impl BrunoApp {
                     .vertical()
                     .min(180)
                     .first(|ui| {
-                        action = request_panel(ui, editor);
+                        action = request_panel(
+                            ui,
+                            editor,
+                            sending && sending_path.as_ref() == Some(&editor.path),
+                        );
                     })
                     .second(|ui| {
                         let sending_here = sending && sending_path.as_ref() == Some(&editor.path);
@@ -1829,6 +1859,9 @@ impl BrunoApp {
             EditorAction::Send => {
                 let waker = ui.waker();
                 self.send_current(waker);
+            }
+            EditorAction::Cancel => {
+                self.cancel_send();
             }
             EditorAction::None => {}
         }
@@ -3660,7 +3693,7 @@ fn auth_field_mut<'a>(fields: &'a mut Vec<KeyValue>, key: &str) -> &'a mut Strin
     &mut fields[index].value
 }
 
-fn request_panel(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
+fn request_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool) -> EditorAction {
     let mut action = EditorAction::None;
     ui.column().w_fill().h_fill().gap(8).p(10).children(|ui| {
         ui.row().w_fill().gap(8).items_center().children(|ui| {
@@ -3707,6 +3740,16 @@ fn request_panel(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
                 || submitted
             {
                 action = EditorAction::Send;
+            }
+            if sending
+                && ui
+                    .button(tr("Cancel"))
+                    .small()
+                    .outline()
+                    .icon(IconName::Close)
+                    .clicked()
+            {
+                action = EditorAction::Cancel;
             }
         });
         let tabs = request_tabs();

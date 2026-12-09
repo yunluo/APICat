@@ -1,6 +1,7 @@
 //! The HTTP transport. Building the request from a .bru model lives in the runner.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -122,6 +123,9 @@ pub struct HttpOptions {
     /// When set, cookies for this collection are read from and written to
     /// `<root>/.bruno/cookies.json`.
     pub collection_root: Option<PathBuf>,
+    /// Set by the UI so a running request can abort itself between phases
+    /// and while a streaming response is consumed.
+    pub cancel: Option<Arc<AtomicBool>>,
 }
 
 impl Default for HttpOptions {
@@ -135,8 +139,17 @@ impl Default for HttpOptions {
             proxy: None,
             client_certificates: None,
             collection_root: None,
+            cancel: None,
         }
     }
+}
+
+/// True when the UI asked the running request to abort itself.
+fn is_cancelled(options: &HttpOptions) -> bool {
+    options
+        .cancel
+        .as_ref()
+        .is_some_and(|flag| flag.load(Ordering::Relaxed))
 }
 
 #[derive(Debug, Clone, Default)]
@@ -209,10 +222,13 @@ fn dispatch(
     options: &HttpOptions,
     sink: Option<&(dyn Fn(SseEvent) + Send + Sync)>,
 ) -> Result<HttpResponse> {
+    if is_cancelled(options) {
+        return Err(anyhow!("request was cancelled"));
+    }
     match &request.auth {
-        AuthExecution::None => execute_once(client, request, &options.user_agent, sink),
+        AuthExecution::None => execute_once(client, request, options, sink),
         AuthExecution::Digest { username, password } => {
-            let first = execute_once(client, request, &options.user_agent, sink)?;
+            let first = execute_once(client, request, options, sink)?;
             if first.status != 401 {
                 return Ok(first);
             }
@@ -239,7 +255,7 @@ fn dispatch(
             )?;
             let mut retry = request.clone();
             retry.header("Authorization", value);
-            execute_once(client, &retry, &options.user_agent, sink)
+            execute_once(client, &retry, options, sink)
         }
         AuthExecution::OAuth2 {
             grant_type,
@@ -265,7 +281,7 @@ fn dispatch(
                 if expires_at > now {
                     let mut authorized = request.clone();
                     authorized.header("Authorization", format!("Bearer {token}"));
-                    return execute_once(client, &authorized, &options.user_agent, sink);
+                    return execute_once(client, &authorized, options, sink);
                 }
             }
             let body = crate::auth::oauth2_token_request_body(
@@ -289,14 +305,14 @@ fn dispatch(
             }
             let mut authorized = request.clone();
             authorized.header("Authorization", format!("Bearer {token}"));
-            execute_once(client, &authorized, &options.user_agent, sink)
+            execute_once(client, &authorized, options, sink)
         }
         AuthExecution::Ntlm {
             username,
             password,
             domain,
         } => {
-            let first = execute_once(client, request, &options.user_agent, sink)?;
+            let first = execute_once(client, request, options, sink)?;
             if first.status != 401 {
                 return Ok(first);
             }
@@ -311,7 +327,7 @@ fn dispatch(
                 "Authorization",
                 format!("NTLM {}", crate::auth::ntlm_type1_message()),
             );
-            let second = execute_once(client, &negotiate, &options.user_agent, sink)?;
+            let second = execute_once(client, &negotiate, options, sink)?;
             if second.status != 401 {
                 return Ok(second);
             }
@@ -324,7 +340,7 @@ fn dispatch(
             let authenticate = crate::auth::ntlm_type3_message(&token, username, password, domain)?;
             let mut authorized = request.clone();
             authorized.header("Authorization", format!("NTLM {authenticate}"));
-            execute_once(client, &authorized, &options.user_agent, sink)
+            execute_once(client, &authorized, options, sink)
         }
     }
 }
@@ -517,9 +533,13 @@ fn domain_matches(pattern: &str, host: &str) -> bool {
 fn execute_once(
     client: &reqwest::blocking::Client,
     request: &PreparedRequest,
-    user_agent: &str,
+    options: &HttpOptions,
     sink: Option<&(dyn Fn(SseEvent) + Send + Sync)>,
 ) -> Result<HttpResponse> {
+    let user_agent = options.user_agent.as_str();
+    if is_cancelled(options) {
+        return Err(anyhow!("request was cancelled"));
+    }
     let method = Method::from_bytes(request.method.trim().to_ascii_uppercase().as_bytes())
         .with_context(|| format!("invalid HTTP method: {}", request.method))?;
     let mut headers = HeaderMap::new();
@@ -579,6 +599,9 @@ fn execute_once(
     }
 
     let started = Instant::now();
+    if is_cancelled(options) {
+        return Err(anyhow!("request was cancelled"));
+    }
     let response = request_builder.send().context("sending request")?;
     let status = response.status();
     let final_url = response.url().to_string();
@@ -599,7 +622,7 @@ fn execute_once(
         .unwrap_or("")
         .to_ascii_lowercase();
     let (body, events, truncated) = if content_type.contains("text/event-stream") {
-        read_event_stream(response, sink)?
+        read_event_stream(response, sink, options)?
     } else {
         (
             response.bytes().context("reading response body")?.to_vec(),
@@ -626,6 +649,7 @@ fn execute_once(
 fn read_event_stream(
     mut response: reqwest::blocking::Response,
     sink: Option<&(dyn Fn(SseEvent) + Send + Sync)>,
+    options: &HttpOptions,
 ) -> Result<(Vec<u8>, Vec<SseEvent>, bool)> {
     use std::io::Read;
 
@@ -635,6 +659,9 @@ fn read_event_stream(
     let mut buffer = [0u8; 4096];
     let mut truncated = false;
     loop {
+        if is_cancelled(options) {
+            return Err(anyhow!("request was cancelled"));
+        }
         match response.read(&mut buffer) {
             Ok(0) => break,
             Ok(count) => {

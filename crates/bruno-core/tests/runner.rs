@@ -632,3 +632,72 @@ fn streams_server_sent_events() {
     assert_eq!(streamed[1].data, "second");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cancels_a_streaming_request() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let dir = temp_collection();
+    std::fs::write(
+        dir.join("bruno.json"),
+        r#"{ "version": "1", "name": "Cancel", "type": "collection" }"#,
+    )
+    .unwrap();
+
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buffer = [0u8; 8192];
+        let _ = stream.read(&mut buffer);
+        let _ = write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+        );
+        for tick in 0..20 {
+            if write!(stream, "data: tick {tick}\n\n").is_err() {
+                break;
+            }
+            let _ = std::io::Write::flush(&mut stream);
+            thread::sleep(std::time::Duration::from_millis(150));
+        }
+    });
+
+    let collection = bruno_core::collection::load_collection(&dir).unwrap();
+    let mut request = bruno_core::bru::parse_request(&format!(
+        "meta {{\n  name: Stream\n  type: http\n  seq: 1\n}}\n\nget {{\n  url: http://127.0.0.1:{port}/events\n  body: none\n  auth: none\n}}\n"
+    ));
+    request.timeout_ms = Some(5000);
+
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = cancel.clone();
+    thread::spawn(move || {
+        thread::sleep(std::time::Duration::from_millis(400));
+        flag.store(true, std::sync::atomic::Ordering::Relaxed);
+    });
+
+    let options = RunOptions {
+        timeout_ms: Some(5000),
+        cancel: Some(cancel),
+        ..RunOptions::default()
+    };
+    let run = bruno_core::runner::run_single(
+        &collection,
+        &dir.join("Stream.bru"),
+        &request,
+        None,
+        &[],
+        &options,
+    );
+    server.join().unwrap();
+
+    assert!(
+        !run.success,
+        "a cancelled run must not report success: {:?}",
+        run.error
+    );
+    assert!(
+        run.error.as_deref().unwrap_or("").contains("cancelled"),
+        "unexpected error: {:?}",
+        run.error
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
