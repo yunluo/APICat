@@ -8,6 +8,8 @@ pub mod collection;
 pub mod history;
 pub mod http;
 pub mod model;
+pub mod openapi;
+pub mod postman;
 pub mod report;
 pub mod runner;
 pub mod script;

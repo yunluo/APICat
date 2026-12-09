@@ -18,6 +18,8 @@ use bruno_core::history::{History, HistoryEntry};
 use bruno_core::model::{
     AuthMode, BodyKind, Collection, Item, ItemKind, KeyValue, Request, RequestDefaults,
 };
+use bruno_core::openapi::import_openapi;
+use bruno_core::postman::import_postman;
 use bruno_core::runner::{run_path, run_single, RequestRun, RunOptions, RunSummary};
 use bruno_core::settings::{AppearanceMode, Settings};
 use bruno_core::theme::{
@@ -672,6 +674,26 @@ impl BrunoApp {
             })
     }
 
+    /// Runs an importer over the chosen source file, creates the
+    /// collection next to the source and opens it.
+    fn run_import<F>(&mut self, source: &Path, import: F, what: &str)
+    where
+        F: FnOnce(&Path, &Path) -> anyhow::Result<PathBuf>,
+    {
+        let output = source
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        match import(source, &output) {
+            Ok(root) => {
+                self.open_collection_path(&root);
+            }
+            Err(error) => {
+                self.set_status(format!("Could not import {what}: {error}"), true);
+            }
+        }
+    }
+
     /// Opens the settings dialog for the collection or a folder.
     fn open_settings(&mut self, target: SettingsTarget) {
         let (name, defaults) = match &target {
@@ -1284,6 +1306,22 @@ impl BrunoApp {
                         ui.menu_separator();
                         if ui.menu_item("Collection settings").clicked() {
                             self.open_settings(SettingsTarget::Collection);
+                        }
+                        if ui.menu_item("Import Postman collection...").clicked() {
+                            ui.show_file_dialog(
+                                "import-postman",
+                                FileDialog::open_file()
+                                    .title("Import Postman collection")
+                                    .filter("Postman collection", &["json"]),
+                            );
+                        }
+                        if ui.menu_item("Import OpenAPI document...").clicked() {
+                            ui.show_file_dialog(
+                                "import-openapi",
+                                FileDialog::open_file()
+                                    .title("Import OpenAPI document")
+                                    .filter("OpenAPI document", &["json", "yaml", "yml"]),
+                            );
                         }
                         if ui.menu_item("Run collection").clicked() {
                             let target = self
@@ -2544,6 +2582,16 @@ impl App for BrunoApp {
                 }
                 FileDialogOutcome::Cancelled => {}
                 _ => {}
+            }
+        }
+        if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("import-postman") {
+            if let Some(source) = paths.first() {
+                self.run_import(source, import_postman, "Postman collection");
+            }
+        }
+        if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("import-openapi") {
+            if let Some(source) = paths.first() {
+                self.run_import(source, import_openapi, "OpenAPI document");
             }
         }
         if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("save-response") {
