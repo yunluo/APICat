@@ -331,6 +331,8 @@ pub fn create_collection(root: &Path, name: &str) -> Result<()> {
         version: "1".to_string(),
         name: name.clone(),
         kind: "collection".to_string(),
+        proxy: None,
+        client_certificates: None,
         extra: serde_json::Map::new(),
     };
     save_collection_config(root, &config)?;

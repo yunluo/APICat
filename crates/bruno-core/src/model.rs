@@ -21,10 +21,6 @@ pub struct KeyValue {
     pub content_type: Option<String>,
 }
 
-fn default_true() -> bool {
-    true
-}
-
 impl KeyValue {
     pub fn new(key: impl Into<String>, value: impl Into<String>) -> Self {
         Self {
@@ -384,8 +380,78 @@ pub struct CollectionConfig {
     pub name: String,
     #[serde(rename = "type", default = "default_collection_type")]
     pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<ProxyConfig>,
+    #[serde(
+        rename = "clientCertificates",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub client_certificates: Option<ClientCertificateSettings>,
     #[serde(default, flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+/// Collection-level proxy settings, stored as `proxy` in bruno.json.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProxyConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_proxy_protocol")]
+    pub protocol: String,
+    #[serde(default)]
+    pub hostname: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    #[serde(default)]
+    pub auth: ProxyAuth,
+    #[serde(rename = "bypassProxy", default)]
+    pub bypass_proxy: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ProxyAuth {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub password: String,
+}
+
+/// Collection-level client certificates, stored as `clientCertificates` in bruno.json.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClientCertificateSettings {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub certs: Vec<ClientCertificate>,
+}
+
+impl Default for ClientCertificateSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            certs: Vec::new(),
+        }
+    }
+}
+
+/// One host -> certificate binding. `type` is `cert` (PEM certificate + key) or `pfx`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ClientCertificate {
+    #[serde(default)]
+    pub domain: String,
+    #[serde(rename = "type", default = "default_cert_type")]
+    pub kind: String,
+    #[serde(rename = "certFilePath", default)]
+    pub cert_file_path: String,
+    #[serde(rename = "keyFilePath", default)]
+    pub key_file_path: String,
+    #[serde(rename = "pfxFilePath", default)]
+    pub pfx_file_path: String,
+    #[serde(default)]
+    pub passphrase: String,
 }
 
 fn default_version() -> String {
@@ -396,12 +462,39 @@ fn default_collection_type() -> String {
     "collection".to_string()
 }
 
+fn default_proxy_protocol() -> String {
+    "http".to_string()
+}
+
+fn default_cert_type() -> String {
+    "cert".to_string()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for ProxyConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            protocol: default_proxy_protocol(),
+            hostname: String::new(),
+            port: None,
+            auth: ProxyAuth::default(),
+            bypass_proxy: String::new(),
+        }
+    }
+}
+
 impl Default for CollectionConfig {
     fn default() -> Self {
         Self {
             version: default_version(),
             name: String::new(),
             kind: default_collection_type(),
+            proxy: None,
+            client_certificates: None,
             extra: serde_json::Map::new(),
         }
     }

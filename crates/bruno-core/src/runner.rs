@@ -365,6 +365,9 @@ fn execute_request(
             .unwrap_or(true),
         verify_tls: request.verify_tls.unwrap_or(true),
         insecure: options.insecure,
+        proxy: collection.config.proxy.clone(),
+        client_certificates: collection.config.client_certificates.clone(),
+        collection_root: Some(collection.root.clone()),
         ..HttpOptions::default()
     };
     let response = match http::send(&prepared, &http_options) {

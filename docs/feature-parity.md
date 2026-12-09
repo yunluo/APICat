@@ -62,11 +62,11 @@
 | App 标签（2.0 应用预览） | ✅ | 无 | ❌ | L |
 | Settings 标签 | ✅ | ✅ 超时/重定向/TLS/URL 编码 | ✅ | — |
 | 请求标签/标签过滤 | ✅ | 🟡 模型有 `tags`，无 UI | 🟡 | S |
-| 请求级代理 / 客户端证书 | ✅ | 无 | ❌ | M |
+| 请求级代理 / 客户端证书 | ✅ | 🟡 集合级已支持，请求级未实现 | 🟡 | M |
 | 代码编辑器（高亮/补全/折叠/查找） | ✅ CodeMirror | 纯多行文本框 | ❌ | L |
 | 请求克隆/重命名/删除 | ✅ | 仅新建 | ❌ | M |
 | 发送/取消/超时 | ✅ | ✅ 发送与超时；无取消 | 🟡 | S |
-| Cookie 管理 | ✅ | 无 | ❌ | M |
+| Cookie 管理 | ✅ | 🟡 集合级 Cookie 罐，可从设置查看/清除 | 🟡 | M |
 
 ## 四、认证
 
@@ -86,7 +86,7 @@
 | Akamai EdgeGrid | ✅ | ✅ 基础签名（nonce/时间戳可覆盖） | ✅ | S |
 | 集合/文件夹级认证 + 继承 | ✅ | ✅ 设置界面可编辑，内核解析继承 | ✅ | M |
 | OAuth2 令牌缓存/刷新 | ✅ | 🟡 进程内缓存（按 expires_in），无刷新令牌 | 🟡 | M |
-| 客户端证书 | ✅ | 无 | ❌ | M |
+| 客户端证书 | ✅ | ✅ 集合级 PEM / PFX，按域名选择 | ✅ | M |
 
 ## 五、响应查看
 
@@ -124,7 +124,7 @@
 | `.env` / `process.env` | ✅ | 无 | ❌ | S |
 | 全局环境 | ✅ | 无 | ❌ | S |
 | 脚本沙箱/超时/权限 | ✅ | 🟡 独立线程与栈限制，无超时 | 🟡 | M |
-| Cookie Jar | ✅ | 无 | ❌ | M |
+| Cookie Jar | ✅ | ✅ 按集合持久化（`.bruno/cookies.json`） | ✅ | M |
 
 ## 七、集合、文件夹与环境管理
 
@@ -137,7 +137,7 @@
 | 拖拽排序/跨文件夹移动 | ✅ | 无 | ❌ | L |
 | 多选/批量删除/批量移动 | ✅ | 无 | ❌ | M |
 | 右键菜单 | ✅ | 无 | ❌ | S |
-| 集合设置（Overview/Auth/Headers/Vars/Script/Tests/Proxy/Client Cert/Protobuf/Docs/Settings） | ✅ | 无 | ❌ | L |
+| 集合设置（Overview/Auth/Headers/Vars/Script/Tests/Proxy/Client Cert/Protobuf/Docs/Settings） | ✅ | 🟡 Overview/Headers/Auth/Vars/Script/Tests/Docs/Network | 🟡 | L |
 | 文件夹设置（Auth/Headers/Vars/Script/Tests/Docs/Settings） | ✅ | 无 | ❌ | M |
 | 集合搜索/过滤 | ✅ | 🟡 侧栏简单过滤 | 🟡 | S |
 | 环境选择/编辑 | ✅ | ✅ 基础 | 🟡 | S |
@@ -219,8 +219,8 @@
 | General | ✅ | 无 | ❌ | S |
 | Themes（亮/暗/系统/强调色） | ✅ | 无 | ❌ | M |
 | Display（字体/字号/布局/缩放） | ✅ | 无 | ❌ | S |
-| Proxy | ✅ | 无 | ❌ | M |
-| Client Certificates | ✅ | 无 | ❌ | M |
+| Proxy | ✅ | 🟡 集合设置已支持（全局偏好未实现） | 🟡 | M |
+| Client Certificates | ✅ | 🟡 集合设置已支持（全局偏好未实现） | 🟡 | M |
 | Keybindings | ✅ | 无 | ❌ | M |
 | About / Changelog | ✅ | 🟡 About 对话框 | 🟡 | S |
 | 隐私 / 遥测 | ✅ | 无 | ❌ | S |

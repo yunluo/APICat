@@ -12,12 +12,14 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use bruno_core::collection::{
     all_requests, create_collection, create_folder, create_request, delete_folder, delete_request,
     duplicate_request, load_collection, rename_collection, rename_folder, rename_request,
-    save_defaults, save_environment, save_item_seq, save_request,
+    save_collection_config, save_defaults, save_environment, save_item_seq, save_request,
 };
+use bruno_core::cookies;
 use bruno_core::git;
 use bruno_core::history::{History, HistoryEntry};
 use bruno_core::model::{
-    AuthMode, BodyKind, Collection, Item, ItemKind, KeyValue, Request, RequestDefaults,
+    AuthMode, BodyKind, ClientCertificate, ClientCertificateSettings, Collection, Item, ItemKind,
+    KeyValue, ProxyConfig, Request, RequestDefaults,
 };
 use bruno_core::openapi::import_openapi;
 use bruno_core::postman::import_postman;
@@ -143,8 +145,8 @@ enum SettingsTarget {
 }
 
 /// Tabs of the collection and folder settings dialogs.
-fn settings_tabs() -> Vec<(usize, String)> {
-    [
+fn settings_tabs(is_collection: bool) -> Vec<(usize, String)> {
+    let mut tabs: Vec<(usize, String)> = [
         (0, tr("Overview")),
         (1, tr("Headers")),
         (2, tr("Auth")),
@@ -155,7 +157,11 @@ fn settings_tabs() -> Vec<(usize, String)> {
     ]
     .into_iter()
     .map(|(index, label)| (index, label.to_string()))
-    .collect()
+    .collect();
+    if is_collection {
+        tabs.push((7, tr("Network").to_string()));
+    }
+    tabs
 }
 
 /// An action requested from the tab strip.
@@ -249,6 +255,10 @@ struct BrunoApp {
     settings_tab: usize,
     settings_defaults: RequestDefaults,
     settings_name: String,
+    settings_proxy: ProxyConfig,
+    settings_proxy_port: String,
+    settings_certs: ClientCertificateSettings,
+    settings_cookies: Vec<cookies::CookieSummary>,
     sending: bool,
     sending_path: Option<PathBuf>,
     rx: Option<Receiver<SendFinished>>,
@@ -314,6 +324,10 @@ impl BrunoApp {
             settings_tab: 0,
             settings_defaults: RequestDefaults::default(),
             settings_name: String::new(),
+            settings_proxy: ProxyConfig::default(),
+            settings_proxy_port: String::new(),
+            settings_certs: ClientCertificateSettings::default(),
+            settings_cookies: Vec::new(),
             new_item_kind: 0,
             new_item_name: String::new(),
             new_item_parent: PathBuf::from("."),
@@ -748,12 +762,22 @@ impl BrunoApp {
 
     /// Opens the settings dialog for the collection or a folder.
     fn open_settings(&mut self, target: SettingsTarget) {
-        let (name, defaults) = match &target {
+        let (name, defaults, proxy, certs, stored_cookies) = match &target {
             SettingsTarget::Collection => {
                 let Some(collection) = self.collection.as_ref() else {
                     return;
                 };
-                (collection.config.name.clone(), collection.defaults.clone())
+                (
+                    collection.config.name.clone(),
+                    collection.defaults.clone(),
+                    collection.config.proxy.clone().unwrap_or_default(),
+                    collection
+                        .config
+                        .client_certificates
+                        .clone()
+                        .unwrap_or_default(),
+                    cookies::list(&collection.root),
+                )
             }
             SettingsTarget::Folder(path) => {
                 let Some(item) = self
@@ -763,13 +787,23 @@ impl BrunoApp {
                 else {
                     return;
                 };
-                (item.name.clone(), item.defaults.clone())
+                (
+                    item.name.clone(),
+                    item.defaults.clone(),
+                    ProxyConfig::default(),
+                    ClientCertificateSettings::default(),
+                    Vec::new(),
+                )
             }
         };
         self.settings_target = Some(target);
         self.settings_tab = 0;
         self.settings_name = name;
         self.settings_defaults = defaults;
+        self.settings_proxy_port = proxy.port.map(|port| port.to_string()).unwrap_or_default();
+        self.settings_proxy = proxy;
+        self.settings_certs = certs;
+        self.settings_cookies = stored_cookies;
     }
 
     /// Saves the settings dialog back to collection.bru / folder.bru.
@@ -784,9 +818,32 @@ impl BrunoApp {
                     return false;
                 };
                 let root = collection.root.clone();
-                rename_collection(&root, &self.settings_name).and_then(|()| {
-                    save_defaults(&root.join("collection.bru"), &self.settings_defaults, true)
-                })
+                let mut config = collection.config.clone();
+                config.name = self.settings_name.trim().to_string();
+                let mut proxy = self.settings_proxy.clone();
+                proxy.port = self.settings_proxy_port.trim().parse::<u16>().ok();
+                let proxy_is_default = !proxy.enabled
+                    && proxy.hostname.trim().is_empty()
+                    && proxy.bypass_proxy.trim().is_empty()
+                    && !proxy.auth.enabled
+                    && proxy.auth.username.is_empty();
+                config.proxy = if proxy_is_default && collection.config.proxy.is_none() {
+                    None
+                } else {
+                    Some(proxy)
+                };
+                config.client_certificates = if self.settings_certs.certs.is_empty()
+                    && collection.config.client_certificates.is_none()
+                {
+                    None
+                } else {
+                    Some(self.settings_certs.clone())
+                };
+                rename_collection(&root, &self.settings_name)
+                    .and_then(|()| {
+                        save_defaults(&root.join("collection.bru"), &self.settings_defaults, true)
+                    })
+                    .and_then(|()| save_collection_config(&root, &config))
             }
             SettingsTarget::Folder(path) => {
                 save_defaults(&path.join("folder.bru"), &self.settings_defaults, false)
@@ -2354,8 +2411,13 @@ impl BrunoApp {
         };
         let mut save = false;
         let mut close = false;
+        let is_collection = matches!(self.settings_target, Some(SettingsTarget::Collection));
+        let collection_root = self
+            .collection
+            .as_ref()
+            .map(|collection| collection.root.clone());
         ui.dialog("settings-dialog").title(title).children(|ui| {
-            let tabs = settings_tabs();
+            let tabs = settings_tabs(is_collection);
             ui.tabs(&mut self.settings_tab, &tabs).line();
             ui.separator();
             let defaults = &mut self.settings_defaults;
@@ -2408,9 +2470,19 @@ impl BrunoApp {
                     ui.text(tr("Tests")).text_sm().muted().font_bold();
                     ui.text_input(&mut defaults.tests).multiline(12).w_fill();
                 }
-                _ => {
+                6 => {
                     ui.text(tr("Documentation")).text_sm().muted().font_bold();
                     ui.text_input(&mut defaults.docs).multiline(14).w_fill();
+                }
+                _ => {
+                    network_settings(
+                        ui,
+                        &mut self.settings_proxy,
+                        &mut self.settings_proxy_port,
+                        &mut self.settings_certs,
+                        &mut self.settings_cookies,
+                        collection_root.as_deref(),
+                    );
                 }
             }
             ui.row().justify_end().gap(8).children(|ui| {
@@ -3373,6 +3445,169 @@ fn kv_editor(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>, key_hint: &str, value_hi
             .clicked()
         {
             rows.push(KeyValue::new("", ""));
+        }
+    });
+}
+
+/// Collection network settings: proxy, client certificates and cookies.
+fn network_settings(
+    ui: &mut Ui<'_>,
+    proxy: &mut ProxyConfig,
+    proxy_port: &mut String,
+    certs: &mut ClientCertificateSettings,
+    stored_cookies: &mut Vec<cookies::CookieSummary>,
+    collection_root: Option<&Path>,
+) {
+    ui.scroll().h(380).w_fill().children(|ui| {
+        ui.text(tr("Proxy")).text_sm().muted().font_bold();
+        ui.checkbox(&mut proxy.enabled, tr("Use a proxy for requests"));
+        if proxy.enabled {
+            ui.row().w_fill().gap(8).items_center().children(|ui| {
+                ui.text(tr("Protocol")).text_sm().muted();
+                let protocols = ["http", "https", "socks4", "socks5"];
+                let labels: Vec<(usize, &str)> = protocols
+                    .iter()
+                    .enumerate()
+                    .map(|(index, protocol)| (index, *protocol))
+                    .collect();
+                let mut protocol_index = protocols
+                    .iter()
+                    .position(|protocol| protocol.eq_ignore_ascii_case(proxy.protocol.trim()))
+                    .unwrap_or(0);
+                if ui.select(&mut protocol_index, &labels).w(120).changed() {
+                    proxy.protocol = protocols[protocol_index].to_string();
+                }
+                ui.text(tr("Host")).text_sm().muted();
+                ui.text_input(&mut proxy.hostname)
+                    .placeholder("127.0.0.1")
+                    .w_fill();
+                ui.text(tr("Port")).text_sm().muted();
+                ui.text_input(proxy_port).placeholder("8080").w(80);
+            });
+            ui.checkbox(&mut proxy.auth.enabled, tr("Proxy authentication (Basic)"));
+            if proxy.auth.enabled {
+                ui.row().w_fill().gap(8).items_center().children(|ui| {
+                    ui.text(tr("Username")).text_sm().muted();
+                    ui.text_input(&mut proxy.auth.username).w_fill();
+                    ui.text(tr("Password")).text_sm().muted();
+                    ui.text_input(&mut proxy.auth.password).password().w_fill();
+                });
+            }
+            ui.text(tr("Bypass proxy for")).text_sm().muted();
+            ui.text_input(&mut proxy.bypass_proxy)
+                .placeholder("localhost, 127.0.0.1, *.internal")
+                .w_fill();
+        }
+        ui.separator();
+        ui.text(tr("Client certificates"))
+            .text_sm()
+            .muted()
+            .font_bold();
+        ui.checkbox(
+            &mut certs.enabled,
+            tr("Send client certificates to matching hosts"),
+        );
+        let mut remove_cert: Option<usize> = None;
+        for (index, cert) in certs.certs.iter_mut().enumerate() {
+            ui.row().w_fill().gap(8).items_center().children(|ui| {
+                ui.text(format!("#{}", index + 1)).text_sm().muted().w(24);
+                ui.text_input(&mut cert.domain)
+                    .placeholder(tr("Host, e.g. api.example.com"))
+                    .w(240);
+                let kinds: Vec<(usize, &str)> =
+                    vec![(0, tr("PEM (cert + key)")), (1, tr("PFX / PKCS#12"))];
+                let mut kind_index = if cert.kind.eq_ignore_ascii_case("pfx") {
+                    1
+                } else {
+                    0
+                };
+                if ui.select(&mut kind_index, &kinds).w(170).changed() {
+                    cert.kind = if kind_index == 1 { "pfx" } else { "cert" }.to_string();
+                }
+                if ui
+                    .button(tr("Remove"))
+                    .small()
+                    .ghost()
+                    .icon(IconName::Trash)
+                    .clicked()
+                {
+                    remove_cert = Some(index);
+                }
+            });
+            ui.row().w_fill().gap(8).items_center().children(|ui| {
+                if cert.kind.eq_ignore_ascii_case("pfx") {
+                    ui.text_input(&mut cert.pfx_file_path)
+                        .placeholder(tr("PFX file path"))
+                        .w_fill();
+                    ui.text_input(&mut cert.passphrase)
+                        .password()
+                        .placeholder(tr("Passphrase"))
+                        .w(190);
+                } else {
+                    ui.text_input(&mut cert.cert_file_path)
+                        .placeholder(tr("Certificate PEM path"))
+                        .w_fill();
+                    ui.text_input(&mut cert.key_file_path)
+                        .placeholder(tr("Private key PEM path"))
+                        .w_fill();
+                }
+            });
+            ui.separator();
+        }
+        if let Some(index) = remove_cert {
+            certs.certs.remove(index);
+        }
+        ui.row().gap(8).children(|ui| {
+            if ui
+                .button(tr("Add certificate"))
+                .small()
+                .outline()
+                .icon(IconName::Plus)
+                .clicked()
+            {
+                certs.certs.push(ClientCertificate::default());
+            }
+            ui.text(tr("Relative paths resolve against the collection folder."))
+                .text_sm()
+                .muted();
+        });
+        ui.separator();
+        ui.text(tr("Cookies")).text_sm().muted().font_bold();
+        ui.row().gap(8).children(|ui| {
+            if ui.button(tr("Refresh")).small().outline().clicked() {
+                if let Some(root) = collection_root {
+                    *stored_cookies = cookies::list(root);
+                }
+            }
+            if ui
+                .button(tr("Clear cookies"))
+                .small()
+                .outline()
+                .icon(IconName::Trash)
+                .clicked()
+            {
+                if let Some(root) = collection_root {
+                    let _ = cookies::clear(root);
+                }
+                stored_cookies.clear();
+            }
+        });
+        if stored_cookies.is_empty() {
+            ui.text(tr("No cookies stored yet.")).text_sm().muted();
+        } else {
+            ui.scroll().h(140).w_fill().children(|ui| {
+                for cookie in stored_cookies.iter() {
+                    let mut value: String = cookie.value.chars().take(80).collect();
+                    if cookie.value.chars().count() > 80 {
+                        value.push('…');
+                    }
+                    ui.row().w_fill().gap(10).items_center().children(|ui| {
+                        ui.text(cookie.domain.as_str()).mono().text_sm().w(180);
+                        ui.text(cookie.name.as_str()).text_sm().w(140);
+                        ui.text(value.as_str()).text_sm().muted();
+                    });
+                }
+            });
         }
     });
 }

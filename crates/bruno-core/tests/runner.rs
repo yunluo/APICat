@@ -469,3 +469,110 @@ fn signs_oauth1_requests_with_a_header() {
     assert_eq!(run.status, Some(200));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn routes_requests_through_a_collection_proxy() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let dir = temp_collection();
+    std::fs::write(
+        dir.join("bruno.json"),
+        format!(
+            r#"{{ "version": "1", "name": "Proxy", "type": "collection", "proxy": {{ "enabled": true, "protocol": "http", "hostname": "127.0.0.1", "port": {port}, "auth": {{ "enabled": false }}, "bypassProxy": "" }} }}"#
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Proxied.bru"),
+        "meta {\n  name: Proxied\n  type: http\n  seq: 1\n}\n\nget {\n  url: http://proxy-target.invalid/hello\n  body: none\n  auth: none\n}\n",
+    )
+    .unwrap();
+
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buffer = [0u8; 8192];
+        let read = stream.read(&mut buffer).unwrap();
+        let request = String::from_utf8_lossy(&buffer[..read]).to_string();
+        assert!(
+            request.starts_with("GET http://proxy-target.invalid/hello "),
+            "request was not proxied: {request}"
+        );
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+        )
+        .unwrap();
+    });
+
+    let summary = run_path(&dir, &RunOptions::default()).unwrap();
+    server.join().unwrap();
+    assert_eq!(summary.runs.len(), 1);
+    assert!(summary.runs[0].success, "{:?}", summary.runs[0].error);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn keeps_cookies_between_requests() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let dir = temp_collection();
+    std::fs::write(
+        dir.join("bruno.json"),
+        r#"{ "version": "1", "name": "Cookies", "type": "collection" }"#,
+    )
+    .unwrap();
+    for (seq, name) in [(1, "First"), (2, "Second")] {
+        std::fs::write(
+            dir.join(format!("{name}.bru")),
+            format!(
+                "meta {{\n  name: {name}\n  type: http\n  seq: {seq}\n}}\n\nget {{\n  url: http://127.0.0.1:{port}/{}\n  body: none\n  auth: none\n}}\n",
+                name.to_lowercase()
+            ),
+        )
+        .unwrap();
+    }
+
+    let server = thread::spawn(move || {
+        let mut buffer = [0u8; 8192];
+        let (mut first, _) = listener.accept().unwrap();
+        let read = first.read(&mut buffer).unwrap();
+        assert!(!String::from_utf8_lossy(&buffer[..read])
+            .to_lowercase()
+            .contains("cookie:"));
+        write!(
+            first,
+            "HTTP/1.1 200 OK\r\nSet-Cookie: sid=abc123; Path=/\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+        )
+        .unwrap();
+        drop(first);
+
+        let (mut second, _) = listener.accept().unwrap();
+        let read = second.read(&mut buffer).unwrap();
+        let request = String::from_utf8_lossy(&buffer[..read]).to_lowercase();
+        assert!(
+            request.contains("cookie: sid=abc123"),
+            "cookie was not replayed: {request}"
+        );
+        write!(
+            second,
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+        )
+        .unwrap();
+    });
+
+    let summary = run_path(&dir, &RunOptions::default()).unwrap();
+    server.join().unwrap();
+    assert_eq!(summary.runs.len(), 2);
+    for run in &summary.runs {
+        assert!(run.success, "run failed: {:?}", run.error);
+    }
+    let stored = bruno_core::cookies::list(&dir);
+    assert!(
+        stored
+            .iter()
+            .any(|cookie| cookie.name == "sid" && cookie.value == "abc123"),
+        "cookie jar was not persisted: {stored:?}"
+    );
+    assert!(dir.join(".bruno").join("cookies.json").is_file());
+    let _ = std::fs::remove_dir_all(&dir);
+}

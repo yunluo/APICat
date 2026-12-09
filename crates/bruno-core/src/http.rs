@@ -1,12 +1,16 @@
 //! The HTTP transport. Building the request from a .bru model lives in the runner.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Context, Result};
 use reqwest::blocking::multipart::{Form, Part};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, CONTENT_TYPE};
 use reqwest::{Method, StatusCode};
+use reqwest_cookie_store::CookieStoreMutex;
+
+use crate::model::{ClientCertificateSettings, ProxyConfig};
 
 #[derive(Debug, Clone)]
 pub enum PreparedBody {
@@ -110,6 +114,13 @@ pub struct HttpOptions {
     pub verify_tls: bool,
     pub insecure: bool,
     pub user_agent: String,
+    /// Collection-level proxy. A disabled or host-less config is ignored.
+    pub proxy: Option<ProxyConfig>,
+    /// Collection-level client certificates, selected per request host.
+    pub client_certificates: Option<ClientCertificateSettings>,
+    /// When set, cookies for this collection are read from and written to
+    /// `<root>/.bruno/cookies.json`.
+    pub collection_root: Option<PathBuf>,
 }
 
 impl Default for HttpOptions {
@@ -120,6 +131,9 @@ impl Default for HttpOptions {
             verify_tls: true,
             insecure: false,
             user_agent: format!("bruno-rust/{}", env!("CARGO_PKG_VERSION")),
+            proxy: None,
+            client_certificates: None,
+            collection_root: None,
         }
     }
 }
@@ -169,11 +183,21 @@ impl HttpResponse {
 }
 
 pub fn send(request: &PreparedRequest, options: &HttpOptions) -> Result<HttpResponse> {
-    let client = build_client(options)?;
+    let client = build_client(options, &request.url)?;
+    let result = dispatch(&client.client, request, options);
+    persist_cookies(client.cookie_jar.as_deref(), client.cookie_path.as_deref());
+    result
+}
+
+fn dispatch(
+    client: &reqwest::blocking::Client,
+    request: &PreparedRequest,
+    options: &HttpOptions,
+) -> Result<HttpResponse> {
     match &request.auth {
-        AuthExecution::None => execute_once(&client, request, &options.user_agent),
+        AuthExecution::None => execute_once(client, request, &options.user_agent),
         AuthExecution::Digest { username, password } => {
-            let first = execute_once(&client, request, &options.user_agent)?;
+            let first = execute_once(client, request, &options.user_agent)?;
             if first.status != 401 {
                 return Ok(first);
             }
@@ -200,7 +224,7 @@ pub fn send(request: &PreparedRequest, options: &HttpOptions) -> Result<HttpResp
             )?;
             let mut retry = request.clone();
             retry.header("Authorization", value);
-            execute_once(&client, &retry, &options.user_agent)
+            execute_once(client, &retry, &options.user_agent)
         }
         AuthExecution::OAuth2 {
             grant_type,
@@ -226,7 +250,7 @@ pub fn send(request: &PreparedRequest, options: &HttpOptions) -> Result<HttpResp
                 if expires_at > now {
                     let mut authorized = request.clone();
                     authorized.header("Authorization", format!("Bearer {token}"));
-                    return execute_once(&client, &authorized, &options.user_agent);
+                    return execute_once(client, &authorized, &options.user_agent);
                 }
             }
             let body = crate::auth::oauth2_token_request_body(
@@ -250,14 +274,14 @@ pub fn send(request: &PreparedRequest, options: &HttpOptions) -> Result<HttpResp
             }
             let mut authorized = request.clone();
             authorized.header("Authorization", format!("Bearer {token}"));
-            execute_once(&client, &authorized, &options.user_agent)
+            execute_once(client, &authorized, &options.user_agent)
         }
         AuthExecution::Ntlm {
             username,
             password,
             domain,
         } => {
-            let first = execute_once(&client, request, &options.user_agent)?;
+            let first = execute_once(client, request, &options.user_agent)?;
             if first.status != 401 {
                 return Ok(first);
             }
@@ -272,7 +296,7 @@ pub fn send(request: &PreparedRequest, options: &HttpOptions) -> Result<HttpResp
                 "Authorization",
                 format!("NTLM {}", crate::auth::ntlm_type1_message()),
             );
-            let second = execute_once(&client, &negotiate, &options.user_agent)?;
+            let second = execute_once(client, &negotiate, &options.user_agent)?;
             if second.status != 401 {
                 return Ok(second);
             }
@@ -285,12 +309,18 @@ pub fn send(request: &PreparedRequest, options: &HttpOptions) -> Result<HttpResp
             let authenticate = crate::auth::ntlm_type3_message(&token, username, password, domain)?;
             let mut authorized = request.clone();
             authorized.header("Authorization", format!("NTLM {authenticate}"));
-            execute_once(&client, &authorized, &options.user_agent)
+            execute_once(client, &authorized, &options.user_agent)
         }
     }
 }
 
-fn build_client(options: &HttpOptions) -> Result<reqwest::blocking::Client> {
+struct BuiltClient {
+    client: reqwest::blocking::Client,
+    cookie_jar: Option<Arc<CookieStoreMutex>>,
+    cookie_path: Option<PathBuf>,
+}
+
+fn build_client(options: &HttpOptions, request_url: &str) -> Result<BuiltClient> {
     let timeout = if options.timeout_ms == 0 {
         None
     } else {
@@ -302,11 +332,171 @@ fn build_client(options: &HttpOptions) -> Result<reqwest::blocking::Client> {
         } else {
             reqwest::redirect::Policy::none()
         })
+        // Keep rustls as the normal backend; PFX identities switch the client
+        // to native TLS because rustls cannot read PKCS#12.
+        .tls_backend_rustls()
         .danger_accept_invalid_certs(options.insecure || !options.verify_tls);
     if let Some(timeout) = timeout {
         builder = builder.timeout(timeout);
     }
-    builder.build().context("creating HTTP client")
+    if let Some(config) = options.proxy.as_ref() {
+        if let Some(proxy) = proxy_for(config)? {
+            builder = builder.proxy(proxy);
+        }
+    }
+    if let Some(settings) = options.client_certificates.as_ref() {
+        if let Some((identity, backend)) =
+            select_identity(settings, request_url, options.collection_root.as_deref())?
+        {
+            builder = builder.identity(identity);
+            if matches!(backend, IdentityBackend::Native) {
+                builder = builder.tls_backend_native();
+            }
+        }
+    }
+
+    let cookie_path = options
+        .collection_root
+        .as_ref()
+        .map(|root| root.join(".bruno").join("cookies.json"));
+    let cookie_jar = cookie_path.as_ref().map(|path| {
+        let store = load_cookies(path);
+        Arc::new(CookieStoreMutex::new(store))
+    });
+    if let Some(jar) = cookie_jar.as_ref() {
+        builder = builder.cookie_provider(Arc::clone(jar));
+    }
+
+    let client = builder.build().context("creating HTTP client")?;
+    Ok(BuiltClient {
+        client,
+        cookie_jar,
+        cookie_path,
+    })
+}
+
+fn load_cookies(path: &Path) -> cookie_store::CookieStore {
+    let loaded = std::fs::File::open(path)
+        .ok()
+        .map(std::io::BufReader::new)
+        .and_then(|reader| cookie_store::serde::json::load(reader).ok());
+    loaded.unwrap_or_default()
+}
+
+fn persist_cookies(jar: Option<&CookieStoreMutex>, path: Option<&Path>) {
+    let (Some(jar), Some(path)) = (jar, path) else {
+        return;
+    };
+    let Ok(store) = jar.lock() else {
+        return;
+    };
+    let Some(parent) = path.parent() else {
+        return;
+    };
+    if std::fs::create_dir_all(parent).is_err() {
+        return;
+    }
+    let Ok(file) = std::fs::File::create(path) else {
+        return;
+    };
+    let mut writer = std::io::BufWriter::new(file);
+    let _ = cookie_store::serde::json::save_incl_expired_and_nonpersistent(&store, &mut writer);
+}
+
+fn proxy_for(config: &ProxyConfig) -> Result<Option<reqwest::Proxy>> {
+    if !config.enabled || config.hostname.trim().is_empty() {
+        return Ok(None);
+    }
+    let protocol = config.protocol.trim().to_ascii_lowercase();
+    let scheme = match protocol.as_str() {
+        "https" | "socks4" | "socks4a" | "socks5" | "socks5h" => protocol.as_str(),
+        _ => "http",
+    };
+    let host = config.hostname.trim();
+    let authority = match config.port {
+        Some(port) => format!("{host}:{port}"),
+        None => host.to_string(),
+    };
+    let mut proxy = reqwest::Proxy::all(format!("{scheme}://{authority}"))
+        .with_context(|| format!("invalid proxy address {scheme}://{authority}"))?;
+    if config.auth.enabled && !config.auth.username.is_empty() {
+        proxy = proxy.basic_auth(&config.auth.username, &config.auth.password);
+    }
+    if !config.bypass_proxy.trim().is_empty() {
+        proxy = proxy.no_proxy(reqwest::NoProxy::from_string(config.bypass_proxy.trim()));
+    }
+    Ok(Some(proxy))
+}
+
+enum IdentityBackend {
+    Rustls,
+    Native,
+}
+
+fn select_identity(
+    settings: &ClientCertificateSettings,
+    request_url: &str,
+    base: Option<&Path>,
+) -> Result<Option<(reqwest::Identity, IdentityBackend)>> {
+    if !settings.enabled || settings.certs.is_empty() {
+        return Ok(None);
+    }
+    let Ok(url) = url::Url::parse(request_url) else {
+        return Ok(None);
+    };
+    let Some(host) = url.host_str() else {
+        return Ok(None);
+    };
+    let Some(cert) = settings
+        .certs
+        .iter()
+        .find(|cert| domain_matches(&cert.domain, host))
+    else {
+        return Ok(None);
+    };
+    let base = base.unwrap_or_else(|| Path::new("."));
+    let resolve = |raw: &str| -> PathBuf {
+        let path = PathBuf::from(raw);
+        if path.is_absolute() {
+            path
+        } else {
+            base.join(path)
+        }
+    };
+
+    if cert.kind.eq_ignore_ascii_case("pfx") {
+        let path = resolve(&cert.pfx_file_path);
+        let bytes = std::fs::read(&path)
+            .with_context(|| format!("reading client certificate {}", path.display()))?;
+        let identity = reqwest::Identity::from_pkcs12_der(&bytes, &cert.passphrase)
+            .context("parsing client certificate (PFX)")?;
+        return Ok(Some((identity, IdentityBackend::Native)));
+    }
+
+    let cert_path = resolve(&cert.cert_file_path);
+    let cert_pem = std::fs::read(&cert_path)
+        .with_context(|| format!("reading client certificate {}", cert_path.display()))?;
+    let identity = if cert.key_file_path.trim().is_empty() {
+        reqwest::Identity::from_pem(&cert_pem).context("parsing client certificate")?
+    } else {
+        let key_path = resolve(&cert.key_file_path);
+        let key_pem = std::fs::read(&key_path)
+            .with_context(|| format!("reading client key {}", key_path.display()))?;
+        reqwest::Identity::from_pkcs8_pem(&cert_pem, &key_pem)
+            .context("parsing client certificate and key")?
+    };
+    Ok(Some((identity, IdentityBackend::Rustls)))
+}
+
+fn domain_matches(pattern: &str, host: &str) -> bool {
+    let pattern = pattern.trim().to_ascii_lowercase();
+    if pattern.is_empty() {
+        return false;
+    }
+    let wildcard = pattern.starts_with("*.");
+    let pattern = pattern.trim_start_matches("*.");
+    let host = host.to_ascii_lowercase();
+    host == pattern || (wildcard && host.ends_with(&format!(".{pattern}")))
 }
 
 fn execute_once(
@@ -404,5 +594,79 @@ pub fn status_label(status: u16) -> &'static str {
     match StatusCode::from_u16(status) {
         Ok(code) => code.canonical_reason().unwrap_or("Unknown"),
         Err(_) => "Unknown",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn client_certificate_domains_match_hosts() {
+        assert!(domain_matches("api.example.com", "api.example.com"));
+        assert!(domain_matches("API.Example.com", "api.example.com"));
+        assert!(domain_matches("*.example.com", "api.example.com"));
+        assert!(domain_matches("*.example.com", "example.com"));
+        assert!(!domain_matches("api.example.com", "other.example.com"));
+        assert!(!domain_matches("*.example.com", "example.org"));
+        assert!(!domain_matches("", "example.com"));
+    }
+
+    #[test]
+    fn selects_client_certificates_by_host() {
+        let base = std::env::temp_dir().join(format!("bruno-cert-{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        let cert = crate::model::ClientCertificate {
+            domain: "api.example.com".to_string(),
+            kind: "cert".to_string(),
+            cert_file_path: "missing.pem".to_string(),
+            key_file_path: "missing.key".to_string(),
+            ..crate::model::ClientCertificate::default()
+        };
+        let settings = ClientCertificateSettings {
+            enabled: true,
+            certs: vec![cert],
+        };
+        assert!(
+            select_identity(&settings, "https://api.example.com/x", Some(&base)).is_err(),
+            "a matching certificate should be loaded"
+        );
+        assert!(
+            select_identity(&settings, "https://other.example.com/x", Some(&base))
+                .unwrap()
+                .is_none()
+        );
+        let disabled = ClientCertificateSettings {
+            enabled: false,
+            ..settings
+        };
+        assert!(
+            select_identity(&disabled, "https://api.example.com/x", Some(&base))
+                .unwrap()
+                .is_none()
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn proxy_configs_build_only_when_enabled() {
+        let disabled = ProxyConfig::default();
+        assert!(proxy_for(&disabled).unwrap().is_none());
+
+        let enabled = ProxyConfig {
+            enabled: true,
+            protocol: "socks5".to_string(),
+            hostname: "127.0.0.1".to_string(),
+            port: Some(1080),
+            ..ProxyConfig::default()
+        };
+        assert!(proxy_for(&enabled).unwrap().is_some());
+
+        let invalid = ProxyConfig {
+            enabled: true,
+            hostname: "bad host".to_string(),
+            ..ProxyConfig::default()
+        };
+        assert!(proxy_for(&invalid).is_err());
     }
 }

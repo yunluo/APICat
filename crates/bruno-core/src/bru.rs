@@ -895,6 +895,57 @@ fn trim_end(out: &mut String) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn preserves_proxy_and_client_certificates() {
+        let text = r#"{
+  "version": "1",
+  "name": "Net",
+  "type": "collection",
+  "proxy": {
+    "enabled": true,
+    "protocol": "socks5",
+    "hostname": "127.0.0.1",
+    "port": 1080,
+    "auth": { "enabled": true, "username": "u", "password": "p" },
+    "bypassProxy": "localhost,*.internal"
+  },
+  "clientCertificates": {
+    "enabled": true,
+    "certs": [
+      {
+        "domain": "api.example.com",
+        "type": "pfx",
+        "certFilePath": "",
+        "keyFilePath": "",
+        "pfxFilePath": "client.pfx",
+        "passphrase": "secret"
+      }
+    ]
+  }
+}"#;
+        let config = parse_collection_config(text);
+        let proxy = config.proxy.as_ref().expect("proxy parsed");
+        assert!(proxy.enabled);
+        assert_eq!(proxy.protocol, "socks5");
+        assert_eq!(proxy.port, Some(1080));
+        assert_eq!(proxy.bypass_proxy, "localhost,*.internal");
+        let certs = config.client_certificates.as_ref().expect("certs parsed");
+        assert_eq!(certs.certs.len(), 1);
+        assert_eq!(certs.certs[0].pfx_file_path, "client.pfx");
+        assert_eq!(certs.certs[0].passphrase, "secret");
+
+        let written = write_collection_config(&config);
+        let reparsed = parse_collection_config(&written);
+        assert_eq!(
+            reparsed.proxy.as_ref().expect("proxy kept").bypass_proxy,
+            "localhost,*.internal"
+        );
+        assert_eq!(
+            reparsed.client_certificates.expect("certs kept").certs[0].domain,
+            "api.example.com"
+        );
+    }
+
     const SAMPLE: &str = r#"meta {
   name: Send Bulk SMS
   type: http

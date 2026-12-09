@@ -72,6 +72,7 @@ cargo run -p bruno-gui -- examples\demo-collection
 - 方法 + URL 栏；在 URL 输入框按 Enter 或点 **Send** 发送。
 - 请求标签页（与官方一致）：Params、Body、Headers、Auth、Vars、Script、Assert、Tests、Docs、App、Settings。
 - 响应标签页：Response（复制/下载/按行过滤）、Headers、Timeline、Tests。
+- 集合设置新增 **网络** 标签：HTTP/HTTPS/SOCKS4/SOCKS5 代理（Basic 认证、bypass 列表）、客户端证书（PEM 证书+私钥或 PFX/PKCS#12）、Cookie 查看与清除。
 - 标题栏：工作区菜单、偏好设置（`Ctrl+,`）、主题切换、历史。
 - 偏好设置：外观（跟随系统/浅色/深色）、浅色与深色主题选择、新建主题文件、导入 VS Code 配色、正文字号、默认布局、清空历史、快捷键一览。
 - 状态栏：请求状态、环境、请求数、布局切换（左右/上下）、版本号。
@@ -197,7 +198,8 @@ cargo test --workspace
 
 ### 已知限制
 
-- OAuth 2.0 仅支持客户端凭证与密码授权，授权码 / 隐式流程尚未实现；代理、Cookie 罐和客户端证书尚未实现。
+- OAuth 2.0 仅支持客户端凭证与密码授权，授权码 / 隐式流程尚未实现。
+- 代理与客户端证书为集合级配置（请求级覆盖尚未实现）；Cookie 罐按集合持久化在 `.bruno/cookies.json`。
 - 脚本运行时不加载 Node 模块；`bru.setNextRequest` 目前只是记录，运行器还不会跳转。
 - 拖拽仅支持同层排序，跨文件夹移动尚未实现。
 - `.bru` 解析器覆盖常用语法，但并非 Bruno 上游全部边缘语法的逐字节复刻。
@@ -270,6 +272,7 @@ Starting without an argument shows a welcome page with an open button and recent
 - Method + URL bar; press Enter in the URL field or click **Send**.
 - Request tabs (matching official Bruno): Params, Body, Headers, Auth, Vars, Script, Assert, Tests, Docs, App, Settings.
 - Response tabs: Response (copy / download / line filter), Headers, Timeline, Tests.
+- Collection settings include a **Network** tab: HTTP/HTTPS/SOCKS4/SOCKS5 proxies (Basic auth and bypass list), client certificates (PEM certificate + key or PFX/PKCS#12), plus cookie inspection and clearing.
 - Title bar: workspace menu, preferences (`Ctrl+,`), theme toggle, history.
 - Preferences: appearance (system/light/dark), light and dark theme pickers, new theme file, VS Code theme import, text size, default layout, clear history, key bindings list.
 - Status bar: request status, environment, request count, layout toggle (side-by-side / stacked), version.
@@ -395,7 +398,8 @@ The core integration tests start a local TCP HTTP server and do not need externa
 
 ### Known limitations
 
-- OAuth 2.0 supports client credentials and password grants, not authorization code or implicit flows; proxies, cookie jars and client certificates are not implemented.
+- OAuth 2.0 supports client credentials and password grants, not authorization code or implicit flows.
+- Proxies and client certificates are configured per collection (request-level overrides are not implemented); the cookie jar is persisted per collection in `.bruno/cookies.json`.
 - The script runtime cannot load Node modules; `bru.setNextRequest` is recorded but the runner does not jump yet.
 - Sidebar drag reorders within one level; moving items across folders is not implemented yet.
 - The `.bru` parser covers common syntax but is not a byte-for-byte clone of every upstream edge case.
