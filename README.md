@@ -21,7 +21,7 @@ A Rust reimplementation of the [Bruno](https://www.usebruno.com/) API client: a 
 - **脚本与测试**：使用纯 Rust 的 [Boa](https://crates.io/crates/boa_engine) 引擎运行 Bruno 预请求脚本、后置脚本和测试；提供 `bru`、`req`、`res`、`expect`、`test`、`console`。
 - **断言**：在 `.bru` 中用简洁语法做状态码、响应体字段、响应头等校验。
 - **偏好设置**：外观与主题、正文字号、默认布局、历史管理等，持久化到本机用户目录。
-- **集合运行器**：在 Runner 标签页中运行整个集合或文件夹，查看通过/失败/跳过与耗时。
+- **集合运行器**：在 Runner 标签页中运行整个集合或文件夹，查看通过/失败/跳过与耗时；运行中可随时取消，剩余请求会标记为跳过。
 - **导入**：Postman v2.1 与 OpenAPI 3（JSON/YAML）一键导入为 `.bru` 集合。
 - **Git**：查看分支与变更文件、暂存、提交、拉取、推送（调用系统 git 客户端）。
 - **三语界面**：简体中文 / 繁體中文 / English（默认跟随系统，偏好设置可切换）。
@@ -225,7 +225,7 @@ MIT，见 [LICENSE](LICENSE)。
 - **Scripts and tests**: Bruno pre-request scripts, post-response scripts and tests run in the pure-Rust [Boa](https://crates.io/crates/boa_engine) engine, exposing `bru`, `req`, `res`, `expect`, `test` and `console`.
 - **Assertions**: concise checks for status, response body fields, headers and more.
 - **Preferences**: appearance and themes, text size, default layout and history management, persisted locally.
-- **Collection runner**: run the collection or a folder in a Runner tab with per-request results.
+- **Collection runner**: run the collection or a folder in a Runner tab with per-request results; a running batch can be cancelled, and the requests that never started are listed as skipped.
 - **Import**: Postman v2.1 and OpenAPI 3 (JSON/YAML) become `.bru` collections in one click.
 - **Git**: branch, changed files, stage, commit, pull and push via the system git client.
 - **Three languages**: 简体中文 / 繁體中文 / English (follows the system by default; switch in Preferences).

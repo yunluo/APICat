@@ -1,7 +1,7 @@
 //! Builds and runs requests with inheritance, variables, scripts, assertions and tests.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -124,6 +124,9 @@ pub struct RunSummary {
     pub environment: Option<String>,
     pub runs: Vec<RequestRun>,
     pub duration_ms: u128,
+    /// True when the user cancelled the batch; requests that never started
+    /// are listed as skipped.
+    pub cancelled: bool,
 }
 
 impl RunSummary {
@@ -148,6 +151,39 @@ impl RunSummary {
 }
 
 /// Runs a collection, folder or single request file.
+/// True when the user asked a running batch to stop.
+fn batch_cancelled(options: &RunOptions) -> bool {
+    options
+        .cancel
+        .as_ref()
+        .is_some_and(|flag| flag.load(Ordering::Relaxed))
+}
+
+/// A placeholder for a request that was never started because the batch was
+/// cancelled before it got a turn.
+fn cancelled_run(item: &Item, request: &Request) -> RequestRun {
+    RequestRun {
+        name: request.name.clone(),
+        path: item.path.clone(),
+        method: request.method.clone(),
+        url: String::new(),
+        status: None,
+        status_text: String::new(),
+        success: false,
+        skipped: true,
+        error: Some("cancelled before start".to_string()),
+        duration_ms: 0,
+        response_size: 0,
+        assertions: Vec::new(),
+        tests: Vec::new(),
+        logs: Vec::new(),
+        response: None,
+        sent_headers: Vec::new(),
+        sent_body: String::new(),
+        events: Vec::new(),
+    }
+}
+
 pub fn run_path(path: &Path, options: &RunOptions) -> Result<RunSummary, RunError> {
     if !path.exists() {
         return Err(RunError::PathNotFound(path.display().to_string()));
@@ -228,6 +264,7 @@ pub fn run_path(path: &Path, options: &RunOptions) -> Result<RunSummary, RunErro
             environment: options.environment.clone(),
             runs: vec![run],
             duration_ms: 0,
+            cancelled: false,
         });
     }
 
@@ -239,6 +276,10 @@ pub fn run_path(path: &Path, options: &RunOptions) -> Result<RunSummary, RunErro
         let Some(request) = &item.request else {
             continue;
         };
+        if batch_cancelled(options) {
+            runs.push(cancelled_run(item, request));
+            continue;
+        }
         if options.tests_only && !has_executable_tests(&collection, item, request) {
             continue;
         }
@@ -266,6 +307,7 @@ pub fn run_path(path: &Path, options: &RunOptions) -> Result<RunSummary, RunErro
         environment: options.environment.clone(),
         runs,
         duration_ms: started.elapsed().as_millis(),
+        cancelled: batch_cancelled(options),
     })
 }
 

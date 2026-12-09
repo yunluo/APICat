@@ -233,6 +233,8 @@ struct RunnerState {
     label: String,
     environment: Option<String>,
     running: bool,
+    /// Shared with the run so the remaining requests can be aborted.
+    cancel_flag: Option<Arc<AtomicBool>>,
     summary: Option<RunSummary>,
     error: Option<String>,
 }
@@ -1021,11 +1023,13 @@ impl BrunoApp {
             return;
         }
         let environment = self.environment.clone();
+        let cancel_flag = Arc::new(AtomicBool::new(false));
         self.runner = Some(RunnerState {
             target: target.clone(),
             label,
             environment: environment.clone(),
             running: true,
+            cancel_flag: Some(Arc::clone(&cancel_flag)),
             summary: None,
             error: None,
         });
@@ -1036,6 +1040,7 @@ impl BrunoApp {
         std::thread::spawn(move || {
             let options = RunOptions {
                 environment: environment.clone(),
+                cancel: Some(cancel_flag),
                 ..RunOptions::default()
             };
             let result = run_path(&target, &options).map_err(|error| error.to_string());
@@ -1053,6 +1058,7 @@ impl BrunoApp {
                 self.runner_rx = None;
                 if let Some(runner) = self.runner.as_mut() {
                     runner.running = false;
+                    runner.cancel_flag = None;
                     runner.summary = Some(summary);
                 }
                 self.set_status("Run finished", false);
@@ -2162,6 +2168,7 @@ impl BrunoApp {
     fn runner_panel(&mut self, ui: &mut Ui<'_>) {
         let t = ui.theme();
         let running = self.runner.as_ref().is_some_and(|runner| runner.running);
+        let mut cancel_requested = false;
         let rerun = ui.column().w_fill().h_fill().bg(t.surface).children(|ui| {
             let Some(runner) = self.runner.as_ref() else {
                 return false;
@@ -2182,6 +2189,9 @@ impl BrunoApp {
                         ui.text(environment).text_sm().muted();
                     }
                     ui.spacer();
+                    if running && ui.button(tr("Cancel")).small().outline().clicked() {
+                        cancel_requested = true;
+                    }
                 });
             if let Some(error) = &runner.error {
                 ui.row().w_fill().px(10).children(|ui| {
@@ -2297,6 +2307,16 @@ impl BrunoApp {
                 });
             rerun
         });
+        if cancel_requested {
+            if let Some(flag) = self
+                .runner
+                .as_ref()
+                .and_then(|runner| runner.cancel_flag.as_ref())
+            {
+                flag.store(true, Ordering::Relaxed);
+            }
+            self.set_status("Cancelling the run...", false);
+        }
         if rerun {
             if let Some(runner) = self.runner.as_ref() {
                 let target = runner.target.clone();
