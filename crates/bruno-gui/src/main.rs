@@ -8,6 +8,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::Arc;
 
 use bruno_core::collection::{
     all_requests, create_collection, create_folder, create_request, delete_folder, delete_request,
@@ -25,6 +26,7 @@ use bruno_core::openapi::import_openapi;
 use bruno_core::postman::import_postman;
 use bruno_core::runner::{run_path, run_single, RequestRun, RunOptions, RunSummary};
 use bruno_core::settings::{AppearanceMode, Settings, UiLanguage};
+use bruno_core::sse::SseEvent;
 mod i18n;
 use bruno_core::theme::{
     create_theme_file, entries as theme_entries, import_vscode, themes_dir, ResolvedColors,
@@ -61,8 +63,9 @@ fn request_tabs() -> Vec<(usize, String)> {
     .collect()
 }
 /// Response tabs mirror the official pane: Response, Headers, Timeline, Tests.
-fn response_tabs() -> Vec<(usize, String)> {
-    [
+/// Streams add an Events tab.
+fn response_tabs(has_events: bool) -> Vec<(usize, String)> {
+    let mut tabs: Vec<(usize, String)> = [
         (0, tr("Response")),
         (1, tr("Headers")),
         (2, tr("Timeline")),
@@ -70,7 +73,11 @@ fn response_tabs() -> Vec<(usize, String)> {
     ]
     .into_iter()
     .map(|(index, label)| (index, label.to_string()))
-    .collect()
+    .collect();
+    if has_events {
+        tabs.push((4, tr("Events").to_string()));
+    }
+    tabs
 }
 
 fn prefs_tabs() -> Vec<(usize, String)> {
@@ -181,6 +188,8 @@ struct Editor {
     response_tab: usize,
     response_search: String,
     response: Option<RequestRun>,
+    /// Server-sent events received while the request is streaming.
+    events: Vec<SseEvent>,
 }
 
 impl Editor {
@@ -193,6 +202,7 @@ impl Editor {
             response_tab: 0,
             response_search: String::new(),
             response: None,
+            events: Vec::new(),
         }
     }
 
@@ -201,12 +211,17 @@ impl Editor {
     }
 }
 
-struct SendFinished {
-    path: PathBuf,
-    collection_root: PathBuf,
-    collection_name: String,
-    environment: Option<String>,
-    run: RequestRun,
+enum SendMessage {
+    /// A streamed server-sent event.
+    Event { path: PathBuf, event: SseEvent },
+    /// The request finished.
+    Done {
+        path: PathBuf,
+        collection_root: PathBuf,
+        collection_name: String,
+        environment: Option<String>,
+        run: Box<RequestRun>,
+    },
 }
 
 /// A collection/folder run shown in the Runner tab.
@@ -261,7 +276,7 @@ struct BrunoApp {
     settings_cookies: Vec<cookies::CookieSummary>,
     sending: bool,
     sending_path: Option<PathBuf>,
-    rx: Option<Receiver<SendFinished>>,
+    rx: Option<Receiver<SendMessage>>,
     status: String,
     status_error: bool,
     pending_close: Option<usize>,
@@ -513,11 +528,20 @@ impl BrunoApp {
         self.rx = Some(receiver);
         if let Some(editor) = self.editors.get_mut(index) {
             editor.response = None;
+            editor.events.clear();
         }
         self.set_status("Sending request...", false);
         std::thread::spawn(move || {
+            let event_sender = sender.clone();
+            let event_path = path.clone();
             let options = RunOptions {
                 environment: environment.clone(),
+                on_event: Some(Arc::new(move |event| {
+                    let _ = event_sender.send(SendMessage::Event {
+                        path: event_path.clone(),
+                        event,
+                    });
+                })),
                 ..RunOptions::default()
             };
             let run = run_single(
@@ -528,12 +552,12 @@ impl BrunoApp {
                 &[],
                 &options,
             );
-            let _ = sender.send(SendFinished {
+            let _ = sender.send(SendMessage::Done {
                 path,
                 collection_root,
                 collection_name,
                 environment,
-                run,
+                run: Box::new(run),
             });
             waker.wake();
         });
@@ -545,47 +569,57 @@ impl BrunoApp {
         };
         let result = receiver.try_recv();
         match result {
-            Ok(finished) => {
+            Ok(SendMessage::Event { path, event }) => {
+                let mut count = 0;
+                if let Some(editor) = self.editors.iter_mut().find(|editor| editor.path == path) {
+                    editor.events.push(event);
+                    count = editor.events.len();
+                }
+                if count > 0 {
+                    self.set_status(format!("Streaming... {count} events"), false);
+                }
+            }
+            Ok(SendMessage::Done {
+                path,
+                collection_root,
+                collection_name,
+                environment,
+                run,
+            }) => {
                 self.rx = None;
                 self.sending = false;
                 self.sending_path = None;
-                if let Some(editor) = self
-                    .editors
-                    .iter_mut()
-                    .find(|editor| editor.path == finished.path)
-                {
-                    editor.response = Some(finished.run.clone());
+                if let Some(editor) = self.editors.iter_mut().find(|editor| editor.path == path) {
+                    editor.response = Some((*run).clone());
                 }
                 let mut entry = HistoryEntry::new(
-                    &finished.collection_name,
-                    finished.collection_root,
-                    &finished.run.name,
-                    finished.path.clone(),
-                    &finished.run.method,
-                    &finished.run.url,
+                    &collection_name,
+                    collection_root,
+                    &run.name,
+                    path.clone(),
+                    &run.method,
+                    &run.url,
                 );
-                entry.status = finished.run.status;
-                entry.status_text = finished.run.status_text.clone();
-                entry.duration_ms = finished.run.duration_ms;
-                entry.response_size = finished.run.response_size;
-                entry.success = finished.run.success;
-                entry.error = finished.run.error.clone();
-                entry.environment = finished.environment;
+                entry.status = run.status;
+                entry.status_text = run.status_text.clone();
+                entry.duration_ms = run.duration_ms;
+                entry.response_size = run.response_size;
+                entry.success = run.success;
+                entry.error = run.error.clone();
+                entry.environment = environment;
                 self.history.push(entry);
                 let _ = self.history.save();
-                if finished.run.success {
+                if run.success {
                     self.set_status(
                         format!(
                             "{} {} in {} ms",
-                            finished.run.method, finished.run.status_text, finished.run.duration_ms
+                            run.method, run.status_text, run.duration_ms
                         ),
                         false,
                     );
                 } else {
                     self.set_status(
-                        finished
-                            .run
-                            .error
+                        run.error
                             .clone()
                             .unwrap_or_else(|| "Request failed".to_string()),
                         true,
@@ -4127,9 +4161,12 @@ fn settings_tab(ui: &mut Ui<'_>, editor: &mut Editor) {
             .w(140)
             .changed()
         {
-            editor.request.timeout_ms = timeout.trim().parse().ok().filter(|value| *value > 0);
+            editor.request.timeout_ms = timeout.trim().parse::<u64>().ok();
         }
     });
+    ui.text(tr("Use 0 for no timeout, for example with SSE streams."))
+        .text_sm()
+        .muted();
     ui.separator();
     ui.text(format_args!("File: {}", editor.path.display()))
         .text_sm()
@@ -4149,6 +4186,13 @@ fn settings_tab(ui: &mut Ui<'_>, editor: &mut Editor) {
 fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool) -> ResponseAction {
     let t = ui.theme();
     let mut action = ResponseAction::None;
+    let live_events = editor.events.clone();
+    let run_events = editor
+        .response
+        .as_ref()
+        .map(|run| run.events.clone())
+        .unwrap_or_default();
+    let has_events = !run_events.is_empty() || !live_events.is_empty();
     ui.column()
         .w_fill()
         .h_fill()
@@ -4162,6 +4206,11 @@ fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool) -> Respon
                 ui.text(tr("Response")).font_bold();
                 if sending {
                     ui.text(tr("Sending...")).text_sm().muted();
+                }
+                if !live_events.is_empty() {
+                    ui.text(format_args!("{} events", live_events.len()))
+                        .text_sm()
+                        .muted();
                 }
                 if let Some(run) = response {
                     if let Some(status) = run.status {
@@ -4185,14 +4234,19 @@ fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool) -> Respon
                 ui.spacer();
             });
             if let Some(run) = response {
-                let tabs = response_tabs();
+                let tabs = response_tabs(has_events);
                 ui.tabs(response_tab, &tabs).line();
                 match *response_tab {
                     0 => action = response_body(ui, run, &mut editor.response_search),
                     1 => response_headers(ui, run),
                     2 => response_timeline(ui, run),
-                    _ => response_tests(ui, run),
+                    3 => response_tests(ui, run),
+                    _ => response_events(ui, &run_events),
                 }
+            } else if has_events {
+                let tabs = response_tabs(true);
+                ui.tabs(response_tab, &tabs).line();
+                response_events(ui, &live_events);
             } else {
                 ui.text(tr("No response yet. Press Send to make a request."))
                     .muted()
@@ -4200,6 +4254,39 @@ fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool) -> Respon
             }
         });
     action
+}
+
+/// The server-sent events received while the response was streamed.
+fn response_events(ui: &mut Ui<'_>, events: &[SseEvent]) {
+    let t = ui.theme();
+    if events.is_empty() {
+        ui.text(tr("No server-sent events yet.")).text_sm().muted();
+        return;
+    }
+    ui.scroll().h_fill().children(|ui| {
+        for (index, event) in events.iter().enumerate() {
+            ui.row().w_fill().gap(8).items_center().children(|ui| {
+                ui.text(format!("#{}", index + 1)).text_sm().muted().w(32);
+                ui.text(event.event.as_str())
+                    .text_sm()
+                    .font_bold()
+                    .text_color(t.accent);
+                if let Some(id) = event.id.as_ref() {
+                    ui.text(format!("id: {id}")).text_sm().muted();
+                }
+                if let Some(retry) = event.retry {
+                    ui.text(format!("retry: {retry}")).text_sm().muted();
+                }
+            });
+            if let Some(comment) = event.comment.as_ref() {
+                ui.text(format!(": {comment}")).text_sm().muted();
+            }
+            if !event.data.is_empty() {
+                ui.text(event.data.as_str()).mono().text_sm();
+            }
+            ui.separator();
+        }
+    });
 }
 
 /// The response body with a copy/download toolbar and a line filter.

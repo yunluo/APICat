@@ -17,6 +17,7 @@ pub mod report;
 pub mod runner;
 pub mod script;
 pub mod settings;
+pub mod sse;
 pub mod theme;
 pub mod vars;
 

@@ -13,6 +13,7 @@ use crate::http::{
 };
 use crate::model::{AuthMode, BodyKind, Collection, Item, KeyValue, Request};
 use crate::script::{self, ScriptRequest, ScriptResponse, TestResult};
+use crate::sse::SseEvent;
 use crate::vars::{self, Vars};
 
 #[derive(Debug, thiserror::Error)]
@@ -27,7 +28,7 @@ pub enum RunError {
     Other(#[from] anyhow::Error),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct RunOptions {
     pub environment: Option<String>,
     pub env_overrides: Vec<(String, String)>,
@@ -39,6 +40,18 @@ pub struct RunOptions {
     pub follow_redirects: Option<bool>,
     /// Walk into subfolders. The CLI sets this for -r and for runs without an explicit path.
     pub recursive: bool,
+    /// Receives server-sent events while a streaming response is consumed.
+    pub on_event: Option<crate::sse::EventSink>,
+}
+
+impl std::fmt::Debug for RunOptions {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RunOptions")
+            .field("environment", &self.environment)
+            .field("recursive", &self.recursive)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for RunOptions {
@@ -53,6 +66,7 @@ impl Default for RunOptions {
             timeout_ms: None,
             follow_redirects: None,
             recursive: true,
+            on_event: None,
         }
     }
 }
@@ -85,6 +99,8 @@ pub struct RequestRun {
     pub response: Option<HttpResponse>,
     pub sent_headers: Vec<(String, String)>,
     pub sent_body: String,
+    /// Server-sent events received while the response was streamed.
+    pub events: Vec<SseEvent>,
 }
 
 impl RequestRun {
@@ -296,6 +312,7 @@ fn execute_request(
         response: None,
         sent_headers: Vec::new(),
         sent_body: String::new(),
+        events: Vec::new(),
     };
     let env = environment.and_then(|name| collection.environment(name));
     let chain = collection.defaults_for(path);
@@ -370,13 +387,14 @@ fn execute_request(
         collection_root: Some(collection.root.clone()),
         ..HttpOptions::default()
     };
-    let response = match http::send(&prepared, &http_options) {
-        Ok(response) => response,
-        Err(error) => {
-            run.error = Some(format!("request failed: {error}"));
-            return run;
-        }
-    };
+    let response =
+        match http::send_with_events(&prepared, &http_options, options.on_event.as_deref()) {
+            Ok(response) => response,
+            Err(error) => {
+                run.error = Some(format!("request failed: {error}"));
+                return run;
+            }
+        };
     run.status = Some(response.status);
     run.status_text = response.status_text.clone();
     run.duration_ms = response.duration_ms;
@@ -472,6 +490,7 @@ fn execute_request(
         && run.test_failures() == 0
         && run.error.is_none()
         && run.logs.iter().all(|l| !l.starts_with("script error"));
+    run.events = response.events.clone();
     run.response = Some(response);
     run
 }

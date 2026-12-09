@@ -11,6 +11,7 @@ use reqwest::{Method, StatusCode};
 use reqwest_cookie_store::CookieStoreMutex;
 
 use crate::model::{ClientCertificateSettings, ProxyConfig};
+use crate::sse::{SseEvent, SseParser};
 
 #[derive(Debug, Clone)]
 pub enum PreparedBody {
@@ -147,6 +148,10 @@ pub struct HttpResponse {
     pub text: String,
     pub duration_ms: u128,
     pub final_url: String,
+    /// Server-sent events parsed from a `text/event-stream` response.
+    pub events: Vec<SseEvent>,
+    /// True when the stream was cut short, for example by the request timeout.
+    pub truncated: bool,
 }
 
 impl HttpResponse {
@@ -183,8 +188,17 @@ impl HttpResponse {
 }
 
 pub fn send(request: &PreparedRequest, options: &HttpOptions) -> Result<HttpResponse> {
+    send_with_events(request, options, None)
+}
+
+/// Sends the request and streams server-sent events to the sink as they arrive.
+pub fn send_with_events(
+    request: &PreparedRequest,
+    options: &HttpOptions,
+    sink: Option<&(dyn Fn(SseEvent) + Send + Sync)>,
+) -> Result<HttpResponse> {
     let client = build_client(options, &request.url)?;
-    let result = dispatch(&client.client, request, options);
+    let result = dispatch(&client.client, request, options, sink);
     persist_cookies(client.cookie_jar.as_deref(), client.cookie_path.as_deref());
     result
 }
@@ -193,11 +207,12 @@ fn dispatch(
     client: &reqwest::blocking::Client,
     request: &PreparedRequest,
     options: &HttpOptions,
+    sink: Option<&(dyn Fn(SseEvent) + Send + Sync)>,
 ) -> Result<HttpResponse> {
     match &request.auth {
-        AuthExecution::None => execute_once(client, request, &options.user_agent),
+        AuthExecution::None => execute_once(client, request, &options.user_agent, sink),
         AuthExecution::Digest { username, password } => {
-            let first = execute_once(client, request, &options.user_agent)?;
+            let first = execute_once(client, request, &options.user_agent, sink)?;
             if first.status != 401 {
                 return Ok(first);
             }
@@ -224,7 +239,7 @@ fn dispatch(
             )?;
             let mut retry = request.clone();
             retry.header("Authorization", value);
-            execute_once(client, &retry, &options.user_agent)
+            execute_once(client, &retry, &options.user_agent, sink)
         }
         AuthExecution::OAuth2 {
             grant_type,
@@ -250,7 +265,7 @@ fn dispatch(
                 if expires_at > now {
                     let mut authorized = request.clone();
                     authorized.header("Authorization", format!("Bearer {token}"));
-                    return execute_once(client, &authorized, &options.user_agent);
+                    return execute_once(client, &authorized, &options.user_agent, sink);
                 }
             }
             let body = crate::auth::oauth2_token_request_body(
@@ -274,14 +289,14 @@ fn dispatch(
             }
             let mut authorized = request.clone();
             authorized.header("Authorization", format!("Bearer {token}"));
-            execute_once(client, &authorized, &options.user_agent)
+            execute_once(client, &authorized, &options.user_agent, sink)
         }
         AuthExecution::Ntlm {
             username,
             password,
             domain,
         } => {
-            let first = execute_once(client, request, &options.user_agent)?;
+            let first = execute_once(client, request, &options.user_agent, sink)?;
             if first.status != 401 {
                 return Ok(first);
             }
@@ -296,7 +311,7 @@ fn dispatch(
                 "Authorization",
                 format!("NTLM {}", crate::auth::ntlm_type1_message()),
             );
-            let second = execute_once(client, &negotiate, &options.user_agent)?;
+            let second = execute_once(client, &negotiate, &options.user_agent, sink)?;
             if second.status != 401 {
                 return Ok(second);
             }
@@ -309,7 +324,7 @@ fn dispatch(
             let authenticate = crate::auth::ntlm_type3_message(&token, username, password, domain)?;
             let mut authorized = request.clone();
             authorized.header("Authorization", format!("NTLM {authenticate}"));
-            execute_once(client, &authorized, &options.user_agent)
+            execute_once(client, &authorized, &options.user_agent, sink)
         }
     }
 }
@@ -503,6 +518,7 @@ fn execute_once(
     client: &reqwest::blocking::Client,
     request: &PreparedRequest,
     user_agent: &str,
+    sink: Option<&(dyn Fn(SseEvent) + Send + Sync)>,
 ) -> Result<HttpResponse> {
     let method = Method::from_bytes(request.method.trim().to_ascii_uppercase().as_bytes())
         .with_context(|| format!("invalid HTTP method: {}", request.method))?;
@@ -576,7 +592,21 @@ fn execute_once(
             )
         })
         .collect();
-    let body = response.bytes().context("reading response body")?.to_vec();
+    let content_type = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let (body, events, truncated) = if content_type.contains("text/event-stream") {
+        read_event_stream(response, sink)?
+    } else {
+        (
+            response.bytes().context("reading response body")?.to_vec(),
+            Vec::new(),
+            false,
+        )
+    };
     let duration_ms = started.elapsed().as_millis();
     let text = String::from_utf8_lossy(&body).to_string();
     Ok(HttpResponse {
@@ -587,7 +617,53 @@ fn execute_once(
         text,
         duration_ms,
         final_url,
+        events,
+        truncated,
     })
+}
+
+/// Reads a `text/event-stream` response, dispatching events as they arrive.
+fn read_event_stream(
+    mut response: reqwest::blocking::Response,
+    sink: Option<&(dyn Fn(SseEvent) + Send + Sync)>,
+) -> Result<(Vec<u8>, Vec<SseEvent>, bool)> {
+    use std::io::Read;
+
+    let mut parser = SseParser::new();
+    let mut events: Vec<SseEvent> = Vec::new();
+    let mut body: Vec<u8> = Vec::new();
+    let mut buffer = [0u8; 4096];
+    let mut truncated = false;
+    loop {
+        match response.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(count) => {
+                body.extend_from_slice(&buffer[..count]);
+                for event in parser.push(&buffer[..count]) {
+                    if let Some(sink) = sink {
+                        sink(event.clone());
+                    }
+                    events.push(event);
+                }
+            }
+            Err(error) => {
+                let timed_out = error.kind() == std::io::ErrorKind::TimedOut
+                    || error.to_string().to_ascii_lowercase().contains("timed out");
+                if timed_out {
+                    truncated = true;
+                    break;
+                }
+                return Err(error).context("reading event stream");
+            }
+        }
+    }
+    for event in parser.flush() {
+        if let Some(sink) = sink {
+            sink(event.clone());
+        }
+        events.push(event);
+    }
+    Ok((body, events, truncated))
 }
 
 pub fn status_label(status: u16) -> &'static str {

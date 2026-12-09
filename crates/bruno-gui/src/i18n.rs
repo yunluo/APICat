@@ -167,6 +167,11 @@ fn hans(key: &str) -> Option<&'static str> {
         "Service" => "服务",
         "Region" => "区域",
         "Client token" => "客户端令牌",
+        "Events" => "事件",
+        "No server-sent events yet." => "暂无服务器推送事件。",
+        "Use 0 for no timeout, for example with SSE streams." => {
+            "填 0 表示不超时，例如 SSE 长连接。"
+        }
         "Network" => "网络",
         "Proxy" => "代理",
         "Use a proxy for requests" => "为请求使用代理",
@@ -419,6 +424,11 @@ fn hant(key: &str) -> Option<&'static str> {
         "Service" => "服務",
         "Region" => "區域",
         "Client token" => "用戶端權杖",
+        "Events" => "事件",
+        "No server-sent events yet." => "尚無伺服器推送事件。",
+        "Use 0 for no timeout, for example with SSE streams." => {
+            "填 0 表示不逾時，例如 SSE 長連線。"
+        }
         "Network" => "網路",
         "Proxy" => "代理",
         "Use a proxy for requests" => "為請求使用代理",

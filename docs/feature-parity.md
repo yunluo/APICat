@@ -38,7 +38,7 @@
 | GraphQL Schema 内省 / 文档浏览器 | ✅ | 无 | ❌ | M |
 | gRPC（unary + streaming + proto） | ✅ | 无 | ❌ | L |
 | WebSocket | ✅ | 无 | ❌ | L |
-| SSE / EventSource | ✅ | 无 | ❌ | M |
+| SSE / EventSource | ✅ | ✅ 自动识别 `text/event-stream`，实时事件流 | ✅ | M |
 | SOAP / WSDL | ✅ 导入并请求 | 无 | ❌ | L |
 
 ## 三、请求编辑器

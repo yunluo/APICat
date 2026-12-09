@@ -3,6 +3,7 @@
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::thread;
 
 use base64::Engine as _;
@@ -574,5 +575,60 @@ fn keeps_cookies_between_requests() {
         "cookie jar was not persisted: {stored:?}"
     );
     assert!(dir.join(".bruno").join("cookies.json").is_file());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn streams_server_sent_events() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let dir = temp_collection();
+    std::fs::write(
+        dir.join("bruno.json"),
+        r#"{ "version": "1", "name": "SSE", "type": "collection" }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Stream.bru"),
+        format!(
+            "meta {{\n  name: Stream\n  type: http\n  seq: 1\n}}\n\nget {{\n  url: http://127.0.0.1:{port}/events\n  body: none\n  auth: none\n}}\n"
+        ),
+    )
+    .unwrap();
+
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buffer = [0u8; 8192];
+        let _ = stream.read(&mut buffer).unwrap();
+        let payload = "data: first\n\ndata: second\n\n";
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            payload.len(),
+            payload
+        )
+        .unwrap();
+    });
+
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink_target = seen.clone();
+    let options = RunOptions {
+        on_event: Some(Arc::new(move |event| {
+            sink_target.lock().unwrap().push(event);
+        })),
+        ..RunOptions::default()
+    };
+    let summary = run_path(&dir, &options).unwrap();
+    server.join().unwrap();
+
+    assert_eq!(summary.runs.len(), 1);
+    let run = &summary.runs[0];
+    assert!(run.success, "run failed: {:?}", run.error);
+    assert_eq!(run.events.len(), 2);
+    assert_eq!(run.events[0].data, "first");
+    assert_eq!(run.events[1].data, "second");
+    let streamed = seen.lock().unwrap();
+    assert_eq!(streamed.len(), 2);
+    assert_eq!(streamed[1].data, "second");
     let _ = std::fs::remove_dir_all(&dir);
 }
