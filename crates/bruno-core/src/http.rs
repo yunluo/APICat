@@ -126,6 +126,9 @@ pub struct HttpOptions {
     /// Set by the UI so a running request can abort itself between phases
     /// and while a streaming response is consumed.
     pub cancel: Option<Arc<AtomicBool>>,
+    /// `http1` pins HTTP/1.1, `http2` uses prior knowledge; anything else
+    /// negotiates.
+    pub http_version: Option<String>,
 }
 
 impl Default for HttpOptions {
@@ -140,6 +143,7 @@ impl Default for HttpOptions {
             client_certificates: None,
             collection_root: None,
             cancel: None,
+            http_version: None,
         }
     }
 }
@@ -367,6 +371,11 @@ fn build_client(options: &HttpOptions, request_url: &str) -> Result<BuiltClient>
         // to native TLS because rustls cannot read PKCS#12.
         .tls_backend_rustls()
         .danger_accept_invalid_certs(options.insecure || !options.verify_tls);
+    match options.http_version.as_deref() {
+        Some("http1") => builder = builder.http1_only(),
+        Some("http2") => builder = builder.http2_prior_knowledge(),
+        _ => {}
+    }
     if let Some(timeout) = timeout {
         builder = builder.timeout(timeout);
     }

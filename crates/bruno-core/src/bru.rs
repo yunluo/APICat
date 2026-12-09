@@ -901,6 +901,7 @@ mod tests {
   "version": "1",
   "name": "Net",
   "type": "collection",
+  "http": { "version": "http1" },
   "proxy": {
     "enabled": true,
     "protocol": "socks5",
@@ -924,6 +925,15 @@ mod tests {
   }
 }"#;
         let config = parse_collection_config(text);
+        assert_eq!(
+            config
+                .http
+                .as_ref()
+                .expect("http parsed")
+                .version
+                .as_deref(),
+            Some("http1")
+        );
         let proxy = config.proxy.as_ref().expect("proxy parsed");
         assert!(proxy.enabled);
         assert_eq!(proxy.protocol, "socks5");
@@ -936,6 +946,15 @@ mod tests {
 
         let written = write_collection_config(&config);
         let reparsed = parse_collection_config(&written);
+        assert_eq!(
+            reparsed
+                .http
+                .as_ref()
+                .expect("http kept")
+                .version
+                .as_deref(),
+            Some("http1")
+        );
         assert_eq!(
             reparsed.proxy.as_ref().expect("proxy kept").bypass_proxy,
             "localhost,*.internal"

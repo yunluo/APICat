@@ -72,7 +72,7 @@ cargo run -p bruno-gui -- examples\demo-collection
 - 方法 + URL 栏；在 URL 输入框按 Enter 或点 **Send** 发送。
 - 请求标签页（与官方一致）：Params、Body、Headers、Auth、Vars、Script、Assert、Tests、Docs、App、Settings。
 - 响应标签页：Response（复制/下载/按行过滤）、Headers、Timeline、Tests。
-- 集合设置新增 **网络** 标签：HTTP/HTTPS/SOCKS4/SOCKS5 代理（Basic 认证、bypass 列表）、客户端证书（PEM 证书+私钥或 PFX/PKCS#12）、Cookie 查看与清除。
+- 集合设置新增 **网络** 标签：HTTP/HTTPS/SOCKS4/SOCKS5 代理（Basic 认证、bypass 列表）、客户端证书（PEM 证书+私钥或 PFX/PKCS#12）、Cookie 查看与清除，以及 HTTP 版本选择（自动 / HTTP/1.1 / HTTP/2，对应官方 `bruno.json` 的 `http.version` 字段）。
 - 响应为 `text/event-stream` 时自动按 SSE 流式解析：事件实时出现在 **Events** 标签页，长连接可在请求设置里把超时设为 0（不超时）。
 - 发送中的请求可随时取消：工具栏出现 **Cancel** 按钮，取消后 UI 立即解锁，内核在阶段间隙与流式读取中尽快中止请求。
 - 标题栏：工作区菜单、偏好设置（`Ctrl+,`）、主题切换、历史。
@@ -274,7 +274,7 @@ Starting without an argument shows a welcome page with an open button and recent
 - Method + URL bar; press Enter in the URL field or click **Send**.
 - Request tabs (matching official Bruno): Params, Body, Headers, Auth, Vars, Script, Assert, Tests, Docs, App, Settings.
 - Response tabs: Response (copy / download / line filter), Headers, Timeline, Tests.
-- Collection settings include a **Network** tab: HTTP/HTTPS/SOCKS4/SOCKS5 proxies (Basic auth and bypass list), client certificates (PEM certificate + key or PFX/PKCS#12), plus cookie inspection and clearing.
+- Collection settings include a **Network** tab: HTTP/HTTPS/SOCKS4/SOCKS5 proxies (Basic auth and bypass list), client certificates (PEM certificate + key or PFX/PKCS#12), cookie inspection and clearing, and an HTTP version picker (auto / HTTP/1.1 / HTTP/2, matching the official `bruno.json` `http.version` field).
 - Responses with `text/event-stream` are parsed as an SSE stream: events show up live in an **Events** tab, and long-lived streams can set the request timeout to 0 (no timeout).
 - A running request can be cancelled at any time: a **Cancel** button appears in the toolbar, the UI unlocks immediately, and the kernel aborts the request between phases and while streaming the response.
 - Title bar: workspace menu, preferences (`Ctrl+,`), theme toggle, history.

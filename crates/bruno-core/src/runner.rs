@@ -390,6 +390,11 @@ fn execute_request(
         proxy: collection.config.proxy.clone(),
         client_certificates: collection.config.client_certificates.clone(),
         collection_root: Some(collection.root.clone()),
+        http_version: collection
+            .config
+            .http
+            .as_ref()
+            .and_then(|http| http.version.clone()),
         cancel: options.cancel.clone(),
         ..HttpOptions::default()
     };

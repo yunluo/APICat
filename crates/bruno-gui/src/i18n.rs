@@ -167,6 +167,11 @@ fn hans(key: &str) -> Option<&'static str> {
         "Service" => "服务",
         "Region" => "区域",
         "Client token" => "客户端令牌",
+        "HTTP version" => "HTTP 版本",
+        "Auto (negotiate)" => "自动（协商）",
+        "The HTTP protocol version used for requests in this collection." => {
+            "集合内请求使用的 HTTP 协议版本。"
+        }
         "Events" => "事件",
         "No server-sent events yet." => "暂无服务器推送事件。",
         "Use 0 for no timeout, for example with SSE streams." => {
@@ -424,6 +429,11 @@ fn hant(key: &str) -> Option<&'static str> {
         "Service" => "服務",
         "Region" => "區域",
         "Client token" => "用戶端權杖",
+        "HTTP version" => "HTTP 版本",
+        "Auto (negotiate)" => "自動（協商）",
+        "The HTTP protocol version used for requests in this collection." => {
+            "集合內請求使用的 HTTP 協定版本。"
+        }
         "Events" => "事件",
         "No server-sent events yet." => "尚無伺服器推送事件。",
         "Use 0 for no timeout, for example with SSE streams." => {

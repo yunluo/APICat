@@ -33,7 +33,7 @@
 | 功能 | 官方 | 当前 | 状态 | 复杂度 |
 |---|---|---|---|---|
 | HTTP/1.1 | ✅ | ✅ reqwest | ✅ | — |
-| HTTP/2 | ✅ | reqwest 自动协商，无显式开关 | 🟡 | S |
+| HTTP/2 | ✅ | ✅ 集合设置可选 auto / HTTP/1.1 / HTTP/2（h2 prior knowledge），兼容官方 `http.version` | ✅ | S |
 | GraphQL（查询 + 变量） | ✅ | ✅ 基础 | 🟡 | S |
 | GraphQL Schema 内省 / 文档浏览器 | ✅ | 无 | ❌ | M |
 | gRPC（unary + streaming + proto） | ✅ | 无 | ❌ | L |

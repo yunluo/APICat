@@ -273,6 +273,7 @@ struct BrunoApp {
     settings_tab: usize,
     settings_defaults: RequestDefaults,
     settings_name: String,
+    settings_http_version: String,
     settings_proxy: ProxyConfig,
     settings_proxy_port: String,
     settings_certs: ClientCertificateSettings,
@@ -345,6 +346,7 @@ impl BrunoApp {
             settings_tab: 0,
             settings_defaults: RequestDefaults::default(),
             settings_name: String::new(),
+            settings_http_version: String::new(),
             settings_proxy: ProxyConfig::default(),
             settings_proxy_port: String::new(),
             settings_certs: ClientCertificateSettings::default(),
@@ -818,7 +820,7 @@ impl BrunoApp {
 
     /// Opens the settings dialog for the collection or a folder.
     fn open_settings(&mut self, target: SettingsTarget) {
-        let (name, defaults, proxy, certs, stored_cookies) = match &target {
+        let (name, defaults, http_version, proxy, certs, stored_cookies) = match &target {
             SettingsTarget::Collection => {
                 let Some(collection) = self.collection.as_ref() else {
                     return;
@@ -826,6 +828,12 @@ impl BrunoApp {
                 (
                     collection.config.name.clone(),
                     collection.defaults.clone(),
+                    collection
+                        .config
+                        .http
+                        .as_ref()
+                        .and_then(|http| http.version.clone())
+                        .unwrap_or_default(),
                     collection.config.proxy.clone().unwrap_or_default(),
                     collection
                         .config
@@ -846,6 +854,7 @@ impl BrunoApp {
                 (
                     item.name.clone(),
                     item.defaults.clone(),
+                    String::new(),
                     ProxyConfig::default(),
                     ClientCertificateSettings::default(),
                     Vec::new(),
@@ -856,6 +865,7 @@ impl BrunoApp {
         self.settings_tab = 0;
         self.settings_name = name;
         self.settings_defaults = defaults;
+        self.settings_http_version = http_version;
         self.settings_proxy_port = proxy.port.map(|port| port.to_string()).unwrap_or_default();
         self.settings_proxy = proxy;
         self.settings_certs = certs;
@@ -894,6 +904,13 @@ impl BrunoApp {
                     None
                 } else {
                     Some(self.settings_certs.clone())
+                };
+                let version = self.settings_http_version.trim().to_ascii_lowercase();
+                config.http = match version.as_str() {
+                    "http1" | "http2" => Some(bruno_core::model::HttpSettings {
+                        version: Some(version),
+                    }),
+                    _ => None,
                 };
                 rename_collection(&root, &self.settings_name)
                     .and_then(|()| {
@@ -2544,6 +2561,7 @@ impl BrunoApp {
                 _ => {
                     network_settings(
                         ui,
+                        &mut self.settings_http_version,
                         &mut self.settings_proxy,
                         &mut self.settings_proxy_port,
                         &mut self.settings_certs,
@@ -3519,6 +3537,7 @@ fn kv_editor(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>, key_hint: &str, value_hi
 /// Collection network settings: proxy, client certificates and cookies.
 fn network_settings(
     ui: &mut Ui<'_>,
+    http_version: &mut String,
     proxy: &mut ProxyConfig,
     proxy_port: &mut String,
     certs: &mut ClientCertificateSettings,
@@ -3526,6 +3545,31 @@ fn network_settings(
     collection_root: Option<&Path>,
 ) {
     ui.scroll().h(380).w_fill().children(|ui| {
+        ui.text(tr("HTTP version")).text_sm().muted().font_bold();
+        ui.row().w_fill().gap(8).items_center().children(|ui| {
+            let versions = ["auto", "http1", "http2"];
+            let labels: Vec<(usize, String)> = [
+                tr("Auto (negotiate)").to_string(),
+                "HTTP/1.1".to_string(),
+                "HTTP/2".to_string(),
+            ]
+            .into_iter()
+            .enumerate()
+            .collect();
+            let mut version_index = versions
+                .iter()
+                .position(|version| version.eq_ignore_ascii_case(http_version.trim()))
+                .unwrap_or(0);
+            if ui.select(&mut version_index, &labels).w(190).changed() {
+                *http_version = versions[version_index].to_string();
+            }
+        });
+        ui.text(tr(
+            "The HTTP protocol version used for requests in this collection.",
+        ))
+        .text_sm()
+        .muted();
+        ui.separator();
         ui.text(tr("Proxy")).text_sm().muted().font_bold();
         ui.checkbox(&mut proxy.enabled, tr("Use a proxy for requests"));
         if proxy.enabled {

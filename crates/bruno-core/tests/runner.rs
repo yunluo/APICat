@@ -701,3 +701,44 @@ fn cancels_a_streaming_request() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn uses_http2_prior_knowledge_when_configured() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let dir = temp_collection();
+    std::fs::write(
+        dir.join("bruno.json"),
+        r#"{ "version": "1", "name": "H2", "type": "collection", "http": { "version": "http2" } }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Ping.bru"),
+        format!(
+            "meta {{\n  name: Ping\n  type: http\n  seq: 1\n}}\n\nget {{\n  url: http://127.0.0.1:{port}/ping\n  body: none\n  auth: none\n}}\n"
+        ),
+    )
+    .unwrap();
+
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buffer = [0u8; 8192];
+        let read = stream.read(&mut buffer).unwrap();
+        let request = String::from_utf8_lossy(&buffer[..read]).to_string();
+        assert!(
+            request.starts_with("PRI * HTTP/2.0"),
+            "the client did not send the h2 preface: {request:?}"
+        );
+        // A raw TCP server cannot answer a real h2 exchange; dropping the
+        // connection is expected to fail the run.
+    });
+
+    let summary = run_path(&dir, &RunOptions::default()).unwrap();
+    server.join().unwrap();
+    assert_eq!(summary.runs.len(), 1);
+    assert!(
+        !summary.runs[0].success,
+        "a raw tcp server cannot complete an h2 exchange"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

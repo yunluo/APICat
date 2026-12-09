@@ -371,6 +371,15 @@ impl RequestDefaults {
     }
 }
 
+/// The official `http` block of bruno.json. An absent or `auto` version means
+/// the connection negotiates (ALPN for TLS); `http1` pins HTTP/1.1 and
+/// `http2` uses HTTP/2 with prior knowledge.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct HttpSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+}
+
 /// bruno.json. Unknown fields are preserved so opening and saving keeps generator metadata.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CollectionConfig {
@@ -380,6 +389,9 @@ pub struct CollectionConfig {
     pub name: String,
     #[serde(rename = "type", default = "default_collection_type")]
     pub kind: String,
+    /// The official `http` block: `{ "version": "auto" | "http1" | "http2" }`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http: Option<HttpSettings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proxy: Option<ProxyConfig>,
     #[serde(
@@ -493,6 +505,7 @@ impl Default for CollectionConfig {
             version: default_version(),
             name: String::new(),
             kind: default_collection_type(),
+            http: None,
             proxy: None,
             client_certificates: None,
             extra: serde_json::Map::new(),
