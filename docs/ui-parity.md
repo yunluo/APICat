@@ -20,7 +20,7 @@
 | 3 | 集合 Overview | 集合信息（Location/Version/请求数/环境数）+ Docs 并排 | ✅ 已实现核心：设置对话框 Overview 页签显示名称、位置（可复制路径）、请求/文件夹/环境统计；文档在独立 Docs 页签 | 基本对齐（无 Version 行、Docs 不并排） | 中 |
 | 4 | 环境管理 | 工作区 Environments 标签：创建/导入/.env 文件区 | ✅ 已实现核心：环境对话框支持新建/重命名/删除 + 变量编辑 | 基本对齐（无 .env 文件区、导入） | 中 |
 | 5 | 响应示例 | ResponseExample（2.0， examples 段） | 无（.bru 解析时丢弃 examples） | 响应示例查看/编辑 | 中 |
-| 6 | 响应体呈现 | CodeMirror 高亮 + 折行控制 + 预览 | 纯文本 + JSON 美化 | 语法高亮、图片/HTML 预览 | 中 |
+| 6 | 响应体呈现 | CodeMirror 高亮 + 折行控制 + 预览 | ✅ 已实现核心：JSON/XML/HTML 语法高亮（可开关）+ 图片响应内嵌预览（PNG/JPEG/WebP）；无 HTML 渲染（无 webview） | 基本对齐 | 中 |
 | 7 | 表格批量编辑 | BulkEditor（粘贴多行/Excel） | 逐行 KV 编辑器 | 批量粘贴编辑 | 中 |
 | 8 | Cookies 入口 | 状态栏 Cookies 弹窗（全局） | 集合设置→网络里查看/清除 | 状态栏快捷入口（功能已有） | 低 |
 | 9 | 变量提示 | SetAsVariable 菜单、VariableScopeIcon | 无 | 右键设为变量 | 低 |

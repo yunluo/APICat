@@ -21,7 +21,9 @@ use bruno_core::collection::{
 use bruno_core::cookies;
 use bruno_core::git;
 use bruno_core::graphql::{GqlField, GqlSchema};
+use bruno_core::highlight;
 use bruno_core::history::{History, HistoryEntry};
+use bruno_core::http::HttpResponse;
 use bruno_core::model::{
     AuthMode, BodyKind, ClientCertificate, ClientCertificateSettings, Collection, Item, ItemKind,
     KeyValue, ProxyConfig, Request, RequestDefaults,
@@ -231,6 +233,10 @@ struct Editor {
     gql_schema: Option<GqlSchema>,
     gql_schema_error: Option<String>,
     gql_schema_search: String,
+    /// Syntax highlighting for the response body.
+    response_highlight: bool,
+    /// The decoded bitmap when the response body is an image.
+    response_image: Option<cpui::Bitmap>,
 }
 
 impl Editor {
@@ -247,6 +253,8 @@ impl Editor {
             gql_schema: None,
             gql_schema_error: None,
             gql_schema_search: String::new(),
+            response_highlight: true,
+            response_image: None,
         }
     }
 
@@ -598,6 +606,7 @@ impl BrunoApp {
         if let Some(editor) = self.editors.get_mut(index) {
             editor.response = None;
             editor.events.clear();
+            editor.response_image = None;
         }
         self.set_status("Sending request...", false);
         std::thread::spawn(move || {
@@ -690,6 +699,7 @@ impl BrunoApp {
                     editor.response = Some((*run).clone());
                     editor.gql_schema = schema;
                     editor.gql_schema_error = schema_error;
+                    editor.response_image = decode_response_image(&run.response);
                 }
                 let mut entry = HistoryEntry::new(
                     &collection_name,
@@ -4622,6 +4632,19 @@ fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool) -> Respon
         .unwrap_or_default();
     let has_events = !run_events.is_empty() || !live_events.is_empty();
     let show_schema = editor.request.body_kind == BodyKind::Graphql;
+    let content_type = editor
+        .response
+        .as_ref()
+        .and_then(|run| run.response.as_ref())
+        .and_then(|response| {
+            response
+                .headers
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+                .map(|(_, value)| value.clone())
+        })
+        .unwrap_or_default();
+    let response_image = editor.response_image.clone();
     ui.column()
         .w_fill()
         .h_fill()
@@ -4666,7 +4689,16 @@ fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool) -> Respon
                 let tabs = response_tabs(has_events, show_schema);
                 scrollable_tabs(ui, response_tab, &tabs);
                 match *response_tab {
-                    0 => action = response_body(ui, run, &mut editor.response_search),
+                    0 => {
+                        action = response_body(
+                            ui,
+                            run,
+                            &mut editor.response_search,
+                            &mut editor.response_highlight,
+                            response_image.as_ref(),
+                            &content_type,
+                        );
+                    }
                     1 => response_headers(ui, run),
                     2 => response_timeline(ui, run),
                     3 => response_tests(ui, run),
@@ -4856,7 +4888,14 @@ fn response_events(ui: &mut Ui<'_>, events: &[SseEvent]) {
 }
 
 /// The response body with a copy/download toolbar and a line filter.
-fn response_body(ui: &mut Ui<'_>, run: &RequestRun, search: &mut String) -> ResponseAction {
+fn response_body(
+    ui: &mut Ui<'_>,
+    run: &RequestRun,
+    search: &mut String,
+    highlight_enabled: &mut bool,
+    image: Option<&cpui::Bitmap>,
+    content_type: &str,
+) -> ResponseAction {
     let t = ui.theme();
     let mut action = ResponseAction::None;
     let body = run
@@ -4864,6 +4903,7 @@ fn response_body(ui: &mut Ui<'_>, run: &RequestRun, search: &mut String) -> Resp
         .as_ref()
         .map(|response| response.pretty_body())
         .unwrap_or_default();
+    let kind = highlight::kind_for_content_type(content_type);
     ui.row().w_fill().gap(6).items_center().children(|ui| {
         if ui
             .button(tr("Copy"))
@@ -4884,6 +4924,9 @@ fn response_body(ui: &mut Ui<'_>, run: &RequestRun, search: &mut String) -> Resp
             action = ResponseAction::Download(body.clone());
         }
         ui.spacer();
+        if image.is_none() && kind != highlight::HighlightKind::Plain {
+            ui.checkbox(highlight_enabled, tr("Syntax highlighting"));
+        }
         ui.text_input(search).placeholder(tr("Filter lines")).w(180);
     });
     ui.scroll().h_fill().children(|ui| {
@@ -4891,8 +4934,38 @@ fn response_body(ui: &mut Ui<'_>, run: &RequestRun, search: &mut String) -> Resp
             ui.text(error).text_color(t.danger);
             ui.separator();
         }
+        if let Some(bitmap) = image {
+            ui.image(bitmap);
+            return;
+        }
         if body.trim().is_empty() {
             ui.text(tr("(empty response body)")).muted().text_sm();
+            return;
+        }
+        // Highlight only manageable bodies; the rest falls back to plain text.
+        if *highlight_enabled
+            && kind != highlight::HighlightKind::Plain
+            && search.trim().is_empty()
+            && body.chars().count() <= 200_000
+        {
+            let spans = highlight::highlight(kind, &body);
+            ui.rich_text::<()>(|rt| {
+                for span in &spans {
+                    let color = match span.token {
+                        highlight::HighlightToken::Key | highlight::HighlightToken::Tag => t.accent,
+                        highlight::HighlightToken::Str => t.success,
+                        highlight::HighlightToken::Number => t.warning,
+                        highlight::HighlightToken::Bool | highlight::HighlightToken::Null => {
+                            t.danger
+                        }
+                        highlight::HighlightToken::Comment => t.muted_foreground,
+                        highlight::HighlightToken::Attr => t.warning,
+                        _ => t.foreground,
+                    };
+                    rt.text(&span.text).mono().text_color(color);
+                }
+            })
+            .text_sm();
             return;
         }
         let needle = search.trim().to_lowercase();
@@ -4936,6 +5009,34 @@ fn response_body(ui: &mut Ui<'_>, run: &RequestRun, search: &mut String) -> Resp
         }
     });
     action
+}
+
+/// Decodes the response body into an image when the content type is a picture.
+fn decode_response_image(response: &Option<HttpResponse>) -> Option<cpui::Bitmap> {
+    let response = response.as_ref()?;
+    let content_type = response
+        .headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+        .map(|(_, value)| value.to_ascii_lowercase())
+        .unwrap_or_default();
+    let bytes: &[u8] = &response.body;
+    if bytes.is_empty() || !content_type.starts_with("image/") {
+        return None;
+    }
+    if content_type.contains("png") {
+        return cpui::Bitmap::from_png(bytes).ok();
+    }
+    if content_type.contains("jpeg") || content_type.contains("jpg") {
+        return cpui::Bitmap::from_jpeg(bytes).ok();
+    }
+    if content_type.contains("webp") {
+        return cpui::Bitmap::from_webp(bytes).ok();
+    }
+    cpui::Bitmap::from_png(bytes)
+        .ok()
+        .or_else(|| cpui::Bitmap::from_jpeg(bytes).ok())
+        .or_else(|| cpui::Bitmap::from_webp(bytes).ok())
 }
 
 fn response_headers(ui: &mut Ui<'_>, run: &RequestRun) {

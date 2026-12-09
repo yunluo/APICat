@@ -67,3 +67,15 @@
 | 创建/重命名/删除 | 工作区 Environments 页 | 环境对话框：新建（名称输入）+ 重命名 + 删除 | ✅ 功能对齐（位置不同：官方在工作区页，我们在环境对话框） |
 | 变量编辑 | EnvironmentVariablesTable | 对话框内 KV 编辑器（已有） | ✅ 功能对齐 |
 | .env 文件区 | .ENV FILES 列表 | 无 | ❌ 记入 ui-parity |
+
+### 响应高亮与图片预览（2026-12-09）
+
+对照官方：ResponsePane 的 CodeMirror 高亮与 Raw/Preview 切换。
+
+| 项 | 官方 | 我们 | 结果 |
+|---|---|---|---|
+| 语法高亮 | CodeMirror 模式（JSON/XML/HTML 全量） | 自研轻量分词器（JSON + Markup），主题色适配 | 🟡 功能对应，规则较简 |
+| 开关 | Raw/Preview 切换 | 「语法高亮」复选框 | ✅ 对应 |
+| 图片预览 | ResponsePane 支持 image | PNG/JPEG/WebP 内嵌显示（cpui Bitmap 解码） | ✅ 对应 |
+| HTML 渲染 | 预览用 iframe | 无 webview，不支持 | ❌ 记入 ui-parity |
+| 行过滤 | 无此功能 | 保留（高亮开启且有过滤时回退纯文本） | ➕ 我们额外 |

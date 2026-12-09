@@ -9,6 +9,7 @@ pub mod collection;
 pub mod cookies;
 pub mod git;
 pub mod graphql;
+pub mod highlight;
 pub mod history;
 pub mod http;
 pub mod model;

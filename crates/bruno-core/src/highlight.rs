@@ -1,0 +1,329 @@
+//! Lightweight syntax highlighting for response bodies.
+//!
+//! The tokenizers are deliberately simple: they color JSON and markup
+//! (XML/HTML/SVG) well enough for a response pane, and never fail — anything
+//! they do not understand stays plain text.
+
+/// The kind of a highlighted span.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HighlightToken {
+    Text,
+    /// A JSON object key.
+    Key,
+    /// A quoted string.
+    Str,
+    Number,
+    Bool,
+    Null,
+    Punct,
+    /// A markup tag, including its angle brackets.
+    Tag,
+    /// An attribute name inside a tag.
+    Attr,
+    Comment,
+}
+
+/// A run of text sharing one token kind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HighlightSpan {
+    pub text: String,
+    pub token: HighlightToken,
+}
+
+/// What to highlight a body as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HighlightKind {
+    Plain,
+    Json,
+    Markup,
+}
+
+/// Picks the highlighting kind from a `Content-Type` header.
+pub fn kind_for_content_type(content_type: &str) -> HighlightKind {
+    let ct = content_type.to_ascii_lowercase();
+    if ct.contains("json") {
+        HighlightKind::Json
+    } else if ct.contains("html") || ct.contains("xml") || ct.contains("svg") {
+        HighlightKind::Markup
+    } else {
+        HighlightKind::Plain
+    }
+}
+
+/// Tokenizes `text` for the given kind. Plain text yields one span.
+pub fn highlight(kind: HighlightKind, text: &str) -> Vec<HighlightSpan> {
+    match kind {
+        HighlightKind::Plain => plain(text),
+        HighlightKind::Json => highlight_json(text),
+        HighlightKind::Markup => highlight_markup(text),
+    }
+}
+
+fn plain(text: &str) -> Vec<HighlightSpan> {
+    if text.is_empty() {
+        Vec::new()
+    } else {
+        vec![HighlightSpan {
+            text: text.to_string(),
+            token: HighlightToken::Text,
+        }]
+    }
+}
+
+/// Merges a run into the list, joining spans of the same token.
+fn push_span(spans: &mut Vec<HighlightSpan>, token: HighlightToken, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    if let Some(last) = spans.last_mut() {
+        if last.token == token {
+            last.text.push_str(text);
+            return;
+        }
+    }
+    spans.push(HighlightSpan {
+        text: text.to_string(),
+        token,
+    });
+}
+
+pub fn highlight_json(text: &str) -> Vec<HighlightSpan> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut spans: Vec<HighlightSpan> = Vec::new();
+    let mut plain_run = String::new();
+    let mut index = 0;
+    while index < chars.len() {
+        let c = chars[index];
+        if c == '"' {
+            plain_run = flush(&mut spans, plain_run);
+            let start = index;
+            index += 1;
+            while index < chars.len() {
+                if chars[index] == '\\' {
+                    index += 2;
+                } else {
+                    if chars[index] == '"' {
+                        index += 1;
+                        break;
+                    }
+                    index += 1;
+                }
+            }
+            let word: String = chars[start..index.min(chars.len())].iter().collect();
+            // A string followed by a colon is a key.
+            let mut lookahead = index;
+            while lookahead < chars.len() && chars[lookahead].is_whitespace() {
+                lookahead += 1;
+            }
+            let token = if lookahead < chars.len() && chars[lookahead] == ':' {
+                HighlightToken::Key
+            } else {
+                HighlightToken::Str
+            };
+            push_span(&mut spans, token, &word);
+        } else if c.is_ascii_digit()
+            || (c == '-' && index + 1 < chars.len() && chars[index + 1].is_ascii_digit())
+        {
+            plain_run = flush(&mut spans, plain_run);
+            let start = index;
+            index += 1;
+            while index < chars.len()
+                && (chars[index].is_ascii_digit()
+                    || matches!(chars[index], '.' | 'e' | 'E' | '+' | '-'))
+            {
+                index += 1;
+            }
+            let word: String = chars[start..index].iter().collect();
+            push_span(&mut spans, HighlightToken::Number, &word);
+        } else if c.is_ascii_alphabetic() {
+            plain_run = flush(&mut spans, plain_run);
+            let start = index;
+            while index < chars.len() && chars[index].is_ascii_alphabetic() {
+                index += 1;
+            }
+            let word: String = chars[start..index].iter().collect();
+            let token = match word.as_str() {
+                "true" | "false" => HighlightToken::Bool,
+                "null" => HighlightToken::Null,
+                _ => HighlightToken::Text,
+            };
+            push_span(&mut spans, token, &word);
+        } else {
+            plain_run.push(c);
+            index += 1;
+        }
+    }
+    flush(&mut spans, plain_run);
+    spans
+}
+
+fn flush(spans: &mut Vec<HighlightSpan>, plain_run: String) -> String {
+    if !plain_run.is_empty() {
+        push_span(spans, HighlightToken::Punct, &plain_run);
+    }
+    String::new()
+}
+
+pub fn highlight_markup(text: &str) -> Vec<HighlightSpan> {
+    let mut spans: Vec<HighlightSpan> = Vec::new();
+    let mut plain_run = String::new();
+    let bytes = text.as_bytes();
+    let mut index = 0;
+    while index < text.len() {
+        if text[index..].starts_with("<!--") {
+            plain_run = flush(&mut spans, plain_run);
+            let end = text[index..]
+                .find("-->")
+                .map(|position| index + position + 3)
+                .unwrap_or(text.len());
+            push_span(&mut spans, HighlightToken::Comment, &text[index..end]);
+            index = end;
+        } else if bytes[index] == b'<' {
+            plain_run = flush(&mut spans, plain_run);
+            let end = text[index..]
+                .find('>')
+                .map(|position| index + position + 1)
+                .unwrap_or(text.len());
+            highlight_tag(&text[index..end], &mut spans);
+            index = end;
+        } else {
+            let char_len = text[index..].chars().next().map_or(1, char::len_utf8);
+            plain_run.push_str(&text[index..index + char_len]);
+            index += char_len;
+        }
+    }
+    flush(&mut spans, plain_run);
+    spans
+}
+
+fn highlight_tag(tag: &str, spans: &mut Vec<HighlightSpan>) {
+    // Split the tag into name, attributes and brackets.
+    let mut rest = tag;
+    let open_len = rest.chars().take_while(|c| *c == '<' || *c == '/').count();
+    let (brackets, inner) = rest.split_at(open_len);
+    push_span(spans, HighlightToken::Tag, brackets);
+    rest = inner;
+    // Declaration and processing instructions stay one blob.
+    if rest.starts_with('!')
+        || rest.starts_with('?')
+        || tag.starts_with("</")
+        || tag.ends_with("/>")
+    {
+        let name_end = rest
+            .find(|c: char| c.is_whitespace() || c == '>')
+            .unwrap_or(rest.len());
+        let (name, tail) = rest.split_at(name_end);
+        push_span(spans, HighlightToken::Tag, name);
+        if tail.starts_with('/') {
+            if let Some(position) = tail.find('/') {
+                push_span(spans, HighlightToken::Tag, &tail[..position + 1]);
+                push_span(spans, HighlightToken::Attr, &tail[position + 1..]);
+                return;
+            }
+        }
+        push_span(spans, HighlightToken::Attr, tail);
+        return;
+    }
+    let name_end = rest
+        .find(|c: char| c.is_whitespace() || c == '>')
+        .unwrap_or(rest.len());
+    let (name, tail) = rest.split_at(name_end);
+    push_span(spans, HighlightToken::Tag, name);
+    // Attributes: name = "value" pairs.
+    let mut attr_rest = tail;
+    while let Some(position) = attr_rest.find(['=', '>', '/']) {
+        let (attr, after) = attr_rest.split_at(position);
+        if attr.trim().is_empty() {
+            // A '>' or '/>' bracket.
+            push_span(spans, HighlightToken::Tag, after);
+            return;
+        }
+        push_span(spans, HighlightToken::Attr, attr.trim_end());
+        let skip_eq = after.starts_with('=');
+        push_span(spans, HighlightToken::Punct, if skip_eq { "=" } else { "" });
+        attr_rest = if skip_eq { &after[1..] } else { after };
+        let trimmed = attr_rest.trim_start();
+        let skipped = attr_rest.len() - trimmed.len();
+        if skipped > 0 {
+            push_span(spans, HighlightToken::Punct, &attr_rest[..skipped]);
+        }
+        if trimmed.starts_with('"') || trimmed.starts_with('\'') {
+            let quote = trimmed.chars().next().unwrap_or('"');
+            let value_end = trimmed[1..]
+                .find(quote)
+                .map(|position| position + 2)
+                .unwrap_or(trimmed.len());
+            push_span(spans, HighlightToken::Str, &trimmed[..value_end]);
+            attr_rest = &trimmed[value_end..];
+        } else if trimmed.is_empty() {
+            break;
+        } else {
+            let value_end = trimmed
+                .find(|c: char| c.is_whitespace())
+                .unwrap_or(trimmed.len());
+            push_span(spans, HighlightToken::Str, &trimmed[..value_end]);
+            attr_rest = &trimmed[value_end..];
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kinds(spans: &[HighlightSpan]) -> Vec<HighlightToken> {
+        spans.iter().map(|span| span.token).collect()
+    }
+
+    fn joined(spans: &[HighlightSpan]) -> String {
+        spans.iter().map(|span| span.text.as_str()).collect()
+    }
+
+    #[test]
+    fn highlights_json_keys_strings_and_numbers() {
+        let spans = highlight(
+            HighlightKind::Json,
+            r#"{"name": "Bot", "count": 42, "ok": true, "n": null}"#,
+        );
+        assert_eq!(
+            joined(&spans),
+            r#"{"name": "Bot", "count": 42, "ok": true, "n": null}"#
+        );
+        assert!(kinds(&spans).contains(&HighlightToken::Key));
+        assert!(kinds(&spans).contains(&HighlightToken::Str));
+        assert!(kinds(&spans).contains(&HighlightToken::Number));
+        assert!(kinds(&spans).contains(&HighlightToken::Bool));
+        assert!(kinds(&spans).contains(&HighlightToken::Null));
+    }
+
+    #[test]
+    fn json_strings_with_escapes_stay_intact() {
+        let spans = highlight(HighlightKind::Json, r#"{"a": "quote \" and \\ end"}"#);
+        assert_eq!(joined(&spans), r#"{"a": "quote \" and \\ end"}"#);
+    }
+
+    #[test]
+    fn highlights_markup_tags_and_attributes() {
+        let text = r#"<?xml version="1.0"?><!-- note --><html><a href="https://x">link</a></html>"#;
+        let spans = highlight(HighlightKind::Markup, text);
+        assert_eq!(joined(&spans), text);
+        assert!(kinds(&spans).contains(&HighlightToken::Comment));
+        assert!(kinds(&spans).contains(&HighlightToken::Tag));
+        assert!(kinds(&spans).contains(&HighlightToken::Attr));
+        assert!(kinds(&spans).contains(&HighlightToken::Str));
+    }
+
+    #[test]
+    fn picks_the_kind_from_content_type() {
+        assert_eq!(
+            kind_for_content_type("application/json; charset=utf-8"),
+            HighlightKind::Json
+        );
+        assert_eq!(kind_for_content_type("text/html"), HighlightKind::Markup);
+        assert_eq!(
+            kind_for_content_type("image/svg+xml"),
+            HighlightKind::Markup
+        );
+        assert_eq!(kind_for_content_type("text/plain"), HighlightKind::Plain);
+    }
+}
