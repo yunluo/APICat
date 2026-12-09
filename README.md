@@ -24,6 +24,7 @@ A Rust reimplementation of the [Bruno](https://www.usebruno.com/) API client: a 
 - **集合运行器**：在 Runner 标签页中运行整个集合或文件夹，查看通过/失败/跳过与耗时。
 - **导入**：Postman v2.1 与 OpenAPI 3（JSON/YAML）一键导入为 `.bru` 集合。
 - **Git**：查看分支与变更文件、暂存、提交、拉取、推送（调用系统 git 客户端）。
+- **三语界面**：简体中文 / 繁體中文 / English（默认跟随系统，偏好设置可切换）。
 - **本地优先**：无需账号、无需云端；历史和最近集合仅保存在本机用户目录。
 
 ### 项目结构
@@ -223,6 +224,7 @@ MIT，见 [LICENSE](LICENSE)。
 - **Collection runner**: run the collection or a folder in a Runner tab with per-request results.
 - **Import**: Postman v2.1 and OpenAPI 3 (JSON/YAML) become `.bru` collections in one click.
 - **Git**: branch, changed files, stage, commit, pull and push via the system git client.
+- **Three languages**: 简体中文 / 繁體中文 / English (follows the system by default; switch in Preferences).
 - **Local-first**: no account or cloud; history lives only on your machine.
 
 ### Layout

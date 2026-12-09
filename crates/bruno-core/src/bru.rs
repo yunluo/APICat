@@ -5,7 +5,8 @@
 //! and keeps unknown sections out of the way instead of failing on them.
 
 use crate::model::{
-    AuthMode, BodyKind, CollectionConfig, Environment, KeyValue, Request, RequestDefaults,
+    AuthMode, BodyContent, BodyKind, CollectionConfig, Environment, KeyValue, Request,
+    RequestDefaults,
 };
 
 #[derive(Debug, Clone, Default)]
@@ -207,6 +208,12 @@ fn parse_entries(lines: &[&str]) -> Vec<BruEntry> {
             i += 1;
             continue;
         }
+        // @description("...") annotations belong to the next row; they are
+        // metadata, not variables, so keep them out of the value table.
+        if trimmed.starts_with("@description(") {
+            i += 1;
+            continue;
+        }
         let Some((key, value)) = split_kv(trimmed) else {
             if trimmed.starts_with('@') {
                 pending.push(trimmed.to_string());
@@ -339,8 +346,9 @@ pub fn parse_request(text: &str) -> Request {
     let mut method_block = String::new();
     let mut meta_entries: &[BruEntry] = &[];
     let mut body_token = String::new();
+    let mut body_blocks: Vec<(String, BodyContent)> = Vec::new();
     let mut auth_token = String::new();
-    let mut auth_specified = false;
+    let mut auth_blocks: Vec<(String, Vec<KeyValue>)> = Vec::new();
 
     if let Some(meta) = doc.section("meta") {
         meta_entries = &meta.entries;
@@ -368,7 +376,6 @@ pub fn parse_request(text: &str) -> Request {
             "docs" => req.docs = section.text.clone(),
             "auth" => {
                 auth_token = entry_value(&section.entries, "mode");
-                auth_specified = true;
             }
             "settings" => {
                 req.timeout_ms = entry_value(&section.entries, "timeout")
@@ -377,47 +384,34 @@ pub fn parse_request(text: &str) -> Request {
                     .filter(|v| *v > 0);
                 req.follow_redirects =
                     parse_bool(&entry_value(&section.entries, "followRedirects"));
+                req.max_redirects = entry_value(&section.entries, "maxRedirects")
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|v| *v <= 50);
                 req.verify_tls = parse_bool(&entry_value(&section.entries, "verifyTls"));
                 req.encode_url = parse_bool(&entry_value(&section.entries, "encodeUrl"));
             }
-            "body:json" => {
-                body_token = "json".into();
-                req.body_text = section.text.clone();
+            "body:graphql:vars" => {
+                body_blocks
+                    .push(("graphql:vars".into(), BodyContent::Text(section.text.clone())));
             }
-            "body:text" => {
-                body_token = "text".into();
-                req.body_text = section.text.clone();
-            }
-            "body:xml" => {
-                body_token = "xml".into();
-                req.body_text = section.text.clone();
-            }
-            "body:sparql" => {
-                body_token = "sparql".into();
-                req.body_text = section.text.clone();
-            }
-            "body:graphql" => {
-                body_token = "graphql".into();
-                req.body_text = section.text.clone();
-            }
-            "body:graphql:vars" => req.graphql_vars = section.text.clone(),
-            "body:form-urlencoded" => {
-                body_token = "form-urlencoded".into();
-                req.body_form = entries_to_kv(&section.entries);
-            }
-            "body:multipart-form" => {
-                body_token = "multipart-form".into();
-                req.body_form = entries_to_kv(&section.entries);
-            }
-            "body:file" => {
-                body_token = "file".into();
-                req.body_form = entries_to_kv(&section.entries);
+            name if name.starts_with("body:") => {
+                let token = name[5..].to_string();
+                let content = match token.as_str() {
+                    "form-urlencoded" | "multipart-form" | "file" => {
+                        BodyContent::Form(entries_to_kv(&section.entries))
+                    }
+                    _ => BodyContent::Text(section.text.clone()),
+                };
+                if !body_blocks.iter().any(|(existing, _)| existing == &token) {
+                    body_blocks.push((token, content));
+                }
             }
             name if name.starts_with("auth:") => {
-                let token = &name[5..];
-                req.auth_mode = AuthMode::from_token(token);
-                req.auth_fields = entries_to_kv(&section.entries);
-                auth_specified = true;
+                let token = name[5..].to_string();
+                if !auth_blocks.iter().any(|(existing, _)| existing == &token) {
+                    auth_blocks.push((token, entries_to_kv(&section.entries)));
+                }
             }
             name if REQUEST_METHODS.contains(&name) => {
                 method_block = name.to_string();
@@ -430,8 +424,7 @@ pub fn parse_request(text: &str) -> Request {
                 let auth = entry_value(entries, "auth");
                 if !auth.is_empty() {
                     auth_token = auth;
-                    auth_specified = true;
-                }
+                    }
                 if name == "http" {
                     let method = entry_value(entries, "method");
                     if !method.is_empty() {
@@ -456,11 +449,57 @@ pub fn parse_request(text: &str) -> Request {
     };
     if !body_token.is_empty() {
         req.body_kind = BodyKind::from_token(&body_token);
+    } else if let Some((token, _)) = body_blocks.first() {
+        // No selector: the first body block is active, as upstream does.
+        body_token = token.clone();
+        req.body_kind = BodyKind::from_token(&body_token);
     }
-    if !auth_token.is_empty() {
-        req.auth_mode = AuthMode::from_token(&auth_token);
-    } else if !auth_specified {
-        // Bruno requests inherit collection and folder auth unless they opt out with auth: none.
+    let graphql_vars_token = "graphql:vars".to_string();
+    for (token, content) in body_blocks {
+        let is_active = token == body_token
+            || (token == "graphql" && req.body_kind == BodyKind::Graphql)
+            || token == graphql_vars_token && req.body_kind == BodyKind::Graphql;
+        match content {
+            BodyContent::Text(text) => {
+                if is_active && token != graphql_vars_token {
+                    req.body_text = text;
+                } else if token == graphql_vars_token && req.body_kind == BodyKind::Graphql {
+                    req.graphql_vars = text;
+                } else {
+                    req.extra_bodies.push((token, BodyContent::Text(text)));
+                }
+            }
+            BodyContent::Form(rows) => {
+                if is_active {
+                    req.body_form = rows;
+                } else {
+                    req.extra_bodies.push((token, BodyContent::Form(rows)));
+                }
+            }
+        }
+    }
+    if !auth_blocks.is_empty() {
+        // Pick the block the request (or folder) selected; without a
+        // selector the first block is active, as upstream does.
+        let selected = if auth_token.is_empty() {
+            auth_blocks[0].0.clone()
+        } else {
+            auth_token.clone()
+        };
+        let active = AuthMode::from_token(&selected);
+        for (token, fields) in &auth_blocks {
+            if AuthMode::from_token(token) == active && token == &selected {
+                req.auth_fields = fields.clone();
+            }
+        }
+        req.auth_mode = active;
+        req.extra_auth = auth_blocks
+            .into_iter()
+            .filter(|(token, _)| token != &selected)
+            .collect();
+    } else {
+        // No auth anywhere: Bruno requests inherit collection and folder
+        // auth unless they opt out with auth: none.
         req.auth_mode = AuthMode::Inherit;
     }
     if req.name.is_empty() {
@@ -486,6 +525,8 @@ fn parse_bool(value: &str) -> Option<bool> {
 pub fn parse_defaults(text: &str) -> RequestDefaults {
     let doc = parse_doc(text);
     let mut defaults = RequestDefaults::default();
+    let mut auth_blocks: Vec<(String, Vec<KeyValue>)> = Vec::new();
+    let mut auth_token = String::new();
     if let Some(meta) = doc.section("meta") {
         defaults.name = entry_value(&meta.entries, "name");
         defaults.seq = entry_value(&meta.entries, "seq").parse::<i64>().ok();
@@ -501,14 +542,36 @@ pub fn parse_defaults(text: &str) -> RequestDefaults {
             "tests" => defaults.tests = section.text.clone(),
             "docs" => defaults.docs = section.text.clone(),
             "auth" => {
-                defaults.auth_mode = AuthMode::from_token(&entry_value(&section.entries, "mode"))
+                auth_token = entry_value(&section.entries, "mode");
             }
             name if name.starts_with("auth:") => {
-                defaults.auth_mode = AuthMode::from_token(&name[5..]);
-                defaults.auth_fields = entries_to_kv(&section.entries);
+                let token = name[5..].to_string();
+                if !auth_blocks.iter().any(|(existing, _)| existing == &token) {
+                    auth_blocks.push((token, entries_to_kv(&section.entries)));
+                }
             }
             _ => {}
         }
+    }
+    if !auth_blocks.is_empty() {
+        let selected = if auth_token.is_empty() {
+            auth_blocks[0].0.clone()
+        } else {
+            auth_token.clone()
+        };
+        let active = AuthMode::from_token(&selected);
+        for (token, fields) in &auth_blocks {
+            if token == &selected {
+                defaults.auth_fields = fields.clone();
+            }
+        }
+        defaults.auth_mode = active;
+        defaults.extra_auth = auth_blocks
+            .into_iter()
+            .filter(|(token, _)| token != &selected)
+            .collect();
+    } else if !auth_token.is_empty() {
+        defaults.auth_mode = AuthMode::from_token(&auth_token);
     }
     defaults
 }
@@ -585,6 +648,20 @@ pub fn write_request(req: &Request) -> String {
             &req.auth_fields,
         );
     }
+    // Auth blocks saved by other tools stay in the file.
+    for (token, fields) in &req.extra_auth {
+        write_kv_section(&mut out, &format!("auth:{token}"), fields);
+    }
+    if (req.auth_mode == AuthMode::None || req.auth_mode == AuthMode::Inherit)
+        && !req.extra_auth.is_empty()
+    {
+        // Keep the explicit selector so reopening does not activate a block.
+        write_kv_section(
+            &mut out,
+            "auth",
+            &[KeyValue::new("mode", req.auth_mode.token())],
+        );
+    }
 
     match req.body_kind {
         BodyKind::None => {}
@@ -607,6 +684,20 @@ pub fn write_request(req: &Request) -> String {
         BodyKind::File => write_kv_section(&mut out, "body:file", &req.body_form),
     }
 
+    for (token, content) in &req.extra_bodies {
+        match content {
+            BodyContent::Text(text) => {
+                if token == "graphql:vars" {
+                    write_text_section(&mut out, "body:graphql:vars", text);
+                } else {
+                    write_text_section(&mut out, &format!("body:{token}"), text);
+                }
+            }
+            BodyContent::Form(rows) => {
+                write_kv_section(&mut out, &format!("body:{token}"), rows);
+            }
+        }
+    }
     write_kv_section(&mut out, "vars:pre-request", &req.vars_pre);
     write_kv_section(&mut out, "vars:post-response", &req.vars_post);
     write_kv_section(&mut out, "assert", &req.asserts);
@@ -672,6 +763,10 @@ pub fn write_defaults(defaults: &RequestDefaults, is_collection: bool) -> String
     } else if defaults.auth_mode == AuthMode::Inherit || defaults.auth_mode == AuthMode::None {
         let auth = vec![KeyValue::new("mode", defaults.auth_mode.token())];
         write_kv_section(&mut out, "auth", &auth);
+    }
+    // Auth blocks saved by other tools stay in the file.
+    for (token, fields) in &defaults.extra_auth {
+        write_kv_section(&mut out, &format!("auth:{token}"), fields);
     }
     write_kv_section(&mut out, "vars:pre-request", &defaults.vars_pre);
     write_kv_section(&mut out, "vars:post-response", &defaults.vars_post);

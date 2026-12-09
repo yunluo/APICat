@@ -11,6 +11,38 @@ use serde::{Deserialize, Serialize};
 
 use crate::theme::{BRUNO_DARK, BRUNO_LIGHT};
 
+/// The interface language. `System` follows the operating system.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum UiLanguage {
+    #[default]
+    #[serde(rename = "system")]
+    System,
+    #[serde(rename = "en")]
+    English,
+    #[serde(rename = "zh-hans")]
+    SimplifiedChinese,
+    #[serde(rename = "zh-hant")]
+    TraditionalChinese,
+}
+
+impl UiLanguage {
+    pub const ALL: [UiLanguage; 4] = [
+        UiLanguage::System,
+        UiLanguage::English,
+        UiLanguage::SimplifiedChinese,
+        UiLanguage::TraditionalChinese,
+    ];
+
+    pub fn setting(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::English => "en",
+            Self::SimplifiedChinese => "zh-hans",
+            Self::TraditionalChinese => "zh-hant",
+        }
+    }
+}
+
 /// How the interface picks its appearance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -46,6 +78,8 @@ impl AppearanceMode {
 pub struct Settings {
     /// Light, dark or follow the system.
     pub appearance: AppearanceMode,
+    /// The interface language.
+    pub language: UiLanguage,
     /// The theme used for light appearances.
     pub light_theme: String,
     /// The theme used for dark appearances.
@@ -62,6 +96,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             appearance: AppearanceMode::System,
+            language: UiLanguage::System,
             light_theme: BRUNO_LIGHT.to_string(),
             dark_theme: BRUNO_DARK.to_string(),
             font_size: 13.0,

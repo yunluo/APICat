@@ -39,6 +39,15 @@ impl KeyValue {
     }
 }
 
+/// The content of an inactive body block kept verbatim from the .bru file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum BodyContent {
+    /// A text block (json, text, xml, sparql, graphql, graphql vars).
+    Text(String),
+    /// A key/value block (form-urlencoded, multipart-form, file).
+    Form(Vec<KeyValue>),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum BodyKind {
@@ -239,12 +248,24 @@ pub struct Request {
     pub tags: Vec<String>,
     #[serde(default)]
     pub timeout_ms: Option<u64>,
+    /// Maximum redirects to follow; None uses the built-in default of 10.
+    #[serde(default)]
+    pub max_redirects: Option<u32>,
     #[serde(default)]
     pub follow_redirects: Option<bool>,
     #[serde(default)]
     pub verify_tls: Option<bool>,
     #[serde(default)]
     pub encode_url: Option<bool>,
+    /// Auth blocks from the .bru file other than the active one, kept
+    /// verbatim (token + fields) so a save never drops the data that other
+    /// tools wrote. The active block lives in auth_mode/auth_fields.
+    #[serde(default)]
+    pub extra_auth: Vec<(String, Vec<KeyValue>)>,
+    /// Body blocks other than the active one, kept verbatim. The .bru format
+    /// stores every body type alongside the selector in the method block.
+    #[serde(default)]
+    pub extra_bodies: Vec<(String, BodyContent)>,
 }
 
 impl Request {
@@ -288,6 +309,8 @@ pub struct RequestDefaults {
     pub headers: Vec<KeyValue>,
     pub auth_mode: AuthMode,
     pub auth_fields: Vec<KeyValue>,
+    /// Inactive auth blocks kept verbatim, as in [Request::extra_auth].
+    pub extra_auth: Vec<(String, Vec<KeyValue>)>,
     pub vars_pre: Vec<KeyValue>,
     pub vars_post: Vec<KeyValue>,
     pub asserts: Vec<KeyValue>,
