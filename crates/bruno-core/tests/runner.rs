@@ -5,6 +5,7 @@ use std::net::TcpListener;
 use std::path::PathBuf;
 use std::thread;
 
+use base64::Engine as _;
 use bruno_core::runner::{run_path, RunOptions};
 
 fn temp_collection() -> PathBuf {
@@ -280,6 +281,175 @@ fn fetches_an_oauth2_token_and_sends_the_bearer_header() {
         assert!(
             resource.contains("authorization: bearer tok-123"),
             "missing bearer token: {resource}"
+        );
+        let body = r#"{"ok":true}"#;
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        )
+        .unwrap();
+    });
+
+    let summary = run_path(&dir, &RunOptions::default()).unwrap();
+    server.join().unwrap();
+    assert_eq!(summary.runs.len(), 1);
+    let run = &summary.runs[0];
+    assert!(run.success, "run failed: {:?}", run.error);
+    assert_eq!(run.status, Some(200));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn completes_the_ntlm_handshake() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let dir = temp_collection();
+    std::fs::write(
+        dir.join("bruno.json"),
+        r#"{ "version": "1", "name": "NTLM", "type": "collection" }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Ntlm.bru"),
+        format!(
+            "meta {{\n  name: Ntlm\n  type: http\n  seq: 1\n}}\n\nget {{\n  url: http://127.0.0.1:{port}/secure\n  body: none\n  auth: ntlm\n}}\n\nauth:ntlm {{\n  username: alice\n  password: secret\n  domain: DOMAIN\n}}\n"
+        ),
+    )
+    .unwrap();
+
+    let server = thread::spawn(move || {
+        // 1. Unauthenticated request -> offer NTLM.
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buffer = [0u8; 8192];
+        let read = stream.read(&mut buffer).unwrap();
+        let first = String::from_utf8_lossy(&buffer[..read]).to_lowercase();
+        assert!(
+            !first.contains("authorization:"),
+            "unexpected auth: {first}"
+        );
+        write!(
+            stream,
+            "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: NTLM\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        drop(stream);
+
+        // 2. Type 1 negotiate -> answer with a Type 2 challenge.
+        let mut challenge = Vec::new();
+        challenge.extend(b"NTLMSSP\0");
+        challenge.extend(2u32.to_le_bytes());
+        challenge.extend([0u8; 8]);
+        challenge.extend(1u32.to_le_bytes());
+        challenge.extend([9u8, 8, 7, 6, 5, 4, 3, 2]);
+        challenge.extend([0u8; 8]);
+        challenge.extend([0u8; 8]);
+        let challenge = base64::engine::general_purpose::STANDARD.encode(&challenge);
+
+        let (mut stream, _) = listener.accept().unwrap();
+        let read = stream.read(&mut buffer).unwrap();
+        let second = String::from_utf8_lossy(&buffer[..read]).to_lowercase();
+        assert!(
+            second.contains("authorization: ntlm tlrmtvnt"),
+            "missing negotiate message: {second}"
+        );
+        write!(
+            stream,
+            "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: NTLM {challenge}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        drop(stream);
+
+        // 3. Type 3 authenticate -> accept.
+        let (mut stream, _) = listener.accept().unwrap();
+        let read = stream.read(&mut buffer).unwrap();
+        let third = String::from_utf8_lossy(&buffer[..read]).to_string();
+        assert!(
+            third
+                .to_lowercase()
+                .contains("authorization: ntlm tlrmtvnt"),
+            "missing authenticate message: {third}"
+        );
+        let token = third
+            .lines()
+            .find(|line| {
+                line.to_ascii_lowercase()
+                    .starts_with("authorization: ntlm ")
+            })
+            .and_then(|line| line.split_whitespace().nth(2))
+            .expect("type 3 token");
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(token)
+            .expect("type 3 base64");
+        assert_eq!(&bytes[..8], b"NTLMSSP\0");
+        assert_eq!(u32::from_le_bytes(bytes[8..12].try_into().unwrap()), 3);
+        let body = r#"{"ok":true}"#;
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        )
+        .unwrap();
+    });
+
+    let summary = run_path(&dir, &RunOptions::default()).unwrap();
+    server.join().unwrap();
+    assert_eq!(summary.runs.len(), 1);
+    let run = &summary.runs[0];
+    assert!(run.success, "run failed: {:?}", run.error);
+    assert_eq!(run.status, Some(200));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn signs_oauth1_requests_with_a_header() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let dir = temp_collection();
+    std::fs::write(
+        dir.join("bruno.json"),
+        r#"{ "version": "1", "name": "OAuth1", "type": "collection" }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("OAuth1.bru"),
+        format!(
+            "meta {{\n  name: OAuth1\n  type: http\n  seq: 1\n}}\n\nget {{\n  url: http://127.0.0.1:{port}/hello\n  body: none\n  auth: oauth1\n}}\n\nauth:oauth1 {{\n  consumerKey: ck\n  consumerSecret: cs\n  accessToken: at\n  accessTokenSecret: ats\n  signatureMethod: HMAC-SHA1\n  placement: header\n  nonce: fixed-nonce\n  timestamp: 1700000000\n  version: 1.0\n  realm: test\n}}\n"
+        ),
+    )
+    .unwrap();
+
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buffer = [0u8; 8192];
+        let read = stream.read(&mut buffer).unwrap();
+        let request = String::from_utf8_lossy(&buffer[..read]).to_string();
+        let lower = request.to_lowercase();
+        assert!(
+            lower.contains("authorization: oauth realm=\"test\""),
+            "missing oauth header: {request}"
+        );
+        assert!(
+            lower.contains("oauth_consumer_key=\"ck\""),
+            "missing consumer key: {request}"
+        );
+        assert!(
+            lower.contains("oauth_token=\"at\""),
+            "missing token: {request}"
+        );
+        assert!(
+            lower.contains("oauth_timestamp=\"1700000000\""),
+            "missing timestamp: {request}"
+        );
+        assert!(
+            lower.contains("oauth_nonce=\"fixed-nonce\""),
+            "missing nonce: {request}"
+        );
+        assert!(
+            lower.contains("oauth_signature=\""),
+            "missing signature: {request}"
         );
         let body = r#"{"ok":true}"#;
         write!(

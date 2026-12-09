@@ -795,6 +795,123 @@ fn prepare_request(
                 password: auth_field(&auth_fields, "password", vars),
             };
         }
+        AuthMode::Ntlm => {
+            prepared.auth = AuthExecution::Ntlm {
+                username: auth_field(&auth_fields, "username", vars),
+                password: auth_field(&auth_fields, "password", vars),
+                domain: auth_field(&auth_fields, "domain", vars),
+            };
+        }
+        AuthMode::Oauth1 => {
+            let consumer_key = auth_field(&auth_fields, "consumerKey", vars);
+            if !consumer_key.is_empty() {
+                let consumer_secret = auth_field(&auth_fields, "consumerSecret", vars);
+                let access_token = auth_field(&auth_fields, "accessToken", vars);
+                let access_token_secret = auth_field(&auth_fields, "accessTokenSecret", vars);
+                let signature_method = {
+                    let value = auth_field(&auth_fields, "signatureMethod", vars);
+                    if value.is_empty() {
+                        "HMAC-SHA1".to_string()
+                    } else {
+                        value
+                    }
+                };
+                let placement = {
+                    let value = auth_field(&auth_fields, "placement", vars);
+                    if value.is_empty() {
+                        "header".to_string()
+                    } else {
+                        value.to_ascii_lowercase()
+                    }
+                };
+                let realm = auth_field(&auth_fields, "realm", vars);
+                let mut nonce = auth_field(&auth_fields, "nonce", vars);
+                if nonce.is_empty() {
+                    nonce = auth::fresh_cnonce();
+                }
+                let mut timestamp = auth_field(&auth_fields, "timestamp", vars);
+                if timestamp.is_empty() {
+                    timestamp = chrono::Utc::now().timestamp().to_string();
+                }
+                let version = {
+                    let value = auth_field(&auth_fields, "version", vars);
+                    if value.is_empty() {
+                        "1.0".to_string()
+                    } else {
+                        value
+                    }
+                };
+
+                let params: Vec<(String, String)> = url.query_pairs().into_owned().collect();
+                let is_form = prepared.headers.iter().any(|(key, value)| {
+                    key.eq_ignore_ascii_case("content-type")
+                        && value
+                            .to_ascii_lowercase()
+                            .contains("application/x-www-form-urlencoded")
+                });
+                let mut body_params: Vec<(String, String)> = Vec::new();
+                if is_form {
+                    if let PreparedBody::Text(bytes) = &prepared.body {
+                        if let Ok(text) = std::str::from_utf8(bytes) {
+                            body_params = url::form_urlencoded::parse(text.as_bytes())
+                                .into_owned()
+                                .collect();
+                        }
+                    }
+                }
+
+                let mut oauth_params: Vec<(String, String)> = vec![
+                    ("oauth_consumer_key".into(), consumer_key),
+                    ("oauth_nonce".into(), nonce),
+                    ("oauth_signature_method".into(), signature_method.clone()),
+                    ("oauth_timestamp".into(), timestamp),
+                    ("oauth_version".into(), version),
+                ];
+                if !access_token.is_empty() {
+                    oauth_params.push(("oauth_token".into(), access_token));
+                }
+                let mut signing = params.clone();
+                signing.extend(body_params.iter().cloned());
+                signing.extend(oauth_params.iter().cloned());
+
+                let mut base = url.clone();
+                base.set_query(None);
+                base.set_fragment(None);
+                let signature = auth::oauth1_signature(
+                    &prepared.method,
+                    base.as_str(),
+                    &signing,
+                    &consumer_secret,
+                    &access_token_secret,
+                    &signature_method,
+                )?;
+
+                match placement.as_str() {
+                    "query" => {
+                        for (key, value) in &oauth_params {
+                            url.query_pairs_mut().append_pair(key, value);
+                        }
+                        url.query_pairs_mut()
+                            .append_pair("oauth_signature", &signature);
+                        prepared.url = url.to_string();
+                    }
+                    "body" if is_form => {
+                        body_params.extend(oauth_params.iter().cloned());
+                        body_params.push(("oauth_signature".into(), signature));
+                        let encoded = url::form_urlencoded::Serializer::new(String::new())
+                            .extend_pairs(&body_params)
+                            .finish();
+                        prepared.body = PreparedBody::Text(encoded.into_bytes());
+                    }
+                    _ => {
+                        prepared.header(
+                            "Authorization",
+                            auth::oauth1_header(&oauth_params, &signature, &realm),
+                        );
+                    }
+                }
+            }
+        }
         AuthMode::AwsV4 => {
             let access_key_id = auth_field(&auth_fields, "accessKeyId", vars);
             let secret_access_key = auth_field(&auth_fields, "secretAccessKey", vars);

@@ -53,7 +53,7 @@
 | GraphQL 变量 | ✅ | ✅ | ✅ | — |
 | 表单 / multipart / 文件体 | ✅ | 🟡 文本字段，无文件选择器与字段类型 | 🟡 | M |
 | Body 格式化/校验 | ✅ | 🟡 仅 JSON 格式化 | 🟡 | S |
-| Auth 标签 | ✅ | ✅ 10 种模式（含继承） | ✅ | — |
+| Auth 标签 | ✅ | ✅ 12 种模式（含继承） | ✅ | — |
 | Vars 独立标签 | ✅ | 🟡 合并进 Scripts | 🟡 | S |
 | Script 标签（前置/后置） | ✅ | ✅ 合并显示 | 🟡 | S |
 | Assert 独立标签 | ✅ | 🟡 合并进 Tests | 🟡 | S |
@@ -78,8 +78,8 @@
 | Bearer | ✅ | ✅ | ✅ | — |
 | API Key（Header/Query） | ✅ | ✅ | ✅ | — |
 | Digest | ✅ | ✅ 401 质询重试 | ✅ | M |
-| NTLM | ✅ | 无 | ❌ | M |
-| OAuth 1.0 | ✅ | 无 | ❌ | M |
+| NTLM | ✅ | ✅ NTLMv2 三次握手 | ✅ | M |
+| OAuth 1.0 | ✅ | ✅ HMAC-SHA1/SHA-256/PLAINTEXT（Header/Query/Body） | ✅ | M |
 | OAuth 2.0（授权码/客户端凭证/隐式/密码） | ✅ | 🟡 客户端凭证 / 密码授权 | 🟡 | L |
 | AWS Signature v4 | ✅ | ✅ | ✅ | M |
 | WSSE | ✅ | ✅ | ✅ | S |

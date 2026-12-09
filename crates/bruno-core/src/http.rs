@@ -54,6 +54,11 @@ pub enum AuthExecution {
         username: String,
         password: String,
     },
+    Ntlm {
+        username: String,
+        password: String,
+        domain: String,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -245,6 +250,41 @@ pub fn send(request: &PreparedRequest, options: &HttpOptions) -> Result<HttpResp
             }
             let mut authorized = request.clone();
             authorized.header("Authorization", format!("Bearer {token}"));
+            execute_once(&client, &authorized, &options.user_agent)
+        }
+        AuthExecution::Ntlm {
+            username,
+            password,
+            domain,
+        } => {
+            let first = execute_once(&client, request, &options.user_agent)?;
+            if first.status != 401 {
+                return Ok(first);
+            }
+            let Some(challenge) = first.header("www-authenticate") else {
+                return Ok(first);
+            };
+            if !crate::auth::ntlm_offered(challenge) {
+                return Ok(first);
+            }
+            let mut negotiate = request.clone();
+            negotiate.header(
+                "Authorization",
+                format!("NTLM {}", crate::auth::ntlm_type1_message()),
+            );
+            let second = execute_once(&client, &negotiate, &options.user_agent)?;
+            if second.status != 401 {
+                return Ok(second);
+            }
+            let Some(challenge) = second.header("www-authenticate") else {
+                return Ok(second);
+            };
+            let Some(token) = crate::auth::ntlm_challenge_token(challenge) else {
+                return Ok(second);
+            };
+            let authenticate = crate::auth::ntlm_type3_message(&token, username, password, domain)?;
+            let mut authorized = request.clone();
+            authorized.header("Authorization", format!("NTLM {authenticate}"));
             execute_once(&client, &authorized, &options.user_agent)
         }
     }

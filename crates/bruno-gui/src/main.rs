@@ -3727,6 +3727,86 @@ fn auth_editor(ui: &mut Ui<'_>, mode: &mut AuthMode, fields: &mut Vec<KeyValue>)
                     .w_fill();
             }
         }
+        AuthMode::Ntlm => {
+            ui.text(tr("Username")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "username")).w_fill();
+            ui.text(tr("Password")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "password"))
+                .password()
+                .w_fill();
+            ui.text(tr("Domain")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "domain"))
+                .placeholder(tr("Optional, or use DOMAIN\\user"))
+                .w_fill();
+        }
+        AuthMode::Oauth1 => {
+            ui.text(tr("Consumer key")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "consumerKey"))
+                .w_fill();
+            ui.text(tr("Consumer secret")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "consumerSecret"))
+                .password()
+                .w_fill();
+            ui.text(tr("Access token")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "accessToken"))
+                .w_fill();
+            ui.text(tr("Token secret")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "accessTokenSecret"))
+                .password()
+                .w_fill();
+            ui.text(tr("Signature method")).text_sm().muted();
+            let methods = ["HMAC-SHA1", "HMAC-SHA256", "PLAINTEXT"];
+            let mut method_index = methods
+                .iter()
+                .position(|method| auth_field_str(fields, "signatureMethod") == *method)
+                .unwrap_or(0);
+            let method_labels: Vec<(usize, &str)> = methods
+                .iter()
+                .enumerate()
+                .map(|(index, method)| (index, *method))
+                .collect();
+            if ui
+                .select(&mut method_index, &method_labels)
+                .w_fill()
+                .changed()
+            {
+                *auth_field_mut(fields, "signatureMethod") = methods[method_index].to_string();
+            }
+            ui.text(tr("Add params to")).text_sm().muted();
+            let placements = ["header", "query", "body"];
+            let mut placement_index = placements
+                .iter()
+                .position(|placement| auth_field_str(fields, "placement") == *placement)
+                .unwrap_or(0);
+            let placement_labels: Vec<(usize, &str)> = vec![
+                (0usize, tr("Header")),
+                (1, tr("Query params")),
+                (2, tr("Body")),
+            ];
+            if ui
+                .select(&mut placement_index, &placement_labels)
+                .w_fill()
+                .changed()
+            {
+                *auth_field_mut(fields, "placement") = placements[placement_index].to_string();
+            }
+            ui.text(tr("Realm")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "realm"))
+                .placeholder(tr("Optional"))
+                .w_fill();
+            ui.text(tr("Nonce")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "nonce"))
+                .placeholder(tr("Auto-generated"))
+                .w_fill();
+            ui.text(tr("Timestamp")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "timestamp"))
+                .placeholder(tr("Current Unix time"))
+                .w_fill();
+            ui.text(tr("Version")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "version"))
+                .placeholder("1.0")
+                .w_fill();
+        }
         AuthMode::AwsV4 => {
             ui.text(tr("Access key ID")).text_sm().muted();
             ui.text_input(auth_field_mut(fields, "accessKeyId"))
@@ -3765,10 +3845,6 @@ fn auth_editor(ui: &mut Ui<'_>, mode: &mut AuthMode, fields: &mut Vec<KeyValue>)
             ui.text_input(auth_field_mut(fields, "timestamp"))
                 .placeholder("20260101T00:00:00+0000")
                 .w_fill();
-        }
-        _ => {
-            ui.text(tr("This auth mode is not supported by the Rust core yet."))
-                .muted();
         }
     }
 }

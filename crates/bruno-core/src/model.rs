@@ -155,7 +155,7 @@ pub enum AuthMode {
 
 impl AuthMode {
     /// Modes the Rust core can actually execute.
-    pub const SUPPORTED_MODES: [AuthMode; 10] = [
+    pub const SUPPORTED_MODES: [AuthMode; 12] = [
         AuthMode::None,
         AuthMode::Inherit,
         AuthMode::Basic,
@@ -163,8 +163,10 @@ impl AuthMode {
         AuthMode::ApiKey,
         AuthMode::Digest,
         AuthMode::OAuth2,
+        AuthMode::Oauth1,
         AuthMode::AwsV4,
         AuthMode::Wsse,
+        AuthMode::Ntlm,
         AuthMode::EdgeGrid,
     ];
 

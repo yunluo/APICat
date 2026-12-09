@@ -5,6 +5,7 @@
 
 use anyhow::{anyhow, Context, Result};
 use hmac::{Hmac, Mac};
+use md4::Md4;
 use md5::Md5;
 use serde_json::Value;
 use sha1::Sha1;
@@ -442,6 +443,255 @@ pub fn enabled_fields(fields: &[KeyValue]) -> Vec<(String, String)> {
         .collect()
 }
 
+// ---------------------------------------------------------------------------
+// OAuth 1.0 (HMAC-SHA1 / HMAC-SHA256 / PLAINTEXT)
+// ---------------------------------------------------------------------------
+
+/// Percent-encodes one OAuth 1.0 component (RFC 3986 unreserved set only).
+fn oauth1_encode(text: &str) -> String {
+    aws_uri_encode(text, true)
+}
+
+/// Normalizes parameters for the OAuth 1.0 signature base string: values are
+/// encoded, then sorted by encoded name and encoded value.
+fn oauth1_normalized_params(params: &[(String, String)]) -> String {
+    let mut encoded: Vec<(String, String)> = params
+        .iter()
+        .filter(|(key, _)| !key.is_empty() && !key.eq_ignore_ascii_case("oauth_signature"))
+        .map(|(key, value)| (oauth1_encode(key), oauth1_encode(value)))
+        .collect();
+    encoded.sort();
+    encoded
+        .iter()
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+/// Builds the OAuth 1.0 signature base string (RFC 5849 §3.4.1).
+pub fn oauth1_base_string(method: &str, base_url: &str, params: &[(String, String)]) -> String {
+    format!(
+        "{}&{}&{}",
+        method.to_ascii_uppercase(),
+        oauth1_encode(base_url),
+        oauth1_encode(&oauth1_normalized_params(params))
+    )
+}
+
+/// Computes the OAuth 1.0 signature for the given parameters.
+pub fn oauth1_signature(
+    method: &str,
+    base_url: &str,
+    params: &[(String, String)],
+    consumer_secret: &str,
+    token_secret: &str,
+    signature_method: &str,
+) -> Result<String> {
+    let base = oauth1_base_string(method, base_url, params);
+    let key = format!(
+        "{}&{}",
+        oauth1_encode(consumer_secret),
+        oauth1_encode(token_secret)
+    );
+    match signature_method.to_ascii_uppercase().as_str() {
+        "PLAINTEXT" => Ok(key),
+        "HMAC-SHA256" => Ok(b64(&hmac_sha256(key.as_bytes(), base.as_bytes()))),
+        "HMAC-SHA1" => {
+            let mut mac = Hmac::<Sha1>::new_from_slice(key.as_bytes())
+                .map_err(|error| anyhow!("oauth1 hmac key: {error}"))?;
+            mac.update(base.as_bytes());
+            Ok(b64(&mac.finalize().into_bytes()))
+        }
+        other => Err(anyhow!("unsupported OAuth1 signature method: {other}")),
+    }
+}
+
+/// Builds the `Authorization: OAuth ...` header value.
+pub fn oauth1_header(params: &[(String, String)], signature: &str, realm: &str) -> String {
+    let mut parts = Vec::new();
+    if !realm.is_empty() {
+        parts.push(format!("realm=\"{}\"", realm.replace('"', "\\\"")));
+    }
+    for (key, value) in params {
+        if key.to_ascii_lowercase().starts_with("oauth_") {
+            parts.push(format!(
+                "{}=\"{}\"",
+                oauth1_encode(key),
+                oauth1_encode(value)
+            ));
+        }
+    }
+    parts.push(format!("oauth_signature=\"{}\"", oauth1_encode(signature)));
+    format!("OAuth {}", parts.join(", "))
+}
+
+// ---------------------------------------------------------------------------
+// NTLM (NTLMv2, single sign-on over the 401 handshake)
+// ---------------------------------------------------------------------------
+
+fn utf16le(text: &str) -> Vec<u8> {
+    text.encode_utf16()
+        .flat_map(|unit| unit.to_le_bytes())
+        .collect()
+}
+
+fn push_secbuf(out: &mut Vec<u8>, data: &[u8], offset: usize) {
+    out.extend((data.len() as u16).to_le_bytes());
+    out.extend((data.len() as u16).to_le_bytes());
+    out.extend((offset as u32).to_le_bytes());
+}
+
+fn hmac_md5(key: &[u8], data: &[u8]) -> Vec<u8> {
+    type HmacMd5 = Hmac<Md5>;
+    let mut mac = HmacMd5::new_from_slice(key).expect("hmac accepts any key length");
+    mac.update(data);
+    mac.finalize().into_bytes().to_vec()
+}
+
+/// The base64 Type 1 (negotiate) NTLM message.
+pub fn ntlm_type1_message() -> String {
+    // UNICODE | OEM | REQUEST_TARGET | NTLM | ALWAYS_SIGN |
+    // EXTENDED_SESSIONSECURITY | 128 | 56
+    let flags: u32 = 0xA008_8207;
+    let mut message = Vec::new();
+    message.extend(b"NTLMSSP\0");
+    message.extend(1u32.to_le_bytes());
+    message.extend(flags.to_le_bytes());
+    for _ in 0..2 {
+        // Empty domain and workstation security buffers.
+        push_secbuf(&mut message, &[], 32);
+    }
+    b64(&message)
+}
+
+/// True when a `WWW-Authenticate` header offers NTLM.
+pub fn ntlm_offered(header: &str) -> bool {
+    header
+        .split(',')
+        .any(|part| part.trim().to_ascii_uppercase().starts_with("NTLM"))
+}
+
+/// Extracts the base64 Type 2 token from a `WWW-Authenticate` header.
+pub fn ntlm_challenge_token(header: &str) -> Option<String> {
+    for part in header.split(',') {
+        let mut words = part.trim().splitn(2, char::is_whitespace);
+        let scheme = words.next()?;
+        if scheme.eq_ignore_ascii_case("NTLM") {
+            if let Some(token) = words.next() {
+                let token = token.trim();
+                if !token.is_empty() {
+                    return Some(token.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn split_domain(username: &str, domain: &str) -> (String, String) {
+    if !domain.is_empty() {
+        return (domain.to_string(), username.to_string());
+    }
+    match username.split_once('\\') {
+        Some((prefix, user)) => (prefix.to_string(), user.to_string()),
+        None => (String::new(), username.to_string()),
+    }
+}
+
+/// Builds the base64 Type 3 (authenticate) NTLMv2 message from a Type 2
+/// challenge.
+pub fn ntlm_type3_message(
+    challenge_b64: &str,
+    username: &str,
+    password: &str,
+    domain: &str,
+) -> Result<String> {
+    let challenge = b64_decode(challenge_b64)?;
+    if challenge.len() < 48 || &challenge[..8] != b"NTLMSSP\0" {
+        return Err(anyhow!("invalid NTLM type 2 message"));
+    }
+    if u32::from_le_bytes(challenge[8..12].try_into().unwrap()) != 2 {
+        return Err(anyhow!("unexpected NTLM message type"));
+    }
+    let flags = u32::from_le_bytes(challenge[20..24].try_into().unwrap());
+    let mut server_challenge = [0u8; 8];
+    server_challenge.copy_from_slice(&challenge[24..32]);
+
+    let target_info_len = u16::from_le_bytes(challenge[40..42].try_into().unwrap()) as usize;
+    let target_info_offset = u32::from_le_bytes(challenge[44..48].try_into().unwrap()) as usize;
+    let target_info =
+        if target_info_len > 0 && target_info_offset + target_info_len <= challenge.len() {
+            &challenge[target_info_offset..target_info_offset + target_info_len]
+        } else {
+            &[][..]
+        };
+
+    let (domain, user) = split_domain(username, domain);
+    let user_upper = user.to_uppercase();
+    let nt_hash = Md4::digest(utf16le(password));
+    let ntlmv2_hash = hmac_md5(&nt_hash, &utf16le(&format!("{user_upper}{domain}")));
+
+    let client_challenge: [u8; 8] = uuid::Uuid::new_v4().as_bytes()[..8]
+        .try_into()
+        .expect("8 bytes");
+    let timestamp = chrono::Utc::now().timestamp_millis() as u64 + 11_644_473_600_000;
+    let timestamp = timestamp * 10_000;
+
+    let mut blob = Vec::new();
+    blob.extend([0x01, 0x01, 0x00, 0x00]);
+    blob.extend([0u8; 4]);
+    blob.extend(timestamp.to_le_bytes());
+    blob.extend(client_challenge);
+    blob.extend([0u8; 4]);
+    blob.extend(target_info);
+    blob.extend([0u8; 4]);
+
+    let mut proof_input = Vec::new();
+    proof_input.extend(server_challenge);
+    proof_input.extend(&blob);
+    let nt_proof = hmac_md5(&ntlmv2_hash, &proof_input);
+    let mut nt_response = nt_proof;
+    nt_response.extend(&blob);
+
+    let mut lm_input = Vec::new();
+    lm_input.extend(server_challenge);
+    lm_input.extend(client_challenge);
+    let mut lm_response = hmac_md5(&ntlmv2_hash, &lm_input);
+    lm_response.extend(client_challenge);
+
+    let domain_bytes = utf16le(&domain);
+    let user_bytes = utf16le(&user);
+    let workstation = "WORKSTATION";
+    let workstation_bytes = utf16le(workstation);
+
+    let lm_offset = 64;
+    let nt_offset = lm_offset + lm_response.len();
+    let domain_offset = nt_offset + nt_response.len();
+    let user_offset = domain_offset + domain_bytes.len();
+    let workstation_offset = user_offset + user_bytes.len();
+    let session_offset = workstation_offset + workstation_bytes.len();
+
+    let mut payload: Vec<u8> = Vec::new();
+    payload.extend(&lm_response);
+    payload.extend(&nt_response);
+    payload.extend(&domain_bytes);
+    payload.extend(&user_bytes);
+    payload.extend(&workstation_bytes);
+
+    let mut message = Vec::new();
+    message.extend(b"NTLMSSP\0");
+    message.extend(3u32.to_le_bytes());
+    push_secbuf(&mut message, &lm_response, lm_offset);
+    push_secbuf(&mut message, &nt_response, nt_offset);
+    push_secbuf(&mut message, &domain_bytes, domain_offset);
+    push_secbuf(&mut message, &user_bytes, user_offset);
+    push_secbuf(&mut message, &workstation_bytes, workstation_offset);
+    push_secbuf(&mut message, &[], session_offset);
+    message.extend(flags.to_le_bytes());
+    message.extend(payload);
+    Ok(b64(&message))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -569,6 +819,118 @@ mod tests {
         .expect("sign");
         assert_eq!(a, b);
         assert!(a.starts_with("EG1-HMAC-SHA256 tok:acc:20240101T00:00:00+0000:nonce:"));
+    }
+
+    #[test]
+    fn oauth1_matches_the_rfc5849_normalization_example() {
+        let params: Vec<(String, String)> = vec![
+            ("b5".into(), "=%3D".into()),
+            ("a3".into(), "a".into()),
+            ("c@".into(), String::new()),
+            ("a2".into(), "r b".into()),
+            ("c2".into(), String::new()),
+            ("a3".into(), "2 q".into()),
+            ("oauth_consumer_key".into(), "9djdj82h48djs9d2".into()),
+            ("oauth_token".into(), "kkk9d7dh3k39sjv7".into()),
+            ("oauth_signature_method".into(), "HMAC-SHA1".into()),
+            ("oauth_timestamp".into(), "137131201".into()),
+            ("oauth_nonce".into(), "7d8f3e4a".into()),
+        ];
+        let normalized = oauth1_normalized_params(&params);
+        assert_eq!(
+            normalized,
+            "a2=r%20b&a3=2%20q&a3=a&b5=%3D%253D&c%40=&c2=&oauth_consumer_key=9djdj82h48djs9d2&oauth_nonce=7d8f3e4a&oauth_signature_method=HMAC-SHA1&oauth_timestamp=137131201&oauth_token=kkk9d7dh3k39sjv7"
+        );
+        let base = oauth1_base_string("POST", "http://example.com/request", &params);
+        assert!(base.starts_with("POST&http%3A%2F%2Fexample.com%2Frequest&a2%3Dr%2520b%26"));
+        assert!(!base.contains("oauth_signature="));
+    }
+
+    #[test]
+    fn oauth1_signature_is_deterministic() {
+        let params = vec![
+            ("oauth_consumer_key".to_string(), "key".to_string()),
+            ("oauth_nonce".to_string(), "nonce".to_string()),
+            (
+                "oauth_signature_method".to_string(),
+                "HMAC-SHA1".to_string(),
+            ),
+            ("oauth_timestamp".to_string(), "1700000000".to_string()),
+            ("oauth_version".to_string(), "1.0".to_string()),
+        ];
+        let first = oauth1_signature(
+            "GET",
+            "https://api.example.com/resource",
+            &params,
+            "consumer-secret",
+            "token-secret",
+            "HMAC-SHA1",
+        )
+        .expect("signature");
+        let again = oauth1_signature(
+            "GET",
+            "https://api.example.com/resource",
+            &params,
+            "consumer-secret",
+            "token-secret",
+            "HMAC-SHA1",
+        )
+        .expect("signature");
+        assert_eq!(first, again);
+        assert_eq!(first.len(), 28);
+        let header = oauth1_header(&params, &first, "photos");
+        assert!(header.starts_with("OAuth realm=\"photos\", "));
+        assert!(header.contains("oauth_consumer_key=\"key\""));
+        assert!(header.contains("oauth_signature=\""));
+    }
+
+    #[test]
+    fn ntlm_messages_have_the_expected_fields() {
+        let type1 = ntlm_type1_message();
+        let bytes = b64_decode(&type1).expect("type1");
+        assert_eq!(&bytes[..8], b"NTLMSSP\0");
+        assert_eq!(u32::from_le_bytes(bytes[8..12].try_into().unwrap()), 1);
+
+        // Minimal Type 2 challenge: signature, type, empty target, UNICODE
+        // flag, an 8-byte server challenge and no target info.
+        let mut challenge = Vec::new();
+        challenge.extend(b"NTLMSSP\0");
+        challenge.extend(2u32.to_le_bytes());
+        challenge.extend([0u8; 8]);
+        challenge.extend(1u32.to_le_bytes());
+        challenge.extend([1u8, 2, 3, 4, 5, 6, 7, 8]);
+        challenge.extend([0u8; 8]);
+        challenge.extend([0u8; 8]);
+        let message =
+            ntlm_type3_message(&b64(&challenge), "DOMAIN\\alice", "Password", "").expect("type3");
+        let bytes = b64_decode(&message).expect("type3 bytes");
+        assert_eq!(&bytes[..8], b"NTLMSSP\0");
+        assert_eq!(u32::from_le_bytes(bytes[8..12].try_into().unwrap()), 3);
+
+        let secbuf = |offset: usize| {
+            let len = u16::from_le_bytes(bytes[offset..offset + 2].try_into().unwrap()) as usize;
+            let start =
+                u32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().unwrap()) as usize;
+            let units: Vec<u16> = bytes[start..start + len]
+                .chunks(2)
+                .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                .collect();
+            String::from_utf16(&units).expect("utf16")
+        };
+        assert_eq!(secbuf(28), "DOMAIN");
+        assert_eq!(secbuf(36), "alice");
+    }
+
+    #[test]
+    fn ntlm_challenge_header_parsing() {
+        assert!(ntlm_offered("NTLM"));
+        assert!(ntlm_offered("Negotiate, NTLM"));
+        assert!(!ntlm_offered("Basic realm=\"x\""));
+        assert_eq!(
+            ntlm_challenge_token("Negotiate, NTLM TlRMTVNT"),
+            Some("TlRMTVNT".to_string())
+        );
+        assert_eq!(ntlm_challenge_token("NTLM"), None);
     }
 
     #[test]
