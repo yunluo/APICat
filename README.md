@@ -54,7 +54,9 @@ A Rust reimplementation of the [Bruno](https://www.usebruno.com/) API client: a 
 或使用不依赖 PowerShell 的批处理脚本：
 
 ```bat
-.\build-windows.bat
+.\build-windows.bat          :: 构建（实时显示每个编译信息）
+.\build-windows.bat -v       :: 额外显示每条 rustc 命令
+.\build-windows.bat -v x86_64-pc-windows-msvc   :: 指定目标
 ```
 
 或手动构建：

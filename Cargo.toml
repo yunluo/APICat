@@ -33,5 +33,7 @@ url = "2"
 uuid = { version = "1", features = ["v4"] }
 
 [profile.release]
-lto = "thin"
+# lto = "thin" disabled: the final LTO link stalled repeatedly on loaded machines;
+# the binary size/speed difference is negligible for a dev tool.
+lto = false
 strip = true

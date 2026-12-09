@@ -6,7 +6,8 @@ $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $Root
 
-Write-Host "Building Bruno for $Target (release)..."
+Write-Host "[1/3] Compiling: cargo build --release -p bruno-gui --target $Target"
+Write-Host "---------------------------------------------------------------"
 cargo build --release -p bruno-gui --target $Target
 if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
@@ -24,6 +25,7 @@ foreach ($Name in @("bruno.exe")) {
     Copy-Item $Source (Join-Path $DistDir $Name) -Force
 }
 
-Write-Host ""
-Write-Host "Artifacts written to $DistDir"
+Write-Host "---------------------------------------------------------------"
+Write-Host "[2/3] Packaging: copy bruno.exe into dist\"
+Write-Host "[3/3] Artifacts written to $DistDir"
 Get-ChildItem $DistDir -Filter *.exe | Select-Object Name, Length, LastWriteTime | Format-Table -AutoSize
