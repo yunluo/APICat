@@ -6,6 +6,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 use std::collections::HashSet;
+use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -46,6 +47,23 @@ const METHODS: [&str; 8] = [
 /// Tab order mirrors the official request pane: Params, Body, Headers, Auth,
 /// Vars, Script, Assert, Tests, Docs, App, Settings. The App tab is a
 /// placeholder until the official app-preview feature is implemented.
+/// A tab strip that scrolls horizontally instead of clipping when the window
+/// is too narrow to fit every tab.
+fn scrollable_tabs<'u, 'a, V: PartialEq + Clone, T: Display>(
+    ui: &'u mut Ui<'a>,
+    value: &'u mut V,
+    tabs: &'u [(V, T)],
+) {
+    let t = ui.theme();
+    ui.scroll()
+        .flex_row()
+        .w_fill()
+        .h(t.control_height + 2.0)
+        .children(|ui| {
+            ui.tabs(value, tabs).line();
+        });
+}
+
 fn request_tabs() -> Vec<(usize, String)> {
     [
         (0, "Params"),
@@ -2552,7 +2570,7 @@ impl BrunoApp {
             .map(|collection| collection.root.clone());
         ui.dialog("settings-dialog").title(title).children(|ui| {
             let tabs = settings_tabs(is_collection);
-            ui.tabs(&mut self.settings_tab, &tabs).line();
+            scrollable_tabs(ui, &mut self.settings_tab, &tabs);
             ui.separator();
             let defaults = &mut self.settings_defaults;
             match self.settings_tab {
@@ -3847,7 +3865,7 @@ fn request_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool) -> EditorA
             }
         });
         let tabs = request_tabs();
-        ui.tabs(&mut editor.tab, &tabs).line();
+        scrollable_tabs(ui, &mut editor.tab, &tabs);
         ui.scroll().h_fill().children(|ui| match editor.tab {
             0 => {
                 ui.text(tr("Query parameters"))
@@ -4373,7 +4391,7 @@ fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool) -> Respon
             });
             if let Some(run) = response {
                 let tabs = response_tabs(has_events, show_schema);
-                ui.tabs(response_tab, &tabs).line();
+                scrollable_tabs(ui, response_tab, &tabs);
                 match *response_tab {
                     0 => action = response_body(ui, run, &mut editor.response_search),
                     1 => response_headers(ui, run),
@@ -4389,7 +4407,7 @@ fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool) -> Respon
                 }
             } else if has_events || show_schema {
                 let tabs = response_tabs(has_events, show_schema);
-                ui.tabs(response_tab, &tabs).line();
+                scrollable_tabs(ui, response_tab, &tabs);
                 if *response_tab == 4 {
                     response_events(ui, &live_events);
                 } else {
