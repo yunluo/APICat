@@ -13,9 +13,10 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
 
 use bruno_core::collection::{
-    all_requests, create_collection, create_folder, create_request, delete_folder, delete_request,
-    duplicate_request, load_collection, rename_collection, rename_folder, rename_request,
-    save_collection_config, save_defaults, save_environment, save_item_seq, save_request,
+    all_requests, create_collection, create_environment, create_folder, create_request,
+    delete_environment, delete_folder, delete_request, duplicate_request, load_collection,
+    rename_collection, rename_environment, rename_folder, rename_request, save_collection_config,
+    save_defaults, save_environment, save_item_seq, save_request,
 };
 use bruno_core::cookies;
 use bruno_core::git;
@@ -307,6 +308,8 @@ struct BrunoApp {
     runner: Option<RunnerState>,
     global_search_open: bool,
     global_search_query: String,
+    env_manage_name: String,
+    env_rename_name: String,
     runner_active: bool,
     runner_rx: Option<Receiver<Result<RunSummary, String>>>,
     git_status: Option<git::GitStatus>,
@@ -401,6 +404,8 @@ impl BrunoApp {
             settings_stats: (0, 0, 0),
             global_search_open: false,
             global_search_query: String::new(),
+            env_manage_name: String::new(),
+            env_rename_name: String::new(),
             settings_proxy: ProxyConfig::default(),
             settings_proxy_port: String::new(),
             settings_certs: ClientCertificateSettings::default(),
@@ -3124,19 +3129,9 @@ impl BrunoApp {
                     .collect()
             })
             .unwrap_or_default();
-        if names.is_empty() {
-            ui.dialog("environments")
-                .title(tr("Environments"))
-                .children(|ui| {
-                    ui.text("No environments found. Add a file to the environments folder.")
-                        .muted();
-                    if ui.button(tr("Close")).outline().clicked() {
-                        ui.close_dialog("environments");
-                    }
-                });
-            return;
+        if !names.is_empty() {
+            self.env_edit_index = self.env_edit_index.min(names.len() - 1);
         }
-        self.env_edit_index = self.env_edit_index.min(names.len() - 1);
         let mut options: Vec<(usize, String)> = Vec::new();
         for (index, name) in names.iter().enumerate() {
             options.push((index, name.clone()));
@@ -3144,9 +3139,25 @@ impl BrunoApp {
         let mut switched = false;
         let mut save = false;
         let mut cancel = false;
+        let mut create = false;
+        let mut rename = false;
+        let mut delete = false;
         ui.dialog("environments")
-            .title("Environment variables")
+            .title(tr("Environments"))
             .children(|ui| {
+                ui.row().w_fill().gap(8).items_center().children(|ui| {
+                    ui.text_input(&mut self.env_manage_name)
+                        .placeholder(tr("New environment"))
+                        .w_fill();
+                    if ui.button(tr("Create")).small().primary().clicked() {
+                        create = true;
+                    }
+                });
+                if names.is_empty() {
+                    ui.text(tr("No environments found. Create one above."))
+                        .muted();
+                    return;
+                }
                 if ui
                     .select(&mut self.env_edit_index, &options)
                     .w_fill()
@@ -3154,6 +3165,18 @@ impl BrunoApp {
                 {
                     switched = true;
                 }
+                ui.row().w_fill().gap(8).items_center().children(|ui| {
+                    ui.text_input(&mut self.env_rename_name)
+                        .placeholder(tr("New name"))
+                        .w_fill();
+                    if ui.button(tr("Rename")).small().outline().clicked() {
+                        rename = true;
+                    }
+                    if ui.button(tr("Delete")).small().outline().clicked() {
+                        delete = true;
+                    }
+                });
+                ui.separator();
                 kv_editor(ui, &mut self.env_edit_vars, "Variable", tr("Value"));
                 ui.row().justify_end().gap(8).children(|ui| {
                     if ui.button(tr("Cancel")).outline().clicked() {
@@ -3172,11 +3195,112 @@ impl BrunoApp {
         if switched {
             self.load_env_edit_vars();
         }
+        if create {
+            self.create_env_from_input();
+        }
+        if rename {
+            self.rename_selected_env();
+        }
+        if delete {
+            self.delete_selected_env();
+        }
         if cancel {
             ui.close_dialog("environments");
         }
         if save && self.save_env_edit() {
             ui.close_dialog("environments");
+        }
+    }
+
+    fn selected_env_path(&self) -> Option<PathBuf> {
+        let collection = self.collection.as_ref()?;
+        let env = collection.environments.get(self.env_edit_index)?;
+        Some(env.path.clone())
+    }
+
+    fn create_env_from_input(&mut self) -> bool {
+        let Some(collection) = self.collection.as_ref() else {
+            return false;
+        };
+        let root = collection.root.clone();
+        let name = self.env_manage_name.trim().to_string();
+        if name.is_empty() {
+            self.set_status("Enter a name for the environment", true);
+            return false;
+        }
+        match create_environment(&root, &name) {
+            Ok(_) => {
+                self.env_manage_name.clear();
+                self.reload_collection();
+                if let Some(collection) = self.collection.as_ref() {
+                    if let Some(index) = collection
+                        .environments
+                        .iter()
+                        .position(|env| env.name == name)
+                    {
+                        self.env_edit_index = index;
+                    }
+                }
+                self.load_env_edit_vars();
+                self.set_status(format!("Environment {name} created"), false);
+                true
+            }
+            Err(error) => {
+                self.set_status(format!("Could not create the environment: {error}"), true);
+                false
+            }
+        }
+    }
+
+    fn rename_selected_env(&mut self) -> bool {
+        let Some(path) = self.selected_env_path() else {
+            return false;
+        };
+        let name = self.env_rename_name.trim().to_string();
+        if name.is_empty() {
+            self.set_status("Enter the new environment name", true);
+            return false;
+        }
+        match rename_environment(&path, &name) {
+            Ok(_) => {
+                self.env_rename_name.clear();
+                self.reload_collection();
+                if let Some(collection) = self.collection.as_ref() {
+                    if let Some(index) = collection
+                        .environments
+                        .iter()
+                        .position(|env| env.name == name)
+                    {
+                        self.env_edit_index = index;
+                    }
+                }
+                self.load_env_edit_vars();
+                self.set_status(format!("Environment renamed to {name}"), false);
+                true
+            }
+            Err(error) => {
+                self.set_status(format!("Could not rename the environment: {error}"), true);
+                false
+            }
+        }
+    }
+
+    fn delete_selected_env(&mut self) -> bool {
+        let Some(path) = self.selected_env_path() else {
+            return false;
+        };
+        match delete_environment(&path) {
+            Ok(()) => {
+                self.reload_collection();
+                self.env_edit_index = 0;
+                self.load_env_edit_vars();
+                self.set_status("Environment deleted", false);
+                true
+            }
+            Err(error) => {
+                self.set_status(format!("Could not delete the environment: {error}"), true);
+                false
+            }
         }
     }
 

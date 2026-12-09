@@ -57,3 +57,13 @@
 | 大小写 | 不敏感 | 不敏感 | ✅ 一致 |
 | UI | 弹窗：输入框 + 结果列表 + 点击打开请求 | 同（方法徽标 + 字段标签 + 匹配行片段） | ✅ 对应 |
 | 入口 | 快捷键 + 图标 | `Ctrl+Shift+F` + 侧栏搜索按钮 | ✅ 对应 |
+
+### 环境管理（2026-12-09）
+
+对照官方源码：`WorkspaceHome` 的 Environments 标签、`Environments` 组件、`EnvironmentVariablesTable`。
+
+| 项 | 官方 | 我们 | 结果 |
+|---|---|---|---|
+| 创建/重命名/删除 | 工作区 Environments 页 | 环境对话框：新建（名称输入）+ 重命名 + 删除 | ✅ 功能对齐（位置不同：官方在工作区页，我们在环境对话框） |
+| 变量编辑 | EnvironmentVariablesTable | 对话框内 KV 编辑器（已有） | ✅ 功能对齐 |
+| .env 文件区 | .ENV FILES 列表 | 无 | ❌ 记入 ui-parity |

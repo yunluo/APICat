@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 
 use crate::bru;
 use crate::model::{
@@ -191,6 +191,60 @@ pub fn save_request(path: &Path, request: &Request) -> Result<()> {
 pub fn save_environment(env: &Environment) -> Result<()> {
     fs::write(&env.path, bru::write_environment(env))
         .with_context(|| format!("writing {}", env.path.display()))
+}
+
+/// Creates an empty environment file named `name` in `<root>/environments`.
+pub fn create_environment(root: &Path, name: &str) -> Result<PathBuf> {
+    let name = name.trim();
+    ensure!(!name.is_empty(), "the environment name is empty");
+    ensure!(
+        !name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+            && name != "."
+            && name != "..",
+        "the environment name contains invalid characters"
+    );
+    let dir = root.join("environments");
+    fs::create_dir_all(&dir)?;
+    let path = dir.join(format!("{name}.bru"));
+    ensure!(!path.exists(), "an environment named {name} already exists");
+    let env = Environment {
+        name: name.to_string(),
+        path: path.clone(),
+        vars: Vec::new(),
+        secrets: Vec::new(),
+    };
+    save_environment(&env)?;
+    Ok(path)
+}
+
+/// Renames an environment: the name inside the file and the file itself.
+pub fn rename_environment(path: &Path, new_name: &str) -> Result<PathBuf> {
+    let new_name = new_name.trim();
+    ensure!(!new_name.is_empty(), "the environment name is empty");
+    ensure!(
+        !new_name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+            && new_name != "."
+            && new_name != "..",
+        "the environment name contains invalid characters"
+    );
+    let text = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    let mut env = bru::parse_environment(new_name, &text);
+    let new_path = path.with_file_name(format!("{new_name}.bru"));
+    ensure!(
+        !new_path.exists(),
+        "an environment named {new_name} already exists"
+    );
+    env.path = new_path.clone();
+    save_environment(&env)?;
+    if new_path != path {
+        fs::remove_file(path).with_context(|| format!("removing {}", path.display()))?;
+    }
+    Ok(new_path)
+}
+
+/// Deletes an environment file.
+pub fn delete_environment(path: &Path) -> Result<()> {
+    fs::remove_file(path).with_context(|| format!("deleting {}", path.display()))
 }
 
 pub fn save_defaults(path: &Path, defaults: &RequestDefaults, is_collection: bool) -> Result<()> {
