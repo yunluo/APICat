@@ -47,6 +47,15 @@ const METHODS: [&str; 8] = [
 /// Tab order mirrors the official request pane: Params, Body, Headers, Auth,
 /// Vars, Script, Assert, Tests, Docs, App, Settings. The App tab is a
 /// placeholder until the official app-preview feature is implemented.
+/// Counts folders recursively for the collection overview.
+fn count_folders(items: &[Item]) -> usize {
+    items
+        .iter()
+        .filter(|item| item.is_folder())
+        .map(|item| 1 + count_folders(&item.children))
+        .sum()
+}
+
 /// A tab strip that scrolls horizontally instead of clipping when the window
 /// is too narrow to fit every tab.
 fn scrollable_tabs<'u, 'a, V: PartialEq + Clone, T: Display>(
@@ -308,6 +317,9 @@ struct BrunoApp {
     settings_defaults: RequestDefaults,
     settings_name: String,
     settings_http_version: String,
+    settings_location: PathBuf,
+    /// (requests, folders, environments) for the collection overview.
+    settings_stats: (usize, usize, usize),
     settings_proxy: ProxyConfig,
     settings_proxy_port: String,
     settings_certs: ClientCertificateSettings,
@@ -381,6 +393,8 @@ impl BrunoApp {
             settings_defaults: RequestDefaults::default(),
             settings_name: String::new(),
             settings_http_version: String::new(),
+            settings_location: PathBuf::new(),
+            settings_stats: (0, 0, 0),
             settings_proxy: ProxyConfig::default(),
             settings_proxy_port: String::new(),
             settings_certs: ClientCertificateSettings::default(),
@@ -870,52 +884,63 @@ impl BrunoApp {
 
     /// Opens the settings dialog for the collection or a folder.
     fn open_settings(&mut self, target: SettingsTarget) {
-        let (name, defaults, http_version, proxy, certs, stored_cookies) = match &target {
-            SettingsTarget::Collection => {
-                let Some(collection) = self.collection.as_ref() else {
-                    return;
-                };
-                (
-                    collection.config.name.clone(),
-                    collection.defaults.clone(),
-                    collection
-                        .config
-                        .http
+        let (name, defaults, http_version, location, stats, proxy, certs, stored_cookies) =
+            match &target {
+                SettingsTarget::Collection => {
+                    let Some(collection) = self.collection.as_ref() else {
+                        return;
+                    };
+                    (
+                        collection.config.name.clone(),
+                        collection.defaults.clone(),
+                        collection
+                            .config
+                            .http
+                            .as_ref()
+                            .and_then(|http| http.version.clone())
+                            .unwrap_or_default(),
+                        collection.root.clone(),
+                        (
+                            all_requests(collection).len(),
+                            count_folders(&collection.items),
+                            collection.environments.len(),
+                        ),
+                        collection.config.proxy.clone().unwrap_or_default(),
+                        collection
+                            .config
+                            .client_certificates
+                            .clone()
+                            .unwrap_or_default(),
+                        cookies::list(&collection.root),
+                    )
+                }
+                SettingsTarget::Folder(path) => {
+                    let Some(item) = self
+                        .collection
                         .as_ref()
-                        .and_then(|http| http.version.clone())
-                        .unwrap_or_default(),
-                    collection.config.proxy.clone().unwrap_or_default(),
-                    collection
-                        .config
-                        .client_certificates
-                        .clone()
-                        .unwrap_or_default(),
-                    cookies::list(&collection.root),
-                )
-            }
-            SettingsTarget::Folder(path) => {
-                let Some(item) = self
-                    .collection
-                    .as_ref()
-                    .and_then(|collection| collection.find(path))
-                else {
-                    return;
-                };
-                (
-                    item.name.clone(),
-                    item.defaults.clone(),
-                    String::new(),
-                    ProxyConfig::default(),
-                    ClientCertificateSettings::default(),
-                    Vec::new(),
-                )
-            }
-        };
+                        .and_then(|collection| collection.find(path))
+                    else {
+                        return;
+                    };
+                    (
+                        item.name.clone(),
+                        item.defaults.clone(),
+                        String::new(),
+                        path.clone(),
+                        (0, 0, 0),
+                        ProxyConfig::default(),
+                        ClientCertificateSettings::default(),
+                        Vec::new(),
+                    )
+                }
+            };
         self.settings_target = Some(target);
         self.settings_tab = 0;
         self.settings_name = name;
         self.settings_defaults = defaults;
         self.settings_http_version = http_version;
+        self.settings_location = location;
+        self.settings_stats = stats;
         self.settings_proxy_port = proxy.port.map(|port| port.to_string()).unwrap_or_default();
         self.settings_proxy = proxy;
         self.settings_certs = certs;
@@ -2577,9 +2602,37 @@ impl BrunoApp {
                 0 => {
                     ui.text(tr("Name")).text_sm().muted().font_bold();
                     ui.text_input(&mut self.settings_name).w_fill();
-                    ui.text(format_args!("Stored in the {scope_label} settings file."))
-                        .text_sm()
-                        .muted();
+                    if is_collection {
+                        ui.separator();
+                        ui.text(tr("Location")).text_sm().muted().font_bold();
+                        ui.row().w_fill().gap(8).items_center().children(|ui| {
+                            ui.text(self.settings_location.display().to_string())
+                                .text_sm()
+                                .muted()
+                                .truncate();
+                            if ui.button(tr("Copy path")).small().outline().clicked() {
+                                ui.copy_text(self.settings_location.display().to_string());
+                            }
+                        });
+                        ui.separator();
+                        let (requests, folders, envs) = self.settings_stats;
+                        ui.row().w_fill().gap(28).children(|ui| {
+                            for (label, value) in [
+                                (tr("Requests"), requests),
+                                (tr("Folders"), folders),
+                                (tr("Environments"), envs),
+                            ] {
+                                ui.column().gap(2).children(|ui| {
+                                    ui.text(format_args!("{value}")).font_bold();
+                                    ui.text(label).text_sm().muted();
+                                });
+                            }
+                        });
+                    } else {
+                        ui.text(format_args!("Stored in the {scope_label} settings file."))
+                            .text_sm()
+                            .muted();
+                    }
                 }
                 1 => {
                     ui.text(tr("Headers")).text_sm().muted().font_bold();
