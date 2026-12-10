@@ -285,9 +285,6 @@ struct BrunoApp {
     env_editor_tab: usize,
     /// Whether the sidebar's .env files block is expanded.
     envfiles_open: bool,
-    /// Sidebar footer blocks matching the official app.
-    specs_open: bool,
-    mocks_open: bool,
     /// The Generate Code dialog: which target is selected, whether variables
     /// are substituted, the snippet and the request it belongs to.
     generate_code_target: usize,
@@ -373,8 +370,6 @@ impl BrunoApp {
             env_editor_active: false,
             env_editor_tab: 0,
             envfiles_open: false,
-            specs_open: false,
-            mocks_open: false,
             generate_code_target: 0,
             generate_code_interpolate: true,
             generate_code_text: String::new(),
