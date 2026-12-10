@@ -37,6 +37,15 @@ pub(crate) fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool
         .children(|ui| {
             let response_tab = &mut editor.response_tab;
             let response = editor.response.as_ref();
+            // Formatting is only needed for the body view and its actions.
+            let pretty_body = if *response_tab == 0 {
+                response
+                    .and_then(|run| run.response.as_ref())
+                    .map(|response| response.pretty_body())
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
             ui.row().w_fill().gap(8).items_center().children(|ui| {
                 ui.text(tr("Response")).font_bold();
                 if sending {
@@ -67,16 +76,48 @@ pub(crate) fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool
                     ui.text(human_size(run.response_size)).text_sm().muted();
                 }
                 ui.spacer();
+                // The response actions live in the header, as in the official
+                // pane, instead of taking a row of their own above the body.
+                if *response_tab == 0 && response.is_some() {
+                    if !pretty_body.is_empty() {
+                        if ui
+                            .button("")
+                            .icon(IconName::Copy)
+                            .icon_only()
+                            .ghost()
+                            .small()
+                            .tooltip(tr("Copy response"))
+                            .clicked()
+                        {
+                            ui.copy_text(pretty_body.clone());
+                        }
+                        if ui
+                            .button("")
+                            .icon(IconName::Download)
+                            .icon_only()
+                            .ghost()
+                            .small()
+                            .tooltip(tr("Download response"))
+                            .clicked()
+                        {
+                            action = ResponseAction::Download(pretty_body.clone());
+                        }
+                    }
+                    ui.text_input(&mut editor.response_search)
+                        .placeholder(tr("Filter lines"))
+                        .w(160);
+                }
             });
             if let Some(run) = response {
                 let tabs = response_tabs(has_events, show_schema);
                 overflow_tabs(ui, response_tab, &tabs, 4, |_ui| {});
                 match *response_tab {
                     0 => {
-                        action = response_body(
+                        response_body(
                             ui,
                             run,
-                            &mut editor.response_search,
+                            &pretty_body,
+                            &editor.response_search,
                             response_image.as_ref(),
                             &content_type,
                         );
@@ -292,17 +333,30 @@ pub(crate) fn response_events(ui: &mut Ui<'_>, events: &[SseEvent]) {
     });
 }
 
+/// The gutter width for a body with `lines` lines, close to CodeMirror's
+/// line-number column.
+fn gutter_width(size: f32, lines: usize) -> f32 {
+    let digits = lines.max(1).to_string().len() as f32;
+    (digits * size * 0.62 + 10.0).max(30.0)
+}
+
 /// One numbered line of a response body: the number in the gutter and the
 /// highlighted source beside it. The number stays at the top when the line
 /// wraps.
-fn numbered_line(ui: &mut Ui<'_>, number: usize, spans: &[HighlightSpan], t: &Theme) {
+fn numbered_line(
+    ui: &mut Ui<'_>,
+    number: usize,
+    spans: &[HighlightSpan],
+    t: &Theme,
+    gutter: f32,
+    line_height: f32,
+) {
     ui.row().w_fill().items_start().gap(8).children(|ui| {
         ui.text(format_args!("{number}"))
             .mono()
-            .text_sm()
             .text_color(t.muted_foreground)
-            .w(48)
-            .text_align(Align::End);
+            .line_height(line_height)
+            .w(gutter);
         ui.rich_text::<()>(|rt| {
             if spans.is_empty() {
                 // Keeps an empty line one line tall.
@@ -315,58 +369,33 @@ fn numbered_line(ui: &mut Ui<'_>, number: usize, spans: &[HighlightSpan], t: &Th
                 }
             }
         })
-        .text_sm()
+        .line_height(line_height)
+        .text_size(t.font_size)
         .w_fill()
         .selectable();
     });
 }
 
-/// The response body with a copy/download toolbar and a line filter.
+/// The response body, in a bordered card with a line-number gutter.
 pub(crate) fn response_body(
     ui: &mut Ui<'_>,
     run: &RequestRun,
-    search: &mut String,
+    body: &str,
+    search: &str,
     image: Option<&cpui::Bitmap>,
     content_type: &str,
-) -> ResponseAction {
+) {
     let t = ui.theme();
-    let mut action = ResponseAction::None;
-    let body = run
-        .response
-        .as_ref()
-        .map(|response| response.pretty_body())
-        .unwrap_or_default();
     let kind = highlight::kind_for_content_type(content_type);
-    ui.row().w_fill().gap(6).items_center().children(|ui| {
-        if ui
-            .button(tr("Copy"))
-            .small()
-            .outline()
-            .icon(IconName::Copy)
-            .clicked()
-        {
-            ui.copy_text(body.clone());
-        }
-        if ui
-            .button(tr("Download"))
-            .small()
-            .outline()
-            .icon(IconName::Download)
-            .clicked()
-        {
-            action = ResponseAction::Download(body.clone());
-        }
-        ui.spacer();
-        ui.text_input(search).placeholder(tr("Filter lines")).w(180);
-    });
+    let line_height = (t.font_size * 1.4).round();
     // A bordered card makes the body's edge clear against the response pane.
     ui.column()
         .w_fill()
         .h_fill()
-        .p(6)
+        .p(4)
         .bg(t.surface)
         .border(1, t.border)
-        .rounded(t.radius)
+        .rounded(t.radius_sm)
         .overflow_hidden()
         .children(|ui| {
             ui.scroll().w_fill().h_fill().children(|ui| {
@@ -386,21 +415,22 @@ pub(crate) fn response_body(
                 if needle.is_empty() {
                     if body.chars().count() > 200_000 {
                         // Too large to number and color every frame.
-                        ui.text(truncate_for_display(&body))
+                        ui.text(truncate_for_display(body))
                             .mono()
                             .text_sm()
                             .selectable();
                         return;
                     }
-                    let lines = crate::code_editor::highlighted_lines(kind, &body);
+                    let lines = crate::code_editor::highlighted_lines(kind, body);
                     // One row per line keeps the gutter aligned; a very large
                     // body falls back to the single colored paragraph.
                     if lines.len() <= 5_000 {
+                        let gutter = gutter_width(t.font_size, lines.len());
                         for (index, spans) in lines.iter().enumerate() {
-                            numbered_line(ui, index + 1, spans, &t);
+                            numbered_line(ui, index + 1, spans, &t, gutter, line_height);
                         }
                     } else {
-                        let spans = highlight::highlight(kind, &body);
+                        let spans = highlight::highlight(kind, body);
                         ui.rich_text::<()>(|rt| {
                             for span in &spans {
                                 rt.text(&span.text)
@@ -408,7 +438,8 @@ pub(crate) fn response_body(
                                     .text_color(crate::code_editor::token_color(&t, span.token));
                             }
                         })
-                        .text_sm();
+                        .line_height(line_height)
+                        .text_size(t.font_size);
                     }
                     return;
                 }
@@ -428,12 +459,13 @@ pub(crate) fn response_body(
                 .text_sm()
                 .muted();
                 ui.separator();
+                let gutter = gutter_width(t.font_size, lines.len());
                 for (index, line) in matches.iter().take(500) {
                     let spans = [HighlightSpan {
                         text: (*line).to_string(),
                         token: highlight::HighlightToken::Text,
                     }];
-                    numbered_line(ui, index + 1, &spans, &t);
+                    numbered_line(ui, index + 1, &spans, &t, gutter, line_height);
                 }
                 if matches.len() > 500 {
                     ui.text(format_args!("... and {} more lines", matches.len() - 500))
@@ -442,7 +474,6 @@ pub(crate) fn response_body(
                 }
             });
         });
-    action
 }
 
 /// Decodes the response body into an image when the content type is a picture.
