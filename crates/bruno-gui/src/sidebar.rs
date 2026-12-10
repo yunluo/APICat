@@ -7,10 +7,16 @@ use crate::request::method_color;
 const ROW_HEIGHT: f32 = 26.0;
 
 /// The background of the row whose request is open, as in the official tree:
-/// a cool tint a little lighter than the sidebar.
-const SELECTED_ROW: u32 = 0x2a3038;
-/// The hover tint of a tree row.
-const HOVER_ROW: u32 = 0x2e2e2e;
+/// a cool tint a little stronger than a hover, on either theme.
+fn selected_row(t: &Theme) -> Color {
+    t.accent.alpha(if t.is_dark() { 0.16 } else { 0.12 })
+}
+
+/// The hover tint of a tree row: a light wash of the text color, which reads
+/// on both the dark and the light sidebar.
+fn hover_row(t: &Theme) -> Color {
+    t.foreground.alpha(0.06)
+}
 
 /// Draws the indentation guides to the left of a row. Each level is a 16px
 /// cell with a hairline at its right edge, as in the official tree.
@@ -216,7 +222,7 @@ impl BrunoApp {
                         .pl(8.0)
                         .gap(4)
                         .items_center()
-                        .hover(|style| style.bg(t.surface))
+                        .hover(|style| style.bg(hover_row(&t)))
                         .children_with_response(|ui| {
                             ui.icon(if open {
                                 IconName::ChevronDown
@@ -490,8 +496,8 @@ pub(crate) fn render_row(
             .w_fill()
             .h(ROW_HEIGHT)
             .items_center()
-            .when(is_selected, |row| row.bg(Color::hex(SELECTED_ROW)))
-            .when(!is_selected, |row| row.hover(|style| style.bg(Color::hex(HOVER_ROW))))
+            .when(is_selected, |row| row.bg(selected_row(&t)))
+            .when(!is_selected, |row| row.hover(|style| style.bg(hover_row(&t))))
             .children_with_response(|ui| {
                 indent_guides(ui, depth, t.border);
                 ui.row()
@@ -579,8 +585,8 @@ pub(crate) fn render_row(
             .w_fill()
             .h(ROW_HEIGHT)
             .items_center()
-            .when(is_selected, |row| row.bg(Color::hex(SELECTED_ROW)))
-            .when(!is_selected, |row| row.hover(|row| row.bg(Color::hex(HOVER_ROW))))
+            .when(is_selected, |row| row.bg(selected_row(&t)))
+            .when(!is_selected, |row| row.hover(|row| row.bg(hover_row(&t))))
             .children_with_response(|ui| {
                 indent_guides(ui, depth, t.border);
                 ui.row()
