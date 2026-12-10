@@ -623,7 +623,7 @@ fn cwd(path: &Path) -> String {
         .to_string()
 }
 
-fn build_vars(
+pub(crate) fn build_vars(
     collection: &Collection,
     chain: &[&crate::model::RequestDefaults],
     request: &Request,
@@ -697,7 +697,7 @@ fn inherited_vars<'a>(
     rows
 }
 
-fn effective_headers(
+pub(crate) fn effective_headers(
     collection: &Collection,
     chain: &[&crate::model::RequestDefaults],
     request: &Request,
@@ -735,7 +735,7 @@ fn effective_headers(
     rows
 }
 
-fn resolve_auth<'a>(
+pub(crate) fn resolve_auth<'a>(
     collection: &'a Collection,
     chain: &'a [&crate::model::RequestDefaults],
     request: &'a Request,

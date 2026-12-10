@@ -427,6 +427,18 @@ pub(crate) fn url_bar(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool) -> Ed
                 .placeholder("https://api.example.com/users")
                 .w_fill();
             let submitted = url.submitted();
+            // The official URL bar has a </> button that opens Generate Code.
+            if ui
+                .button("")
+                .icon(IconName::Code)
+                .icon_only()
+                .ghost()
+                .small()
+                .tooltip(tr("Generate Code"))
+                .clicked()
+            {
+                action = EditorAction::GenerateCode;
+            }
             if ui
                 .button("")
                 .icon(IconName::Save)

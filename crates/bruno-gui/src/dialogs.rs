@@ -149,6 +149,109 @@ impl BrunoApp {
         self.settings_dialog(ui);
         self.git_dialog(ui);
         self.preferences_dialog(ui);
+        self.generate_code_dialog(ui);
+    }
+
+    /// Opens the Generate Code dialog for `path`, using the editor's unsaved
+    /// request when it is open.
+    pub(crate) fn open_generate_code(&mut self, ui: &mut Ui<'_>, path: PathBuf) {
+        self.generate_code_path = Some(path);
+        self.refresh_generate_code();
+        ui.open_dialog("generate-code");
+    }
+
+    fn refresh_generate_code(&mut self) {
+        let Some(path) = self.generate_code_path.clone() else {
+            return;
+        };
+        let Some(collection) = self.collection.as_ref() else {
+            return;
+        };
+        let request = self
+            .editors
+            .iter()
+            .find(|editor| editor.path == path)
+            .map(|editor| editor.request.clone())
+            .or_else(|| {
+                collection
+                    .find(&path)
+                    .and_then(|item| item.request.clone())
+            });
+        let Some(request) = request else {
+            return;
+        };
+        let targets = bruno_core::codegen::Target::ALL;
+        let target = targets[self.generate_code_target.min(targets.len() - 1)];
+        self.generate_code_text = bruno_core::codegen::generate(
+            target,
+            collection,
+            &path,
+            &request,
+            self.environment.as_deref(),
+            self.generate_code_interpolate,
+        );
+    }
+
+    pub(crate) fn generate_code_dialog(&mut self, ui: &mut Ui<'_>) {
+        if !ui.is_dialog_open("generate-code") {
+            self.generate_code_path = None;
+            return;
+        }
+        let labels: Vec<(usize, String)> = bruno_core::codegen::Target::ALL
+            .iter()
+            .enumerate()
+            .map(|(index, target)| (index, target.label().to_string()))
+            .collect();
+        let mut changed = false;
+        let mut copy = false;
+        let mut close = false;
+        ui.dialog("generate-code")
+            .title(tr("Generate Code"))
+            .children(|ui| {
+                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                    if ui
+                        .select(&mut self.generate_code_target, &labels)
+                        .w_fill()
+                        .changed()
+                    {
+                        changed = true;
+                    }
+                    if ui
+                        .checkbox(
+                            &mut self.generate_code_interpolate,
+                            tr("Interpolate variables"),
+                        )
+                        .changed()
+                    {
+                        changed = true;
+                    }
+                });
+                crate::code_editor::code_preview(ui, &self.generate_code_text);
+                ui.row().justify_end().gap(8).children(|ui| {
+                    if ui
+                        .button(tr("Copy"))
+                        .small()
+                        .icon(IconName::Copy)
+                        .clicked()
+                    {
+                        copy = true;
+                    }
+                    if ui.button(tr("Close")).outline().clicked() {
+                        close = true;
+                    }
+                });
+            });
+        if copy {
+            ui.copy_text(self.generate_code_text.clone());
+            self.set_status(tr("Copied to clipboard"), false);
+        }
+        if changed {
+            self.refresh_generate_code();
+        }
+        if close {
+            self.generate_code_path = None;
+            ui.close_dialog("generate-code");
+        }
     }
 
     pub(crate) fn rename_item_dialog(&mut self, ui: &mut Ui<'_>) {

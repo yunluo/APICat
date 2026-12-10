@@ -34,6 +34,22 @@ fn gutter(ui: &mut Ui<'_>, lines: usize, color: Color) {
         });
 }
 
+/// A read-only code area, used by the Generate Code dialog. It keeps the
+/// dialog's surface and hides the input frame.
+pub(crate) fn code_preview(ui: &mut Ui<'_>, code: &str) {
+    let mut text = code.to_string();
+    let rows = text.lines().count().clamp(8, 22) as u32;
+    let mut theme = ui.theme();
+    theme.border = theme.surface;
+    theme.border_strong = theme.surface;
+    ui.with_theme(theme, |ui| {
+        ui.textarea(&mut text)
+            .read_only()
+            .multiline(rows)
+            .w_fill();
+    });
+}
+
 /// The code of a request, editable: a line-number gutter beside a text area.
 /// `rows` sizes the text area so it fills the request pane, as the official
 /// CodeEditor does.

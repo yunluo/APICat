@@ -317,6 +317,9 @@ impl BrunoApp {
                             let waker = ui.waker();
                             self.start_runner(path, label, waker);
                         }
+                        SidebarAction::GenerateCode(path) => {
+                            self.open_generate_code(ui, path);
+                        }
                     }
                 }
                 // Footer: API Specs and Mock Servers blocks, as in the official app.
@@ -615,6 +618,9 @@ pub(crate) fn render_row(
             ui.context_menu(&row_response).children(|ui| {
                 if ui.menu_item(tr("Open")).clicked() {
                     *selected = Some(item.path.clone());
+                }
+                if ui.menu_item(tr("Generate Code")).clicked() {
+                    *action = Some(SidebarAction::GenerateCode(item.path.clone()));
                 }
                 if let Some(parent) = item.path.parent().map(Path::to_path_buf) {
                     if ui.menu_item(tr("New request here")).clicked() {

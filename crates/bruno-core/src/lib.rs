@@ -6,6 +6,7 @@
 pub mod auth;
 pub mod bru;
 pub mod bulk;
+pub mod codegen;
 pub mod collection;
 pub mod cookies;
 pub mod git;

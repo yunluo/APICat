@@ -84,6 +84,8 @@ enum EditorAction {
     Send,
     /// The user asked to cancel the running request.
     Cancel,
+    /// The user asked for the Generate Code dialog for this request.
+    GenerateCode,
 }
 
 /// An action requested from the response pane.
@@ -103,6 +105,7 @@ enum SidebarAction {
     Delete(PathBuf, bool),
     FolderSettings(PathBuf),
     RunFolder(PathBuf),
+    GenerateCode(PathBuf),
 }
 
 /// Which collection item the settings dialog is editing.
@@ -285,6 +288,12 @@ struct BrunoApp {
     /// Sidebar footer blocks matching the official app.
     specs_open: bool,
     mocks_open: bool,
+    /// The Generate Code dialog: which target is selected, whether variables
+    /// are substituted, the snippet and the request it belongs to.
+    generate_code_target: usize,
+    generate_code_interpolate: bool,
+    generate_code_text: String,
+    generate_code_path: Option<PathBuf>,
 }
 
 impl BrunoApp {
@@ -366,6 +375,10 @@ impl BrunoApp {
             envfiles_open: false,
             specs_open: false,
             mocks_open: false,
+            generate_code_target: 0,
+            generate_code_interpolate: true,
+            generate_code_text: String::new(),
+            generate_code_path: None,
         };
         if let Some(path) = initial {
             app.open_collection_path(&path);
@@ -462,6 +475,11 @@ impl BrunoApp {
             }
             EditorAction::Cancel => {
                 self.cancel_send();
+            }
+            EditorAction::GenerateCode => {
+                if let Some(path) = self.active_editor().map(|editor| editor.path.clone()) {
+                    self.open_generate_code(ui, path);
+                }
             }
             EditorAction::None => {}
         }
