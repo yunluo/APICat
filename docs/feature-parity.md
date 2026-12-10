@@ -1,7 +1,7 @@
 # Bruno Rust 版功能对照清单
 
 > 对照基准：官方 Bruno 2.0.0（`packages/bruno-app`、`packages/bruno-cli`）
-> 当前实现：Rust 工作区 0.1.0（commit `86397cc`）
+> 当前实现：Rust 工作区 0.1.1
 > 图例：✅ 已对齐　🟡 可用但与官方有差距　❌ 未实现　⚪ 商业/暂不考虑
 > 复杂度：S ≈ 1 天内　M ≈ 1–3 天　L ≈ 1 周以上（单人估算，含测试）
 
