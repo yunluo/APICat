@@ -1,6 +1,7 @@
 //! Modal dialogs: settings, preferences, imports, search, history, prompts.
 
 use super::*;
+use crate::markdown::docs_preview;
 use crate::request::{auth_editor, kv_editor, method_color};
 use crate::tabs::{keybindings, prefs_tabs};
 use crate::sidebar::count_folders;
@@ -60,6 +61,7 @@ impl BrunoApp {
             };
         self.settings_target = Some(target);
         self.settings_tab = 0;
+        self.settings_docs_preview = true;
         self.settings_name = name;
         self.settings_defaults = defaults;
         self.settings_http_version = http_version;
@@ -113,12 +115,12 @@ impl BrunoApp {
                 };
                 rename_collection(&root, &self.settings_name)
                     .and_then(|()| {
-                        save_defaults(&root.join("collection.bru"), &self.settings_defaults, true)
+                        save_defaults(&collection_file(&root), &self.settings_defaults, true)
                     })
                     .and_then(|()| save_collection_config(&root, &config))
             }
             SettingsTarget::Folder(path) => {
-                save_defaults(&path.join("folder.bru"), &self.settings_defaults, false)
+                save_defaults(&folder_file(&path), &self.settings_defaults, false)
             }
         };
         match result {
@@ -441,8 +443,20 @@ impl BrunoApp {
                     ui.text_input(&mut defaults.tests).multiline(12).w_fill();
                 }
                 6 => {
-                    ui.text(tr("Documentation")).text_sm().muted().font_bold();
-                    ui.text_input(&mut defaults.docs).multiline(14).w_fill();
+                    // Docs open rendered, like the request Docs tab; the
+                    // official settings dialog offers the same preview.
+                    let docs_tabs: Vec<(usize, String)> =
+                        vec![(0, tr("Preview").to_string()), (1, tr("Edit").to_string())];
+                    let mut docs_mode = if self.settings_docs_preview { 0 } else { 1 };
+                    ui.tabs(&mut docs_mode, &docs_tabs);
+                    self.settings_docs_preview = docs_mode == 0;
+                    if self.settings_docs_preview {
+                        ui.scroll().w_fill().h(320).children(|ui| {
+                            docs_preview(ui, &defaults.docs);
+                        });
+                    } else {
+                        ui.text_input(&mut defaults.docs).multiline(14).w_fill();
+                    }
                 }
                 _ => {
                     network_settings(
@@ -833,6 +847,10 @@ impl BrunoApp {
                 ui.text_input(&mut self.new_collection_name).w_fill();
                 ui.text(tr("Parent folder")).text_sm().muted();
                 ui.text_input(&mut self.new_collection_parent).w_fill();
+                ui.checkbox(
+                    &mut self.new_collection_yaml,
+                    tr("Use YAML (OpenCollection) format"),
+                );
                 let target = PathBuf::from(self.new_collection_parent.trim())
                     .join(self.new_collection_name.trim());
                 ui.text(format_args!("Will create {}", target.display()))

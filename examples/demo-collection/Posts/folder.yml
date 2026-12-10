@@ -1,0 +1,9 @@
+info:
+  name: Posts
+  type: folder
+  seq: 3
+
+request:
+  headers:
+    - name: x-bruno-folder
+      value: posts

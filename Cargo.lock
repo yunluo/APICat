@@ -674,7 +674,7 @@ dependencies = [
 
 [[package]]
 name = "bruno-core"
-version = "0.1.11"
+version = "0.1.14"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -701,7 +701,7 @@ dependencies = [
 
 [[package]]
 name = "bruno-gui"
-version = "0.1.11"
+version = "0.1.14"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3129,7 +3129,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3416,7 +3416,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

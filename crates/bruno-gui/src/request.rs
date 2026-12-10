@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::code_editor::code_editor;
+use crate::markdown::docs_preview;
 use crate::tabs::request_tabs;
 use crate::tabs::overflow_tabs;
 
@@ -686,16 +687,25 @@ pub(crate) fn request_panel(
                 );
             }
             8 => {
-                // The official Docs tab writes markdown, so the source is
-                // edited with a line-number gutter, as in its editor.
-                code_editor(
-                    ui,
-                    &mut editor.request.docs,
-                    code_rows,
-                    highlight::HighlightKind::Markdown,
-                    "docs",
-                    &mut editor.code_scroll,
-                );
+                // The official Docs tab shows the rendered Markdown first and
+                // only swaps in the editor when the user asks to edit.
+                let docs_tabs: Vec<(usize, String)> =
+                    vec![(0, tr("Preview").to_string()), (1, tr("Edit").to_string())];
+                let mut docs_mode = if editor.docs_preview { 0 } else { 1 };
+                ui.tabs(&mut docs_mode, &docs_tabs);
+                editor.docs_preview = docs_mode == 0;
+                if editor.docs_preview {
+                    docs_preview(ui, &editor.request.docs);
+                } else {
+                    code_editor(
+                        ui,
+                        &mut editor.request.docs,
+                        code_rows,
+                        highlight::HighlightKind::Markdown,
+                        "docs",
+                        &mut editor.code_scroll,
+                    );
+                }
             }
             9 => {
                 ui.text(tr("App")).text_sm().muted().font_bold();

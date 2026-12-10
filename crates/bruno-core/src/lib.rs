@@ -16,6 +16,7 @@ pub mod history;
 pub mod http;
 pub mod model;
 pub mod openapi;
+pub mod opencollection;
 pub mod postman;
 pub mod report;
 pub mod runner;
@@ -27,9 +28,10 @@ pub mod theme;
 pub mod vars;
 
 pub use collection::{
-    all_requests, create_collection, create_folder, create_request, find_collection_root,
-    is_collection_root, load_collection, read_request, save_collection_config, save_defaults,
-    save_environment, save_request,
+    all_requests, collection_file, create_collection, create_collection_with_format, create_folder,
+    create_request, find_collection_root, folder_file, is_collection_root, is_yaml_collection,
+    load_collection, read_request, save_collection_config, save_defaults, save_environment,
+    save_request, yaml_collection_file,
 };
 pub use history::{History, HistoryEntry};
 pub use http::{HttpOptions, HttpResponse, PreparedBody, PreparedRequest};

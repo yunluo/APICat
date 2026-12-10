@@ -76,6 +76,16 @@ pub(crate) fn overflow_tabs<'u, 'a, V: PartialEq + Clone + 'u, T: Display + Clon
 
 /// The request pane tabs, with the indicators the official app shows: a
 /// count of the enabled entries, or a dot when the tab holds something.
+/// The tab a freshly opened request starts on: GET requests have no body, so
+/// they land on Params; everything else opens the Body tab.
+pub(crate) fn default_request_tab(request: &Request) -> usize {
+    if request.method.eq_ignore_ascii_case("GET") {
+        0
+    } else {
+        1
+    }
+}
+
 pub(crate) fn request_tabs(request: &Request) -> Vec<(usize, String)> {
     // The blank row the tables keep at their bottom is not a real entry.
     let count = |rows: &[KeyValue]| {
@@ -460,5 +470,23 @@ impl BrunoApp {
         self.apply_tab_actions(ui, actions);
     }
 
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opens_get_requests_on_params_and_the_rest_on_body() {
+        let mut request = Request::default();
+        for method in ["GET", "get"] {
+            request.method = method.to_string();
+            assert_eq!(default_request_tab(&request), 0, "{method}");
+        }
+        for method in ["POST", "PUT", "PATCH", "DELETE", ""] {
+            request.method = method.to_string();
+            assert_eq!(default_request_tab(&request), 1, "{method}");
+        }
+    }
 }
 

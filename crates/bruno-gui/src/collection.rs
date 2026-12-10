@@ -203,7 +203,12 @@ impl BrunoApp {
             return false;
         }
         let target = parent.join(&name);
-        match create_collection(&target, &name) {
+        let result = if self.new_collection_yaml {
+            create_collection_with_format(&target, &name, true)
+        } else {
+            create_collection(&target, &name)
+        };
+        match result {
             Ok(()) => {
                 self.open_collection_path(&target);
                 true

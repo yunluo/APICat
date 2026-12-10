@@ -13,10 +13,11 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
 
 use bruno_core::collection::{
-    all_requests, create_collection, create_environment, create_folder, create_request,
-    delete_environment, delete_folder, delete_request, duplicate_request, load_collection,
-    rename_collection, rename_environment, rename_folder, rename_request, save_collection_config,
-    save_defaults, save_environment, save_item_seq, save_request,
+    all_requests, collection_file, create_collection, create_collection_with_format,
+    create_environment, create_folder, create_request, delete_environment, delete_folder,
+    delete_request, duplicate_request, folder_file, load_collection, rename_collection,
+    rename_environment, rename_folder, rename_request, save_collection_config, save_defaults,
+    save_environment, save_item_seq, save_request,
 };
 use bruno_core::cookies;
 use bruno_core::git;
@@ -45,6 +46,7 @@ mod collection;
 mod dialogs;
 mod env_editor;
 mod git_panel;
+mod markdown;
 mod request;
 mod response;
 mod runner;
@@ -148,6 +150,8 @@ struct Editor {
     response_image: Option<cpui::Bitmap>,
     /// Which half the Script tab shows: 0 = pre request, 1 = post response.
     script_tab: usize,
+    /// Whether the Docs tab shows the rendered Markdown instead of the editor.
+    docs_preview: bool,
     /// Which table the bulk editor replaces: 0 = none, 1 = query params,
     /// 2 = headers.
     bulk_edit: usize,
@@ -160,11 +164,12 @@ struct Editor {
 
 impl Editor {
     fn new(path: PathBuf, request: Request) -> Self {
+        let tab = crate::tabs::default_request_tab(&request);
         Self {
             path,
             original: request.clone(),
             request,
-            tab: 0,
+            tab,
             response_tab: 0,
             response_search: String::new(),
             response: None,
@@ -177,6 +182,7 @@ impl Editor {
             gql_schema_search: String::new(),
             response_image: None,
             script_tab: 0,
+            docs_preview: true,
             bulk_edit: 0,
             bulk_text: String::new(),
             code_scroll: HashMap::new(),
@@ -273,6 +279,8 @@ struct BrunoApp {
     git_rx: Option<Receiver<GitJob>>,
     settings_target: Option<SettingsTarget>,
     settings_tab: usize,
+    /// Whether the settings Docs tab shows the rendered Markdown.
+    settings_docs_preview: bool,
     settings_defaults: RequestDefaults,
     settings_name: String,
     settings_http_version: String,
@@ -296,6 +304,8 @@ struct BrunoApp {
     new_item_parent: PathBuf,
     new_collection_name: String,
     new_collection_parent: String,
+    /// Whether the new collection uses the OpenCollection YAML format.
+    new_collection_yaml: bool,
     env_index: usize,
     environment: Option<String>,
     env_edit_index: usize,
@@ -363,6 +373,7 @@ impl BrunoApp {
             git_rx: None,
             settings_target: None,
             settings_tab: 0,
+            settings_docs_preview: true,
             settings_defaults: RequestDefaults::default(),
             settings_name: String::new(),
             settings_http_version: String::new(),
@@ -381,9 +392,10 @@ impl BrunoApp {
             new_item_parent: PathBuf::from("."),
             new_collection_name: "My API".to_string(),
             new_collection_parent: std::env::current_dir()
-                .unwrap_or_else(|_| PathBuf::from("."))
+                .unwrap_or_default()
                 .display()
                 .to_string(),
+            new_collection_yaml: false,
             env_index: 0,
             environment: None,
             env_edit_index: 0,
@@ -761,5 +773,20 @@ mod render_tests {
             r < 0x60 && g < 0x60 && b < 0x60,
             "text input should be dark, got {r:02x}{g:02x}{b:02x}"
         );
+    }
+}
+
+#[cfg(test)]
+mod editor_tests {
+    use super::*;
+
+    #[test]
+    fn editors_open_on_the_default_tab_for_the_method() {
+        let request = |method: &str| Request {
+            method: method.to_string(),
+            ..Request::default()
+        };
+        assert_eq!(Editor::new(PathBuf::from("get.bru"), request("GET")).tab, 0);
+        assert_eq!(Editor::new(PathBuf::from("post.bru"), request("POST")).tab, 1);
     }
 }

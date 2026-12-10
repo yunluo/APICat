@@ -1,0 +1,11 @@
+opencollection: 1.0.0
+
+info:
+  name: Bruno Rust Demo
+
+request:
+  headers:
+    - name: accept
+      value: application/json
+bundled: false
+extensions: {}

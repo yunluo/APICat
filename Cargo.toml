@@ -3,7 +3,7 @@ members = ["crates/bruno-core", "crates/bruno-gui"]
 resolver = "2"
 
 [workspace.package]
-version = "0.1.11"
+version = "0.1.14"
 edition = "2021"
 rust-version = "1.89"
 license = "MIT"
@@ -34,7 +34,10 @@ url = "2"
 uuid = { version = "1", features = ["v4"] }
 
 [profile.release]
-# lto = "thin" disabled: the final LTO link stalled repeatedly on loaded machines;
-# the binary size/speed difference is negligible for a dev tool.
-lto = false
+# Performance-first release profile: full optimization with thin LTO (fat LTO
+# used to stall on this machine) and a single codegen unit for best inlining.
+# Thin LTO also trims the binary compared with the old no-LTO build.
+opt-level = 3
+lto = "thin"
+codegen-units = 1
 strip = true

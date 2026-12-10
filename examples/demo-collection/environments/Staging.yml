@@ -1,0 +1,5 @@
+variables:
+  - name: host
+    value: https://httpbin.org
+  - name: title
+    value: A post from the Staging environment

@@ -1273,6 +1273,7 @@ mod tests {
                 path: std::path::PathBuf::from("/tmp/demo/environments/Local.bru"),
                 vars: vec![KeyValue::new("host", "https://httpbin.org")],
                 secrets: Vec::new(),
+                extra_yml: None,
             }],
         }
     }

@@ -283,6 +283,11 @@ pub struct Request {
     /// stores every body type alongside the selector in the method block.
     #[serde(default)]
     pub extra_bodies: Vec<(String, BodyContent)>,
+    /// The original OpenCollection YAML document, when this request came from
+    /// a `.yml`/`.yaml` file. Saving merges into it so fields this app does not
+    /// model survive a round trip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_yml: Option<serde_yaml::Value>,
 }
 
 impl Request {
@@ -335,6 +340,10 @@ pub struct RequestDefaults {
     pub script_post: String,
     pub tests: String,
     pub docs: String,
+    /// The original `folder.yml`/`opencollection.yml` document, as in
+    /// [Request::extra_yml].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_yml: Option<serde_yaml::Value>,
 }
 
 impl RequestDefaults {
@@ -523,6 +532,9 @@ pub struct Environment {
     pub vars: Vec<KeyValue>,
     #[serde(default)]
     pub secrets: Vec<String>,
+    /// The original environment `.yml` document, as in [Request::extra_yml].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_yml: Option<serde_yaml::Value>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,0 +1,32 @@
+info:
+  name: Post form
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: "{{host}}/post"
+  auth: inherit
+
+runtime:
+  variables:
+    - name: title
+      value: Overridden in a pre-request variable
+  scripts:
+    - type: tests
+      code: |-
+        test("echoes the posted form", function() {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().form.title).to.equal(bru.getVar("title"));
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true

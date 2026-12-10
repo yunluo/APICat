@@ -10,11 +10,58 @@ use crate::bru;
 use crate::model::{
     Collection, CollectionConfig, Environment, Item, ItemKind, KeyValue, Request, RequestDefaults,
 };
+use crate::opencollection;
 
 const SKIP_DIRS: &[&str] = &[".git", ".hg", ".svn", "node_modules", "target"];
+const YAML_COLLECTION_FILES: &[&str] = &["opencollection.yml", "opencollection.yaml"];
+const YAML_FOLDER_FILES: &[&str] = &["folder.yml", "folder.yaml"];
+
+fn is_yaml_path(path: &Path) -> bool {
+    matches!(
+        path.extension().and_then(|ext| ext.to_str()),
+        Some("yml") | Some("yaml")
+    )
+}
+
+/// The `opencollection.yml` (or `.yaml`) at the collection root, if this is a
+/// YAML collection.
+pub fn yaml_collection_file(root: &Path) -> Option<PathBuf> {
+    YAML_COLLECTION_FILES
+        .iter()
+        .map(|name| root.join(name))
+        .find(|path| path.is_file())
+}
+
+pub fn is_yaml_collection(root: &Path) -> bool {
+    yaml_collection_file(root).is_some()
+}
+
+/// The file holding collection defaults: `opencollection.yml` for YAML
+/// collections, `collection.bru` otherwise.
+pub fn collection_file(root: &Path) -> PathBuf {
+    yaml_collection_file(root).unwrap_or_else(|| root.join("collection.bru"))
+}
+
+/// The folder marker: `folder.yml` for YAML collections, `folder.bru` otherwise.
+pub fn folder_file(dir: &Path) -> PathBuf {
+    if let Some(path) = YAML_FOLDER_FILES
+        .iter()
+        .map(|name| dir.join(name))
+        .find(|path| path.is_file())
+    {
+        return path;
+    }
+    let yaml = is_yaml_collection(dir)
+        || find_collection_root(dir).is_some_and(|root| is_yaml_collection(&root));
+    if yaml {
+        dir.join("folder.yml")
+    } else {
+        dir.join("folder.bru")
+    }
+}
 
 pub fn is_collection_root(path: &Path) -> bool {
-    path.join("bruno.json").is_file()
+    path.join("bruno.json").is_file() || is_yaml_collection(path)
 }
 
 /// Walks up from a file or directory to the nearest directory with bruno.json.
@@ -44,6 +91,21 @@ pub fn load_collection(path: &Path) -> Result<Collection> {
     if !root.exists() {
         bail!("collection path does not exist: {}", root.display());
     }
+    if let Some(config_path) = yaml_collection_file(&root) {
+        let text = fs::read_to_string(&config_path)
+            .with_context(|| format!("reading {}", config_path.display()))?;
+        let (config, defaults) = opencollection::parse_collection(&text);
+        let mut collection = Collection {
+            root: root.clone(),
+            config,
+            defaults,
+            items: Vec::new(),
+            environments: Vec::new(),
+        };
+        collection.items = load_items(&root, true)?;
+        collection.environments = load_environments(&root, true)?;
+        return Ok(collection);
+    }
     let config_path = root.join("bruno.json");
     let config = if config_path.is_file() {
         let text = fs::read_to_string(&config_path)
@@ -72,12 +134,15 @@ pub fn load_collection(path: &Path) -> Result<Collection> {
         items: Vec::new(),
         environments: Vec::new(),
     };
-    collection.items = load_items(&root)?;
-    collection.environments = load_environments(&root)?;
+    collection.items = load_items(&root, false)?;
+    collection.environments = load_environments(&root, false)?;
     Ok(collection)
 }
 
-fn load_items(dir: &Path) -> Result<Vec<Item>> {
+fn load_items(dir: &Path, yaml: bool) -> Result<Vec<Item>> {
+    if yaml {
+        return load_yaml_items(dir);
+    }
     let mut items = Vec::new();
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -110,7 +175,7 @@ fn load_items(dir: &Path) -> Result<Vec<Item>> {
             } else {
                 defaults.name.clone()
             };
-            let children = load_items(&path)?;
+            let children = load_items(&path, false)?;
             items.push(Item {
                 name: display,
                 seq: defaults.seq,
@@ -145,6 +210,79 @@ fn load_items(dir: &Path) -> Result<Vec<Item>> {
     Ok(items)
 }
 
+fn load_yaml_items(dir: &Path) -> Result<Vec<Item>> {
+    let mut items = Vec::new();
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(_) => return Ok(items),
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') && name != ".bruno" {
+            continue;
+        }
+        let file_type = match entry.file_type() {
+            Ok(t) => t,
+            Err(_) => continue,
+        };
+        if file_type.is_dir() {
+            if SKIP_DIRS.contains(&name.as_str()) || name == "environments" {
+                continue;
+            }
+            let marker = YAML_FOLDER_FILES
+                .iter()
+                .map(|file| path.join(file))
+                .find(|file| file.is_file());
+            let defaults = if let Some(marker) = marker {
+                opencollection::parse_folder(&fs::read_to_string(&marker)?)
+            } else {
+                RequestDefaults::default()
+            };
+            let display = if defaults.name.is_empty() {
+                name.clone()
+            } else {
+                defaults.name.clone()
+            };
+            let children = load_yaml_items(&path)?;
+            items.push(Item {
+                name: display,
+                seq: defaults.seq,
+                path,
+                kind: ItemKind::Folder,
+                defaults,
+                request: None,
+                children,
+            });
+        } else if file_type.is_file() && is_yaml_path(&path) {
+            if YAML_COLLECTION_FILES.contains(&name.as_str())
+                || YAML_FOLDER_FILES.contains(&name.as_str())
+                || name == "collection.yml"
+                || name == "collection.yaml"
+            {
+                continue;
+            }
+            let Ok(text) = fs::read_to_string(&path) else {
+                continue;
+            };
+            let Some(req) = opencollection::parse_request(&text) else {
+                continue;
+            };
+            items.push(Item {
+                name: req.name.clone(),
+                seq: req.seq,
+                path,
+                kind: ItemKind::Request,
+                defaults: RequestDefaults::default(),
+                request: Some(req),
+                children: Vec::new(),
+            });
+        }
+    }
+    sort_items(&mut items);
+    Ok(items)
+}
+
 fn sort_items(items: &mut [Item]) {
     // The official app lists the folders of a level first and the requests
     // after them; inside each group the sequence number decides.
@@ -160,7 +298,7 @@ fn sort_items(items: &mut [Item]) {
     });
 }
 
-fn load_environments(root: &Path) -> Result<Vec<Environment>> {
+fn load_environments(root: &Path, yaml: bool) -> Result<Vec<Environment>> {
     let dir = root.join("environments");
     let mut environments = Vec::new();
     if !dir.is_dir() {
@@ -168,7 +306,7 @@ fn load_environments(root: &Path) -> Result<Vec<Environment>> {
     }
     for entry in fs::read_dir(&dir)?.flatten() {
         let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("bru") {
+        if is_yaml_path(&path) != yaml {
             continue;
         }
         let name = path
@@ -177,7 +315,11 @@ fn load_environments(root: &Path) -> Result<Vec<Environment>> {
             .unwrap_or("Environment")
             .to_string();
         let text = fs::read_to_string(&path)?;
-        let mut env = bru::parse_environment(&name, &text);
+        let mut env = if yaml {
+            opencollection::parse_environment(&name, &text)
+        } else {
+            bru::parse_environment(&name, &text)
+        };
         env.path = path;
         environments.push(env);
     }
@@ -189,13 +331,21 @@ pub fn save_request(path: &Path, request: &Request) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    fs::write(path, bru::write_request(request))
-        .with_context(|| format!("writing {}", path.display()))
+    let text = if is_yaml_path(path) {
+        opencollection::write_request(request)
+    } else {
+        bru::write_request(request)
+    };
+    fs::write(path, text).with_context(|| format!("writing {}", path.display()))
 }
 
 pub fn save_environment(env: &Environment) -> Result<()> {
-    fs::write(&env.path, bru::write_environment(env))
-        .with_context(|| format!("writing {}", env.path.display()))
+    let text = if is_yaml_path(&env.path) {
+        opencollection::write_environment(env)
+    } else {
+        bru::write_environment(env)
+    };
+    fs::write(&env.path, text).with_context(|| format!("writing {}", env.path.display()))
 }
 
 /// Creates an empty environment file named `name` in `<root>/environments`.
@@ -210,13 +360,13 @@ pub fn create_environment(root: &Path, name: &str) -> Result<PathBuf> {
     );
     let dir = root.join("environments");
     fs::create_dir_all(&dir)?;
-    let path = dir.join(format!("{name}.bru"));
+    let extension = if is_yaml_collection(root) { "yml" } else { "bru" };
+    let path = dir.join(format!("{name}.{extension}"));
     ensure!(!path.exists(), "an environment named {name} already exists");
     let env = Environment {
         name: name.to_string(),
         path: path.clone(),
-        vars: Vec::new(),
-        secrets: Vec::new(),
+        ..Environment::default()
     };
     save_environment(&env)?;
     Ok(path)
@@ -233,13 +383,22 @@ pub fn rename_environment(path: &Path, new_name: &str) -> Result<PathBuf> {
         "the environment name contains invalid characters"
     );
     let text = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    let mut env = bru::parse_environment(new_name, &text);
-    let new_path = path.with_file_name(format!("{new_name}.bru"));
+    let mut env = if is_yaml_path(path) {
+        opencollection::parse_environment(new_name, &text)
+    } else {
+        bru::parse_environment(new_name, &text)
+    };
+    let extension = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or("bru");
+    let new_path = path.with_file_name(format!("{new_name}.{extension}"));
     ensure!(
         !new_path.exists(),
         "an environment named {new_name} already exists"
     );
     env.path = new_path.clone();
+    env.name = new_name.to_string();
     save_environment(&env)?;
     if new_path != path {
         fs::remove_file(path).with_context(|| format!("removing {}", path.display()))?;
@@ -253,15 +412,26 @@ pub fn delete_environment(path: &Path) -> Result<()> {
 }
 
 pub fn save_defaults(path: &Path, defaults: &RequestDefaults, is_collection: bool) -> Result<()> {
-    fs::write(path, bru::write_defaults(defaults, is_collection))
-        .with_context(|| format!("writing {}", path.display()))
+    let text = if is_yaml_path(path) {
+        let existing = fs::read_to_string(path).unwrap_or_default();
+        opencollection::write_defaults(&existing, defaults, is_collection)
+    } else {
+        bru::write_defaults(defaults, is_collection)
+    };
+    fs::write(path, text).with_context(|| format!("writing {}", path.display()))
 }
 
 pub fn save_collection_config(root: &Path, config: &CollectionConfig) -> Result<()> {
-    fs::write(
-        root.join("bruno.json"),
-        bru::write_collection_config(config),
-    )?;
+    if let Some(path) = yaml_collection_file(root) {
+        let existing = fs::read_to_string(&path).unwrap_or_default();
+        fs::write(&path, opencollection::write_collection_config(&existing, config))
+            .with_context(|| format!("writing {}", path.display()))?;
+    } else {
+        fs::write(
+            root.join("bruno.json"),
+            bru::write_collection_config(config),
+        )?;
+    }
     Ok(())
 }
 
@@ -291,11 +461,22 @@ pub fn next_seq(dir: &Path) -> Option<i64> {
     if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("bru") {
+            let is_bru = path.extension().and_then(|e| e.to_str()) == Some("bru");
+            if !is_bru && !is_yaml_path(&path) {
                 continue;
             }
             if let Ok(text) = fs::read_to_string(&path) {
-                if let Some(seq) = bru::parse_request(&text).seq {
+                let seq = if is_bru {
+                    bru::parse_request(&text).seq
+                } else {
+                    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                    if YAML_FOLDER_FILES.contains(&name) {
+                        opencollection::parse_folder(&text).seq
+                    } else {
+                        opencollection::parse_request(&text).and_then(|request| request.seq)
+                    }
+                };
+                if let Some(seq) = seq {
                     max = max.max(seq);
                     found = true;
                 }
@@ -344,8 +525,10 @@ fn unique_path(dir: &Path, stem: &str, extension: &str) -> PathBuf {
 
 pub fn create_request(dir: &Path, name: &str) -> Result<PathBuf> {
     fs::create_dir_all(dir)?;
-    let stem = sanitize_file_name(name);
-    let path = unique_path(dir, &stem, "bru");
+    let yaml = is_yaml_collection(dir)
+        || find_collection_root(dir).is_some_and(|root| is_yaml_collection(&root));
+    let (stem, extension) = (sanitize_file_name(name), if yaml { "yml" } else { "bru" });
+    let path = unique_path(dir, &stem, extension);
     let mut request = Request::new(name.trim(), "GET");
     request.url = "https://jsonplaceholder.typicode.com/todos/1".to_string();
     request.seq = next_seq(dir);
@@ -368,16 +551,18 @@ pub fn create_folder(dir: &Path, name: &str) -> Result<PathBuf> {
         auth_mode: crate::model::AuthMode::Inherit,
         ..RequestDefaults::default()
     };
-    save_defaults(&path.join("folder.bru"), &defaults, false)?;
+    save_defaults(&folder_file(&path), &defaults, false)?;
     Ok(path)
 }
 
 /// Creates a collection folder with bruno.json, collection.bru, an environment and a sample.
 pub fn create_collection(root: &Path, name: &str) -> Result<()> {
-    if root.join("bruno.json").exists() {
-        bail!("a collection already exists at {}", root.display());
-    }
-    fs::create_dir_all(root)?;
+    create_collection_with_format(root, name, false)
+}
+
+/// Creates a collection in the `.bru` format or in the OpenCollection YAML
+/// format that Bruno 2.0 uses.
+pub fn create_collection_with_format(root: &Path, name: &str, yaml: bool) -> Result<()> {
     let name = if name.trim().is_empty() {
         root.file_name()
             .and_then(|n| n.to_str())
@@ -386,6 +571,41 @@ pub fn create_collection(root: &Path, name: &str) -> Result<()> {
     } else {
         name.trim().to_string()
     };
+    if yaml {
+        if is_yaml_collection(root) || root.join("bruno.json").exists() {
+            bail!("a collection already exists at {}", root.display());
+        }
+        fs::create_dir_all(root)?;
+        let defaults = RequestDefaults {
+            name: name.clone(),
+            ..RequestDefaults::default()
+        };
+        save_defaults(&root.join("opencollection.yml"), &defaults, true)?;
+        let env_dir = root.join("environments");
+        fs::create_dir_all(&env_dir)?;
+        let env = Environment {
+            name: "Local".to_string(),
+            path: env_dir.join("Local.yml"),
+            vars: vec![KeyValue::new(
+                "host",
+                "https://jsonplaceholder.typicode.com",
+            )],
+            secrets: Vec::new(),
+            extra_yml: None,
+        };
+        save_environment(&env)?;
+        let mut sample = Request::new("Get todo", "GET");
+        sample.url = "{{host}}/todos/1".to_string();
+        sample.seq = Some(1);
+        sample.asserts = vec![KeyValue::new("res.status", "eq 200")];
+        sample.tests = "test(\"returns JSON\", function() {\n  expect(res.getResponseTime()).to.be.below(10000);\n});\n".to_string();
+        save_request(&root.join("Get todo.yml"), &sample)?;
+        return Ok(());
+    }
+    if root.join("bruno.json").exists() {
+        bail!("a collection already exists at {}", root.display());
+    }
+    fs::create_dir_all(root)?;
     let config = CollectionConfig {
         version: "1".to_string(),
         name: name.clone(),
@@ -411,6 +631,7 @@ pub fn create_collection(root: &Path, name: &str) -> Result<()> {
             "https://jsonplaceholder.typicode.com",
         )],
         secrets: Vec::new(),
+        extra_yml: None,
     };
     save_environment(&env)?;
     let mut sample = Request::new("Get todo", "GET");
@@ -430,12 +651,17 @@ pub fn rename_request(path: &Path, new_name: &str) -> Result<PathBuf> {
     let mut request = read_request(path)?;
     request.name = new_name.trim().to_string();
     let dir = path.parent().unwrap_or(Path::new("."));
+    let extension = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .filter(|ext| matches!(*ext, "bru" | "yml" | "yaml"))
+        .unwrap_or("bru");
     let stem = sanitize_file_name(&request.name);
-    let candidate = dir.join(format!("{stem}.bru"));
+    let candidate = dir.join(format!("{stem}.{extension}"));
     let target = if candidate == path {
         path.to_path_buf()
     } else {
-        unique_path(dir, &stem, "bru")
+        unique_path(dir, &stem, extension)
     };
     save_request(&target, &request)?;
     if target != path {
@@ -444,14 +670,35 @@ pub fn rename_request(path: &Path, new_name: &str) -> Result<PathBuf> {
     Ok(target)
 }
 
-/// Renames a folder: updates the name in `folder.bru` and moves the
-/// directory. Returns the new folder path.
-pub fn rename_folder(path: &Path, new_name: &str) -> Result<PathBuf> {
-    let folder_file = path.join("folder.bru");
-    let mut defaults = if folder_file.is_file() {
-        let text = fs::read_to_string(&folder_file)
-            .with_context(|| format!("reading {}", folder_file.display()))?;
+/// Reads `collection.bru`, `folder.bru`, `folder.yml` or an `opencollection.yml`.
+fn read_defaults(path: &Path) -> Result<RequestDefaults> {
+    let text = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    Ok(if is_yaml_path(path) {
+        if path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| YAML_COLLECTION_FILES.contains(&name))
+        {
+            opencollection::parse_collection(&text).1
+        } else {
+            opencollection::parse_folder(&text)
+        }
+    } else {
         bru::parse_defaults(&text)
+    })
+}
+
+/// Renames a folder: updates the name in `folder.bru`/`folder.yml` and moves
+/// the directory. Returns the new folder path.
+pub fn rename_folder(path: &Path, new_name: &str) -> Result<PathBuf> {
+    let marker = folder_file(path);
+    let marker_name = marker
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("folder.bru")
+        .to_string();
+    let mut defaults = if marker.is_file() {
+        read_defaults(&marker)?
     } else {
         RequestDefaults {
             name: path
@@ -475,7 +722,7 @@ pub fn rename_folder(path: &Path, new_name: &str) -> Result<PathBuf> {
         fs::rename(path, &target)
             .with_context(|| format!("moving {} to {}", path.display(), target.display()))?;
     }
-    save_defaults(&target.join("folder.bru"), &defaults, false)?;
+    save_defaults(&target.join(&marker_name), &defaults, false)?;
     Ok(target)
 }
 
@@ -496,12 +743,17 @@ pub fn duplicate_request(path: &Path) -> Result<PathBuf> {
     request.name = format!("{} copy", request.name);
     request.seq = next_seq(dir);
     let stem = sanitize_file_name(&request.name);
-    let target = unique_path(dir, &stem, "bru");
+    let extension = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .filter(|ext| matches!(*ext, "bru" | "yml" | "yaml"))
+        .unwrap_or("bru");
+    let target = unique_path(dir, &stem, extension);
     save_request(&target, &request)?;
     Ok(target)
 }
 
-/// Persists one item's `seq` to its file (request meta or folder.bru).
+/// Persists one item's `seq` to its file (request meta or folder marker).
 pub fn save_item_seq(item: &Item) -> Result<()> {
     match item.kind {
         ItemKind::Request => {
@@ -510,11 +762,9 @@ pub fn save_item_seq(item: &Item) -> Result<()> {
             save_request(&item.path, &request)
         }
         ItemKind::Folder => {
-            let folder_file = item.path.join("folder.bru");
-            let mut defaults = if folder_file.is_file() {
-                let text = fs::read_to_string(&folder_file)
-                    .with_context(|| format!("reading {}", folder_file.display()))?;
-                bru::parse_defaults(&text)
+            let marker = folder_file(&item.path);
+            let mut defaults = if marker.is_file() {
+                read_defaults(&marker)?
             } else {
                 RequestDefaults {
                     name: item.name.clone(),
@@ -522,15 +772,21 @@ pub fn save_item_seq(item: &Item) -> Result<()> {
                 }
             };
             defaults.seq = item.seq;
-            save_defaults(&folder_file, &defaults, false)
+            save_defaults(&marker, &defaults, false)
         }
     }
 }
 
-/// Updates the collection name in `bruno.json` (the folder itself keeps its
-/// name on disk)./// Updates the collection name in `bruno.json` (the folder itself keeps its
-/// name on disk).
+/// Updates the collection name in `bruno.json` or `opencollection.yml` (the
+/// folder itself keeps its name on disk).
 pub fn rename_collection(root: &Path, new_name: &str) -> Result<()> {
+    if let Some(path) = yaml_collection_file(root) {
+        let existing = fs::read_to_string(&path)
+            .with_context(|| format!("reading {}", path.display()))?;
+        fs::write(&path, opencollection::rename_collection(&existing, new_name))
+            .with_context(|| format!("writing {}", path.display()))?;
+        return Ok(());
+    }
     let config_path = root.join("bruno.json");
     let mut config = if config_path.is_file() {
         let text = fs::read_to_string(&config_path)
@@ -552,7 +808,12 @@ pub fn request_names(collection: &Collection) -> HashSet<String> {
 
 pub fn read_request(path: &Path) -> Result<Request> {
     let text = fs::read_to_string(path)?;
-    Ok(bru::parse_request(&text))
+    if is_yaml_path(path) {
+        opencollection::parse_request(&text)
+            .with_context(|| format!("{} is not an HTTP or GraphQL request", path.display()))
+    } else {
+        Ok(bru::parse_request(&text))
+    }
 }
 
 #[cfg(test)]
@@ -622,6 +883,102 @@ mod manage_tests {
         rename_collection(&root, "Renamed Collection").expect("rename collection");
         let collection = load_collection(&root).expect("load");
         assert_eq!(collection.config.name, "Renamed Collection");
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn creates_a_yaml_collection() {
+        let root = env::temp_dir().join(format!("bruno-new-yaml-{}", uuid::Uuid::new_v4()));
+        create_collection_with_format(&root, "Yaml Demo", true).expect("create yaml collection");
+        assert!(root.join("opencollection.yml").is_file());
+        assert!(root.join("Get todo.yml").is_file());
+        assert!(root.join("environments").join("Local.yml").is_file());
+        assert!(!root.join("bruno.json").exists());
+        let collection = load_collection(&root).expect("load");
+        assert_eq!(collection.config.name, "Yaml Demo");
+        assert_eq!(collection.environments[0].name, "Local");
+        assert_eq!(collection.items.len(), 1);
+        assert_eq!(collection.items[0].name, "Get todo");
+        let request = read_request(&root.join("Get todo.yml")).expect("request");
+        assert_eq!(request.method, "GET");
+        assert_eq!(request.asserts[0].value, "eq 200");
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn loads_a_yaml_collection_and_keeps_its_format_for_crud() {
+        let root = env::temp_dir().join(format!("bruno-yaml-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(root.join("environments")).expect("env dir");
+        fs::create_dir_all(root.join("Group")).expect("folder dir");
+        fs::write(
+            root.join("opencollection.yml"),
+            "opencollection: \"1.0.0\"\ninfo:\n  name: YAML Demo\nrequest:\n  headers:\n    - name: x-root\n      value: \"1\"\n",
+        )
+        .expect("collection config");
+        fs::write(
+            root.join("Group").join("folder.yml"),
+            "info:\n  name: Group\n  type: folder\n  seq: 1\n",
+        )
+        .expect("folder marker");
+        fs::write(
+            root.join("Get item.yml"),
+            "info:\n  name: Get item\n  type: http\n  seq: 1\nhttp:\n  method: GET\n  url: \"{{host}}/item\"\n",
+        )
+        .expect("request");
+        fs::write(
+            root.join("Group").join("Post item.yml"),
+            "info:\n  name: Post item\n  type: http\n  seq: 2\nhttp:\n  method: POST\n  url: \"{{host}}/item\"\n  body:\n    type: json\n    data: '{ \"a\": 1 }'\n",
+        )
+        .expect("nested request");
+        fs::write(
+            root.join("environments").join("Local.yml"),
+            "name: Local\nvariables:\n  - name: host\n    value: https://example.com\n",
+        )
+        .expect("environment");
+
+        let collection = load_collection(&root).expect("load yaml");
+        assert!(is_yaml_collection(&root));
+        assert_eq!(collection.config.name, "YAML Demo");
+        assert_eq!(collection.defaults.headers.len(), 1);
+        assert_eq!(collection.environments[0].name, "Local");
+        let names: Vec<&str> = collection.items.iter().map(|item| item.name.as_str()).collect();
+        assert_eq!(names, vec!["Group", "Get item"]);
+        let nested = &collection.items[0].children[0];
+        assert_eq!(nested.name, "Post item");
+        assert_eq!(nested.request.as_ref().expect("request").body_kind, crate::model::BodyKind::Json);
+
+        // New items follow the YAML format of the collection.
+        let created = create_request(&root, "New request").expect("create request");
+        assert_eq!(created.extension().and_then(|ext| ext.to_str()), Some("yml"));
+        let folder = create_folder(&root, "New folder").expect("create folder");
+        assert!(folder.join("folder.yml").is_file());
+        let renamed = rename_request(&created, "Renamed").expect("rename request");
+        assert_eq!(
+            renamed.file_name().and_then(|name| name.to_str()),
+            Some("Renamed.yml")
+        );
+        let copy = duplicate_request(&renamed).expect("duplicate");
+        assert_eq!(copy.extension().and_then(|ext| ext.to_str()), Some("yml"));
+
+        // Environments and collection renames stay in YAML too.
+        let environment = create_environment(&root, "Staging").expect("create env");
+        assert_eq!(
+            environment.extension().and_then(|ext| ext.to_str()),
+            Some("yml")
+        );
+        rename_collection(&root, "Renamed YAML").expect("rename collection");
+        let reloaded = load_collection(&root).expect("reload");
+        assert_eq!(reloaded.config.name, "Renamed YAML");
+        assert!(!root.join("bruno.json").exists());
+
+        // Saving a loaded request keeps fields this app does not model.
+        let path = root.join("Get item.yml");
+        let mut request = read_request(&path).expect("read request");
+        request.name = "Get item renamed".to_string();
+        save_request(&path, &request).expect("save request");
+        let text = fs::read_to_string(&path).expect("saved text");
+        assert!(text.contains("name: Get item renamed"));
+
         fs::remove_dir_all(&root).ok();
     }
 }
