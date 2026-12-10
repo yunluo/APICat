@@ -39,8 +39,9 @@ pub(crate) fn token_color(t: &Theme, token: HighlightToken) -> Color {
 }
 
 /// Splits the spans of a whole document into one list per line, keeping empty
-/// lines so the overlay stays aligned with the text area.
-fn highlighted_lines(kind: HighlightKind, text: &str) -> Vec<Vec<HighlightSpan>> {
+/// lines so the overlay stays aligned with the text area. Shared with the
+/// read-only response body.
+pub(crate) fn highlighted_lines(kind: HighlightKind, text: &str) -> Vec<Vec<HighlightSpan>> {
     let expected = text.split('\n').count();
     let mut lines = match kind {
         HighlightKind::JavaScript => highlight::highlight_js_lines(text),

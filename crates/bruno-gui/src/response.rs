@@ -1,6 +1,7 @@
 //! The response pane: body, headers, timeline, tests, events, GraphQL schema.
 
 use super::*;
+use bruno_core::highlight::HighlightSpan;
 use crate::tabs::{overflow_tabs, response_tabs};
 
 pub(crate) fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool) -> ResponseAction {
@@ -291,6 +292,35 @@ pub(crate) fn response_events(ui: &mut Ui<'_>, events: &[SseEvent]) {
     });
 }
 
+/// One numbered line of a response body: the number in the gutter and the
+/// highlighted source beside it. The number stays at the top when the line
+/// wraps.
+fn numbered_line(ui: &mut Ui<'_>, number: usize, spans: &[HighlightSpan], t: &Theme) {
+    ui.row().w_fill().items_start().gap(8).children(|ui| {
+        ui.text(format_args!("{number}"))
+            .mono()
+            .text_sm()
+            .text_color(t.muted_foreground)
+            .w(48)
+            .text_align(Align::End);
+        ui.rich_text::<()>(|rt| {
+            if spans.is_empty() {
+                // Keeps an empty line one line tall.
+                rt.text(" ");
+            } else {
+                for span in spans {
+                    rt.text(&span.text)
+                        .mono()
+                        .text_color(crate::code_editor::token_color(t, span.token));
+                }
+            }
+        })
+        .text_sm()
+        .w_fill()
+        .selectable();
+    });
+}
+
 /// The response body with a copy/download toolbar and a line filter.
 pub(crate) fn response_body(
     ui: &mut Ui<'_>,
@@ -329,76 +359,89 @@ pub(crate) fn response_body(
         ui.spacer();
         ui.text_input(search).placeholder(tr("Filter lines")).w(180);
     });
-    ui.scroll().h_fill().children(|ui| {
-        if let Some(error) = &run.error {
-            ui.text(error).text_color(t.danger);
-            ui.separator();
-        }
-        if let Some(bitmap) = image {
-            ui.image(bitmap);
-            return;
-        }
-        if body.trim().is_empty() {
-            ui.text(tr("(empty response body)")).muted().text_sm();
-            return;
-        }
-        // Highlighting is always on; only plain text, a line filter or an
-        // oversized body falls back to the uncolored view.
-        if kind != highlight::HighlightKind::Plain
-            && search.trim().is_empty()
-            && body.chars().count() <= 200_000
-        {
-            let spans = highlight::highlight(kind, &body);
-            ui.rich_text::<()>(|rt| {
-                for span in &spans {
-                    rt.text(&span.text)
-                        .mono()
-                        .text_color(crate::code_editor::token_color(&t, span.token));
+    // A bordered card makes the body's edge clear against the response pane.
+    ui.column()
+        .w_fill()
+        .h_fill()
+        .p(6)
+        .bg(t.surface)
+        .border(1, t.border)
+        .rounded(t.radius)
+        .overflow_hidden()
+        .children(|ui| {
+            ui.scroll().w_fill().h_fill().children(|ui| {
+                if let Some(error) = &run.error {
+                    ui.text(error).text_color(t.danger);
+                    ui.separator();
                 }
-            })
-            .text_sm();
-            return;
-        }
-        let needle = search.trim().to_lowercase();
-        if needle.is_empty() {
-            ui.text(truncate_for_display(&body))
-                .mono()
-                .text_sm()
-                .selectable();
-            return;
-        }
-        let lines: Vec<&str> = body.lines().collect();
-        let matches: Vec<(usize, &str)> = lines
-            .iter()
-            .enumerate()
-            .filter(|(_, line)| line.to_lowercase().contains(&needle))
-            .map(|(index, line)| (index, *line))
-            .collect();
-        ui.text(format_args!(
-            "{}/{} lines match \u{201c}{}\u{201d}",
-            matches.len(),
-            lines.len(),
-            search.trim()
-        ))
-        .text_sm()
-        .muted();
-        ui.separator();
-        for (index, line) in matches.iter().take(500) {
-            ui.row().w_fill().gap(8).children(|ui| {
-                ui.text(format_args!("{}", index + 1))
-                    .mono()
-                    .text_sm()
-                    .text_color(t.muted_foreground)
-                    .w(48);
-                ui.text((*line).to_string()).mono().text_sm().selectable();
-            });
-        }
-        if matches.len() > 500 {
-            ui.text(format_args!("... and {} more lines", matches.len() - 500))
+                if let Some(bitmap) = image {
+                    ui.image(bitmap);
+                    return;
+                }
+                if body.trim().is_empty() {
+                    ui.text(tr("(empty response body)")).muted().text_sm();
+                    return;
+                }
+                let needle = search.trim().to_lowercase();
+                if needle.is_empty() {
+                    if body.chars().count() > 200_000 {
+                        // Too large to number and color every frame.
+                        ui.text(truncate_for_display(&body))
+                            .mono()
+                            .text_sm()
+                            .selectable();
+                        return;
+                    }
+                    let lines = crate::code_editor::highlighted_lines(kind, &body);
+                    // One row per line keeps the gutter aligned; a very large
+                    // body falls back to the single colored paragraph.
+                    if lines.len() <= 5_000 {
+                        for (index, spans) in lines.iter().enumerate() {
+                            numbered_line(ui, index + 1, spans, &t);
+                        }
+                    } else {
+                        let spans = highlight::highlight(kind, &body);
+                        ui.rich_text::<()>(|rt| {
+                            for span in &spans {
+                                rt.text(&span.text)
+                                    .mono()
+                                    .text_color(crate::code_editor::token_color(&t, span.token));
+                            }
+                        })
+                        .text_sm();
+                    }
+                    return;
+                }
+                let lines: Vec<&str> = body.lines().collect();
+                let matches: Vec<(usize, &str)> = lines
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, line)| line.to_lowercase().contains(&needle))
+                    .map(|(index, line)| (index, *line))
+                    .collect();
+                ui.text(format_args!(
+                    "{}/{} lines match \u{201c}{}\u{201d}",
+                    matches.len(),
+                    lines.len(),
+                    search.trim()
+                ))
                 .text_sm()
                 .muted();
-        }
-    });
+                ui.separator();
+                for (index, line) in matches.iter().take(500) {
+                    let spans = [HighlightSpan {
+                        text: (*line).to_string(),
+                        token: highlight::HighlightToken::Text,
+                    }];
+                    numbered_line(ui, index + 1, &spans, &t);
+                }
+                if matches.len() > 500 {
+                    ui.text(format_args!("... and {} more lines", matches.len() - 500))
+                        .text_sm()
+                        .muted();
+                }
+            });
+        });
     action
 }
 
