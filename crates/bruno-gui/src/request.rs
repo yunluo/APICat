@@ -887,7 +887,7 @@ fn prettify_body(kind: BodyKind, text: &mut String) {
 }
 
 /// A small XML indenter: every tag starts a line and nesting adds two spaces.
-fn prettify_xml(input: &str) -> Option<String> {
+pub(crate) fn prettify_xml(input: &str) -> Option<String> {
     let mut out = String::new();
     let mut depth = 0usize;
     let mut rest = input.trim();

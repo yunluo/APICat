@@ -21,7 +21,7 @@ use bruno_core::collection::{
 use bruno_core::cookies;
 use bruno_core::git;
 use crate::request::{request_panel, url_bar};
-use crate::response::response_panel;
+use crate::response::{response_panel, ResponseFormat};
 use crate::theme::{build_theme, cpui_appearance};
 use bruno_core::graphql::{GqlField, GqlSchema};
 use bruno_core::highlight;
@@ -132,6 +132,12 @@ struct Editor {
     response_tab: usize,
     response_search: String,
     response: Option<RequestRun>,
+    /// The selected representation of the response body.
+    response_format: ResponseFormat,
+    /// Whether the body is shown as a rendered preview instead of source.
+    response_preview: bool,
+    /// Expanded nodes of the JSON/XML preview, keyed by path.
+    response_expanded: HashSet<String>,
     /// Server-sent events received while the request is streaming.
     events: Vec<SseEvent>,
     /// GraphQL schema from introspection, after a successful send.
@@ -162,6 +168,9 @@ impl Editor {
             response_tab: 0,
             response_search: String::new(),
             response: None,
+            response_format: ResponseFormat::Json,
+            response_preview: false,
+            response_expanded: HashSet::new(),
             events: Vec::new(),
             gql_schema: None,
             gql_schema_error: None,

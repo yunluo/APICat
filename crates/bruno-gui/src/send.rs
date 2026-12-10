@@ -126,6 +126,25 @@ impl BrunoApp {
                     editor.gql_schema = schema;
                     editor.gql_schema_error = schema_error;
                     editor.response_image = decode_response_image(&run.response);
+                    let content_type = run
+                        .response
+                        .as_ref()
+                        .and_then(|response| {
+                            response
+                                .headers
+                                .iter()
+                                .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+                                .map(|(_, value)| value.clone())
+                        })
+                        .unwrap_or_default();
+                    let image = editor.response_image.is_some();
+                    editor.response_format = if image {
+                        ResponseFormat::Base64
+                    } else {
+                        ResponseFormat::for_content_type(&content_type)
+                    };
+                    editor.response_preview = image;
+                    editor.response_expanded.clear();
                 }
                 let mut entry = HistoryEntry::new(
                     &collection_name,

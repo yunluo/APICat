@@ -674,7 +674,7 @@ dependencies = [
 
 [[package]]
 name = "bruno-core"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -701,14 +701,16 @@ dependencies = [
 
 [[package]]
 name = "bruno-gui"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "bruno-core",
  "chrono",
  "cpui",
  "dirs",
  "embed-resource",
+ "roxmltree",
  "serde",
  "serde_json",
  "uuid",
@@ -3314,6 +3316,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "roxmltree"
+version = "0.20.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c20b6793b5c2fa6553b250154b78d6d0db37e72700ae35fad9387a46f487c97"
+
+[[package]]
 name = "rustc-hash"
 version = "2.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3555,6 +3563,8 @@ version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
+ "foldhash",
+ "indexmap",
  "itoa",
  "memchr",
  "serde",

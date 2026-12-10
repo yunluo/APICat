@@ -4,6 +4,127 @@ use super::*;
 use bruno_core::highlight::HighlightSpan;
 use crate::tabs::{overflow_tabs, response_tabs};
 
+/// The representation the response body is shown in, matching the official
+/// response format selector.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ResponseFormat {
+    Json,
+    Html,
+    Xml,
+    JavaScript,
+    Raw,
+    Hex,
+    Base64,
+}
+
+impl ResponseFormat {
+    pub(crate) const ALL: [ResponseFormat; 7] = [
+        ResponseFormat::Json,
+        ResponseFormat::Html,
+        ResponseFormat::Xml,
+        ResponseFormat::JavaScript,
+        ResponseFormat::Raw,
+        ResponseFormat::Hex,
+        ResponseFormat::Base64,
+    ];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            ResponseFormat::Json => "JSON",
+            ResponseFormat::Html => "HTML",
+            ResponseFormat::Xml => "XML",
+            ResponseFormat::JavaScript => "JavaScript",
+            ResponseFormat::Raw => "Raw",
+            ResponseFormat::Hex => "Hex",
+            ResponseFormat::Base64 => "Base64",
+        }
+    }
+
+    /// The format the official client picks for a content type.
+    pub(crate) fn for_content_type(content_type: &str) -> Self {
+        let content_type = content_type.to_ascii_lowercase();
+        if content_type.contains("json") {
+            ResponseFormat::Json
+        } else if content_type.contains("html") {
+            ResponseFormat::Html
+        } else if content_type.contains("xml") || content_type.contains("svg") {
+            ResponseFormat::Xml
+        } else if content_type.contains("javascript") || content_type.contains("ecmascript") {
+            ResponseFormat::JavaScript
+        } else if content_type.starts_with("image/")
+            || content_type.starts_with("audio/")
+            || content_type.starts_with("video/")
+            || content_type.contains("pdf")
+            || content_type.contains("zip")
+            || content_type.contains("octet-stream")
+        {
+            ResponseFormat::Base64
+        } else {
+            ResponseFormat::Raw
+        }
+    }
+
+    fn highlight_kind(self) -> highlight::HighlightKind {
+        match self {
+            ResponseFormat::Json => highlight::HighlightKind::Json,
+            ResponseFormat::Html | ResponseFormat::Xml => highlight::HighlightKind::Markup,
+            ResponseFormat::JavaScript => highlight::HighlightKind::JavaScript,
+            ResponseFormat::Raw | ResponseFormat::Hex | ResponseFormat::Base64 => {
+                highlight::HighlightKind::Plain
+            }
+        }
+    }
+}
+
+/// The body in `format`, as the editor and the copy/download actions see it.
+pub(crate) fn formatted_body(response: &HttpResponse, format: ResponseFormat) -> String {
+    match format {
+        ResponseFormat::Json => response.pretty_body(),
+        ResponseFormat::Html => response.text.clone(),
+        ResponseFormat::Xml => {
+            let text = response.text.clone();
+            crate::request::prettify_xml(&text).unwrap_or(text)
+        }
+        ResponseFormat::JavaScript | ResponseFormat::Raw => response.text.clone(),
+        ResponseFormat::Hex => hex_dump(&response.body),
+        ResponseFormat::Base64 => {
+            use base64::Engine;
+            base64::engine::general_purpose::STANDARD.encode(&response.body)
+        }
+    }
+}
+
+/// A classic 16-bytes-per-line hex dump with an ASCII column.
+fn hex_dump(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    for (row, chunk) in bytes.chunks(16).enumerate() {
+        let _ = write!(out, "{:08x}  ", row * 16);
+        for column in 0..16 {
+            if column == 8 {
+                out.push(' ');
+            }
+            match chunk.get(column) {
+                Some(byte) => {
+                    let _ = write!(out, "{byte:02x} ");
+                }
+                None => out.push_str("   "),
+            }
+        }
+        out.push_str(" |");
+        for &byte in chunk {
+            out.push(if (0x20..0x7f).contains(&byte) {
+                byte as char
+            } else {
+                '.'
+            });
+        }
+        out.push_str("|\n");
+    }
+    out.trim_end().to_string()
+}
+
+
 pub(crate) fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool) -> ResponseAction {
     let t = ui.theme();
     let mut action = ResponseAction::None;
@@ -15,18 +136,6 @@ pub(crate) fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool
         .unwrap_or_default();
     let has_events = !run_events.is_empty() || !live_events.is_empty();
     let show_schema = editor.request.body_kind == BodyKind::Graphql;
-    let content_type = editor
-        .response
-        .as_ref()
-        .and_then(|run| run.response.as_ref())
-        .and_then(|response| {
-            response
-                .headers
-                .iter()
-                .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
-                .map(|(_, value)| value.clone())
-        })
-        .unwrap_or_default();
     let response_image = editor.response_image.clone();
     ui.column()
         .w_fill()
@@ -37,15 +146,23 @@ pub(crate) fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool
         .children(|ui| {
             let response_tab = &mut editor.response_tab;
             let response = editor.response.as_ref();
-            // Formatting is only needed for the body view and its actions.
-            let pretty_body = if *response_tab == 0 {
+            let mut format = editor.response_format;
+            let mut preview = editor.response_preview;
+            let has_body = response
+                .and_then(|run| run.response.as_ref())
+                .is_some_and(|response| !response.body.is_empty() || !response.text.is_empty());
+            // Formatting is only needed by the text views: an image preview
+            // shows the bitmap without building its base64 copy every frame.
+            let needs_text = *response_tab == 0 && (!preview || response_image.is_none());
+            let formatted = if needs_text {
                 response
                     .and_then(|run| run.response.as_ref())
-                    .map(|response| response.pretty_body())
+                    .map(|response| formatted_body(response, format))
                     .unwrap_or_default()
             } else {
                 String::new()
             };
+            let preview_now = preview;
             ui.row().w_fill().gap(8).items_center().children(|ui| {
                 ui.text(tr("Response")).font_bold();
                 if sending {
@@ -79,7 +196,7 @@ pub(crate) fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool
                 // The response actions live in the header, as in the official
                 // pane, instead of taking a row of their own above the body.
                 if *response_tab == 0 && response.is_some() {
-                    if !pretty_body.is_empty() {
+                    if has_body {
                         if ui
                             .button("")
                             .icon(IconName::Copy)
@@ -89,7 +206,9 @@ pub(crate) fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool
                             .tooltip(tr("Copy response"))
                             .clicked()
                         {
-                            ui.copy_text(pretty_body.clone());
+                            if let Some(response) = response.and_then(|run| run.response.as_ref()) {
+                                ui.copy_text(formatted_body(response, format));
+                            }
                         }
                         if ui
                             .button("")
@@ -100,26 +219,47 @@ pub(crate) fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool
                             .tooltip(tr("Download response"))
                             .clicked()
                         {
-                            action = ResponseAction::Download(pretty_body.clone());
+                            if let Some(response) = response.and_then(|run| run.response.as_ref()) {
+                                action = ResponseAction::Download(formatted_body(response, format));
+                            }
                         }
                     }
-                    ui.text_input(&mut editor.response_search)
-                        .placeholder(tr("Filter lines"))
-                        .w(160);
+                    if !preview_now {
+                        ui.text_input(&mut editor.response_search)
+                            .placeholder(tr("Filter lines"))
+                            .w(160);
+                    }
                 }
             });
             if let Some(run) = response {
                 let tabs = response_tabs(has_events, show_schema);
-                overflow_tabs(ui, response_tab, &tabs, 4, |_ui| {});
+                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                    ui.column().w_fill().children(|ui| {
+                        overflow_tabs(ui, response_tab, &tabs, 4, |_ui| {});
+                    });
+                    if *response_tab == 0 {
+                        format_selector(ui, &mut format);
+                        preview_toggle(ui, &mut preview);
+                    }
+                });
+                if format != editor.response_format {
+                    editor.response_format = format;
+                    editor.response_expanded.clear();
+                }
+                if preview != editor.response_preview {
+                    editor.response_preview = preview;
+                }
                 match *response_tab {
                     0 => {
                         response_body(
                             ui,
                             run,
-                            &pretty_body,
+                            &formatted,
+                            format,
+                            preview,
+                            &mut editor.response_expanded,
                             &editor.response_search,
                             response_image.as_ref(),
-                            &content_type,
                         );
                     }
                     1 => response_headers(ui, run),
@@ -376,17 +516,378 @@ fn numbered_line(
     });
 }
 
-/// The response body, in a bordered card with a line-number gutter.
+/// The response format dropdown, matching the official format selector.
+fn format_selector(ui: &mut Ui<'_>, format: &mut ResponseFormat) {
+    let trigger = ui
+        .button(format.label())
+        .small()
+        .outline()
+        .icon_end(IconName::ChevronDown)
+        .response();
+    ui.dropdown_menu(&trigger).children(|ui| {
+        for (index, option) in ResponseFormat::ALL.iter().enumerate() {
+            if index == 4 {
+                ui.menu_separator();
+            }
+            if ui.menu_item(option.label()).clicked() {
+                *format = *option;
+            }
+        }
+    });
+}
+
+/// Turns the rendered preview on and off, like the official Preview switch.
+fn preview_toggle(ui: &mut Ui<'_>, preview: &mut bool) {
+    let button = ui
+        .button(tr("Preview"))
+        .small()
+        .icon(if *preview { IconName::EyeOff } else { IconName::Eye });
+    let button = if *preview {
+        button.primary()
+    } else {
+        button.outline()
+    };
+    if button.clicked() {
+        *preview = !*preview;
+    }
+}
+
+/// One row of the JSON preview: a collapsible object or array, or a leaf.
+fn json_node(
+    ui: &mut Ui<'_>,
+    value: &serde_json::Value,
+    key: Option<&str>,
+    path: &str,
+    depth: usize,
+    expanded: &mut HashSet<String>,
+    t: &Theme,
+    budget: &mut usize,
+) {
+    if *budget == 0 {
+        return;
+    }
+    *budget -= 1;
+    let indent = depth as f32 * 14.0;
+    match value {
+        serde_json::Value::Object(map) => {
+            let open = depth == 0 || expanded.contains(path);
+            let (_, row) = ui
+                .row()
+                .w_fill()
+                .items_center()
+                .gap(4)
+                .pl(indent)
+                .hover(|style| style.bg(t.foreground.alpha(0.04)))
+                .children_with_response(|ui| {
+                    ui.icon(if open {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    })
+                    .size(12)
+                    .text_color(t.muted_foreground);
+                    if let Some(key) = key {
+                        ui.text(format_args!("\"{key}\":"))
+                            .mono()
+                            .text_size(t.font_size)
+                            .text_color(t.accent)
+                            .truncate();
+                    }
+                    ui.text(format_args!("{{{}}}", map.len()))
+                        .mono()
+                        .text_sm()
+                        .muted();
+                });
+            if row.clicked() && depth > 0 {
+                if open {
+                    expanded.remove(path);
+                } else {
+                    expanded.insert(path.to_string());
+                }
+            }
+            if open {
+                for (child_key, child) in map {
+                    let child_path = if path.is_empty() {
+                        child_key.clone()
+                    } else {
+                        format!("{path}/{child_key}")
+                    };
+                    json_node(
+                        ui,
+                        child,
+                        Some(child_key),
+                        &child_path,
+                        depth + 1,
+                        expanded,
+                        t,
+                        budget,
+                    );
+                }
+            }
+        }
+        serde_json::Value::Array(items) => {
+            let open = depth == 0 || expanded.contains(path);
+            let (_, row) = ui
+                .row()
+                .w_fill()
+                .items_center()
+                .gap(4)
+                .pl(indent)
+                .hover(|style| style.bg(t.foreground.alpha(0.04)))
+                .children_with_response(|ui| {
+                    ui.icon(if open {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    })
+                    .size(12)
+                    .text_color(t.muted_foreground);
+                    if let Some(key) = key {
+                        ui.text(format_args!("{key}:"))
+                            .mono()
+                            .text_size(t.font_size)
+                            .text_color(t.accent);
+                    }
+                    ui.text(format_args!("[{}]", items.len()))
+                        .mono()
+                        .text_sm()
+                        .muted();
+                });
+            if row.clicked() && depth > 0 {
+                if open {
+                    expanded.remove(path);
+                } else {
+                    expanded.insert(path.to_string());
+                }
+            }
+            if open {
+                for (index, child) in items.iter().enumerate() {
+                    let child_path = format!("{path}/{index}");
+                    json_node(
+                        ui,
+                        child,
+                        Some(&index.to_string()),
+                        &child_path,
+                        depth + 1,
+                        expanded,
+                        t,
+                        budget,
+                    );
+                }
+            }
+        }
+        _ => {
+            let (text, color) = match value {
+                serde_json::Value::String(value) => (format!("\"{value}\""), t.success),
+                serde_json::Value::Number(value) => (value.to_string(), t.warning),
+                serde_json::Value::Bool(value) => (value.to_string(), t.danger),
+                serde_json::Value::Null => ("null".to_string(), t.danger),
+                _ => (String::new(), t.foreground),
+            };
+            ui.row()
+                .w_fill()
+                .items_center()
+                .gap(4)
+                .pl(indent)
+                .children(|ui| {
+                    ui.row().w(16.0).children(|_| {});
+                    if let Some(key) = key {
+                        ui.text(format_args!("\"{key}\":"))
+                            .mono()
+                            .text_size(t.font_size)
+                            .text_color(t.accent)
+                            .truncate();
+                    }
+                    ui.text(text)
+                        .mono()
+                        .text_size(t.font_size)
+                        .text_color(color)
+                        .truncate();
+                });
+        }
+    }
+}
+
+/// The JSON preview: a collapsible tree like the official `react-json-view`.
+fn json_preview(
+    ui: &mut Ui<'_>,
+    body: &str,
+    expanded: &mut HashSet<String>,
+    t: &Theme,
+) {
+    match serde_json::from_str::<serde_json::Value>(body) {
+        Ok(value) => {
+            let mut budget = 4_000;
+            json_node(ui, &value, None, "", 0, expanded, t, &mut budget);
+            if budget == 0 {
+                ui.text("... tree truncated").text_sm().muted();
+            }
+        }
+        Err(error) => {
+            ui.text(format_args!("Cannot preview as JSON: {error}"))
+                .text_color(t.danger)
+                .text_sm();
+            ui.separator();
+            ui.text(truncate_for_display(body))
+                .mono()
+                .text_sm()
+                .selectable();
+        }
+    }
+}
+
+/// One element of the XML preview.
+fn xml_node(
+    ui: &mut Ui<'_>,
+    node: roxmltree::Node<'_, '_>,
+    depth: usize,
+    path: &str,
+    expanded: &mut HashSet<String>,
+    t: &Theme,
+    budget: &mut usize,
+) {
+    if *budget == 0 {
+        return;
+    }
+    *budget -= 1;
+    let indent = depth as f32 * 14.0;
+    let children: Vec<_> = node.children().filter(|child| child.is_element()).collect();
+    let text = node
+        .children()
+        .filter(|child| child.is_text())
+        .filter_map(|child| child.text())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .trim()
+        .to_string();
+    let open = depth == 0 || expanded.contains(path);
+    let (_, row) = ui
+        .row()
+        .w_fill()
+        .items_center()
+        .gap(2)
+        .pl(indent)
+        .hover(|style| style.bg(t.foreground.alpha(0.04)))
+        .children_with_response(|ui| {
+            if children.is_empty() {
+                ui.row().w(16.0).children(|_| {});
+            } else {
+                ui.icon(if open {
+                    IconName::ChevronDown
+                } else {
+                    IconName::ChevronRight
+                })
+                .size(12)
+                .text_color(t.muted_foreground);
+            }
+            ui.text("<").mono().text_size(t.font_size).muted();
+            ui.text(node.tag_name().name())
+                .mono()
+                .text_size(t.font_size)
+                .text_color(t.accent)
+                .truncate();
+            ui.text(">").mono().text_size(t.font_size).muted();
+            if !text.is_empty() && children.is_empty() {
+                ui.text(text.clone())
+                    .mono()
+                    .text_size(t.font_size)
+                    .truncate();
+            } else if !children.is_empty() && !open {
+                ui.text("...").mono().text_sm().muted();
+            }
+        });
+    if row.clicked() && !children.is_empty() && depth > 0 {
+        if open {
+            expanded.remove(path);
+        } else {
+            expanded.insert(path.to_string());
+        }
+    }
+    if open {
+        for attribute in node.attributes() {
+            ui.row()
+                .w_fill()
+                .items_center()
+                .gap(4)
+                .pl((depth as f32 + 1.0) * 14.0)
+                .children(|ui| {
+                    ui.text(format_args!("@{}", attribute.name()))
+                        .mono()
+                        .text_size(t.font_size)
+                        .text_color(t.muted_foreground)
+                        .truncate();
+                    ui.text(format_args!("= \"{}\"", attribute.value()))
+                        .mono()
+                        .text_size(t.font_size)
+                        .text_color(t.success)
+                        .truncate();
+                });
+        }
+        for (index, child) in children.iter().enumerate() {
+            let child_path = format!("{path}/{index}");
+            xml_node(
+                ui,
+                *child,
+                depth + 1,
+                &child_path,
+                expanded,
+                t,
+                budget,
+            );
+        }
+    }
+}
+
+/// The XML/HTML preview: a collapsible element tree.
+fn xml_preview(
+    ui: &mut Ui<'_>,
+    body: &str,
+    expanded: &mut HashSet<String>,
+    t: &Theme,
+) {
+    match roxmltree::Document::parse(body) {
+        Ok(document) => {
+            let mut budget = 4_000;
+            xml_node(
+                ui,
+                document.root_element(),
+                0,
+                "",
+                expanded,
+                t,
+                &mut budget,
+            );
+            if budget == 0 {
+                ui.text("... tree truncated").text_sm().muted();
+            }
+        }
+        Err(error) => {
+            ui.text(format_args!("Cannot preview as XML: {error}"))
+                .text_color(t.danger)
+                .text_sm();
+            ui.separator();
+            ui.text(truncate_for_display(body))
+                .mono()
+                .text_sm()
+                .selectable();
+        }
+    }
+}
+
+/// The response body, in a bordered card: source with a line-number gutter,
+/// or the rendered JSON/XML preview.
 pub(crate) fn response_body(
     ui: &mut Ui<'_>,
     run: &RequestRun,
     body: &str,
+    format: ResponseFormat,
+    preview: bool,
+    expanded: &mut HashSet<String>,
     search: &str,
     image: Option<&cpui::Bitmap>,
-    content_type: &str,
 ) {
     let t = ui.theme();
-    let kind = highlight::kind_for_content_type(content_type);
+    let kind = format.highlight_kind();
     let line_height = (t.font_size * 1.4).round();
     // A bordered card makes the body's edge clear against the response pane.
     ui.column()
@@ -403,24 +904,48 @@ pub(crate) fn response_body(
                     ui.text(error).text_color(t.danger);
                     ui.separator();
                 }
-                if let Some(bitmap) = image {
-                    ui.image(bitmap);
+                if body.trim().is_empty() && image.is_none() {
+                    ui.text(tr("(empty response body)")).muted().text_sm();
                     return;
                 }
-                if body.trim().is_empty() {
-                    ui.text(tr("(empty response body)")).muted().text_sm();
+                if preview {
+                    if let Some(bitmap) = image {
+                        ui.image(bitmap);
+                        return;
+                    }
+                    match format {
+                        ResponseFormat::Json => json_preview(ui, body, expanded, &t),
+                        ResponseFormat::Xml => xml_preview(ui, body, expanded, &t),
+                        ResponseFormat::Html => {
+                            // Rendering HTML needs a browser engine; show the source.
+                            ui.text(tr("HTML preview is not available; showing source."))
+                                .text_sm()
+                                .muted();
+                            ui.separator();
+                            ui.text(truncate_for_display(body))
+                                .mono()
+                                .text_size(t.font_size)
+                                .selectable();
+                        }
+                        _ => {
+                            ui.text(truncate_for_display(body))
+                                .mono()
+                                .text_size(t.font_size)
+                                .selectable();
+                        }
+                    }
+                    return;
+                }
+                if body.chars().count() > 200_000 {
+                    // Too large to number and color every frame.
+                    ui.text(truncate_for_display(body))
+                        .mono()
+                        .text_sm()
+                        .selectable();
                     return;
                 }
                 let needle = search.trim().to_lowercase();
                 if needle.is_empty() {
-                    if body.chars().count() > 200_000 {
-                        // Too large to number and color every frame.
-                        ui.text(truncate_for_display(body))
-                            .mono()
-                            .text_sm()
-                            .selectable();
-                        return;
-                    }
                     let lines = crate::code_editor::highlighted_lines(kind, body);
                     // One row per line keeps the gutter aligned; a very large
                     // body falls back to the single colored paragraph.
