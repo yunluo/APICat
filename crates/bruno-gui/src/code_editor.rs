@@ -34,19 +34,19 @@ fn gutter(ui: &mut Ui<'_>, lines: usize, color: Color) {
         });
 }
 
-/// A read-only code area, used by the Generate Code dialog. It keeps the
-/// dialog's surface and hides the input frame.
+/// A read-only code area, used by the Generate Code dialog. The snippet is
+/// drawn as monospace text from the top, inside a scroll, so the first line
+/// is always shown and long snippets stay reachable.
 pub(crate) fn code_preview(ui: &mut Ui<'_>, code: &str) {
-    let mut text = code.to_string();
-    let rows = text.lines().count().clamp(8, 22) as u32;
-    let mut theme = ui.theme();
-    theme.border = theme.surface;
-    theme.border_strong = theme.surface;
-    ui.with_theme(theme, |ui| {
-        ui.textarea(&mut text)
-            .read_only()
-            .multiline(rows)
-            .w_fill();
+    ui.scroll().w_fill().h(300.0).children(|ui| {
+        for line in code.lines() {
+            if line.is_empty() {
+                // A space keeps the empty line's height.
+                ui.text(" ").mono();
+            } else {
+                ui.text(line.to_string()).mono();
+            }
+        }
     });
 }
 
