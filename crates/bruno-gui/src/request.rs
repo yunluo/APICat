@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::code_editor::code_editor;
-use crate::markdown::docs_preview;
+use crate::markdown::{docs_preview, docs_toggle};
 use crate::tabs::request_tabs;
 use crate::tabs::overflow_tabs;
 
@@ -381,7 +381,7 @@ pub(crate) fn auth_field_mut<'a>(fields: &'a mut Vec<KeyValue>, key: &str) -> &'
 /// The method badge, URL field and send controls. Sits above both the
 /// request and response panes and spans the full window width, as in the
 /// official app.
-pub(crate) fn url_bar(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool) -> EditorAction {
+pub(crate) fn url_bar(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
     let mut action = EditorAction::None;
     let t = ui.theme();
     ui.row()
@@ -468,16 +468,6 @@ pub(crate) fn url_bar(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool) -> Ed
             {
                 action = EditorAction::Send;
             }
-            if sending
-                && ui
-                    .button(tr("Cancel"))
-                    .small()
-                    .outline()
-                    .icon(IconName::Close)
-                    .clicked()
-            {
-                action = EditorAction::Cancel;
-            }
         });
     action
 }
@@ -526,6 +516,12 @@ pub(crate) fn request_panel(
                 {
                     prettify_body(*body_kind, body_text);
                 }
+            });
+        } else if editor.tab == 8 {
+            // The official Docs tab puts the Edit/Preview switch at the end of
+            // the tab row instead of using a sub-tab strip.
+            overflow_tabs(ui, &mut editor.tab, &tabs, 9, |ui| {
+                docs_toggle(ui, &mut editor.docs_preview)
             });
         } else {
             overflow_tabs(ui, &mut editor.tab, &tabs, 9, |_ui| {});
@@ -689,11 +685,6 @@ pub(crate) fn request_panel(
             8 => {
                 // The official Docs tab shows the rendered Markdown first and
                 // only swaps in the editor when the user asks to edit.
-                let docs_tabs: Vec<(usize, String)> =
-                    vec![(0, tr("Preview").to_string()), (1, tr("Edit").to_string())];
-                let mut docs_mode = if editor.docs_preview { 0 } else { 1 };
-                ui.tabs(&mut docs_mode, &docs_tabs);
-                editor.docs_preview = docs_mode == 0;
                 if editor.docs_preview {
                     docs_preview(ui, &editor.request.docs);
                 } else {

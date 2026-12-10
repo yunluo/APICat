@@ -1,7 +1,7 @@
 //! Modal dialogs: settings, preferences, imports, search, history, prompts.
 
 use super::*;
-use crate::markdown::docs_preview;
+use crate::markdown::{docs_preview, docs_toggle};
 use crate::request::{auth_editor, kv_editor, method_color};
 use crate::tabs::{keybindings, prefs_tabs};
 use crate::sidebar::count_folders;
@@ -443,13 +443,12 @@ impl BrunoApp {
                     ui.text_input(&mut defaults.tests).multiline(12).w_fill();
                 }
                 6 => {
-                    // Docs open rendered, like the request Docs tab; the
-                    // official settings dialog offers the same preview.
-                    let docs_tabs: Vec<(usize, String)> =
-                        vec![(0, tr("Preview").to_string()), (1, tr("Edit").to_string())];
-                    let mut docs_mode = if self.settings_docs_preview { 0 } else { 1 };
-                    ui.tabs(&mut docs_mode, &docs_tabs);
-                    self.settings_docs_preview = docs_mode == 0;
+                    // Docs open rendered, like the request Docs tab; the mode
+                    // switch sits at the top right, as in the official pane.
+                    ui.row().w_fill().items_center().children(|ui| {
+                        ui.spacer();
+                        docs_toggle(ui, &mut self.settings_docs_preview);
+                    });
                     if self.settings_docs_preview {
                         ui.scroll().w_fill().h(320).children(|ui| {
                             docs_preview(ui, &defaults.docs);
@@ -559,6 +558,24 @@ impl BrunoApp {
             self.settings.open_first_request = open_first;
             let _ = self.settings.save();
         }
+        ui.separator();
+        ui.text(tr("Terminal")).text_sm().muted().font_bold();
+        ui.row().w_fill().gap(8).items_center().children(|ui| {
+            ui.text(tr("Shell")).text_sm().muted().w(70);
+            let shell = ui
+                .text_input(&mut self.settings.terminal_shell)
+                .placeholder("pwsh")
+                .w_fill()
+                .response();
+            if shell.changed() {
+                let _ = self.settings.save();
+            }
+        });
+        ui.text(tr(
+            "A program or full command line. pwsh is the default; Windows PowerShell is used when it is not installed.",
+        ))
+        .text_sm()
+        .muted();
         ui.separator();
         ui.text(tr("History")).text_sm().muted().font_bold();
         let data_dir = History::path()
@@ -714,6 +731,7 @@ impl BrunoApp {
             self.settings.font_size = defaults.font_size;
             self.settings.horizontal_layout = defaults.horizontal_layout;
             self.settings.open_first_request = defaults.open_first_request;
+            self.settings.terminal_shell = defaults.terminal_shell;
             self.layout_horizontal = defaults.horizontal_layout;
             self.theme_dirty = true;
             let _ = self.settings.save();

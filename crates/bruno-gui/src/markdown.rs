@@ -21,6 +21,30 @@ struct InlineStyle {
     link: bool,
 }
 
+/// The Docs mode switch, at the right end of the Docs tab row like the
+/// official Docs action: "Edit" while previewing, "Preview" while editing.
+pub(crate) fn docs_toggle(ui: &mut Ui<'_>, preview: &mut bool) {
+    let (label, icon) = if *preview {
+        (tr("Edit"), IconName::Edit)
+    } else {
+        (tr("Preview"), IconName::Eye)
+    };
+    if ui
+        .button(label)
+        .small()
+        .ghost()
+        .icon(icon)
+        .tooltip(if *preview {
+            tr("Switch to Edit to write Markdown.")
+        } else {
+            tr("Show the rendered documentation.")
+        })
+        .clicked()
+    {
+        *preview = !*preview;
+    }
+}
+
 /// Renders request/folder docs as Markdown.
 pub(crate) fn docs_preview(ui: &mut Ui<'_>, markdown: &str) {
     let t = ui.theme();

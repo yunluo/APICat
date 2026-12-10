@@ -136,7 +136,6 @@ pub(crate) fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool
         .unwrap_or_default();
     let has_events = !run_events.is_empty() || !live_events.is_empty();
     let show_schema = editor.request.body_kind == BodyKind::Graphql;
-    let response_image = editor.response_image.clone();
     ui.column()
         .w_fill()
         .h_fill()
@@ -147,14 +146,10 @@ pub(crate) fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool
             let response_tab = &mut editor.response_tab;
             let response = editor.response.as_ref();
             let mut format = editor.response_format;
-            let mut preview = editor.response_preview;
             let has_body = response
                 .and_then(|run| run.response.as_ref())
                 .is_some_and(|response| !response.body.is_empty() || !response.text.is_empty());
-            // Formatting is only needed by the text views: an image preview
-            // shows the bitmap without building its base64 copy every frame.
-            let needs_text = *response_tab == 0 && (!preview || response_image.is_none());
-            let formatted = if needs_text {
+            let formatted = if *response_tab == 0 {
                 response
                     .and_then(|run| run.response.as_ref())
                     .map(|response| formatted_body(response, format))
@@ -162,7 +157,6 @@ pub(crate) fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool
             } else {
                 String::new()
             };
-            let preview_now = preview;
             ui.row().w_fill().gap(8).items_center().children(|ui| {
                 ui.text(tr("Response")).font_bold();
                 if sending {
@@ -224,11 +218,9 @@ pub(crate) fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool
                             }
                         }
                     }
-                    if !preview_now {
-                        ui.text_input(&mut editor.response_search)
-                            .placeholder(tr("Filter lines"))
-                            .w(160);
-                    }
+                    ui.text_input(&mut editor.response_search)
+                        .placeholder(tr("Filter lines"))
+                        .w(160);
                 }
             });
             if let Some(run) = response {
@@ -239,28 +231,14 @@ pub(crate) fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool
                     });
                     if *response_tab == 0 {
                         format_selector(ui, &mut format);
-                        preview_toggle(ui, &mut preview);
                     }
                 });
                 if format != editor.response_format {
                     editor.response_format = format;
-                    editor.response_expanded.clear();
-                }
-                if preview != editor.response_preview {
-                    editor.response_preview = preview;
                 }
                 match *response_tab {
                     0 => {
-                        response_body(
-                            ui,
-                            run,
-                            &formatted,
-                            format,
-                            preview,
-                            &mut editor.response_expanded,
-                            &editor.response_search,
-                            response_image.as_ref(),
-                        );
+                        response_body(ui, run, &formatted, format, &editor.response_search);
                     }
                     1 => response_headers(ui, run),
                     2 => response_timeline(ui, run),
@@ -536,355 +514,15 @@ fn format_selector(ui: &mut Ui<'_>, format: &mut ResponseFormat) {
     });
 }
 
-/// Turns the rendered preview on and off, like the official Preview switch.
-fn preview_toggle(ui: &mut Ui<'_>, preview: &mut bool) {
-    let button = ui
-        .button(tr("Preview"))
-        .small()
-        .icon(if *preview { IconName::EyeOff } else { IconName::Eye });
-    let button = if *preview {
-        button.primary()
-    } else {
-        button.outline()
-    };
-    if button.clicked() {
-        *preview = !*preview;
-    }
-}
-
-/// One row of the JSON preview: a collapsible object or array, or a leaf.
-fn json_node(
-    ui: &mut Ui<'_>,
-    value: &serde_json::Value,
-    key: Option<&str>,
-    path: &str,
-    depth: usize,
-    expanded: &mut HashSet<String>,
-    t: &Theme,
-    budget: &mut usize,
-) {
-    if *budget == 0 {
-        return;
-    }
-    *budget -= 1;
-    let indent = depth as f32 * 14.0;
-    match value {
-        serde_json::Value::Object(map) => {
-            let open = depth == 0 || expanded.contains(path);
-            let (_, row) = ui
-                .row()
-                .w_fill()
-                .items_center()
-                .gap(4)
-                .pl(indent)
-                .hover(|style| style.bg(t.foreground.alpha(0.04)))
-                .children_with_response(|ui| {
-                    ui.icon(if open {
-                        IconName::ChevronDown
-                    } else {
-                        IconName::ChevronRight
-                    })
-                    .size(12)
-                    .text_color(t.muted_foreground);
-                    if let Some(key) = key {
-                        ui.text(format_args!("\"{key}\":"))
-                            .mono()
-                            .text_size(t.font_size)
-                            .text_color(t.accent)
-                            .truncate();
-                    }
-                    ui.text(format_args!("{{{}}}", map.len()))
-                        .mono()
-                        .text_sm()
-                        .muted();
-                });
-            if row.clicked() && depth > 0 {
-                if open {
-                    expanded.remove(path);
-                } else {
-                    expanded.insert(path.to_string());
-                }
-            }
-            if open {
-                for (child_key, child) in map {
-                    let child_path = if path.is_empty() {
-                        child_key.clone()
-                    } else {
-                        format!("{path}/{child_key}")
-                    };
-                    json_node(
-                        ui,
-                        child,
-                        Some(child_key),
-                        &child_path,
-                        depth + 1,
-                        expanded,
-                        t,
-                        budget,
-                    );
-                }
-            }
-        }
-        serde_json::Value::Array(items) => {
-            let open = depth == 0 || expanded.contains(path);
-            let (_, row) = ui
-                .row()
-                .w_fill()
-                .items_center()
-                .gap(4)
-                .pl(indent)
-                .hover(|style| style.bg(t.foreground.alpha(0.04)))
-                .children_with_response(|ui| {
-                    ui.icon(if open {
-                        IconName::ChevronDown
-                    } else {
-                        IconName::ChevronRight
-                    })
-                    .size(12)
-                    .text_color(t.muted_foreground);
-                    if let Some(key) = key {
-                        ui.text(format_args!("{key}:"))
-                            .mono()
-                            .text_size(t.font_size)
-                            .text_color(t.accent);
-                    }
-                    ui.text(format_args!("[{}]", items.len()))
-                        .mono()
-                        .text_sm()
-                        .muted();
-                });
-            if row.clicked() && depth > 0 {
-                if open {
-                    expanded.remove(path);
-                } else {
-                    expanded.insert(path.to_string());
-                }
-            }
-            if open {
-                for (index, child) in items.iter().enumerate() {
-                    let child_path = format!("{path}/{index}");
-                    json_node(
-                        ui,
-                        child,
-                        Some(&index.to_string()),
-                        &child_path,
-                        depth + 1,
-                        expanded,
-                        t,
-                        budget,
-                    );
-                }
-            }
-        }
-        _ => {
-            let (text, color) = match value {
-                serde_json::Value::String(value) => (format!("\"{value}\""), t.success),
-                serde_json::Value::Number(value) => (value.to_string(), t.warning),
-                serde_json::Value::Bool(value) => (value.to_string(), t.danger),
-                serde_json::Value::Null => ("null".to_string(), t.danger),
-                _ => (String::new(), t.foreground),
-            };
-            ui.row()
-                .w_fill()
-                .items_center()
-                .gap(4)
-                .pl(indent)
-                .children(|ui| {
-                    ui.row().w(16.0).children(|_| {});
-                    if let Some(key) = key {
-                        ui.text(format_args!("\"{key}\":"))
-                            .mono()
-                            .text_size(t.font_size)
-                            .text_color(t.accent)
-                            .truncate();
-                    }
-                    ui.text(text)
-                        .mono()
-                        .text_size(t.font_size)
-                        .text_color(color)
-                        .truncate();
-                });
-        }
-    }
-}
-
-/// The JSON preview: a collapsible tree like the official `react-json-view`.
-fn json_preview(
-    ui: &mut Ui<'_>,
-    body: &str,
-    expanded: &mut HashSet<String>,
-    t: &Theme,
-) {
-    match serde_json::from_str::<serde_json::Value>(body) {
-        Ok(value) => {
-            let mut budget = 4_000;
-            json_node(ui, &value, None, "", 0, expanded, t, &mut budget);
-            if budget == 0 {
-                ui.text("... tree truncated").text_sm().muted();
-            }
-        }
-        Err(error) => {
-            ui.text(format_args!("Cannot preview as JSON: {error}"))
-                .text_color(t.danger)
-                .text_sm();
-            ui.separator();
-            ui.text(truncate_for_display(body))
-                .mono()
-                .text_sm()
-                .selectable();
-        }
-    }
-}
-
-/// One element of the XML preview.
-fn xml_node(
-    ui: &mut Ui<'_>,
-    node: roxmltree::Node<'_, '_>,
-    depth: usize,
-    path: &str,
-    expanded: &mut HashSet<String>,
-    t: &Theme,
-    budget: &mut usize,
-) {
-    if *budget == 0 {
-        return;
-    }
-    *budget -= 1;
-    let indent = depth as f32 * 14.0;
-    let children: Vec<_> = node.children().filter(|child| child.is_element()).collect();
-    let text = node
-        .children()
-        .filter(|child| child.is_text())
-        .filter_map(|child| child.text())
-        .collect::<Vec<_>>()
-        .join(" ")
-        .trim()
-        .to_string();
-    let open = depth == 0 || expanded.contains(path);
-    let (_, row) = ui
-        .row()
-        .w_fill()
-        .items_center()
-        .gap(2)
-        .pl(indent)
-        .hover(|style| style.bg(t.foreground.alpha(0.04)))
-        .children_with_response(|ui| {
-            if children.is_empty() {
-                ui.row().w(16.0).children(|_| {});
-            } else {
-                ui.icon(if open {
-                    IconName::ChevronDown
-                } else {
-                    IconName::ChevronRight
-                })
-                .size(12)
-                .text_color(t.muted_foreground);
-            }
-            ui.text("<").mono().text_size(t.font_size).muted();
-            ui.text(node.tag_name().name())
-                .mono()
-                .text_size(t.font_size)
-                .text_color(t.accent)
-                .truncate();
-            ui.text(">").mono().text_size(t.font_size).muted();
-            if !text.is_empty() && children.is_empty() {
-                ui.text(text.clone())
-                    .mono()
-                    .text_size(t.font_size)
-                    .truncate();
-            } else if !children.is_empty() && !open {
-                ui.text("...").mono().text_sm().muted();
-            }
-        });
-    if row.clicked() && !children.is_empty() && depth > 0 {
-        if open {
-            expanded.remove(path);
-        } else {
-            expanded.insert(path.to_string());
-        }
-    }
-    if open {
-        for attribute in node.attributes() {
-            ui.row()
-                .w_fill()
-                .items_center()
-                .gap(4)
-                .pl((depth as f32 + 1.0) * 14.0)
-                .children(|ui| {
-                    ui.text(format_args!("@{}", attribute.name()))
-                        .mono()
-                        .text_size(t.font_size)
-                        .text_color(t.muted_foreground)
-                        .truncate();
-                    ui.text(format_args!("= \"{}\"", attribute.value()))
-                        .mono()
-                        .text_size(t.font_size)
-                        .text_color(t.success)
-                        .truncate();
-                });
-        }
-        for (index, child) in children.iter().enumerate() {
-            let child_path = format!("{path}/{index}");
-            xml_node(
-                ui,
-                *child,
-                depth + 1,
-                &child_path,
-                expanded,
-                t,
-                budget,
-            );
-        }
-    }
-}
-
-/// The XML/HTML preview: a collapsible element tree.
-fn xml_preview(
-    ui: &mut Ui<'_>,
-    body: &str,
-    expanded: &mut HashSet<String>,
-    t: &Theme,
-) {
-    match roxmltree::Document::parse(body) {
-        Ok(document) => {
-            let mut budget = 4_000;
-            xml_node(
-                ui,
-                document.root_element(),
-                0,
-                "",
-                expanded,
-                t,
-                &mut budget,
-            );
-            if budget == 0 {
-                ui.text("... tree truncated").text_sm().muted();
-            }
-        }
-        Err(error) => {
-            ui.text(format_args!("Cannot preview as XML: {error}"))
-                .text_color(t.danger)
-                .text_sm();
-            ui.separator();
-            ui.text(truncate_for_display(body))
-                .mono()
-                .text_sm()
-                .selectable();
-        }
-    }
-}
-
-/// The response body, in a bordered card: source with a line-number gutter,
-/// or the rendered JSON/XML preview.
+/// The response body, in a bordered card: source with a line-number gutter
+/// and syntax highlighting. The body is always shown as source; there is no
+/// rendered preview mode.
 pub(crate) fn response_body(
     ui: &mut Ui<'_>,
     run: &RequestRun,
     body: &str,
     format: ResponseFormat,
-    preview: bool,
-    expanded: &mut HashSet<String>,
     search: &str,
-    image: Option<&cpui::Bitmap>,
 ) {
     let t = ui.theme();
     let kind = format.highlight_kind();
@@ -904,36 +542,8 @@ pub(crate) fn response_body(
                     ui.text(error).text_color(t.danger);
                     ui.separator();
                 }
-                if body.trim().is_empty() && image.is_none() {
+                if body.trim().is_empty() {
                     ui.text(tr("(empty response body)")).muted().text_sm();
-                    return;
-                }
-                if preview {
-                    if let Some(bitmap) = image {
-                        ui.image(bitmap);
-                        return;
-                    }
-                    match format {
-                        ResponseFormat::Json => json_preview(ui, body, expanded, &t),
-                        ResponseFormat::Xml => xml_preview(ui, body, expanded, &t),
-                        ResponseFormat::Html => {
-                            // Rendering HTML needs a browser engine; show the source.
-                            ui.text(tr("HTML preview is not available; showing source."))
-                                .text_sm()
-                                .muted();
-                            ui.separator();
-                            ui.text(truncate_for_display(body))
-                                .mono()
-                                .text_size(t.font_size)
-                                .selectable();
-                        }
-                        _ => {
-                            ui.text(truncate_for_display(body))
-                                .mono()
-                                .text_size(t.font_size)
-                                .selectable();
-                        }
-                    }
                     return;
                 }
                 if body.chars().count() > 200_000 {
@@ -999,34 +609,6 @@ pub(crate) fn response_body(
                 }
             });
         });
-}
-
-/// Decodes the response body into an image when the content type is a picture.
-pub(crate) fn decode_response_image(response: &Option<HttpResponse>) -> Option<cpui::Bitmap> {
-    let response = response.as_ref()?;
-    let content_type = response
-        .headers
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
-        .map(|(_, value)| value.to_ascii_lowercase())
-        .unwrap_or_default();
-    let bytes: &[u8] = &response.body;
-    if bytes.is_empty() || !content_type.starts_with("image/") {
-        return None;
-    }
-    if content_type.contains("png") {
-        return cpui::Bitmap::from_png(bytes).ok();
-    }
-    if content_type.contains("jpeg") || content_type.contains("jpg") {
-        return cpui::Bitmap::from_jpeg(bytes).ok();
-    }
-    if content_type.contains("webp") {
-        return cpui::Bitmap::from_webp(bytes).ok();
-    }
-    cpui::Bitmap::from_png(bytes)
-        .ok()
-        .or_else(|| cpui::Bitmap::from_jpeg(bytes).ok())
-        .or_else(|| cpui::Bitmap::from_webp(bytes).ok())
 }
 
 pub(crate) fn response_headers(ui: &mut Ui<'_>, run: &RequestRun) {

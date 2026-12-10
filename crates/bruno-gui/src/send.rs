@@ -1,7 +1,6 @@
 //! Sending requests and polling results from the worker thread.
 
 use super::*;
-use crate::response::decode_response_image;
 
 impl BrunoApp {
     pub(crate) fn send_current(&mut self, waker: Waker) {
@@ -32,7 +31,6 @@ impl BrunoApp {
         if let Some(editor) = self.editors.get_mut(index) {
             editor.response = None;
             editor.events.clear();
-            editor.response_image = None;
         }
         self.set_status("Sending request...", false);
         std::thread::spawn(move || {
@@ -80,18 +78,6 @@ impl BrunoApp {
         });
     }
 
-    /// Cancels the running request: asks the kernel to abort itself, unlocks
-    /// the UI right away and discards any results that still arrive.
-    pub(crate) fn cancel_send(&mut self) {
-        if let Some(flag) = self.cancel_flag.take() {
-            flag.store(true, Ordering::Relaxed);
-        }
-        self.rx = None;
-        self.sending = false;
-        self.sending_path = None;
-        self.set_status("Request cancelled", true);
-    }
-
     pub(crate) fn poll_send(&mut self) {
         let Some(receiver) = &self.rx else {
             return;
@@ -125,7 +111,6 @@ impl BrunoApp {
                     editor.response = Some((*run).clone());
                     editor.gql_schema = schema;
                     editor.gql_schema_error = schema_error;
-                    editor.response_image = decode_response_image(&run.response);
                     let content_type = run
                         .response
                         .as_ref()
@@ -137,14 +122,8 @@ impl BrunoApp {
                                 .map(|(_, value)| value.clone())
                         })
                         .unwrap_or_default();
-                    let image = editor.response_image.is_some();
-                    editor.response_format = if image {
-                        ResponseFormat::Base64
-                    } else {
-                        ResponseFormat::for_content_type(&content_type)
-                    };
-                    editor.response_preview = image;
-                    editor.response_expanded.clear();
+                    editor.response_format =
+                        ResponseFormat::for_content_type(&content_type);
                 }
                 let mut entry = HistoryEntry::new(
                     &collection_name,

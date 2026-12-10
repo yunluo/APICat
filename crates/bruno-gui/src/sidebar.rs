@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::request::method_color;
+use crate::terminal::reveal_in_folder;
 
 /// Height of one tree row, matching the official 1.6rem row.
 const ROW_HEIGHT: f32 = 26.0;
@@ -32,6 +33,14 @@ fn indent_guides(ui: &mut Ui<'_>, depth: usize, color: Color) {
     }
 }
 
+/// What a sidebar drag carries. Dropping it on a folder moves the request or
+/// folder there; dropping it on a request places it beside that request.
+#[derive(Clone)]
+struct DraggedItem {
+    path: PathBuf,
+    is_folder: bool,
+}
+
 pub(crate) fn count_folders(items: &[Item]) -> usize {
     items
         .iter()
@@ -40,11 +49,14 @@ pub(crate) fn count_folders(items: &[Item]) -> usize {
         .sum()
 }
 
-/// A tab strip that scrolls horizontally instead of clipping when the window
-/// is too narrow to fit every tab.
 impl BrunoApp {
     pub(crate) fn sidebar(&mut self, ui: &mut Ui<'_>) {
         let t = ui.theme();
+        let collection_root = self
+            .collection
+            .as_ref()
+            .map(|collection| collection.root.clone())
+            .unwrap_or_default();
         ui.column()
             .w(SIDEBAR_WIDTH)
             .h_fill()
@@ -179,6 +191,18 @@ impl BrunoApp {
                                         self.start_runner(target, label, waker);
                                     }
                                 }
+                                if ui.menu_item(tr("Open in terminal")).clicked() {
+                                    let root = self
+                                        .collection
+                                        .as_ref()
+                                        .map(|collection| collection.root.clone());
+                                    if let Some(root) = root {
+                                        self.open_terminal_at(root);
+                                    }
+                                }
+                                if ui.menu_item(tr("Export documentation...")).clicked() {
+                                    self.export_docs(ui);
+                                }
                                 if ui.menu_item(tr("History")).clicked() {
                                     ui.open_dialog("history");
                                 }
@@ -210,121 +234,300 @@ impl BrunoApp {
                 let mut collapsed = std::mem::take(&mut self.collapsed);
                 let mut open = !self.collection_collapsed;
                 let mut action: Option<SidebarAction> = None;
-                let mut order_changed = false;
                 let search = self.search.to_lowercase();
-                ui.scroll().w_fill().h_fill().children(|ui| {
-                    // The collection itself is the tree's root row, as in the
-                    // official sidebar: a chevron and the collection name.
-                    let (_, root_response) = ui
-                        .row()
-                        .w_fill()
-                        .h(ROW_HEIGHT)
-                        .pl(8.0)
-                        .gap(4)
-                        .items_center()
-                        .hover(|style| style.bg(hover_row(&t)))
-                        .children_with_response(|ui| {
-                            ui.icon(if open {
-                                IconName::ChevronDown
-                            } else {
-                                IconName::ChevronRight
-                            })
-                            .size(16)
-                            .text_color(Color::hex(0xa0a0a0));
-                            ui.text(collection_name.clone()).truncate();
-                        });
-                    if root_response.clicked() {
-                        open = !open;
-                    }
-                    if items.is_empty() {
-                        ui.row().w_fill().h(ROW_HEIGHT).pl(24.0).children(|ui| {
-                            ui.text(tr("No requests yet.")).muted().text_sm();
-                        });
-                    } else if open {
-                        render_level(
-                            ui,
-                            &mut items,
-                            1,
-                            &mut collapsed,
-                            &mut selected,
-                            &search,
-                            &mut action,
-                            &mut order_changed,
-                        );
-                    }
-                });
-                self.collection_collapsed = !open;
-                self.collapsed = collapsed;
-                if order_changed {
-                    let mut changed = false;
-                    if let Some(collection) = self.collection.as_ref() {
-                        persist_seq_diff(&collection.items, &items, &mut changed);
-                    }
-                    if changed {
-                        self.reload_collection();
-                        self.set_status("Order saved", false);
+                let (_, scroll_response) = ui
+                    .scroll()
+                    .w_fill()
+                    .h_fill()
+                    .children_with_response(|ui| {
+                        // The collection itself is the tree's root row, as in the
+                        // official sidebar: a chevron and the collection name.
+                        let (_, root_response) = ui
+                            .row()
+                            .w_fill()
+                            .h(ROW_HEIGHT)
+                            .pl(8.0)
+                            .gap(4)
+                            .items_center()
+                            .hover(|style| style.bg(hover_row(&t)))
+                            .children_with_response(|ui| {
+                                ui.icon(if open {
+                                    IconName::ChevronDown
+                                } else {
+                                    IconName::ChevronRight
+                                })
+                                .size(16)
+                                .text_color(Color::hex(0xa0a0a0));
+                                ui.text(collection_name.clone()).truncate();
+                            });
+                        if root_response.clicked() {
+                            open = !open;
+                        }
+                        if root_response.secondary_clicked() {
+                            ui.context_menu(&root_response).children(|ui| {
+                                if ui.menu_item(tr("New request")).clicked() {
+                                    action =
+                                        Some(SidebarAction::NewRequest(collection_root.clone()));
+                                }
+                                if ui.menu_item(tr("New folder")).clicked() {
+                                    action =
+                                        Some(SidebarAction::NewFolder(collection_root.clone()));
+                                }
+                                ui.menu_separator();
+                                if ui.menu_item(tr("Run collection")).clicked() {
+                                    action = Some(SidebarAction::RunCollection);
+                                }
+                                if ui.menu_item(tr("Export documentation...")).clicked() {
+                                    self.export_docs(ui);
+                                }
+                                if ui.menu_item(tr("Paste")).clicked() {
+                                    action = Some(SidebarAction::Paste(collection_root.clone()));
+                                }
+                                ui.menu_separator();
+                                if ui.menu_item(tr("Open in terminal")).clicked() {
+                                    action = Some(SidebarAction::OpenTerminal(
+                                        collection_root.clone(),
+                                    ));
+                                }
+                                if ui.menu_item(tr("Show in folder")).clicked() {
+                                    action = Some(SidebarAction::ShowInFolder(
+                                        collection_root.clone(),
+                                    ));
+                                }
+                                if ui.menu_item(tr("Collection settings")).clicked() {
+                                    action = Some(SidebarAction::CollectionSettings);
+                                }
+                                if ui.menu_item(tr("Refresh collection")).clicked() {
+                                    action = Some(SidebarAction::Refresh);
+                                }
+                            });
+                        }
+                        if search.is_empty() {
+                            if let Some(dragged) = ui
+                                .drop_target::<DraggedItem>(&root_response)
+                                .drop()
+                            {
+                                if dragged.path != collection_root {
+                                    action = Some(SidebarAction::Move {
+                                        source: dragged.path,
+                                        is_folder: dragged.is_folder,
+                                        target_dir: collection_root.clone(),
+                                        position: InsertPosition::End,
+                                    });
+                                }
+                            }
+                        }
+                        if items.is_empty() {
+                            ui.row().w_fill().h(ROW_HEIGHT).pl(24.0).children(|ui| {
+                                ui.text(tr("No requests yet.")).muted().text_sm();
+                            });
+                        } else if open {
+                            render_level(
+                                ui,
+                                &mut items,
+                                1,
+                                &mut collapsed,
+                                &mut selected,
+                                &search,
+                                &mut action,
+                            );
+                        }
+                    });
+                // The blank area below the tree also accepts a drag, moving
+                // the item back to the collection root.
+                if search.is_empty() {
+                    if let Some(dragged) = ui.drop_target::<DraggedItem>(&scroll_response).drop() {
+                        if dragged.path != collection_root {
+                            action = Some(SidebarAction::Move {
+                                source: dragged.path,
+                                is_folder: dragged.is_folder,
+                                target_dir: collection_root.clone(),
+                                position: InsertPosition::End,
+                            });
+                        }
                     }
                 }
+                self.collection_collapsed = !open;
+                self.collapsed = collapsed;
                 if let Some(path) = selected {
                     if self.selected.as_ref() != Some(&path) {
                         self.open_request(path);
                     }
                 }
                 if let Some(action) = action {
-                    match action {
-                        SidebarAction::NewRequest(parent) => {
-                            self.new_item_parent = parent;
-                            self.new_item_kind = 0;
-                            self.new_item_name.clear();
-                            ui.open_dialog("new-item");
-                        }
-                        SidebarAction::NewFolder(parent) => {
-                            self.new_item_parent = parent;
-                            self.new_item_kind = 1;
-                            self.new_item_name.clear();
-                            ui.open_dialog("new-item");
-                        }
-                        SidebarAction::Toggle(path) => {
-                            if !self.collapsed.remove(&path) {
-                                self.collapsed.insert(path);
-                            }
-                        }
-                        SidebarAction::Rename(path, is_folder) => {
-                            let name = self.display_name(&path);
-                            self.pending_rename = Some((path, is_folder));
-                            self.rename_name = name;
-                            ui.open_dialog("rename-item");
-                        }
-                        SidebarAction::Duplicate(path) => match duplicate_request(&path) {
-                            Ok(new_path) => {
-                                self.reload_collection();
-                                self.open_request(new_path);
-                                self.set_status("Request duplicated", false);
-                            }
-                            Err(error) => {
-                                self.set_status(format!("Could not duplicate: {error}"), true)
-                            }
-                        },
-                        SidebarAction::Delete(path, is_folder) => {
-                            self.pending_delete = Some((path, is_folder));
-                            ui.open_dialog("delete-item");
-                        }
-                        SidebarAction::FolderSettings(path) => {
-                            self.open_settings(SettingsTarget::Folder(path));
-                        }
-                        SidebarAction::RunFolder(path) => {
-                            let label = self.display_name(&path);
-                            let waker = ui.waker();
-                            self.start_runner(path, label, waker);
-                        }
-                        SidebarAction::GenerateCode(path) => {
-                            self.open_generate_code(ui, path);
-                        }
-                    }
+                    self.apply_sidebar_action(ui, action);
+                }
+                if let Some((path, is_folder)) = ui
+                    .drag_payload::<DraggedItem>()
+                    .map(|dragged| (dragged.path.clone(), dragged.is_folder))
+                {
+                    let name = self.display_name(&path);
+                    ui.drag_preview(|ui| {
+                        let muted = ui.theme().muted_foreground;
+                        ui.row().gap(6).items_center().children(|ui| {
+                            ui.icon(if is_folder {
+                                IconName::Folder
+                            } else {
+                                IconName::File
+                            })
+                            .size(14)
+                            .text_color(muted);
+                            ui.text(name).text_sm();
+                        });
+                    });
                 }
             });
     }
 
+    fn apply_sidebar_action(&mut self, ui: &mut Ui<'_>, action: SidebarAction) {
+        match action {
+            SidebarAction::NewRequest(parent) => {
+                self.new_item_parent = parent;
+                self.new_item_kind = 0;
+                self.new_item_name.clear();
+                ui.open_dialog("new-item");
+            }
+            SidebarAction::NewFolder(parent) => {
+                self.new_item_parent = parent;
+                self.new_item_kind = 1;
+                self.new_item_name.clear();
+                ui.open_dialog("new-item");
+            }
+            SidebarAction::Toggle(path) => {
+                if !self.collapsed.remove(&path) {
+                    self.collapsed.insert(path);
+                }
+            }
+            SidebarAction::Rename(path, is_folder) => {
+                let name = self.display_name(&path);
+                self.pending_rename = Some((path, is_folder));
+                self.rename_name = name;
+                ui.open_dialog("rename-item");
+            }
+            SidebarAction::Duplicate(path) => match duplicate_item(&path) {
+                Ok(new_path) => {
+                    self.reload_collection();
+                    self.collapsed.clear();
+                    if new_path.is_file() {
+                        self.open_request(new_path);
+                    }
+                    self.set_status("Item cloned", false);
+                }
+                Err(error) => self.set_status(format!("Could not clone: {error}"), true),
+            },
+            SidebarAction::Delete(path, is_folder) => {
+                self.pending_delete = Some((path, is_folder));
+                ui.open_dialog("delete-item");
+            }
+            SidebarAction::FolderSettings(path) => {
+                self.open_settings(SettingsTarget::Folder(path));
+            }
+            SidebarAction::CollectionSettings => {
+                self.open_settings(SettingsTarget::Collection);
+            }
+            SidebarAction::RunFolder(path) => {
+                let label = self.display_name(&path);
+                let waker = ui.waker();
+                self.start_runner(path, label, waker);
+            }
+            SidebarAction::RunCollection => {
+                let target = self
+                    .collection
+                    .as_ref()
+                    .map(|collection| collection.root.clone());
+                if let Some(target) = target {
+                    let label = self
+                        .collection
+                        .as_ref()
+                        .map(|collection| collection.name().to_string())
+                        .unwrap_or_else(|| "Collection".to_string());
+                    let waker = ui.waker();
+                    self.start_runner(target, label, waker);
+                }
+            }
+            SidebarAction::GenerateCode(path) => {
+                self.open_generate_code(ui, path);
+            }
+            SidebarAction::Move {
+                source,
+                is_folder,
+                target_dir,
+                position,
+            } => match move_item(&source, &target_dir, position) {
+                Ok(new_path) => {
+                    self.reload_collection();
+                    self.remap_paths(&source, &new_path, is_folder);
+                    self.collapsed.clear();
+                    self.collapsed.remove(&target_dir);
+                    self.set_status("Moved", false);
+                }
+                Err(error) => self.set_status(format!("Could not move: {error}"), true),
+            },
+            SidebarAction::Copy(path, is_folder) => {
+                self.item_clipboard = Some((path, is_folder));
+                self.set_status("Copied", false);
+            }
+            SidebarAction::Paste(target_dir) => {
+                let Some((source, _)) = self.item_clipboard.clone() else {
+                    self.set_status("Nothing to paste; copy an item first", true);
+                    return;
+                };
+                match paste_item(&source, &target_dir) {
+                    Ok(new_path) => {
+                        self.reload_collection();
+                        self.collapsed.remove(&target_dir);
+                        if new_path.is_file() {
+                            self.open_request(new_path);
+                        }
+                        self.set_status("Pasted", false);
+                    }
+                    Err(error) => self.set_status(format!("Could not paste: {error}"), true),
+                }
+            }
+            SidebarAction::CopyUrl(path) => {
+                if let Some(request) = self
+                    .collection
+                    .as_ref()
+                    .and_then(|collection| collection.find(&path))
+                    .and_then(|item| item.request.as_ref())
+                {
+                    let url = request.url.clone();
+                    ui.copy_text(url);
+                    self.set_status("Request URL copied", false);
+                }
+            }
+            SidebarAction::ShowInFolder(path) => {
+                if let Err(error) = reveal_in_folder(&path) {
+                    self.set_status(error, true);
+                }
+            }
+            SidebarAction::OpenTerminal(path) => {
+                let dir = if path.is_dir() {
+                    path
+                } else {
+                    path.parent().map(Path::to_path_buf).unwrap_or(path)
+                };
+                self.open_terminal_at(dir);
+            }
+            SidebarAction::Refresh => self.reload_collection(),
+        }
+    }
+
+    /// Opens the save dialog for a Markdown export of the collection docs.
+    pub(crate) fn export_docs(&mut self, ui: &mut Ui<'_>) {
+        let Some(collection) = &self.collection else {
+            return;
+        };
+        let name = sanitize_file_name(collection.name());
+        ui.show_file_dialog(
+            "export-docs",
+            FileDialog::save_file()
+                .title("Export documentation")
+                .filter("Markdown", &["md"])
+                .directory(collection.root.clone())
+                .file_name(format!("{name}.md")),
+        );
+    }
 }
 
 pub(crate) fn item_matches(item: &Item, query: &str) -> bool {
@@ -335,8 +538,7 @@ pub(crate) fn item_matches(item: &Item, query: &str) -> bool {
         || item.children.iter().any(|child| item_matches(child, query))
 }
 
-/// One level of the collection tree. Rows live in a reorderable list, so
-/// dragging reorders within the level (disabled while filtering).
+/// One level of the collection tree.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_level(
     ui: &mut Ui<'_>,
@@ -346,49 +548,116 @@ pub(crate) fn render_level(
     selected: &mut Option<PathBuf>,
     search: &str,
     action: &mut Option<SidebarAction>,
-    order_changed: &mut bool,
 ) {
-    if !search.trim().is_empty() {
-        for item in items.iter_mut() {
-            if item_matches(item, search) {
-                render_row(
-                    ui,
-                    item,
-                    depth,
-                    collapsed,
-                    selected,
-                    search,
-                    action,
-                    None,
-                    order_changed,
-                );
-            }
+    for item in items.iter_mut() {
+        if !search.is_empty() && !item_matches(item, search) {
+            continue;
         }
-        return;
-    }
-    let moved = ui
-        .reorderable(items, |item| item.path.clone())
-        .w_fill()
-        .show(|ui, item, response| {
-            render_row(
-                ui,
-                item,
-                depth,
-                collapsed,
-                selected,
-                search,
-                action,
-                Some(*response),
-                order_changed,
-            );
-        });
-    if moved.is_some() {
-        *order_changed = true;
+        render_row(
+            ui, item, depth, collapsed, selected, search, action,
+        );
     }
 }
 
-/// One tree row. `response` comes from the reorderable list when reordering
-/// is on; otherwise the row makes its own response.
+/// The menu of a folder row, shared by its right-click menu and the `⋮`
+/// button at the end of the row.
+fn folder_menu(
+    ui: &mut Ui<'_>,
+    item: &Item,
+    open: bool,
+    action: &mut Option<SidebarAction>,
+) {
+    if ui.menu_item(tr("New request")).clicked() {
+        *action = Some(SidebarAction::NewRequest(item.path.clone()));
+    }
+    if ui.menu_item(tr("New folder")).clicked() {
+        *action = Some(SidebarAction::NewFolder(item.path.clone()));
+    }
+    if ui
+        .menu_item(if open { tr("Collapse") } else { tr("Expand") })
+        .clicked()
+    {
+        *action = Some(SidebarAction::Toggle(item.path.clone()));
+    }
+    ui.menu_separator();
+    if ui.menu_item(tr("Run folder")).clicked() {
+        *action = Some(SidebarAction::RunFolder(item.path.clone()));
+    }
+    if ui.menu_item(tr("Clone")).clicked() {
+        *action = Some(SidebarAction::Duplicate(item.path.clone()));
+    }
+    if ui.menu_item(tr("Copy")).clicked() {
+        *action = Some(SidebarAction::Copy(item.path.clone(), true));
+    }
+    if ui.menu_item(tr("Paste")).clicked() {
+        *action = Some(SidebarAction::Paste(item.path.clone()));
+    }
+    if ui.menu_item(tr("Rename")).clicked() {
+        *action = Some(SidebarAction::Rename(item.path.clone(), true));
+    }
+    ui.menu_separator();
+    if ui.menu_item(tr("Open in terminal")).clicked() {
+        *action = Some(SidebarAction::OpenTerminal(item.path.clone()));
+    }
+    if ui.menu_item(tr("Show in folder")).clicked() {
+        *action = Some(SidebarAction::ShowInFolder(item.path.clone()));
+    }
+    if ui.menu_item(tr("Settings")).clicked() {
+        *action = Some(SidebarAction::FolderSettings(item.path.clone()));
+    }
+    ui.menu_separator();
+    if ui.menu_item(tr("Delete")).danger().clicked() {
+        *action = Some(SidebarAction::Delete(item.path.clone(), true));
+    }
+}
+
+/// The menu of a request row, shared by its right-click menu and its `⋮`
+/// button.
+fn request_menu(
+    ui: &mut Ui<'_>,
+    item: &Item,
+    selected: &mut Option<PathBuf>,
+    action: &mut Option<SidebarAction>,
+) {
+    if ui.menu_item(tr("Open")).clicked() {
+        *selected = Some(item.path.clone());
+    }
+    if ui.menu_item(tr("Generate Code")).clicked() {
+        *action = Some(SidebarAction::GenerateCode(item.path.clone()));
+    }
+    if let Some(parent) = item.path.parent().map(Path::to_path_buf) {
+        if ui.menu_item(tr("New request here")).clicked() {
+            *action = Some(SidebarAction::NewRequest(parent));
+        }
+    }
+    ui.menu_separator();
+    if ui.menu_item(tr("Clone")).clicked() {
+        *action = Some(SidebarAction::Duplicate(item.path.clone()));
+    }
+    if ui.menu_item(tr("Copy")).clicked() {
+        *action = Some(SidebarAction::Copy(item.path.clone(), false));
+    }
+    if let Some(parent) = item.path.parent().map(Path::to_path_buf) {
+        if ui.menu_item(tr("Paste")).clicked() {
+            *action = Some(SidebarAction::Paste(parent));
+        }
+    }
+    if ui.menu_item(tr("Rename")).clicked() {
+        *action = Some(SidebarAction::Rename(item.path.clone(), false));
+    }
+    if ui.menu_item(tr("Copy URL")).clicked() {
+        *action = Some(SidebarAction::CopyUrl(item.path.clone()));
+    }
+    ui.menu_separator();
+    if ui.menu_item(tr("Show in folder")).clicked() {
+        *action = Some(SidebarAction::ShowInFolder(item.path.clone()));
+    }
+    if ui.menu_item(tr("Delete")).danger().clicked() {
+        *action = Some(SidebarAction::Delete(item.path.clone(), false));
+    }
+}
+
+/// One tree row.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_row(
     ui: &mut Ui<'_>,
@@ -398,8 +667,6 @@ pub(crate) fn render_row(
     selected: &mut Option<PathBuf>,
     search: &str,
     action: &mut Option<SidebarAction>,
-    given: Option<Response>,
-    order_changed: &mut bool,
 ) {
     let t = ui.theme();
     let is_selected = selected.as_ref() == Some(&item.path);
@@ -407,6 +674,7 @@ pub(crate) fn render_row(
         // A search shows the matching items wherever they live, so folders
         // open themselves while filtering.
         let open = !search.trim().is_empty() || !collapsed.contains(&item.path);
+        let mut show_menu = false;
         let (_, row_response) = ui
             .row()
             .w_fill()
@@ -430,57 +698,70 @@ pub(crate) fn render_row(
                         .size(16)
                         .text_color(Color::hex(0xa0a0a0));
                         ui.text(item.name.clone()).truncate();
+                        ui.spacer();
+                        let trigger = ui
+                            .button("⋮")
+                            .ghost()
+                            .small()
+                            .tooltip(tr("More actions"))
+                            .response();
+                        if trigger.clicked() {
+                            show_menu = true;
+                        }
+                        ui.dropdown_menu(&trigger).children(|ui| {
+                            folder_menu(ui, item, open, action);
+                        });
                     });
             });
-        // The click lands on the row itself; the reorderable list that holds
-        // it only reports the drag, so both answers are needed.
-        let clicked = row_response.clicked() || given.is_some_and(|r| r.clicked());
-        let secondary = row_response.secondary_clicked()
-            || given.is_some_and(|r| r.secondary_clicked());
-        if clicked && !collapsed.remove(&item.path) {
+        let clicked = row_response.clicked();
+        let secondary = row_response.secondary_clicked();
+        if clicked && !show_menu && !secondary && !collapsed.remove(&item.path) {
             collapsed.insert(item.path.clone());
+        }
+        if search.is_empty() {
+            ui.drag_source(&row_response, || DraggedItem {
+                path: item.path.clone(),
+                is_folder: true,
+            });
         }
         if secondary {
             ui.context_menu(&row_response).children(|ui| {
-                if ui.menu_item(tr("New request")).clicked() {
-                    *action = Some(SidebarAction::NewRequest(item.path.clone()));
-                }
-                if ui.menu_item(tr("New folder")).clicked() {
-                    *action = Some(SidebarAction::NewFolder(item.path.clone()));
-                }
-                if ui
-                    .menu_item(if open { tr("Collapse") } else { tr("Expand") })
-                    .clicked()
-                {
-                    *action = Some(SidebarAction::Toggle(item.path.clone()));
-                }
-                ui.menu_separator();
-                if ui.menu_item(tr("Run folder")).clicked() {
-                    *action = Some(SidebarAction::RunFolder(item.path.clone()));
-                }
-                if ui.menu_item(tr("Rename")).clicked() {
-                    *action = Some(SidebarAction::Rename(item.path.clone(), true));
-                }
-                if ui.menu_item(tr("Settings")).clicked() {
-                    *action = Some(SidebarAction::FolderSettings(item.path.clone()));
-                }
-                ui.menu_separator();
-                if ui.menu_item(tr("Delete")).danger().clicked() {
-                    *action = Some(SidebarAction::Delete(item.path.clone(), true));
-                }
+                folder_menu(ui, item, open, action);
             });
         }
         if open {
-            render_level(
-                ui,
-                &mut item.children,
-                depth + 1,
-                collapsed,
-                selected,
-                search,
-                action,
-                order_changed,
-            );
+            let (_, children_response) = ui
+                .column()
+                .w_fill()
+                .children_with_response(|ui| {
+                    render_level(ui, &mut item.children, depth + 1, collapsed, selected, search, action);
+                });
+            if search.is_empty() {
+                if let Some(dragged) =
+                    ui.drop_target::<DraggedItem>(&children_response).drop()
+                {
+                    if dragged.path != item.path {
+                        *action = Some(SidebarAction::Move {
+                            source: dragged.path,
+                            is_folder: dragged.is_folder,
+                            target_dir: item.path.clone(),
+                            position: InsertPosition::End,
+                        });
+                    }
+                }
+            }
+        }
+        if search.is_empty() {
+            if let Some(dragged) = ui.drop_target::<DraggedItem>(&row_response).drop() {
+                if dragged.path != item.path {
+                    *action = Some(SidebarAction::Move {
+                        source: dragged.path,
+                        is_folder: dragged.is_folder,
+                        target_dir: item.path.clone(),
+                        position: InsertPosition::End,
+                    });
+                }
+            }
         }
     } else {
         let method = item
@@ -496,6 +777,7 @@ pub(crate) fn render_row(
             method.clone()
         }
         .to_uppercase();
+        let mut show_menu = false;
         let (_, row_response) = ui
             .row()
             .w_fill()
@@ -517,52 +799,57 @@ pub(crate) fn render_row(
                             .w(34.0)
                             .text_color(method_color(&t, &method));
                         ui.text(item.name.clone()).truncate();
+                        ui.spacer();
+                        let trigger = ui
+                            .button("⋮")
+                            .ghost()
+                            .small()
+                            .tooltip(tr("More actions"))
+                            .response();
+                        if trigger.clicked() {
+                            show_menu = true;
+                        }
+                        ui.dropdown_menu(&trigger).children(|ui| {
+                            request_menu(ui, item, selected, action);
+                        });
                     });
             });
-        // The click lands on the row itself; the reorderable list that holds
-        // it only reports the drag, so both answers are needed.
-        let clicked = row_response.clicked() || given.is_some_and(|r| r.clicked());
-        let secondary = row_response.secondary_clicked()
-            || given.is_some_and(|r| r.secondary_clicked());
-        if clicked || secondary {
+        let clicked = row_response.clicked();
+        let secondary = row_response.secondary_clicked();
+        if secondary || (clicked && !show_menu) {
             *selected = Some(item.path.clone());
+        }
+        if search.is_empty() {
+            ui.drag_source(&row_response, || DraggedItem {
+                path: item.path.clone(),
+                is_folder: false,
+            });
         }
         if secondary {
             ui.context_menu(&row_response).children(|ui| {
-                if ui.menu_item(tr("Open")).clicked() {
-                    *selected = Some(item.path.clone());
-                }
-                if ui.menu_item(tr("Generate Code")).clicked() {
-                    *action = Some(SidebarAction::GenerateCode(item.path.clone()));
-                }
-                if let Some(parent) = item.path.parent().map(Path::to_path_buf) {
-                    if ui.menu_item(tr("New request here")).clicked() {
-                        *action = Some(SidebarAction::NewRequest(parent));
-                    }
-                }
-                ui.menu_separator();
-                if ui.menu_item(tr("Duplicate")).clicked() {
-                    *action = Some(SidebarAction::Duplicate(item.path.clone()));
-                }
-                if ui.menu_item(tr("Rename")).clicked() {
-                    *action = Some(SidebarAction::Rename(item.path.clone(), false));
-                }
-                ui.menu_separator();
-                if ui.menu_item(tr("Delete")).danger().clicked() {
-                    *action = Some(SidebarAction::Delete(item.path.clone(), false));
-                }
+                request_menu(ui, item, selected, action);
             });
         }
-    }
-}
-
-/// Persists rows whose `seq` changed after a drag, level by level.
-pub(crate) fn persist_seq_diff(old: &[Item], new: &[Item], changed: &mut bool) {
-    for (o, n) in old.iter().zip(new.iter()) {
-        if o.seq != n.seq && save_item_seq(n).is_ok() {
-            *changed = true;
+        if search.is_empty() {
+            let mut target = ui.drop_target::<DraggedItem>(&row_response);
+            let relative = target.pointer_relative().map(|(_, y)| y);
+            if let Some(dragged) = target.drop() {
+                if dragged.path != item.path {
+                    if let Some(parent) = item.path.parent().map(Path::to_path_buf) {
+                        let position = if relative.is_some_and(|y| y < 0.5) {
+                            InsertPosition::Before(item.path.clone())
+                        } else {
+                            InsertPosition::After(item.path.clone())
+                        };
+                        *action = Some(SidebarAction::Move {
+                            source: dragged.path,
+                            is_folder: dragged.is_folder,
+                            target_dir: parent,
+                            position,
+                        });
+                    }
+                }
+            }
         }
-        persist_seq_diff(&o.children, &n.children, changed);
     }
 }
-

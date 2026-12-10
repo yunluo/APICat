@@ -90,6 +90,9 @@ pub struct Settings {
     pub horizontal_layout: bool,
     /// Open the collection's first request when it loads.
     pub open_first_request: bool,
+    /// The shell the built-in terminal starts: a program or full command line.
+    /// `pwsh` by default, falling back to Windows PowerShell when it is absent.
+    pub terminal_shell: String,
 }
 
 impl Default for Settings {
@@ -102,6 +105,7 @@ impl Default for Settings {
             font_size: 13.0,
             horizontal_layout: true,
             open_first_request: true,
+            terminal_shell: "pwsh".to_string(),
         }
     }
 }

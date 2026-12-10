@@ -247,6 +247,18 @@ impl BrunoApp {
                             self.start_runner(target, label, waker);
                         }
                     }
+                    if ui.menu_item(tr("Open in terminal")).clicked() {
+                        let target = self
+                            .collection
+                            .as_ref()
+                            .map(|collection| collection.root.clone());
+                        if let Some(target) = target {
+                            self.open_terminal_at(target);
+                        }
+                    }
+                    if ui.menu_item(tr("Export documentation...")).clicked() {
+                        self.export_docs(ui);
+                    }
                     if ui.menu_item(tr("History")).clicked() {
                         ui.open_dialog("history");
                     }
@@ -262,7 +274,24 @@ impl BrunoApp {
                     }
                 });
                 ui.spacer();
-                // Right: runner, git, environment selector.
+                // Right: runner, terminal, git, environment selector.
+                if ui
+                    .button("")
+                    .icon(IconName::Terminal)
+                    .icon_only()
+                    .ghost()
+                    .small()
+                    .tooltip(tr("Terminal"))
+                    .clicked()
+                {
+                    let target = self
+                        .collection
+                        .as_ref()
+                        .map(|collection| collection.root.clone());
+                    if let Some(target) = target {
+                        self.open_terminal_at(target);
+                    }
+                }
                 if ui
                     .button(tr("Runner"))
                     .ghost()

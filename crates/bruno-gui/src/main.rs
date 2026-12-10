@@ -15,11 +15,12 @@ use std::sync::Arc;
 use bruno_core::collection::{
     all_requests, collection_file, create_collection, create_collection_with_format,
     create_environment, create_folder, create_request, delete_environment, delete_folder,
-    delete_request, duplicate_request, folder_file, load_collection, rename_collection,
-    rename_environment, rename_folder, rename_request, save_collection_config, save_defaults,
-    save_environment, save_item_seq, save_request,
+    delete_request, duplicate_item, folder_file, load_collection, move_item, paste_item,
+    rename_collection, rename_environment, rename_folder, rename_request, sanitize_file_name,
+    save_collection_config, save_defaults, save_environment, save_request, InsertPosition,
 };
 use bruno_core::cookies;
+use bruno_core::docs::collection_markdown;
 use bruno_core::git;
 use crate::request::{request_panel, url_bar};
 use crate::response::{response_panel, ResponseFormat};
@@ -53,14 +54,16 @@ mod runner;
 mod send;
 mod sidebar;
 mod tabs;
+mod terminal;
 mod theme;
+use terminal::TerminalState;
 use bruno_core::theme::{
     create_theme_file, entries as theme_entries, import_vscode, themes_dir, ResolvedColors,
     ThemeSet,
 };
 use cpui::{
     Align, App, AppControl, Appearance, Color, FileDialog, FileDialogOutcome, IconName, Key, Options,
-    Response, Shortcut, Theme, Ui, Waker,
+    Shortcut, Theme, Ui, Waker,
 };
 use i18n::tr;
 
@@ -84,8 +87,6 @@ enum EditorAction {
     None,
     Save,
     Send,
-    /// The user asked to cancel the running request.
-    Cancel,
     /// The user asked for the Generate Code dialog for this request.
     GenerateCode,
 }
@@ -106,8 +107,25 @@ enum SidebarAction {
     Duplicate(PathBuf),
     Delete(PathBuf, bool),
     FolderSettings(PathBuf),
+    CollectionSettings,
     RunFolder(PathBuf),
+    RunCollection,
     GenerateCode(PathBuf),
+    /// Move a request or folder into a folder, at a position among siblings.
+    Move {
+        source: PathBuf,
+        is_folder: bool,
+        target_dir: PathBuf,
+        position: InsertPosition,
+    },
+    /// Remember an item for Paste.
+    Copy(PathBuf, bool),
+    /// Copy the remembered item into a folder.
+    Paste(PathBuf),
+    CopyUrl(PathBuf),
+    ShowInFolder(PathBuf),
+    OpenTerminal(PathBuf),
+    Refresh,
 }
 
 /// Which collection item the settings dialog is editing.
@@ -136,18 +154,12 @@ struct Editor {
     response: Option<RequestRun>,
     /// The selected representation of the response body.
     response_format: ResponseFormat,
-    /// Whether the body is shown as a rendered preview instead of source.
-    response_preview: bool,
-    /// Expanded nodes of the JSON/XML preview, keyed by path.
-    response_expanded: HashSet<String>,
     /// Server-sent events received while the request is streaming.
     events: Vec<SseEvent>,
     /// GraphQL schema from introspection, after a successful send.
     gql_schema: Option<GqlSchema>,
     gql_schema_error: Option<String>,
     gql_schema_search: String,
-    /// The decoded bitmap when the response body is an image.
-    response_image: Option<cpui::Bitmap>,
     /// Which half the Script tab shows: 0 = pre request, 1 = post response.
     script_tab: usize,
     /// Whether the Docs tab shows the rendered Markdown instead of the editor.
@@ -174,13 +186,10 @@ impl Editor {
             response_search: String::new(),
             response: None,
             response_format: ResponseFormat::Json,
-            response_preview: false,
-            response_expanded: HashSet::new(),
             events: Vec::new(),
             gql_schema: None,
             gql_schema_error: None,
             gql_schema_search: String::new(),
-            response_image: None,
             script_tab: 0,
             docs_preview: true,
             bulk_edit: 0,
@@ -322,6 +331,11 @@ struct BrunoApp {
     generate_code_interpolate: bool,
     generate_code_text: String,
     generate_code_path: Option<PathBuf>,
+    /// The built-in terminal panel and its shell session.
+    terminal_active: bool,
+    terminal: TerminalState,
+    /// An item copied from the sidebar, ready to paste into a folder.
+    item_clipboard: Option<(PathBuf, bool)>,
 }
 
 impl BrunoApp {
@@ -407,6 +421,9 @@ impl BrunoApp {
             generate_code_interpolate: true,
             generate_code_text: String::new(),
             generate_code_path: None,
+            terminal_active: false,
+            terminal: TerminalState::default(),
+            item_clipboard: None,
         };
         if let Some(path) = initial {
             app.open_collection_path(&path);
@@ -420,6 +437,10 @@ impl BrunoApp {
     }
 
     fn main_panel(&mut self, ui: &mut Ui<'_>) {
+        if self.terminal_active {
+            self.terminal_panel(ui);
+            return;
+        }
         if self.runner_active && self.runner.is_some() {
             self.runner_panel(ui);
             return;
@@ -463,7 +484,7 @@ impl BrunoApp {
             } as u32;
             // The method/URL/send row spans the full width above both panes,
             // as in the official layout.
-            let url_action = url_bar(ui, editor, sending_here);
+            let url_action = url_bar(ui, editor);
             let mut tab_action = EditorAction::None;
             if layout_horizontal {
                 ui.resizable(split_horizontal)
@@ -501,9 +522,6 @@ impl BrunoApp {
                 let waker = ui.waker();
                 self.send_current(waker);
             }
-            EditorAction::Cancel => {
-                self.cancel_send();
-            }
             EditorAction::GenerateCode => {
                 if let Some(path) = self.active_editor().map(|editor| editor.path.clone()) {
                     self.open_generate_code(ui, path);
@@ -525,9 +543,26 @@ impl BrunoApp {
 
 impl App for BrunoApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
+        self.terminal.poll();
         self.poll_send();
         self.poll_runner();
         self.poll_git();
+        if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("export-docs") {
+            if let Some(path) = paths.first() {
+                if let Some(collection) = &self.collection {
+                    let markdown = collection_markdown(collection);
+                    match std::fs::write(path, markdown) {
+                        Ok(()) => self.set_status(
+                            format!("Documentation exported to {}", path.display()),
+                            false,
+                        ),
+                        Err(error) => {
+                            self.set_status(format!("Could not export docs: {error}"), true)
+                        }
+                    }
+                }
+            }
+        }
         if let Some(outcome) = ui.file_dialog_outcome("open-collection") {
             match outcome {
                 FileDialogOutcome::Chosen(paths) => {
@@ -610,6 +645,15 @@ impl App for BrunoApp {
         if ui.shortcut_pressed(Shortcut::command(',')) {
             ui.open_dialog("preferences");
         }
+        if ui.shortcut_pressed(Shortcut::command('t')) {
+            let target = self
+                .collection
+                .as_ref()
+                .map(|collection| collection.root.clone())
+                .or_else(|| std::env::current_dir().ok())
+                .unwrap_or_default();
+            self.open_terminal_at(target);
+        }
         if ui.shortcut_pressed(Shortcut::command('f').shift()) && self.collection.is_some() {
             self.global_search_open = true;
             ui.open_dialog("global-search");
@@ -658,6 +702,11 @@ impl App for BrunoApp {
             ui.request_repaint_after(std::time::Duration::from_millis(16));
             self.repaint_frames -= 1;
         }
+        // A running terminal command writes to a pipe, which cannot wake the
+        // window: poll it on a short timer until it exits.
+        if self.terminal.running {
+            ui.request_repaint_after(std::time::Duration::from_millis(30));
+        }
 
         let t = ui.theme();
         ui.column()
@@ -685,6 +734,7 @@ impl App for BrunoApp {
     }
 
     fn update(&mut self, app: &mut AppControl<'_>) {
+        self.terminal.poll();
         self.poll_send();
         self.poll_runner();
         self.poll_git();

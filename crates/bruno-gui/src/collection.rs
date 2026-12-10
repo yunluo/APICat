@@ -15,6 +15,7 @@ impl BrunoApp {
 
 impl BrunoApp {
     pub(crate) fn open_request(&mut self, path: PathBuf) {
+        self.terminal_active = false;
         self.selected = Some(path.clone());
         if let Some(index) = self.editors.iter().position(|editor| editor.path == path) {
             self.active_tab = Some(index);
@@ -223,6 +224,28 @@ impl BrunoApp {
 }
 
 impl BrunoApp {
+    /// Follows open editors and the selection when an item moves on disk.
+    pub(crate) fn remap_paths(&mut self, old: &Path, new: &Path, is_folder: bool) {
+        for editor in &mut self.editors {
+            if editor.path == old {
+                editor.path = new.to_path_buf();
+            } else if is_folder {
+                if let Ok(rest) = editor.path.strip_prefix(old) {
+                    editor.path = new.join(rest);
+                }
+            }
+        }
+        if let Some(selected) = &mut self.selected {
+            if selected == old {
+                *selected = new.to_path_buf();
+            } else if is_folder {
+                if let Ok(rest) = selected.strip_prefix(old) {
+                    *selected = new.join(rest);
+                }
+            }
+        }
+    }
+
     /// The display name of a tree item, falling back to the file name.
     pub(crate) fn display_name(&self, path: &Path) -> String {
         self.collection

@@ -736,21 +736,231 @@ pub fn delete_folder(path: &Path) -> Result<()> {
     fs::remove_dir_all(path).with_context(|| format!("deleting {}", path.display()))
 }
 
-/// Copies a request next to the original with "` copy`" appended to its name.
-pub fn duplicate_request(path: &Path) -> Result<PathBuf> {
-    let mut request = read_request(path)?;
-    let dir = path.parent().unwrap_or(Path::new("."));
-    request.name = format!("{} copy", request.name);
-    request.seq = next_seq(dir);
+/// Where a moved or pasted item goes among the siblings of its new folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InsertPosition {
+    /// After every sibling.
+    End,
+    /// Directly before the sibling at this path.
+    Before(PathBuf),
+    /// Directly after the sibling at this path.
+    After(PathBuf),
+}
+
+fn yaml_collection_at(dir: &Path) -> bool {
+    is_yaml_collection(dir)
+        || find_collection_root(dir).is_some_and(|root| is_yaml_collection(&root))
+}
+
+/// A unique path inside `dir` for a moved file or folder. Requests keep their
+/// extension; folders get a " 2", " 3", ... suffix.
+fn unique_item_path(dir: &Path, source: &Path) -> PathBuf {
+    let Some(name) = source.file_name().and_then(|name| name.to_str()) else {
+        return dir.join("item");
+    };
+    if source.is_file() {
+        let extension = source
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .filter(|ext| matches!(*ext, "bru" | "yml" | "yaml"))
+            .unwrap_or("bru");
+        let stem = source
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("request");
+        return unique_path(dir, stem, extension);
+    }
+    let mut candidate = dir.join(name);
+    let mut index = 2;
+    while candidate.exists() {
+        candidate = dir.join(format!("{name} {index}"));
+        index += 1;
+    }
+    candidate
+}
+
+/// Moves a request or folder into `target_dir`, optionally at a position
+/// among its siblings, and renumbers the siblings' `seq` so the tree order
+/// sticks. Returns the item's new path.
+pub fn move_item(
+    source: &Path,
+    target_dir: &Path,
+    position: InsertPosition,
+) -> Result<PathBuf> {
+    ensure!(source.exists(), "the item to move does not exist");
+    ensure!(target_dir.is_dir(), "the destination is not a folder");
+    if source.is_dir() {
+        ensure!(
+            !target_dir.starts_with(source),
+            "a folder cannot be moved into itself"
+        );
+    }
+    let source_dir = source.parent().context("the item has no parent folder")?;
+    let target = if source_dir == target_dir {
+        source.to_path_buf()
+    } else {
+        let target = unique_item_path(target_dir, source);
+        fs::rename(source, &target).with_context(|| {
+            format!("moving {} to {}", source.display(), target.display())
+        })?;
+        target
+    };
+    // Rewrite every sibling's sequence in the new order. This reads the tree
+    // back from disk, so both `.bru` and YAML items update through their own
+    // serializers.
+    let yaml = yaml_collection_at(target_dir);
+    let mut items = load_items(target_dir, yaml)?;
+    if let Some(index) = items.iter().position(|item| item.path == target) {
+        let moved = items.remove(index);
+        let insert_at = match &position {
+            InsertPosition::End => items.len(),
+            InsertPosition::Before(before) => items
+                .iter()
+                .position(|item| &item.path == before)
+                .unwrap_or(items.len()),
+            InsertPosition::After(after) => items
+                .iter()
+                .position(|item| &item.path == after)
+                .map(|index| index + 1)
+                .unwrap_or(items.len()),
+        };
+        items.insert(insert_at, moved);
+        for (index, item) in items.iter_mut().enumerate() {
+            let seq = index as i64 + 1;
+            if item.seq != Some(seq) {
+                item.seq = Some(seq);
+                save_item_seq(item)?;
+            }
+        }
+    }
+    Ok(target)
+}
+
+fn copy_dir_all(from: &Path, to: &Path) -> Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let path = entry.path();
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir_all(&path, &target)?;
+        } else {
+            fs::copy(&path, &target)
+                .with_context(|| format!("copying {} to {}", path.display(), target.display()))?;
+        }
+    }
+    Ok(())
+}
+
+fn copy_request_to(source: &Path, target_dir: &Path, name: Option<&str>) -> Result<PathBuf> {
+    let mut request = read_request(source)?;
+    if let Some(name) = name {
+        request.name = name.to_string();
+    }
+    request.seq = next_seq(target_dir);
     let stem = sanitize_file_name(&request.name);
-    let extension = path
+    let extension = source
         .extension()
         .and_then(|ext| ext.to_str())
         .filter(|ext| matches!(*ext, "bru" | "yml" | "yaml"))
         .unwrap_or("bru");
-    let target = unique_path(dir, &stem, extension);
+    let target = unique_path(target_dir, &stem, extension);
     save_request(&target, &request)?;
     Ok(target)
+}
+
+fn copy_folder_to(source: &Path, target_dir: &Path, name: Option<&str>) -> Result<PathBuf> {
+    let defaults = {
+        let marker = folder_file(source);
+        if marker.is_file() {
+            read_defaults(&marker)?
+        } else {
+            RequestDefaults {
+                name: source
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("Folder")
+                    .to_string(),
+                ..RequestDefaults::default()
+            }
+        }
+    };
+    let folder_name = name.unwrap_or(&defaults.name).to_string();
+    let source_name = source
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("Folder");
+    let stem = if name.is_some() {
+        sanitize_file_name(&folder_name)
+    } else {
+        source_name.to_string()
+    };
+    let mut target = target_dir.join(&stem);
+    let mut index = 2;
+    while target.exists() {
+        target = target_dir.join(format!("{stem} {index}"));
+        index += 1;
+    }
+    copy_dir_all(source, &target)?;
+    let marker = folder_file(&target);
+    let mut defaults = if marker.is_file() {
+        read_defaults(&marker)?
+    } else {
+        defaults
+    };
+    defaults.name = folder_name;
+    defaults.seq = next_seq(target_dir);
+    save_defaults(&marker, &defaults, false)?;
+    Ok(target)
+}
+
+/// Copies an item next to the original with "` copy`" appended to its name.
+pub fn duplicate_item(path: &Path) -> Result<PathBuf> {
+    let dir = path.parent().context("the item has no parent folder")?;
+    if path.is_dir() {
+        let name = format!("{} copy", folder_display_name(path));
+        copy_folder_to(path, dir, Some(&name))
+    } else {
+        let request = read_request(path)?;
+        let name = format!("{} copy", request.name);
+        copy_request_to(path, dir, Some(&name))
+    }
+}
+
+/// Copies a request next to the original with "` copy`" appended to its name.
+pub fn duplicate_request(path: &Path) -> Result<PathBuf> {
+    duplicate_item(path)
+}
+
+fn folder_display_name(path: &Path) -> String {
+    let marker = folder_file(path);
+    if marker.is_file() {
+        if let Ok(defaults) = read_defaults(&marker) {
+            if !defaults.name.is_empty() {
+                return defaults.name;
+            }
+        }
+    }
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("Folder")
+        .to_string()
+}
+
+/// Copies an item into `target_dir`, keeping its name unless a file of that
+/// name already exists there. Used by the sidebar's Copy/Paste actions.
+pub fn paste_item(source: &Path, target_dir: &Path) -> Result<PathBuf> {
+    ensure!(source.exists(), "the copied item no longer exists");
+    ensure!(target_dir.is_dir(), "the destination is not a folder");
+    if source.is_dir() {
+        ensure!(
+            !target_dir.starts_with(source),
+            "a folder cannot be pasted into itself"
+        );
+        copy_folder_to(source, target_dir, None)
+    } else {
+        copy_request_to(source, target_dir, None)
+    }
 }
 
 /// Persists one item's `seq` to its file (request meta or folder marker).
@@ -883,6 +1093,59 @@ mod manage_tests {
         rename_collection(&root, "Renamed Collection").expect("rename collection");
         let collection = load_collection(&root).expect("load");
         assert_eq!(collection.config.name, "Renamed Collection");
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn moves_requests_between_folders_and_keeps_tree_order() {
+        let root = temp_collection();
+        let folder = root.join("group");
+        let first = root.join("First.bru");
+        let todo = root.join("Get todo.bru");
+
+        let moved = move_item(&first, &folder, InsertPosition::End).expect("move into folder");
+        assert!(moved.starts_with(&folder));
+        let collection = load_collection(&root).expect("load");
+        let group = collection
+            .items
+            .iter()
+            .find(|item| item.name == "Group")
+            .expect("group");
+        assert!(group.children.iter().any(|item| item.name == "First"));
+
+        let back = move_item(&moved, &root, InsertPosition::Before(todo.clone()))
+            .expect("move back");
+        assert_eq!(back, first);
+        let collection = load_collection(&root).expect("reload");
+        let names: Vec<&str> = collection.items.iter().map(|item| item.name.as_str()).collect();
+        assert_eq!(names, vec!["Group", "First", "Get todo"]);
+
+        // A folder can move into another folder, but not into itself.
+        let other = create_folder(&root, "Other").expect("other folder");
+        let nested = move_item(&folder, &other, InsertPosition::End).expect("move folder");
+        assert!(nested.starts_with(&other));
+        assert!(move_item(&other, &nested, InsertPosition::End).is_err());
+
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn clones_folders_and_pastes_items_into_folders() {
+        let root = temp_collection();
+        let folder = root.join("group");
+        let first = root.join("First.bru");
+
+        let clone = duplicate_item(&folder).expect("clone folder");
+        assert!(clone.is_dir());
+        assert!(clone.join("folder.bru").is_file());
+        let defaults = read_defaults(&clone.join("folder.bru")).expect("clone defaults");
+        assert_eq!(defaults.name, "Group copy");
+
+        let pasted = paste_item(&first, &folder).expect("paste request");
+        assert!(pasted.starts_with(&folder));
+        let pasted_request = read_request(&pasted).expect("pasted request");
+        assert_eq!(pasted_request.name, "First");
+
         fs::remove_dir_all(&root).ok();
     }
 
