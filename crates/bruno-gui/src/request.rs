@@ -120,39 +120,45 @@ pub(crate) fn kv_table_with(
         }
     }
     let last_index = rows.len();
-    // Header row, as in the official table.
+    // Header row, as in the official table. Its columns share the widths and
+    // the gaps of the row's inputs, so the columns line up with them.
     ui.row()
         .w_fill()
         .h(34)
+        .gap(6)
         .items_center()
         .border(1, t.border)
         .rounded(t.radius_sm)
         .children(|ui| {
+            // A cell must declare children to take its place in the row: a
+            // bare `ui.row().w(n)` never lands in the layout and collapses.
             if flags.checkbox {
-                ui.row().w(28);
+                ui.row().w(28).children(|_| {});
             }
-            ui.row().w(110).px(6).children(|ui| {
+            ui.row().w(104).px(6).children(|ui| {
                 ui.text(key_hint).text_sm().font_bold();
             });
             ui.row().w_fill().children(|ui| {
                 ui.text(value_hint).text_sm().font_bold();
             });
-            ui.row().w(120).px(6).children(|ui| {
+            ui.row().w(112).px(6).children(|ui| {
                 ui.text(tr("Description")).text_sm().font_bold();
             });
             if flags.delete {
-                ui.row().w(36);
+                ui.row().w(36).children(|_| {});
             }
         });
     let mut remove = None;
     for (index, row) in rows.iter_mut().enumerate() {
         // The blank row at the bottom has no delete button, as in the official.
         let blank = flags.add_row && index + 1 == last_index;
+        // The inputs sit apart with a small gap: a border around the whole
+        // row made them read as one strip stuck together.
         ui.row()
             .w_fill()
             .h(36)
+            .gap(6)
             .items_center()
-            .border(1, t.border)
             .children(|ui| {
                 if flags.checkbox {
                     ui.row().w(28).justify_center().children(|ui| {
@@ -172,7 +178,7 @@ pub(crate) fn kv_table_with(
                 };
                 if flags.delete {
                     if blank {
-                        ui.row().w(36);
+                        ui.row().w(36).children(|_| {});
                     } else if ui
                         .button("")
                         .icon(IconName::Trash)
@@ -266,26 +272,30 @@ pub(crate) fn assert_table(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>) {
     if !blank {
         rows.push(KeyValue::new("", ""));
     }
+    // Header row. Its columns share the widths and the gaps of the row's
+    // inputs, so the columns line up with them.
     ui.row()
         .w_fill()
         .h(34)
+        .gap(6)
         .items_center()
         .border(1, t.border)
         .rounded(t.radius_sm)
         .children(|ui| {
-            ui.row().w(196).px(6).children(|ui| {
+            ui.row().w(28).children(|_| {});
+            ui.row().w(162).px(6).children(|ui| {
                 ui.text(tr("Expr")).text_sm().font_bold();
             });
-            ui.row().w(150).px(6).children(|ui| {
+            ui.row().w(144).px(6).children(|ui| {
                 ui.text(tr("Operator")).text_sm().font_bold();
             });
             ui.row().w_fill().children(|ui| {
                 ui.text(tr("Value")).text_sm().font_bold();
             });
-            ui.row().w(150).px(6).children(|ui| {
+            ui.row().w(142).px(6).children(|ui| {
                 ui.text(tr("Description")).text_sm().font_bold();
             });
-            ui.row().w(36);
+            ui.row().w(36).children(|_| {});
         });
     let mut remove = None;
     for (index, row) in rows.iter_mut().enumerate() {
@@ -297,11 +307,13 @@ pub(crate) fn assert_table(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>) {
         let mut operator = operator;
         let mut operand = operand;
         let mut description = row.description.clone().unwrap_or_default();
+        // The inputs sit apart with a small gap: a border around the whole
+        // row made them read as one strip stuck together.
         ui.row()
             .w_fill()
             .h(36)
+            .gap(6)
             .items_center()
-            .border(1, t.border)
             .children(|ui| {
                 ui.row().w(28).justify_center().children(|ui| {
                     ui.checkbox(&mut row.enabled, "");
@@ -932,20 +944,20 @@ pub(crate) fn auth_tab(ui: &mut Ui<'_>, editor: &mut Editor) {
     );
 }
 
-/// One row of the auth form: the label on the left, the control beside it,
-/// so every mode lines up the same way.
+/// One field of the auth form: the label above a full-width control, as in
+/// the official auth tab.
 fn auth_row(
     ui: &mut Ui<'_>,
     label: &str,
     content: impl FnOnce(&mut Ui<'_>),
 ) {
-    ui.row().w_fill().gap(12).items_center().children(|ui| {
-        ui.text(label.to_string()).text_sm().muted().w(150.0);
+    ui.column().w_fill().gap(4).children(|ui| {
+        ui.text(label.to_string()).text_sm();
         content(ui);
     });
 }
 
-/// A text input whose value is masked until the eye beside it is pressed.
+/// A text input whose value is masked until the eye inside it is pressed.
 fn secret_value(
     ui: &mut Ui<'_>,
     value: &mut String,
@@ -953,7 +965,7 @@ fn secret_value(
     visible: &mut HashMap<String, bool>,
 ) {
     let shown = visible.get(key).copied().unwrap_or(false);
-    ui.row().w_fill().gap(6).items_center().children(|ui| {
+    ui.stack().w_fill().items_center().children(|ui| {
         let mut input = ui.text_input(value);
         if !shown {
             input = input.password();
@@ -967,6 +979,7 @@ fn secret_value(
             .ghost()
             .small()
             .tooltip(tr("Show or hide the value."))
+            .justify_self_end()
             .clicked()
         {
             if shown {
@@ -992,12 +1005,14 @@ pub(crate) fn auth_editor(
         modes.push(*mode);
     }
     let t = ui.theme();
+    // The mode box reads as a select, as in the official tab.
     let (_, trigger) = ui
         .row()
-        .px(8)
-        .h(28)
-        .gap(4)
+        .px(10)
+        .h(30)
+        .gap(8)
         .items_center()
+        .border(1, t.border)
         .rounded(t.radius_sm)
         .hover(|style| style.bg(t.muted))
         .children_with_response(|ui| {

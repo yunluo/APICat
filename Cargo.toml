@@ -3,7 +3,7 @@ members = ["crates/bruno-core", "crates/bruno-gui"]
 resolver = "2"
 
 [workspace.package]
-version = "0.1.16"
+version = "0.1.20"
 edition = "2021"
 rust-version = "1.89"
 license = "MIT"
@@ -13,7 +13,7 @@ anyhow = "1"
 base64 = "0.22"
 boa_engine = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
-cpui = { version = "0.2.0", features = ["jpeg", "webp"] }
+cpui = { version = "0.2.1", features = ["jpeg", "webp"] }
 dirs = "6"
 hex = "0.4"
 hmac = "0.12"

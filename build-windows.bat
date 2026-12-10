@@ -3,7 +3,7 @@ rem Build the Bruno desktop app for Windows x64 - no PowerShell required.
 rem Usage:   build-windows.bat [target]
 rem          build-windows.bat -v [target]   (show every rustc invocation)
 rem With no target, the build runs for the host triple directly, and the
-rem artifact is copied to dist\bruno.exe, the only delivery path.
+rem artifact is copied to dist\Bruno.exe, the only delivery path.
 
 setlocal enabledelayedexpansion
 set "VERBOSE="
@@ -39,7 +39,7 @@ if %errorlevel% neq 0 (
 )
 
 echo ---------------------------------------------------------------
-echo [2/3] Packaging: copy bruno.exe into dist\
+echo [2/3] Packaging: copy the binary into dist\ as Bruno.exe
 if not exist "dist" mkdir "dist"
 if "%TARGET%"=="" (
     set "OUT=%ROOT%target\release"
@@ -50,8 +50,10 @@ if not exist "%OUT%\bruno.exe" (
     echo Missing build artifact: %OUT%\bruno.exe
     exit /b 1
 )
-copy /Y "%OUT%\bruno.exe" "%ROOT%dist\bruno.exe" > nul
-echo Copied %OUT%\bruno.exe -^> %ROOT%dist\bruno.exe
+rem The filesystem keeps the old lowercase name on a plain copy, so delete first.
+del /q "%ROOT%dist\Bruno.exe" 2> nul
+copy /Y "%OUT%\bruno.exe" "%ROOT%dist\Bruno.exe" > nul
+echo Copied %OUT%\bruno.exe -^> %ROOT%dist\Bruno.exe
 
 echo ---------------------------------------------------------------
 echo [3/3] Artifacts written to %ROOT%dist

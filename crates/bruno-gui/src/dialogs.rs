@@ -207,11 +207,8 @@ impl BrunoApp {
         let mut changed = false;
         let mut copy = false;
         let mut close = false;
-        // A sheet instead of the small modal: the snippet needs room, and the
-        // sheet spans the window height.
-        ui.sheet("generate-code")
+        ui.dialog("generate-code")
             .title(tr("Generate Code"))
-            .size(620.0)
             .children(|ui| {
                 ui.row().w_fill().items_center().gap(8).children(|ui| {
                     if ui
@@ -509,62 +506,23 @@ impl BrunoApp {
             return;
         }
         let mut close = false;
-        // A sheet instead of the small modal: the sections sit in a tall
-        // panel, like a desktop app's settings window.
-        ui.sheet("preferences")
-            .title("Preferences")
-            .size(820.0)
-            .children(|ui| {
-                let t = ui.theme();
-                let tabs = prefs_tabs();
-                // The sections run down the left, as a desktop app's settings
-                // window does, with the section's content beside it.
-                ui.row().w_fill().gap(14).children(|ui| {
-                    ui.column().w(190.0).gap(2).children(|ui| {
-                        for (index, (_, label)) in tabs.iter().enumerate() {
-                            let selected = self.prefs_tab == index;
-                            let (_, row) = ui
-                                .row()
-                                .w_fill()
-                                .px(10)
-                                .h(30)
-                                .gap(8)
-                                .items_center()
-                                .rounded(t.radius_sm)
-                                .bg(if selected { t.muted } else { t.background })
-                                .children_with_response(|ui| {
-                                    ui.text(label.clone())
-                                        .text_sm()
-                                        .text_color(if selected {
-                                            t.foreground
-                                        } else {
-                                            t.muted_foreground
-                                        })
-                                        .font_bold();
-                                });
-                            if row.clicked() {
-                                self.prefs_tab = index;
-                            }
-                        }
-                    });
-                    ui.column().w(1).h_fill().bg(t.border);
-                    ui.column().w_fill().gap(8).children(|ui| {
-                        match self.prefs_tab {
-                            0 => self.prefs_general(ui),
-                            1 => self.prefs_themes(ui),
-                            2 => self.prefs_display(ui),
-                            3 => self.prefs_keybindings(ui),
-                            _ => self.prefs_about(ui),
-                        }
-                    });
-                });
-                ui.separator();
-                ui.row().justify_end().gap(8).children(|ui| {
-                    if ui.button(tr("Close")).outline().clicked() {
-                        close = true;
-                    }
-                });
+        ui.dialog("preferences").title("Preferences").children(|ui| {
+            let tabs = prefs_tabs();
+            ui.tabs(&mut self.prefs_tab, &tabs).line();
+            ui.separator();
+            match self.prefs_tab {
+                0 => self.prefs_general(ui),
+                1 => self.prefs_themes(ui),
+                2 => self.prefs_display(ui),
+                3 => self.prefs_keybindings(ui),
+                _ => self.prefs_about(ui),
+            }
+            ui.row().justify_end().gap(8).children(|ui| {
+                if ui.button(tr("Close")).outline().clicked() {
+                    close = true;
+                }
             });
+        });
         if close {
             ui.close_dialog("preferences");
         }

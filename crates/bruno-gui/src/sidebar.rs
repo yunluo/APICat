@@ -712,7 +712,7 @@ pub(crate) fn render_row(
                             });
                         } else {
                             // Keeps the row's layout steady until the dots appear.
-                            ui.row().w(28.0);
+                            ui.row().w(28.0).children(|_| {});
                         }
                     });
             });
@@ -831,7 +831,7 @@ pub(crate) fn render_row(
                             });
                         } else {
                             // Keeps the row's layout steady until the dots appear.
-                            ui.row().w(28.0);
+                            ui.row().w(28.0).children(|_| {});
                         }
                     });
             });

@@ -266,16 +266,15 @@ pub(crate) fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool
                 }
             } else {
                 // Empty state with the paper-plane icon and shortcut list,
-                // as in the official response pane.
+                // centered as one group, as in the official response pane.
                 ui.column()
                     .w_fill()
                     .h_fill()
                     .items_center()
                     .justify_center()
-                    .gap(10)
+                    .gap(36)
                     .children(|ui| {
                         ui.icon(IconName::Send).size(72).text_color(t.border_strong);
-                        ui.spacer();
                         ui.column().gap(12).children(|ui| {
                             for (label, shortcut) in [
                                 (tr("Send Request"), "Ctrl + Enter"),
@@ -460,8 +459,8 @@ fn gutter_width(size: f32, lines: usize) -> f32 {
 
 /// One numbered line of a response body: the number in the gutter and the
 /// highlighted source beside it. The number stays at the top when the line
-/// wraps.
-fn numbered_line(
+/// wraps. Shared with the Generate Code preview.
+pub(crate) fn numbered_line(
     ui: &mut Ui<'_>,
     number: usize,
     spans: &[HighlightSpan],

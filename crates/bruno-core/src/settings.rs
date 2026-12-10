@@ -99,7 +99,7 @@ impl Default for Settings {
             language: UiLanguage::System,
             light_theme: BRUNO_LIGHT.to_string(),
             dark_theme: BRUNO_DARK.to_string(),
-            font_size: 13.0,
+            font_size: 14.0,
             horizontal_layout: true,
             open_first_request: true,
         }
@@ -125,7 +125,14 @@ impl Settings {
         }
         let text =
             fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-        serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))
+        let mut settings: Self =
+            serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+        // 13 was the default until v0.1.17; files saved with it follow the
+        // new default instead of pinning the old one.
+        if settings.font_size == 13.0 {
+            settings.font_size = 14.0;
+        }
+        Ok(settings)
     }
 
     pub fn save(&self) -> Result<()> {
@@ -175,6 +182,15 @@ mod tests {
         assert_eq!(loaded.appearance, AppearanceMode::Light);
         assert_eq!(loaded.font_size, 14.0);
         assert_eq!(loaded.light_theme, BRUNO_LIGHT);
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn old_default_font_size_moves_to_the_new_one() {
+        let path = std::env::temp_dir().join("bruno-settings-font.json");
+        fs::write(&path, r#"{"font_size":13.0}"#).expect("write");
+        let loaded = Settings::load_from(&path).expect("load");
+        assert_eq!(loaded.font_size, 14.0);
         let _ = fs::remove_file(&path);
     }
 

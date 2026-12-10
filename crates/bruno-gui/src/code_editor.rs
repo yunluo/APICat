@@ -101,29 +101,15 @@ fn gutter(ui: &mut Ui<'_>, lines: usize, color: Color, line: f32, advance: f32) 
 }
 
 /// A read-only code area, used by the Generate Code dialog. The snippet is
-/// colored with the syntax of its language and drawn inside a scroll, so the
-/// first line is always shown and long snippets stay reachable.
+/// colored with the syntax of its language and numbered like the response
+/// body, all inside a scroll, so long snippets stay reachable.
 pub(crate) fn code_preview(ui: &mut Ui<'_>, code: &str, kind: HighlightKind) {
     let t = ui.theme();
     let (line, _advance) = line_metrics(ui);
     let lines = highlighted_lines(kind, code);
     ui.scroll().w_fill().h(440.0).children(|ui| {
-        for spans in &lines {
-            ui.rich_text::<()>(|rt| {
-                if spans.is_empty() {
-                    // Keeps an empty line one line tall.
-                    rt.text(" ");
-                } else {
-                    for span in spans {
-                        rt.text(&span.text)
-                            .mono()
-                            .text_color(token_color(&t, span.token));
-                    }
-                }
-            })
-            .line_height(line)
-            .text_size(t.font_size)
-            .w_fill();
+        for (index, spans) in lines.iter().enumerate() {
+            crate::response::numbered_line(ui, index + 1, spans, &t, 26.0, line);
         }
     });
 }

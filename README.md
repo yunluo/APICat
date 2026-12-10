@@ -60,16 +60,16 @@ A Rust reimplementation of the [Bruno](https://www.usebruno.com/) API client: a 
 .\build-windows.bat -v       :: 额外显示每条 rustc 命令
 ```
 
-两个脚本默认按宿主三元组直接构建（本机即 `x86_64-pc-windows-msvc`），也可以传一个目标三元组显式指定。产物统一复制到 `dist\bruno.exe`，不再保留 `target\x86_64-pc-windows-msvc` 目录。
+两个脚本默认按宿主三元组直接构建（本机即 `x86_64-pc-windows-msvc`），也可以传一个目标三元组显式指定。产物统一复制到 `dist\Bruno.exe`，不再保留 `target\x86_64-pc-windows-msvc` 目录。
 
 或手动构建：
 
 ```powershell
 cargo build --release -p bruno-gui
-Copy-Item target\release\bruno.exe dist\bruno.exe -Force
+Copy-Item target\release\bruno.exe dist\Bruno.exe -Force
 ```
 
-产物：`dist\bruno.exe`（桌面应用，Windows x64）。
+产物：`dist\Bruno.exe`（桌面应用，Windows x64）。
 
 开发时也可以直接：
 
@@ -298,7 +298,7 @@ or manually:
 cargo build --release -p bruno-gui
 ```
 
-Output: `dist\bruno.exe` (desktop app, Windows x64).
+Output: `dist\Bruno.exe` (desktop app, Windows x64).
 
 During development:
 
