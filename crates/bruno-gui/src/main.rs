@@ -199,6 +199,17 @@ enum SendMessage {
     },
 }
 
+/// A finished background git job.
+enum GitJob {
+    /// Status and recent log; `None` status means the folder is not a repo.
+    Refreshed(Result<(Option<git::GitStatus>, Vec<String>), String>),
+    /// A mutating operation such as stage, commit, pull or push.
+    Action {
+        kind: &'static str,
+        result: Result<String, String>,
+    },
+}
+
 /// A collection/folder run shown in the Runner tab.
 struct RunnerState {
     target: PathBuf,
@@ -250,7 +261,7 @@ struct BrunoApp {
     git_message: String,
     git_busy: bool,
     git_loaded: bool,
-    git_rx: Option<Receiver<(&'static str, Result<String, String>)>>,
+    git_rx: Option<Receiver<GitJob>>,
     settings_target: Option<SettingsTarget>,
     settings_tab: usize,
     settings_defaults: RequestDefaults,

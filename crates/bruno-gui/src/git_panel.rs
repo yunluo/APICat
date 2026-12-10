@@ -3,9 +3,9 @@
 use super::*;
 
 impl BrunoApp {
-    /// Loads (or reloads) the git status and recent log, synchronously:
-    /// local queries are fast.
-    pub(crate) fn refresh_git(&mut self) {
+    /// Loads (or reloads) the git status and recent log on a background
+    /// thread, so a slow repository never freezes the window.
+    pub(crate) fn refresh_git(&mut self, waker: Waker) {
         let Some(root) = self
             .collection
             .as_ref()
@@ -13,27 +13,31 @@ impl BrunoApp {
         else {
             return;
         };
-        if !git::is_repo(&root) {
-            self.git_status = None;
-            self.git_log = Vec::new();
-            self.git_error = None;
-            self.git_loaded = true;
+        if self.git_busy {
             return;
         }
-        match git::status(&root) {
-            Ok(status) => self.git_status = Some(status),
-            Err(error) => self.git_error = Some(error.to_string()),
-        }
-        match git::recent_log(&root, 5) {
-            Ok(log) => self.git_log = log,
-            Err(_) => self.git_log = Vec::new(),
-        }
-        self.git_error = None;
-        self.git_loaded = true;
+        self.git_busy = true;
+        let (sender, receiver) = mpsc::channel();
+        self.git_rx = Some(receiver);
+        std::thread::spawn(move || {
+            let result = if !git::is_repo(&root) {
+                Ok((None, Vec::new()))
+            } else {
+                match git::status(&root) {
+                    Ok(status) => {
+                        let log = git::recent_log(&root, 5).unwrap_or_default();
+                        Ok((Some(status), log))
+                    }
+                    Err(error) => Err(error.to_string()),
+                }
+            };
+            let _ = sender.send(GitJob::Refreshed(result));
+            waker.wake();
+        });
     }
 
     /// Runs a git operation on a background thread; poll_git picks it up.
-    pub(crate) fn start_git_job<F>(&mut self, kind: &'static str, job: F)
+    pub(crate) fn start_git_job<F>(&mut self, waker: Waker, kind: &'static str, job: F)
     where
         F: FnOnce() -> Result<String, String> + Send + 'static,
     {
@@ -44,7 +48,9 @@ impl BrunoApp {
         let (sender, receiver) = mpsc::channel();
         self.git_rx = Some(receiver);
         std::thread::spawn(move || {
-            let _ = sender.send((kind, job()));
+            let result = job();
+            let _ = sender.send(GitJob::Action { kind, result });
+            waker.wake();
         });
     }
 
@@ -54,7 +60,24 @@ impl BrunoApp {
         };
         let outcome = receiver.try_recv();
         match outcome {
-            Ok((kind, result)) => {
+            Ok(GitJob::Refreshed(result)) => {
+                self.git_rx = None;
+                self.git_busy = false;
+                match result {
+                    Ok((status, log)) => {
+                        self.git_status = status;
+                        self.git_log = log;
+                        self.git_error = None;
+                    }
+                    Err(error) => {
+                        self.git_status = None;
+                        self.git_log.clear();
+                        self.git_error = Some(error);
+                    }
+                }
+                self.git_loaded = true;
+            }
+            Ok(GitJob::Action { kind, result }) => {
                 self.git_rx = None;
                 self.git_busy = false;
                 match result {
@@ -75,7 +98,9 @@ impl BrunoApp {
                         self.set_status(format!("git {kind} failed: {error}"), true);
                     }
                 }
-                self.refresh_git();
+                // The dialog starts the refresh on its next frame, keeping the
+                // status query off this thread too.
+                self.git_loaded = false;
             }
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => {
@@ -92,6 +117,9 @@ impl BrunoApp {
             self.git_log = Vec::new();
             self.git_loaded = false;
             self.git_error = None;
+            // A job from an earlier visit is ignored: its receiver is dropped.
+            self.git_rx = None;
+            self.git_busy = false;
             return;
         }
         let t = ui.theme();
@@ -104,7 +132,7 @@ impl BrunoApp {
             return;
         };
         if !self.git_loaded && !self.git_busy {
-            self.refresh_git();
+            self.refresh_git(ui.waker());
         }
         let mut close = false;
         ui.dialog("git").title("Git").children(|ui| {
@@ -140,7 +168,7 @@ impl BrunoApp {
                             .disabled(self.git_busy)
                             .clicked()
                         {
-                            self.refresh_git();
+                            self.refresh_git(ui.waker());
                         }
                     });
                     ui.scroll().h_fill().children(|ui| {
@@ -180,7 +208,7 @@ impl BrunoApp {
                             .disabled(self.git_busy)
                             .clicked()
                         {
-                            self.start_git_job("stage", {
+                            self.start_git_job(ui.waker(), "stage", {
                                 let root = root.clone();
                                 move || git::stage_all(&root).map(|_| String::new()).map_err(|e| e.to_string())
                             });
@@ -194,7 +222,7 @@ impl BrunoApp {
                             .clicked()
                         {
                             let message = self.git_message.trim().to_string();
-                            self.start_git_job("commit", {
+                            self.start_git_job(ui.waker(), "commit", {
                                 let root = root.clone();
                                 move || git::commit(&root, &message).map(|_| String::new()).map_err(|e| e.to_string())
                             });
@@ -208,7 +236,7 @@ impl BrunoApp {
                             .disabled(self.git_busy)
                             .clicked()
                         {
-                            self.start_git_job("pull", {
+                            self.start_git_job(ui.waker(), "pull", {
                                 let root = root.clone();
                                 move || git::pull(&root).map_err(|e| e.to_string())
                             });
@@ -221,7 +249,7 @@ impl BrunoApp {
                             .disabled(self.git_busy)
                             .clicked()
                         {
-                            self.start_git_job("push", {
+                            self.start_git_job(ui.waker(), "push", {
                                 let root = root.clone();
                                 move || git::push(&root).map_err(|e| e.to_string())
                             });
@@ -235,6 +263,9 @@ impl BrunoApp {
                         }
                     }
                 }
+                None if self.git_busy => {
+                    ui.text(tr("Loading repository status...")).muted();
+                }
                 None => {
                     ui.text(tr("This folder is not a git repository yet.")).muted();
                     ui.text("Initializing adds a .git folder here; you still need a remote (git remote add origin ...) before Push works.")
@@ -247,7 +278,7 @@ impl BrunoApp {
                         .disabled(self.git_busy)
                         .clicked()
                     {
-                        self.start_git_job("init", {
+                        self.start_git_job(ui.waker(), "init", {
                             let root = root.clone();
                             move || git::init(&root).map(|_| String::new()).map_err(|e| e.to_string())
                         });

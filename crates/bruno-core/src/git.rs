@@ -9,7 +9,25 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
 use anyhow::{anyhow, Context, Result};
+
+/// Keeps the console window a console child would otherwise open in a GUI
+/// process from flashing up.
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// A git command that never opens a console window of its own.
+fn git_command() -> Command {
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut command = Command::new("git");
+    #[cfg(windows)]
+    command.creation_flags(CREATE_NO_WINDOW);
+    command
+}
+
 
 /// One changed file from `git status --porcelain`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,7 +48,7 @@ pub struct GitStatus {
 
 /// Whether a git client is installed.
 pub fn git_available() -> bool {
-    Command::new("git")
+    git_command()
         .arg("--version")
         .output()
         .map(|output| output.status.success())
@@ -143,7 +161,7 @@ pub fn recent_log(root: &Path, count: usize) -> Result<Vec<String>> {
 
 /// Runs git inside `root` and returns stdout, or the stderr as the error.
 fn run(root: &Path, args: &[&str]) -> Result<String> {
-    let output = Command::new("git")
+    let output = git_command()
         .arg("-C")
         .arg(root)
         .args(args)
