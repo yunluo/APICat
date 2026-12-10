@@ -32,7 +32,6 @@ impl BrunoApp {
         // The environments editor is a main-area tab, as in the official app.
         self.env_editor_active = true;
         self.runner_active = false;
-        self.terminal_active = false;
     }
 
     pub(crate) fn load_env_edit_vars(&mut self) {

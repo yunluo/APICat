@@ -207,8 +207,11 @@ impl BrunoApp {
         let mut changed = false;
         let mut copy = false;
         let mut close = false;
-        ui.dialog("generate-code")
+        // A sheet instead of the small modal: the snippet needs room, and the
+        // sheet spans the window height.
+        ui.sheet("generate-code")
             .title(tr("Generate Code"))
+            .size(620.0)
             .children(|ui| {
                 ui.row().w_fill().items_center().gap(8).children(|ui| {
                     if ui
@@ -228,7 +231,10 @@ impl BrunoApp {
                         changed = true;
                     }
                 });
-                crate::code_editor::code_preview(ui, &self.generate_code_text);
+                let targets = bruno_core::codegen::Target::ALL;
+                let kind = targets[self.generate_code_target.min(targets.len() - 1)]
+                    .highlight_kind();
+                crate::code_editor::code_preview(ui, &self.generate_code_text, kind);
                 ui.row().justify_end().gap(8).children(|ui| {
                     if ui
                         .button(tr("Copy"))
@@ -406,7 +412,12 @@ impl BrunoApp {
                     kv_editor(ui, &mut defaults.headers, "Header", tr("Value"));
                 }
                 2 => {
-                    auth_editor(ui, &mut defaults.auth_mode, &mut defaults.auth_fields);
+                    auth_editor(
+                        ui,
+                        &mut defaults.auth_mode,
+                        &mut defaults.auth_fields,
+                        &mut self.auth_visible,
+                    );
                 }
                 3 => {
                     ui.text(tr("Pre-request variables"))
@@ -498,19 +509,56 @@ impl BrunoApp {
             return;
         }
         let mut close = false;
-        ui.dialog("preferences")
+        // A sheet instead of the small modal: the sections sit in a tall
+        // panel, like a desktop app's settings window.
+        ui.sheet("preferences")
             .title("Preferences")
+            .size(820.0)
             .children(|ui| {
+                let t = ui.theme();
                 let tabs = prefs_tabs();
-                ui.tabs(&mut self.prefs_tab, &tabs);
+                // The sections run down the left, as a desktop app's settings
+                // window does, with the section's content beside it.
+                ui.row().w_fill().gap(14).children(|ui| {
+                    ui.column().w(190.0).gap(2).children(|ui| {
+                        for (index, (_, label)) in tabs.iter().enumerate() {
+                            let selected = self.prefs_tab == index;
+                            let (_, row) = ui
+                                .row()
+                                .w_fill()
+                                .px(10)
+                                .h(30)
+                                .gap(8)
+                                .items_center()
+                                .rounded(t.radius_sm)
+                                .bg(if selected { t.muted } else { t.background })
+                                .children_with_response(|ui| {
+                                    ui.text(label.clone())
+                                        .text_sm()
+                                        .text_color(if selected {
+                                            t.foreground
+                                        } else {
+                                            t.muted_foreground
+                                        })
+                                        .font_bold();
+                                });
+                            if row.clicked() {
+                                self.prefs_tab = index;
+                            }
+                        }
+                    });
+                    ui.column().w(1).h_fill().bg(t.border);
+                    ui.column().w_fill().gap(8).children(|ui| {
+                        match self.prefs_tab {
+                            0 => self.prefs_general(ui),
+                            1 => self.prefs_themes(ui),
+                            2 => self.prefs_display(ui),
+                            3 => self.prefs_keybindings(ui),
+                            _ => self.prefs_about(ui),
+                        }
+                    });
+                });
                 ui.separator();
-                match self.prefs_tab {
-                    0 => self.prefs_general(ui),
-                    1 => self.prefs_themes(ui),
-                    2 => self.prefs_display(ui),
-                    3 => self.prefs_keybindings(ui),
-                    _ => self.prefs_about(ui),
-                }
                 ui.row().justify_end().gap(8).children(|ui| {
                     if ui.button(tr("Close")).outline().clicked() {
                         close = true;
@@ -558,24 +606,6 @@ impl BrunoApp {
             self.settings.open_first_request = open_first;
             let _ = self.settings.save();
         }
-        ui.separator();
-        ui.text(tr("Terminal")).text_sm().muted().font_bold();
-        ui.row().w_fill().gap(8).items_center().children(|ui| {
-            ui.text(tr("Shell")).text_sm().muted().w(70);
-            let shell = ui
-                .text_input(&mut self.settings.terminal_shell)
-                .placeholder("pwsh")
-                .w_fill()
-                .response();
-            if shell.changed() {
-                let _ = self.settings.save();
-            }
-        });
-        ui.text(tr(
-            "A program or full command line. pwsh is the default; Windows PowerShell is used when it is not installed.",
-        ))
-        .text_sm()
-        .muted();
         ui.separator();
         ui.text(tr("History")).text_sm().muted().font_bold();
         let data_dir = History::path()
@@ -731,7 +761,6 @@ impl BrunoApp {
             self.settings.font_size = defaults.font_size;
             self.settings.horizontal_layout = defaults.horizontal_layout;
             self.settings.open_first_request = defaults.open_first_request;
-            self.settings.terminal_shell = defaults.terminal_shell;
             self.layout_horizontal = defaults.horizontal_layout;
             self.theme_dirty = true;
             let _ = self.settings.save();
@@ -749,10 +778,64 @@ impl BrunoApp {
     }
 
     pub(crate) fn prefs_about(&mut self, ui: &mut Ui<'_>) {
-        ui.text("Bruno for Rust").font_bold();
-        ui.text("A CPUI desktop client with a .bru compatible core and a CLI.")
-            .muted();
-        ui.text(format_args!("Version {}", env!("CARGO_PKG_VERSION")))
+        let t = ui.theme();
+        ui.row().gap(14).items_center().children(|ui| {
+            ui.image(&self.logo).w(56.0).h(56.0);
+            ui.column().gap(2).children(|ui| {
+                ui.text("Bruno for Rust").font_bold().text_size(t.font_size + 4.0);
+                ui.text(format_args!("Version {}", env!("CARGO_PKG_VERSION")))
+                    .text_sm()
+                    .muted();
+            });
+        });
+        ui.separator();
+        ui.text(tr(
+            "An API client for the desktop: requests, folders, environments, scripts, tests and the runner, compatible with the official Bruno .bru format and OpenCollection YAML.",
+        ))
+        .text_sm()
+        .muted();
+        ui.text(tr("What is inside:"))
+            .text_sm()
+            .font_bold();
+        for feature in [
+            tr("Collections and requests in .bru or YAML, with folders, tags and request defaults"),
+            tr("Environments, variables and {{variable}} interpolation, including system variables"),
+            tr("Scripts and tests in JavaScript, assertions, and the collection runner"),
+            tr("Code generation for curl, fetch, axios, Python, Go, Rust, Java, C#, PHP and Ruby"),
+            tr("Git integration, Markdown documentation export, request history and global search"),
+            tr("Themes, dark and light appearance, and English, Simplified and Traditional Chinese"),
+        ] {
+            ui.row().gap(8).items_center().children(|ui| {
+                ui.text("\u{2022}").text_color(t.accent);
+                ui.text(feature).text_sm();
+            });
+        }
+        ui.separator();
+        ui.row().gap(6).items_center().children(|ui| {
+            ui.text(tr("Repository")).text_sm().muted().w(110.0);
+            ui.text("https://gitee.com/yunluo/bruno").mono().text_sm();
+            if ui
+                .button("")
+                .icon(IconName::Copy)
+                .icon_only()
+                .ghost()
+                .small()
+                .tooltip(tr("Copy"))
+                .clicked()
+            {
+                ui.copy_text("https://gitee.com/yunluo/bruno");
+                self.set_status(tr("Copied to clipboard"), false);
+            }
+        });
+        ui.row().gap(6).items_center().children(|ui| {
+            ui.text(tr("License")).text_sm().muted().w(110.0);
+            ui.text("MIT").mono().text_sm();
+        });
+        ui.row().gap(6).items_center().children(|ui| {
+            ui.text(tr("Built with")).text_sm().muted().w(110.0);
+            ui.text("Rust \u{00b7} CPUI").mono().text_sm();
+        });
+        ui.text(tr("In the spirit of the official Bruno, usebruno.com."))
             .text_sm()
             .muted();
     }

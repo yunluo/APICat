@@ -22,9 +22,8 @@ A Rust reimplementation of the [Bruno](https://www.usebruno.com/) API client: a 
 - **脚本与测试**：使用纯 Rust 的 [Boa](https://crates.io/crates/boa_engine) 引擎运行 Bruno 预请求脚本、后置脚本和测试；提供 `bru`、`req`、`res`、`expect`、`test`、`console`。
 - **断言**：在 `.bru` 中用简洁语法做状态码、响应体字段、响应头等校验。
 - **Markdown 文档预览**：请求 Docs 标签默认渲染 Markdown（标题、列表、任务框、引用、代码高亮、表格、链接），右上角的 **编辑/预览** 按钮在原版相同的位置切换源码；集合/文件夹设置中的文档也支持预览。集合菜单可把整棵树的文档导出为 Markdown 文件。
-- **侧栏拖拽与右键菜单**：请求和文件夹可以拖入任意文件夹或拖回集合根节点，同层拖动可调整顺序；右键菜单与官方对齐，提供打开、运行、克隆、复制/粘贴、重命名、复制 URL、在文件夹中显示、在终端中打开、设置与删除。
-- **内置终端**：`Ctrl+T` 或工具栏终端按钮打开命令面板，在当前集合目录执行命令，`cd` 会保留；默认使用 `pwsh`，未安装时自动回退到 Windows PowerShell / `cmd.exe`，可在偏好设置中填写自定义 shell 或完整命令行。
-- **偏好设置**：外观与主题、正文字号、默认布局、终端 shell、历史管理等，持久化到本机用户目录。
+- **侧栏拖拽与右键菜单**：请求和文件夹可以拖入任意文件夹或拖回集合根节点，同层拖动可调整顺序；右键菜单与官方对齐，提供打开、运行、克隆、复制/粘贴、重命名、复制 URL、在文件夹中显示、设置与删除。侧栏宽度可拖拽调整，行尾的 `⋮` 操作按钮在鼠标悬浮该行时出现。
+- **偏好设置**：外观与主题、正文字号、默认布局、历史管理等，持久化到本机用户目录。
 - **集合运行器**：在 Runner 标签页中运行整个集合或文件夹，查看通过/失败/跳过与耗时；运行中可随时取消，剩余请求会标记为跳过。
 - **全局搜索**：`Ctrl+Shift+F` 或侧栏搜索按钮，跨请求搜索名称、URL、查询参数、请求头、请求体、GraphQL 变量和文档，点击结果直接打开对应请求。
 - **响应高亮与格式切换**：JSON/XML/HTML/JavaScript 响应语法高亮，JSON/XML/HTML/JavaScript/Raw/Hex/Base64 格式可切换；按需求只保留源码视图，不再提供渲染预览。
@@ -59,13 +58,15 @@ A Rust reimplementation of the [Bruno](https://www.usebruno.com/) API client: a 
 ```bat
 .\build-windows.bat          :: 构建（实时显示每个编译信息）
 .\build-windows.bat -v       :: 额外显示每条 rustc 命令
-.\build-windows.bat -v x86_64-pc-windows-msvc   :: 指定目标
 ```
+
+两个脚本默认按宿主三元组直接构建（本机即 `x86_64-pc-windows-msvc`），也可以传一个目标三元组显式指定。产物统一复制到 `dist\bruno.exe`，不再保留 `target\x86_64-pc-windows-msvc` 目录。
 
 或手动构建：
 
 ```powershell
 cargo build --release -p bruno-gui
+Copy-Item target\release\bruno.exe dist\bruno.exe -Force
 ```
 
 产物：`dist\bruno.exe`（桌面应用，Windows x64）。
@@ -82,20 +83,23 @@ cargo run -p bruno-gui -- examples\demo-collection
 
 主要操作：
 
-- 左侧集合树选择请求：请求/文件夹可拖入文件夹或拖回根节点，同层拖动调整顺序；右键菜单（或行尾 `⋮`）提供新建、运行、克隆、复制/粘贴、重命名、复制 URL、在文件夹中显示、在终端中打开、设置与删除。
+- 左侧集合树选择请求：请求/文件夹可拖入文件夹或拖回根节点，同层拖动调整顺序；右键菜单（或悬浮行显示的 `⋮`）提供新建、运行、克隆、复制/粘贴、重命名、复制 URL、在文件夹中显示、设置与删除。侧栏与主区之间可拖动分隔条调整宽度。
 - 多标签页：每个请求一个标签，带未保存标记，可关闭/关闭其他/全部关闭。
 - 方法 + URL 栏；在 URL 输入框按 Enter 或点 **Send** 发送。
 - 请求标签页（与官方一致）：Params、Body、Headers、Auth、Vars、Script、Assert、Tests、Docs、App、Settings。
 - 响应标签页：Response（复制/下载/按行过滤）、Headers、Timeline、Tests。
 - 集合设置新增 **网络** 标签：HTTP/HTTPS/SOCKS4/SOCKS5 代理（Basic 认证、bypass 列表）、客户端证书（PEM 证书+私钥或 PFX/PKCS#12）、Cookie 查看与清除，以及 HTTP 版本选择（自动 / HTTP/1.1 / HTTP/2，对应官方 `bruno.json` 的 `http.version` 字段）。
+- 认证标签页与官方对齐：模式下拉 + 左标签/右输入的两列布局；密码类字段默认掩码（`•••`），行尾的眼睛按钮可切换明文显示。所有认证字段支持 `{{变量}}` 引用，发送时从集合变量、环境变量或系统环境变量解析。
+- 生成代码对话框以右侧面板打开，窗口更大，按目标语言语法高亮（JavaScript 系、Python/Ruby、Shell/PHP）。
+- 偏好设置以右侧大面板打开，各分区（通用/主题/显示/快捷键/关于）沿左侧竖向排列；关于页包含版本、功能清单、仓库、许可与构建信息。
+- 启动时自动恢复上次打开的集合，无需每次手动选择。
 - 响应为 `text/event-stream` 时自动按 SSE 流式解析：事件实时出现在 **Events** 标签页，长连接可在请求设置里把超时设为 0（不超时）。
 - 发送在后台线程执行，发送期间界面仍可操作；结果返回后自动写入响应区与本地历史。
 - 标题栏：工作区菜单、偏好设置（`Ctrl+,`）、主题切换、历史。
-- 内置终端：`Ctrl+T` 或集合工具栏的终端按钮打开，命令在集合目录执行并可 `cd`；偏好设置中的 **Shell** 默认 `pwsh`，可填写其他程序或完整命令行。集合菜单/侧栏更多菜单中的 **在终端中打开** 会把终端切到集合目录。
 - 文档导出：集合菜单或侧栏更多菜单中的 **导出文档…** 按“集合 → 文件夹 → 请求”生成包含请求方法、URL 与 Markdown 文档的 `.md` 文件。
-- 偏好设置：外观（跟随系统/浅色/深色）、浅色与深色主题选择、新建主题文件、导入 VS Code 配色、正文字号、默认布局、终端 shell、清空历史、快捷键一览。
+- 偏好设置：外观（跟随系统/浅色/深色）、浅色与深色主题选择、新建主题文件、导入 VS Code 配色、正文字号、默认布局、清空历史、快捷键一览，以右侧面板打开，分区沿左侧竖向排列。
 - 状态栏：请求状态、环境、请求数、布局切换（左右/上下）、版本号。
-- 快捷键：`Ctrl+S` 保存、`Ctrl+N` 新建请求、`Ctrl+Enter` 发送、`Ctrl+W` 关闭标签、`Ctrl+Tab` / `Ctrl+Shift+Tab` 切换标签、`Ctrl+T` 打开终端、`Ctrl+,` 偏好设置。
+- 快捷键：`Ctrl+S` 保存、`Ctrl+N` 新建请求、`Ctrl+Enter` 发送、`Ctrl+W` 关闭标签、`Ctrl+Tab` / `Ctrl+Shift+Tab` 切换标签、`Ctrl+,` 偏好设置。
 - 发送请求在后台线程执行，UI 不会卡住；结果会写入本地历史。
 
 ### 自定义主题
@@ -235,7 +239,6 @@ cargo test --workspace
 - OAuth 2.0 仅支持客户端凭证与密码授权，授权码 / 隐式流程尚未实现。
 - 代理与客户端证书为集合级配置（请求级覆盖尚未实现）；Cookie 罐按集合持久化在 `.bruno/cookies.json`。
 - 脚本运行时不加载 Node 模块；`bru.setNextRequest` 目前只是记录，运行器还不会跳转。
-- 内置终端按命令启动 shell，命令之间的环境变量不会保留（`cd` 目录会保留，并支持 `Ctrl+T` 重新打开）。
 - `.bru` 解析器覆盖常用语法，但并非 Bruno 上游全部边缘语法的逐字节复刻。
 
 ### 许可证
@@ -258,9 +261,8 @@ MIT，见 [LICENSE](LICENSE)。
 - **Scripts and tests**: Bruno pre-request scripts, post-response scripts and tests run in the pure-Rust [Boa](https://crates.io/crates/boa_engine) engine, exposing `bru`, `req`, `res`, `expect`, `test` and `console`.
 - **Assertions**: concise checks for status, response body fields, headers and more.
 - **Markdown docs preview**: the request Docs tab renders Markdown by default (headings, lists, task boxes, quotes, highlighted code, tables, links); the **Edit/Preview** toggle sits at the top right, where the official app puts it. Collection and folder docs in settings preview the same way, and the collection menu exports the whole tree's docs as one Markdown file.
-- **Sidebar drag and drop**: requests and folders drag into any folder or back to the collection root, and drag within a level to reorder. The context menu matches official Bruno: open, run, clone, copy/paste, rename, copy URL, show in folder, open in terminal, settings and delete.
-- **Built-in terminal**: `Ctrl+T` or the toolbar terminal button opens a command panel in the collection folder; `cd` persists. It defaults to `pwsh`, falls back to Windows PowerShell / `cmd.exe`, and accepts a custom shell or full command line in Preferences.
-- **Preferences**: appearance and themes, text size, default layout, terminal shell and history management, persisted locally.
+- **Sidebar drag and drop**: requests and folders drag into any folder or back to the collection root, and drag within a level to reorder. The context menu matches official Bruno: open, run, clone, copy/paste, rename, copy URL, show in folder, settings and delete. The sidebar width drags on a divider, and a row's `⋮` button appears while the pointer rests on it.
+- **Preferences**: appearance and themes, text size, default layout and history management, persisted locally.
 - **Collection runner**: run the collection or a folder in a Runner tab with per-request results; a running batch can be cancelled, and the requests that never started are listed as skipped.
 - **Global search**: `Ctrl+Shift+F` or the sidebar search button searches every request's name, URL, query parameters, headers, body, GraphQL variables and docs; click a result to open the request.
 - **Response highlighting and formats**: JSON/XML/HTML/JavaScript responses are syntax highlighted, with JSON/XML/HTML/JavaScript/Raw/Hex/Base64 formats. Only the source view remains; rendered previews were intentionally removed.
@@ -315,12 +317,11 @@ Starting without an argument shows a welcome page with an open button and recent
 - Response tabs: Response (copy / download / line filter), Headers, Timeline, Tests.
 - Collection settings include a **Network** tab: HTTP/HTTPS/SOCKS4/SOCKS5 proxies (Basic auth and bypass list), client certificates (PEM certificate + key or PFX/PKCS#12), cookie inspection and clearing, and an HTTP version picker (auto / HTTP/1.1 / HTTP/2, matching the official `bruno.json` `http.version` field).
 - Responses with `text/event-stream` are parsed as an SSE stream: events show up live in an **Events** tab, and long-lived streams can set the request timeout to 0 (no timeout).
-- Built-in terminal: `Ctrl+T` or the collection toolbar's terminal button opens a command panel in the collection folder; `cd` persists. **Shell** in Preferences defaults to `pwsh` and accepts another program or full command line. **Open in terminal** in the collection menus switches the terminal to the collection folder.
 - Docs export: **Export documentation…** in the collection menu or sidebar More menu writes a `.md` file with the collection, folder headings and each request's method, URL and Markdown docs.
 - Title bar: workspace menu, preferences (`Ctrl+,`), theme toggle, history.
-- Preferences: appearance (system/light/dark), light and dark theme pickers, new theme file, VS Code theme import, text size, default layout, terminal shell, clear history, key bindings list.
+- Preferences: appearance (system/light/dark), light and dark theme pickers, new theme file, VS Code theme import, text size, default layout, clear history, key bindings list, in a side panel with the sections listed down the left.
 - Status bar: request status, environment, request count, layout toggle (side-by-side / stacked), version.
-- Shortcuts: `Ctrl+S` save, `Ctrl+N` new request, `Ctrl+Enter` send, `Ctrl+W` close tab, `Ctrl+Tab` / `Ctrl+Shift+Tab` switch tabs, `Ctrl+T` open the terminal, `Ctrl+,` preferences.
+- Shortcuts: `Ctrl+S` save, `Ctrl+N` new request, `Ctrl+Enter` send, `Ctrl+W` close tab, `Ctrl+Tab` / `Ctrl+Shift+Tab` switch tabs, `Ctrl+,` preferences.
 - Sends run on a background thread and repaint when finished; results are recorded in local history.
 
 ### Custom themes
@@ -460,7 +461,6 @@ The core integration tests start a local TCP HTTP server and do not need externa
 - OAuth 2.0 supports client credentials and password grants, not authorization code or implicit flows.
 - Proxies and client certificates are configured per collection (request-level overrides are not implemented); the cookie jar is persisted per collection in `.bruno/cookies.json`.
 - The script runtime cannot load Node modules; `bru.setNextRequest` is recorded but the runner does not jump yet.
-- The built-in terminal starts a shell per command, so environment variables do not persist between commands (`cd` does, and `Ctrl+T` reopens the panel).
 - The `.bru` parser covers common syntax but is not a byte-for-byte clone of every upstream edge case.
 
 ### License

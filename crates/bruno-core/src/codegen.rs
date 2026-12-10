@@ -61,6 +61,29 @@ impl Target {
             Target::RubyNetHttp => "Ruby - net/http",
         }
     }
+
+    /// The highlighting the dialog draws the snippet with: the C-family
+    /// targets share the JavaScript tokenizer, whose comments, strings,
+    /// numbers and calls match them too.
+    pub fn highlight_kind(self) -> crate::highlight::HighlightKind {
+        match self {
+            // The C-family targets share the JavaScript tokenizer: its
+            // comments, strings, numbers and calls match them too.
+            Target::JavaScriptFetch
+            | Target::JavaScriptAxios
+            | Target::NodeAxios
+            | Target::GoNative
+            | Target::RustReqwest
+            | Target::JavaOkHttp
+            | Target::CSharpHttpClient => crate::highlight::HighlightKind::JavaScript,
+            Target::PythonRequests | Target::RubyNetHttp => crate::highlight::HighlightKind::Python,
+            // The shell snippets and PHP read best with the `#`-comment
+            // tokenizer.
+            Target::ShellCurl | Target::PhpCurl => crate::highlight::HighlightKind::Shell,
+            // HTTP raw: headers and a body stay readable as plain text.
+            Target::HttpRaw => crate::highlight::HighlightKind::Plain,
+        }
+    }
 }
 
 /// Renders `request` in `target`. Variable placeholders are substituted when

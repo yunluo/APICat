@@ -1,19 +1,31 @@
 param(
-    [string]$Target = "x86_64-pc-windows-msvc"
+    # Optional target triple. The default builds for the host triple
+    # directly, and the artifact is copied to dist\bruno.exe.
+    [string]$Target = ""
 )
 
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $Root
 
-Write-Host "[1/3] Compiling: cargo build --release -p bruno-gui --target $Target"
-Write-Host "---------------------------------------------------------------"
-cargo build --release -p bruno-gui --target $Target
+if ($Target -eq "") {
+    Write-Host "[1/3] Compiling: cargo build --release -p bruno-gui"
+    Write-Host "---------------------------------------------------------------"
+    cargo build --release -p bruno-gui
+} else {
+    Write-Host "[1/3] Compiling: cargo build --release -p bruno-gui --target $Target"
+    Write-Host "---------------------------------------------------------------"
+    cargo build --release -p bruno-gui --target $Target
+}
 if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
 
-$OutDir = Join-Path $Root "target\$Target\release"
+if ($Target -eq "") {
+    $OutDir = Join-Path $Root "target\release"
+} else {
+    $OutDir = Join-Path $Root "target\$Target\release"
+}
 $DistDir = Join-Path $Root "dist"
 New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
 

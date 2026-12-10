@@ -186,7 +186,6 @@ pub(crate) fn keybindings() -> Vec<(&'static str, String)> {
         ("Ctrl+Shift+Tab", tr("Previous tab")),
         ("Ctrl+,", tr("Open preferences")),
         ("Ctrl+Shift+F", tr("Global search")),
-        ("Ctrl+T", tr("Open in terminal")),
     ]
     .into_iter()
     .map(|(key, text)| (key, text.to_string()))
@@ -261,7 +260,6 @@ impl BrunoApp {
                         self.active_tab = Some(index);
                         self.runner_active = false;
                         self.env_editor_active = false;
-                        self.terminal_active = false;
                         self.sync_selection();
                     }
                 }
@@ -414,39 +412,6 @@ impl BrunoApp {
                             // already active; clicking just refocuses the pane
                         }
                     }
-                    if self.terminal_active {
-                        let (_, tab_response) = ui
-                            .row()
-                            .w(TAB_WIDTH)
-                            .h(28)
-                            .px(8)
-                            .gap(6)
-                            .items_center()
-                            .rounded(t.radius_sm)
-                            .bg(t.background)
-                            .border(1, t.border)
-                            .children_with_response(|ui| {
-                                ui.icon(IconName::Terminal)
-                                    .size(14)
-                                    .text_color(t.accent);
-                                ui.text(tr("Terminal")).truncate();
-                                ui.spacer();
-                                if ui
-                                    .button("")
-                                    .icon(IconName::Close)
-                                    .icon_only()
-                                    .ghost()
-                                    .small()
-                                    .tooltip(tr("Close terminal"))
-                                    .clicked()
-                                {
-                                    self.terminal_active = false;
-                                }
-                            });
-                        if tab_response.clicked() {
-                            // Already the active main-area view.
-                        }
-                    }
                     if self.runner.is_some() {
                         let active = self.runner_active;
                         let (_, tab_response) = ui
@@ -477,7 +442,6 @@ impl BrunoApp {
                             });
                         if tab_response.clicked() && !active {
                             self.runner_active = true;
-                            self.terminal_active = false;
                             self.env_editor_active = false;
                         }
                         if tab_response.secondary_clicked() {

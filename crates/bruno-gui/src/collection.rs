@@ -15,7 +15,6 @@ impl BrunoApp {
 
 impl BrunoApp {
     pub(crate) fn open_request(&mut self, path: PathBuf) {
-        self.terminal_active = false;
         self.selected = Some(path.clone());
         if let Some(index) = self.editors.iter().position(|editor| editor.path == path) {
             self.active_tab = Some(index);

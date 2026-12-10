@@ -197,8 +197,11 @@ impl BrunoApp {
                     });
                     ui.separator();
                     ui.text(tr("Commit message")).text_sm().muted().font_bold();
-                    ui.text_input(&mut self.git_message)
+                    // A commit message is usually more than one line.
+                    ui.textarea(&mut self.git_message)
                         .placeholder(tr("What changed?"))
+                        .mono()
+                        .multiline(5)
                         .w_fill();
                     ui.row().w_fill().gap(6).children(|ui| {
                         if ui

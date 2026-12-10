@@ -54,9 +54,7 @@ mod runner;
 mod send;
 mod sidebar;
 mod tabs;
-mod terminal;
 mod theme;
-use terminal::TerminalState;
 use bruno_core::theme::{
     create_theme_file, entries as theme_entries, import_vscode, themes_dir, ResolvedColors,
     ThemeSet,
@@ -124,7 +122,6 @@ enum SidebarAction {
     Paste(PathBuf),
     CopyUrl(PathBuf),
     ShowInFolder(PathBuf),
-    OpenTerminal(PathBuf),
     Refresh,
 }
 
@@ -172,6 +169,8 @@ struct Editor {
     /// Scroll offsets of the code editors, so the colored copy under the
     /// transparent input follows it. Keyed by editor name.
     code_scroll: HashMap<&'static str, f32>,
+    /// Auth fields whose value the eye button reveals. Keyed by field name.
+    auth_visible: HashMap<String, bool>,
 }
 
 impl Editor {
@@ -195,6 +194,7 @@ impl Editor {
             bulk_edit: 0,
             bulk_text: String::new(),
             code_scroll: HashMap::new(),
+            auth_visible: HashMap::new(),
         }
     }
 
@@ -331,17 +331,28 @@ struct BrunoApp {
     generate_code_interpolate: bool,
     generate_code_text: String,
     generate_code_path: Option<PathBuf>,
-    /// The built-in terminal panel and its shell session.
-    terminal_active: bool,
-    terminal: TerminalState,
     /// An item copied from the sidebar, ready to paste into a folder.
     item_clipboard: Option<(PathBuf, bool)>,
+    /// Auth fields whose value the eye button reveals in the collection
+    /// settings. Keyed by field name.
+    auth_visible: HashMap<String, bool>,
+    /// The sidebar's width, dragged with the divider between the panes.
+    sidebar_width: f32,
+    /// The sidebar rows hovered last frame, which show their `⋮` button.
+    sidebar_dots: HashSet<PathBuf>,
 }
 
 impl BrunoApp {
     fn new(initial: Option<PathBuf>) -> Self {
         let logo = cpui::Bitmap::from_png(LOGO_PNG).expect("embedded logo decodes");
         let history = History::load();
+        // No path on the command line: reopen the collection from the last
+        // session, so the app starts where the user left it.
+        let reopen = history
+            .recent_collections
+            .iter()
+            .find(|path| path.is_dir())
+            .cloned();
         let settings = Settings::load();
         let layout_horizontal = settings.horizontal_layout;
         let mut app = Self {
@@ -421,11 +432,12 @@ impl BrunoApp {
             generate_code_interpolate: true,
             generate_code_text: String::new(),
             generate_code_path: None,
-            terminal_active: false,
-            terminal: TerminalState::default(),
             item_clipboard: None,
+            auth_visible: HashMap::new(),
+            sidebar_width: SIDEBAR_WIDTH,
+            sidebar_dots: HashSet::new(),
         };
-        if let Some(path) = initial {
+        if let Some(path) = initial.or(reopen) {
             app.open_collection_path(&path);
         }
         app
@@ -437,10 +449,6 @@ impl BrunoApp {
     }
 
     fn main_panel(&mut self, ui: &mut Ui<'_>) {
-        if self.terminal_active {
-            self.terminal_panel(ui);
-            return;
-        }
         if self.runner_active && self.runner.is_some() {
             self.runner_panel(ui);
             return;
@@ -543,7 +551,6 @@ impl BrunoApp {
 
 impl App for BrunoApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
-        self.terminal.poll();
         self.poll_send();
         self.poll_runner();
         self.poll_git();
@@ -645,15 +652,6 @@ impl App for BrunoApp {
         if ui.shortcut_pressed(Shortcut::command(',')) {
             ui.open_dialog("preferences");
         }
-        if ui.shortcut_pressed(Shortcut::command('t')) {
-            let target = self
-                .collection
-                .as_ref()
-                .map(|collection| collection.root.clone())
-                .or_else(|| std::env::current_dir().ok())
-                .unwrap_or_default();
-            self.open_terminal_at(target);
-        }
         if ui.shortcut_pressed(Shortcut::command('f').shift()) && self.collection.is_some() {
             self.global_search_open = true;
             ui.open_dialog("global-search");
@@ -702,12 +700,6 @@ impl App for BrunoApp {
             ui.request_repaint_after(std::time::Duration::from_millis(16));
             self.repaint_frames -= 1;
         }
-        // A running terminal command writes to a pipe, which cannot wake the
-        // window: poll it on a short timer until it exits.
-        if self.terminal.running {
-            ui.request_repaint_after(std::time::Duration::from_millis(30));
-        }
-
         let t = ui.theme();
         ui.column()
             .w_fill()
@@ -717,14 +709,22 @@ impl App for BrunoApp {
                 self.title_bar(ui);
                 if self.collection.is_some() {
                     self.collection_toolbar(ui);
-                    ui.row().w_fill().h_fill().children(|ui| {
-                        self.sidebar(ui);
-                        ui.column().w(1).h_fill().bg(t.border);
-                        ui.column().w_fill().h_fill().children(|ui| {
-                            self.tab_bar(ui);
-                            self.main_panel(ui);
+                    // The sidebar drags wider and narrower on the divider; the
+                    // column inside fills the pane, so the drag is instant.
+                    let mut width = self.sidebar_width;
+                    ui.resizable(&mut width)
+                        .min(180.0)
+                        .max(480.0)
+                        .first(|ui| {
+                            self.sidebar(ui);
+                        })
+                        .second(|ui| {
+                            ui.column().w_fill().h_fill().children(|ui| {
+                                self.tab_bar(ui);
+                                self.main_panel(ui);
+                            });
                         });
-                    });
+                    self.sidebar_width = width;
                 } else {
                     self.welcome(ui);
                 }
@@ -734,7 +734,6 @@ impl App for BrunoApp {
     }
 
     fn update(&mut self, app: &mut AppControl<'_>) {
-        self.terminal.poll();
         self.poll_send();
         self.poll_runner();
         self.poll_git();

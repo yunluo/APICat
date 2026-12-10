@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::request::method_color;
-use crate::terminal::reveal_in_folder;
 
 /// Height of one tree row, matching the official 1.6rem row.
 const ROW_HEIGHT: f32 = 26.0;
@@ -57,8 +56,14 @@ impl BrunoApp {
             .as_ref()
             .map(|collection| collection.root.clone())
             .unwrap_or_default();
+        // The rows' `⋮` buttons show while the row was hovered last frame;
+        // this frame's hovered rows feed the set for the next one.
+        let shown_dots = std::mem::take(&mut self.sidebar_dots);
+        let mut hovered_dots = HashSet::new();
+        // The width comes from the draggable divider in the main layout; the
+        // column fills the pane it is given.
         ui.column()
-            .w(SIDEBAR_WIDTH)
+            .w_fill()
             .h_fill()
             .bg(t.muted)
             .children(|ui| {
@@ -191,15 +196,6 @@ impl BrunoApp {
                                         self.start_runner(target, label, waker);
                                     }
                                 }
-                                if ui.menu_item(tr("Open in terminal")).clicked() {
-                                    let root = self
-                                        .collection
-                                        .as_ref()
-                                        .map(|collection| collection.root.clone());
-                                    if let Some(root) = root {
-                                        self.open_terminal_at(root);
-                                    }
-                                }
                                 if ui.menu_item(tr("Export documentation...")).clicked() {
                                     self.export_docs(ui);
                                 }
@@ -284,11 +280,6 @@ impl BrunoApp {
                                     action = Some(SidebarAction::Paste(collection_root.clone()));
                                 }
                                 ui.menu_separator();
-                                if ui.menu_item(tr("Open in terminal")).clicked() {
-                                    action = Some(SidebarAction::OpenTerminal(
-                                        collection_root.clone(),
-                                    ));
-                                }
                                 if ui.menu_item(tr("Show in folder")).clicked() {
                                     action = Some(SidebarAction::ShowInFolder(
                                         collection_root.clone(),
@@ -330,6 +321,8 @@ impl BrunoApp {
                                 &mut selected,
                                 &search,
                                 &mut action,
+                                &shown_dots,
+                                &mut hovered_dots,
                             );
                         }
                     });
@@ -377,6 +370,7 @@ impl BrunoApp {
                     });
                 }
             });
+        self.sidebar_dots = hovered_dots;
     }
 
     fn apply_sidebar_action(&mut self, ui: &mut Ui<'_>, action: SidebarAction) {
@@ -501,14 +495,6 @@ impl BrunoApp {
                     self.set_status(error, true);
                 }
             }
-            SidebarAction::OpenTerminal(path) => {
-                let dir = if path.is_dir() {
-                    path
-                } else {
-                    path.parent().map(Path::to_path_buf).unwrap_or(path)
-                };
-                self.open_terminal_at(dir);
-            }
             SidebarAction::Refresh => self.reload_collection(),
         }
     }
@@ -548,13 +534,23 @@ pub(crate) fn render_level(
     selected: &mut Option<PathBuf>,
     search: &str,
     action: &mut Option<SidebarAction>,
+    shown_dots: &HashSet<PathBuf>,
+    hovered_dots: &mut HashSet<PathBuf>,
 ) {
     for item in items.iter_mut() {
         if !search.is_empty() && !item_matches(item, search) {
             continue;
         }
         render_row(
-            ui, item, depth, collapsed, selected, search, action,
+            ui,
+            item,
+            depth,
+            collapsed,
+            selected,
+            search,
+            action,
+            shown_dots,
+            hovered_dots,
         );
     }
 }
@@ -596,9 +592,6 @@ fn folder_menu(
         *action = Some(SidebarAction::Rename(item.path.clone(), true));
     }
     ui.menu_separator();
-    if ui.menu_item(tr("Open in terminal")).clicked() {
-        *action = Some(SidebarAction::OpenTerminal(item.path.clone()));
-    }
     if ui.menu_item(tr("Show in folder")).clicked() {
         *action = Some(SidebarAction::ShowInFolder(item.path.clone()));
     }
@@ -667,9 +660,14 @@ pub(crate) fn render_row(
     selected: &mut Option<PathBuf>,
     search: &str,
     action: &mut Option<SidebarAction>,
+    shown_dots: &HashSet<PathBuf>,
+    hovered_dots: &mut HashSet<PathBuf>,
 ) {
     let t = ui.theme();
     let is_selected = selected.as_ref() == Some(&item.path);
+    // The row's `⋮` shows while the pointer rests on the row; the set written
+    // here feeds the next frame.
+    let show_dots = shown_dots.contains(&item.path);
     if item.kind == ItemKind::Folder {
         // A search shows the matching items wherever they live, so folders
         // open themselves while filtering.
@@ -699,20 +697,28 @@ pub(crate) fn render_row(
                         .text_color(Color::hex(0xa0a0a0));
                         ui.text(item.name.clone()).truncate();
                         ui.spacer();
-                        let trigger = ui
-                            .button("⋮")
-                            .ghost()
-                            .small()
-                            .tooltip(tr("More actions"))
-                            .response();
-                        if trigger.clicked() {
-                            show_menu = true;
+                        if show_dots {
+                            let trigger = ui
+                                .button("⋮")
+                                .ghost()
+                                .small()
+                                .tooltip(tr("More actions"))
+                                .response();
+                            if trigger.clicked() {
+                                show_menu = true;
+                            }
+                            ui.dropdown_menu(&trigger).children(|ui| {
+                                folder_menu(ui, item, open, action);
+                            });
+                        } else {
+                            // Keeps the row's layout steady until the dots appear.
+                            ui.row().w(28.0);
                         }
-                        ui.dropdown_menu(&trigger).children(|ui| {
-                            folder_menu(ui, item, open, action);
-                        });
                     });
             });
+        if row_response.hovered() {
+            hovered_dots.insert(item.path.clone());
+        }
         let clicked = row_response.clicked();
         let secondary = row_response.secondary_clicked();
         if clicked && !show_menu && !secondary && !collapsed.remove(&item.path) {
@@ -734,7 +740,17 @@ pub(crate) fn render_row(
                 .column()
                 .w_fill()
                 .children_with_response(|ui| {
-                    render_level(ui, &mut item.children, depth + 1, collapsed, selected, search, action);
+                    render_level(
+                        ui,
+                        &mut item.children,
+                        depth + 1,
+                        collapsed,
+                        selected,
+                        search,
+                        action,
+                        shown_dots,
+                        hovered_dots,
+                    );
                 });
             if search.is_empty() {
                 if let Some(dragged) =
@@ -800,20 +816,28 @@ pub(crate) fn render_row(
                             .text_color(method_color(&t, &method));
                         ui.text(item.name.clone()).truncate();
                         ui.spacer();
-                        let trigger = ui
-                            .button("⋮")
-                            .ghost()
-                            .small()
-                            .tooltip(tr("More actions"))
-                            .response();
-                        if trigger.clicked() {
-                            show_menu = true;
+                        if show_dots {
+                            let trigger = ui
+                                .button("⋮")
+                                .ghost()
+                                .small()
+                                .tooltip(tr("More actions"))
+                                .response();
+                            if trigger.clicked() {
+                                show_menu = true;
+                            }
+                            ui.dropdown_menu(&trigger).children(|ui| {
+                                request_menu(ui, item, selected, action);
+                            });
+                        } else {
+                            // Keeps the row's layout steady until the dots appear.
+                            ui.row().w(28.0);
                         }
-                        ui.dropdown_menu(&trigger).children(|ui| {
-                            request_menu(ui, item, selected, action);
-                        });
                     });
             });
+        if row_response.hovered() {
+            hovered_dots.insert(item.path.clone());
+        }
         let clicked = row_response.clicked();
         let secondary = row_response.secondary_clicked();
         if secondary || (clicked && !show_menu) {
@@ -852,4 +876,35 @@ pub(crate) fn render_row(
             }
         }
     }
+}
+
+/// Opens the folder containing `path` in the system file manager.
+pub(crate) fn reveal_in_folder(path: &Path) -> Result<(), String> {
+    let target = if path.is_dir() {
+        path
+    } else {
+        path.parent().unwrap_or(path)
+    };
+    #[cfg(windows)]
+    let mut command = {
+        let mut command = std::process::Command::new("explorer.exe");
+        command.arg(target);
+        command
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = std::process::Command::new("open");
+        command.arg(target);
+        command
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = {
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(target);
+        command
+    };
+    command
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("Could not open the folder: {error}"))
 }

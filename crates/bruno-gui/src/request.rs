@@ -5,6 +5,7 @@ use crate::code_editor::code_editor;
 use crate::markdown::{docs_preview, docs_toggle};
 use crate::tabs::request_tabs;
 use crate::tabs::overflow_tabs;
+use std::collections::HashMap;
 
 /// The color of a method badge. The official app uses its pastel palette for
 /// them, not the loud green and orange of a traffic light.
@@ -927,11 +928,63 @@ pub(crate) fn auth_tab(ui: &mut Ui<'_>, editor: &mut Editor) {
         ui,
         &mut editor.request.auth_mode,
         &mut editor.request.auth_fields,
+        &mut editor.auth_visible,
     );
 }
 
+/// One row of the auth form: the label on the left, the control beside it,
+/// so every mode lines up the same way.
+fn auth_row(
+    ui: &mut Ui<'_>,
+    label: &str,
+    content: impl FnOnce(&mut Ui<'_>),
+) {
+    ui.row().w_fill().gap(12).items_center().children(|ui| {
+        ui.text(label.to_string()).text_sm().muted().w(150.0);
+        content(ui);
+    });
+}
+
+/// A text input whose value is masked until the eye beside it is pressed.
+fn secret_value(
+    ui: &mut Ui<'_>,
+    value: &mut String,
+    key: &str,
+    visible: &mut HashMap<String, bool>,
+) {
+    let shown = visible.get(key).copied().unwrap_or(false);
+    ui.row().w_fill().gap(6).items_center().children(|ui| {
+        let mut input = ui.text_input(value);
+        if !shown {
+            input = input.password();
+        }
+        input.w_fill();
+        let icon = if shown { IconName::EyeOff } else { IconName::Eye };
+        if ui
+            .button("")
+            .icon(icon)
+            .icon_only()
+            .ghost()
+            .small()
+            .tooltip(tr("Show or hide the value."))
+            .clicked()
+        {
+            if shown {
+                visible.remove(key);
+            } else {
+                visible.insert(key.to_string(), true);
+            }
+        }
+    });
+}
+
 /// The auth editor shared by the request pane and the settings dialogs.
-pub(crate) fn auth_editor(ui: &mut Ui<'_>, mode: &mut AuthMode, fields: &mut Vec<KeyValue>) {
+pub(crate) fn auth_editor(
+    ui: &mut Ui<'_>,
+    mode: &mut AuthMode,
+    fields: &mut Vec<KeyValue>,
+    visible: &mut HashMap<String, bool>,
+) {
     let mut modes = AuthMode::SUPPORTED_MODES.to_vec();
     // Keep modes found in existing files selectable even when the core
     // cannot execute them yet, so opening a file never silently rewrites it.
@@ -964,6 +1017,9 @@ pub(crate) fn auth_editor(ui: &mut Ui<'_>, mode: &mut AuthMode, fields: &mut Vec
             }
         }
     });
+    ui.text(tr("Values accept {{variable}} references; they resolve at request time from the collection, the environment, or process environment variables."))
+        .text_sm()
+        .muted();
     ui.separator();
     match mode {
         AuthMode::None => {
@@ -988,220 +1044,271 @@ pub(crate) fn auth_editor(ui: &mut Ui<'_>, mode: &mut AuthMode, fields: &mut Vec
             });
         }
         AuthMode::Basic => {
-            ui.text(tr("Username")).text_sm().muted();
-            ui.text_input(auth_field_mut(fields, "username")).w_fill();
-            ui.text(tr("Password")).text_sm().muted();
-            ui.text_input(auth_field_mut(fields, "password"))
-                .password()
-                .w_fill();
+            auth_row(ui, tr("Username"), |ui| {
+                ui.text_input(auth_field_mut(fields, "username")).w_fill();
+            });
+            auth_row(ui, tr("Password"), |ui| {
+                secret_value(ui, auth_field_mut(fields, "password"), "password", visible);
+            });
         }
         AuthMode::Bearer => {
-            ui.text(tr("Token")).text_sm().muted();
-            ui.text_input(auth_field_mut(fields, "token"))
-                .password()
-                .w_fill();
+            auth_row(ui, tr("Token"), |ui| {
+                secret_value(ui, auth_field_mut(fields, "token"), "token", visible);
+            });
         }
         AuthMode::ApiKey => {
-            ui.text(tr("Key")).text_sm().muted();
-            ui.text_input(auth_field_mut(fields, "key")).w_fill();
-            ui.text(tr("Value")).text_sm().muted();
-            ui.text_input(auth_field_mut(fields, "value"))
-                .password()
-                .w_fill();
-            ui.text(tr("Placement")).text_sm().muted();
-            let mut placement =
-                if auth_field_str(fields, "placement").eq_ignore_ascii_case("queryparams") {
-                    1
-                } else {
-                    0
-                };
-            if ui
-                .select(
-                    &mut placement,
-                    &[(0usize, "Header"), (1, tr("Query parameters"))],
-                )
-                .w_fill()
-                .changed()
-            {
-                let target = if placement == 1 {
-                    "queryparams"
-                } else {
-                    "header"
-                };
-                *auth_field_mut(fields, "placement") = target.to_string();
-            }
+            auth_row(ui, tr("Key"), |ui| {
+                ui.text_input(auth_field_mut(fields, "key")).w_fill();
+            });
+            auth_row(ui, tr("Value"), |ui| {
+                secret_value(ui, auth_field_mut(fields, "value"), "value", visible);
+            });
+            auth_row(ui, tr("Placement"), |ui| {
+                let mut placement =
+                    if auth_field_str(fields, "placement").eq_ignore_ascii_case("queryparams") {
+                        1
+                    } else {
+                        0
+                    };
+                if ui
+                    .select(
+                        &mut placement,
+                        &[(0usize, "Header"), (1, tr("Query parameters"))],
+                    )
+                    .w_fill()
+                    .changed()
+                {
+                    let target = if placement == 1 {
+                        "queryparams"
+                    } else {
+                        "header"
+                    };
+                    *auth_field_mut(fields, "placement") = target.to_string();
+                }
+            });
         }
         AuthMode::Digest | AuthMode::Wsse => {
-            ui.text(tr("Username")).text_sm().muted();
-            ui.text_input(auth_field_mut(fields, "username")).w_fill();
-            ui.text(tr("Password")).text_sm().muted();
-            ui.text_input(auth_field_mut(fields, "password"))
-                .password()
-                .w_fill();
+            auth_row(ui, tr("Username"), |ui| {
+                ui.text_input(auth_field_mut(fields, "username")).w_fill();
+            });
+            auth_row(ui, tr("Password"), |ui| {
+                secret_value(ui, auth_field_mut(fields, "password"), "password", visible);
+            });
         }
         AuthMode::OAuth2 => {
-            ui.text(tr("Grant type")).text_sm().muted();
-            let mut grant = if auth_field_str(fields, "grant_type").eq_ignore_ascii_case("password")
-            {
-                1
-            } else {
-                0
-            };
-            if ui
-                .select(
-                    &mut grant,
-                    &[
-                        (0usize, tr("Client Credentials")),
-                        (1, tr("Password Credentials")),
-                    ],
-                )
-                .w_fill()
-                .changed()
-            {
-                *auth_field_mut(fields, "grant_type") = if grant == 1 {
-                    "password".to_string()
-                } else {
-                    "client_credentials".to_string()
-                };
-            }
-            ui.text(tr("Access token URL")).text_sm().muted();
-            ui.text_input(auth_field_mut(fields, "access_token_url"))
-                .w_fill();
-            ui.text(tr("Client ID")).text_sm().muted();
-            ui.text_input(auth_field_mut(fields, "client_id")).w_fill();
-            ui.text(tr("Client secret")).text_sm().muted();
-            ui.text_input(auth_field_mut(fields, "client_secret"))
-                .password()
-                .w_fill();
-            ui.text(tr("Scope")).text_sm().muted();
-            ui.text_input(auth_field_mut(fields, "scope")).w_fill();
-            if auth_field_str(fields, "grant_type").eq_ignore_ascii_case("password") {
-                ui.text(tr("Username")).text_sm().muted();
-                ui.text_input(auth_field_mut(fields, "username")).w_fill();
-                ui.text(tr("Password")).text_sm().muted();
-                ui.text_input(auth_field_mut(fields, "password"))
-                    .password()
+            auth_row(ui, tr("Grant type"), |ui| {
+                let mut grant =
+                    if auth_field_str(fields, "grant_type").eq_ignore_ascii_case("password") {
+                        1
+                    } else {
+                        0
+                    };
+                if ui
+                    .select(
+                        &mut grant,
+                        &[
+                            (0usize, tr("Client Credentials")),
+                            (1, tr("Password Credentials")),
+                        ],
+                    )
+                    .w_fill()
+                    .changed()
+                {
+                    *auth_field_mut(fields, "grant_type") = if grant == 1 {
+                        "password".to_string()
+                    } else {
+                        "client_credentials".to_string()
+                    };
+                }
+            });
+            auth_row(ui, tr("Access token URL"), |ui| {
+                ui.text_input(auth_field_mut(fields, "access_token_url"))
                     .w_fill();
+            });
+            auth_row(ui, tr("Client ID"), |ui| {
+                ui.text_input(auth_field_mut(fields, "client_id")).w_fill();
+            });
+            auth_row(ui, tr("Client secret"), |ui| {
+                secret_value(
+                    ui,
+                    auth_field_mut(fields, "client_secret"),
+                    "client_secret",
+                    visible,
+                );
+            });
+            auth_row(ui, tr("Scope"), |ui| {
+                ui.text_input(auth_field_mut(fields, "scope")).w_fill();
+            });
+            if auth_field_str(fields, "grant_type").eq_ignore_ascii_case("password") {
+                auth_row(ui, tr("Username"), |ui| {
+                    ui.text_input(auth_field_mut(fields, "username")).w_fill();
+                });
+                auth_row(ui, tr("Password"), |ui| {
+                    secret_value(ui, auth_field_mut(fields, "password"), "password", visible);
+                });
             }
         }
         AuthMode::Ntlm => {
-            ui.text(tr("Username")).text_sm().muted();
-            ui.text_input(auth_field_mut(fields, "username")).w_fill();
-            ui.text(tr("Password")).text_sm().muted();
-            ui.text_input(auth_field_mut(fields, "password"))
-                .password()
-                .w_fill();
-            ui.text(tr("Domain")).text_sm().muted();
-            ui.text_input(auth_field_mut(fields, "domain"))
-                .placeholder(tr("Optional, or use DOMAIN\\user"))
-                .w_fill();
+            auth_row(ui, tr("Username"), |ui| {
+                ui.text_input(auth_field_mut(fields, "username")).w_fill();
+            });
+            auth_row(ui, tr("Password"), |ui| {
+                secret_value(ui, auth_field_mut(fields, "password"), "password", visible);
+            });
+            auth_row(ui, tr("Domain"), |ui| {
+                ui.text_input(auth_field_mut(fields, "domain"))
+                    .placeholder(tr("Optional, or use DOMAIN\\user"))
+                    .w_fill();
+            });
         }
         AuthMode::Oauth1 => {
-            ui.text(tr("Consumer key")).text_sm().muted();
-            ui.text_input(auth_field_mut(fields, "consumerKey"))
-                .w_fill();
-            ui.text(tr("Consumer secret")).text_sm().muted();
-            ui.text_input(auth_field_mut(fields, "consumerSecret"))
-                .password()
-                .w_fill();
-            ui.text(tr("Access token")).text_sm().muted();
-            ui.text_input(auth_field_mut(fields, "accessToken"))
-                .w_fill();
-            ui.text(tr("Token secret")).text_sm().muted();
-            ui.text_input(auth_field_mut(fields, "accessTokenSecret"))
-                .password()
-                .w_fill();
-            ui.text(tr("Signature method")).text_sm().muted();
-            let methods = ["HMAC-SHA1", "HMAC-SHA256", "PLAINTEXT"];
-            let mut method_index = methods
-                .iter()
-                .position(|method| auth_field_str(fields, "signatureMethod") == *method)
-                .unwrap_or(0);
-            let method_labels: Vec<(usize, &str)> = methods
-                .iter()
-                .enumerate()
-                .map(|(index, method)| (index, *method))
-                .collect();
-            if ui
-                .select(&mut method_index, &method_labels)
-                .w_fill()
-                .changed()
-            {
-                *auth_field_mut(fields, "signatureMethod") = methods[method_index].to_string();
-            }
-            ui.text(tr("Add params to")).text_sm().muted();
-            let placements = ["header", "query", "body"];
-            let mut placement_index = placements
-                .iter()
-                .position(|placement| auth_field_str(fields, "placement") == *placement)
-                .unwrap_or(0);
-            let placement_labels: Vec<(usize, &str)> = vec![
-                (0usize, tr("Header")),
-                (1, tr("Query params")),
-                (2, tr("Body")),
-            ];
-            if ui
-                .select(&mut placement_index, &placement_labels)
-                .w_fill()
-                .changed()
-            {
-                *auth_field_mut(fields, "placement") = placements[placement_index].to_string();
-            }
-            ui.text(tr("Realm")).text_sm().muted();
-            ui.text_input(auth_field_mut(fields, "realm"))
-                .placeholder(tr("Optional"))
-                .w_fill();
-            ui.text(tr("Nonce")).text_sm().muted();
-            ui.text_input(auth_field_mut(fields, "nonce"))
-                .placeholder(tr("Auto-generated"))
-                .w_fill();
-            ui.text(tr("Timestamp")).text_sm().muted();
-            ui.text_input(auth_field_mut(fields, "timestamp"))
-                .placeholder(tr("Current Unix time"))
-                .w_fill();
-            ui.text(tr("Version")).text_sm().muted();
-            ui.text_input(auth_field_mut(fields, "version"))
-                .placeholder("1.0")
-                .w_fill();
+            auth_row(ui, tr("Consumer key"), |ui| {
+                ui.text_input(auth_field_mut(fields, "consumerKey"))
+                    .w_fill();
+            });
+            auth_row(ui, tr("Consumer secret"), |ui| {
+                secret_value(
+                    ui,
+                    auth_field_mut(fields, "consumerSecret"),
+                    "consumerSecret",
+                    visible,
+                );
+            });
+            auth_row(ui, tr("Access token"), |ui| {
+                ui.text_input(auth_field_mut(fields, "accessToken"))
+                    .w_fill();
+            });
+            auth_row(ui, tr("Token secret"), |ui| {
+                secret_value(
+                    ui,
+                    auth_field_mut(fields, "accessTokenSecret"),
+                    "accessTokenSecret",
+                    visible,
+                );
+            });
+            auth_row(ui, tr("Signature method"), |ui| {
+                let methods = ["HMAC-SHA1", "HMAC-SHA256", "PLAINTEXT"];
+                let mut method_index = methods
+                    .iter()
+                    .position(|method| auth_field_str(fields, "signatureMethod") == *method)
+                    .unwrap_or(0);
+                let method_labels: Vec<(usize, &str)> = methods
+                    .iter()
+                    .enumerate()
+                    .map(|(index, method)| (index, *method))
+                    .collect();
+                if ui
+                    .select(&mut method_index, &method_labels)
+                    .w_fill()
+                    .changed()
+                {
+                    *auth_field_mut(fields, "signatureMethod") =
+                        methods[method_index].to_string();
+                }
+            });
+            auth_row(ui, tr("Add params to"), |ui| {
+                let placements = ["header", "query", "body"];
+                let mut placement_index = placements
+                    .iter()
+                    .position(|placement| auth_field_str(fields, "placement") == *placement)
+                    .unwrap_or(0);
+                let placement_labels: Vec<(usize, &str)> = vec![
+                    (0usize, tr("Header")),
+                    (1, tr("Query params")),
+                    (2, tr("Body")),
+                ];
+                if ui
+                    .select(&mut placement_index, &placement_labels)
+                    .w_fill()
+                    .changed()
+                {
+                    *auth_field_mut(fields, "placement") = placements[placement_index].to_string();
+                }
+            });
+            auth_row(ui, tr("Realm"), |ui| {
+                ui.text_input(auth_field_mut(fields, "realm"))
+                    .placeholder(tr("Optional"))
+                    .w_fill();
+            });
+            auth_row(ui, tr("Nonce"), |ui| {
+                ui.text_input(auth_field_mut(fields, "nonce"))
+                    .placeholder(tr("Auto-generated"))
+                    .w_fill();
+            });
+            auth_row(ui, tr("Timestamp"), |ui| {
+                ui.text_input(auth_field_mut(fields, "timestamp"))
+                    .placeholder(tr("Current Unix time"))
+                    .w_fill();
+            });
+            auth_row(ui, tr("Version"), |ui| {
+                ui.text_input(auth_field_mut(fields, "version"))
+                    .placeholder("1.0")
+                    .w_fill();
+            });
         }
         AuthMode::AwsV4 => {
-            ui.text(tr("Access key ID")).text_sm().muted();
-            ui.text_input(auth_field_mut(fields, "accessKeyId"))
-                .w_fill();
-            ui.text(tr("Secret access key")).text_sm().muted();
-            ui.text_input(auth_field_mut(fields, "secretAccessKey"))
-                .password()
-                .w_fill();
-            ui.text(tr("Session token")).text_sm().muted();
-            ui.text_input(auth_field_mut(fields, "sessionToken"))
-                .password()
-                .w_fill();
-            ui.text(tr("Service")).text_sm().muted();
-            ui.text_input(auth_field_mut(fields, "service")).w_fill();
-            ui.text(tr("Region")).text_sm().muted();
-            ui.text_input(auth_field_mut(fields, "region")).w_fill();
+            auth_row(ui, tr("Access key ID"), |ui| {
+                ui.text_input(auth_field_mut(fields, "accessKeyId"))
+                    .w_fill();
+            });
+            auth_row(ui, tr("Secret access key"), |ui| {
+                secret_value(
+                    ui,
+                    auth_field_mut(fields, "secretAccessKey"),
+                    "secretAccessKey",
+                    visible,
+                );
+            });
+            auth_row(ui, tr("Session token"), |ui| {
+                secret_value(
+                    ui,
+                    auth_field_mut(fields, "sessionToken"),
+                    "sessionToken",
+                    visible,
+                );
+            });
+            auth_row(ui, tr("Service"), |ui| {
+                ui.text_input(auth_field_mut(fields, "service")).w_fill();
+            });
+            auth_row(ui, tr("Region"), |ui| {
+                ui.text_input(auth_field_mut(fields, "region")).w_fill();
+            });
         }
         AuthMode::EdgeGrid => {
-            ui.text(tr("Client token")).text_sm().muted();
-            ui.text_input(auth_field_mut(fields, "clientToken"))
-                .password()
-                .w_fill();
-            ui.text(tr("Access token")).text_sm().muted();
-            ui.text_input(auth_field_mut(fields, "accessToken"))
-                .password()
-                .w_fill();
-            ui.text(tr("Client secret")).text_sm().muted();
-            ui.text_input(auth_field_mut(fields, "clientSecret"))
-                .password()
-                .w_fill();
-            ui.text(tr("Nonce")).text_sm().muted();
-            ui.text_input(auth_field_mut(fields, "nonce"))
-                .placeholder(tr("Auto-generated"))
-                .w_fill();
-            ui.text(tr("Timestamp")).text_sm().muted();
-            ui.text_input(auth_field_mut(fields, "timestamp"))
-                .placeholder("20260101T00:00:00+0000")
-                .w_fill();
+            auth_row(ui, tr("Client token"), |ui| {
+                secret_value(
+                    ui,
+                    auth_field_mut(fields, "clientToken"),
+                    "clientToken",
+                    visible,
+                );
+            });
+            auth_row(ui, tr("Access token"), |ui| {
+                secret_value(
+                    ui,
+                    auth_field_mut(fields, "accessToken"),
+                    "accessToken",
+                    visible,
+                );
+            });
+            auth_row(ui, tr("Client secret"), |ui| {
+                secret_value(
+                    ui,
+                    auth_field_mut(fields, "clientSecret"),
+                    "clientSecret",
+                    visible,
+                );
+            });
+            auth_row(ui, tr("Nonce"), |ui| {
+                ui.text_input(auth_field_mut(fields, "nonce"))
+                    .placeholder(tr("Auto-generated"))
+                    .w_fill();
+            });
+            auth_row(ui, tr("Timestamp"), |ui| {
+                ui.text_input(auth_field_mut(fields, "timestamp"))
+                    .placeholder("20260101T00:00:00+0000")
+                    .w_fill();
+            });
         }
     }
 }

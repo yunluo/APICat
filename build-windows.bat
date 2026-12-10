@@ -2,6 +2,8 @@
 rem Build the Bruno desktop app for Windows x64 - no PowerShell required.
 rem Usage:   build-windows.bat [target]
 rem          build-windows.bat -v [target]   (show every rustc invocation)
+rem With no target, the build runs for the host triple directly, and the
+rem artifact is copied to dist\bruno.exe, the only delivery path.
 
 setlocal enabledelayedexpansion
 set "VERBOSE="
@@ -16,15 +18,20 @@ if /i "%~1"=="-v" (
 shift
 goto parse
 :run
-if "%TARGET%"=="" set "TARGET=x86_64-pc-windows-msvc"
 
 rem Root = the folder containing this script.
 set "ROOT=%~dp0"
 cd /d "%ROOT%"
 
-echo [1/3] Compiling: cargo build --release %VERBOSE% -p bruno-gui --target %TARGET%
-echo ---------------------------------------------------------------
-cargo build --release %VERBOSE% -p bruno-gui --target %TARGET%
+if "%TARGET%"=="" (
+    echo [1/3] Compiling: cargo build --release %VERBOSE% -p bruno-gui
+    echo ---------------------------------------------------------------
+    cargo build --release %VERBOSE% -p bruno-gui
+) else (
+    echo [1/3] Compiling: cargo build --release %VERBOSE% -p bruno-gui --target %TARGET%
+    echo ---------------------------------------------------------------
+    cargo build --release %VERBOSE% -p bruno-gui --target %TARGET%
+)
 if %errorlevel% neq 0 (
     echo.
     echo [build] FAILED with exit code %errorlevel%
@@ -34,7 +41,11 @@ if %errorlevel% neq 0 (
 echo ---------------------------------------------------------------
 echo [2/3] Packaging: copy bruno.exe into dist\
 if not exist "dist" mkdir "dist"
-set "OUT=%ROOT%target\%TARGET%\release"
+if "%TARGET%"=="" (
+    set "OUT=%ROOT%target\release"
+) else (
+    set "OUT=%ROOT%target\%TARGET%\release"
+)
 if not exist "%OUT%\bruno.exe" (
     echo Missing build artifact: %OUT%\bruno.exe
     exit /b 1

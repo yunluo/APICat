@@ -52,6 +52,10 @@ pub enum HighlightKind {
     Markup,
     JavaScript,
     Markdown,
+    /// Shell scripts: `#` comments, quoted strings and flags.
+    Shell,
+    /// Python: `#` comments, quoted strings and its keywords.
+    Python,
 }
 
 /// Picks the highlighting kind from a `Content-Type` header.
@@ -77,6 +81,14 @@ pub fn highlight(kind: HighlightKind, text: &str) -> Vec<HighlightSpan> {
             .flatten()
             .collect(),
         HighlightKind::Markdown => highlight_markdown_lines(text)
+            .into_iter()
+            .flatten()
+            .collect(),
+        HighlightKind::Shell => highlight_shell_lines(text)
+            .into_iter()
+            .flatten()
+            .collect(),
+        HighlightKind::Python => highlight_python_lines(text)
             .into_iter()
             .flatten()
             .collect(),
@@ -580,6 +592,107 @@ fn highlight_tag(tag: &str, spans: &mut Vec<HighlightSpan>) {
             attr_rest = &trimmed[value_end..];
         }
     }
+}
+
+/// The reserved words of Python, kept to what generated snippets use.
+const PYTHON_KEYWORDS: &[&str] = &[
+    "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif",
+    "else", "except", "False", "finally", "for", "from", "global", "if", "import", "in", "is",
+    "lambda", "None", "nonlocal", "not", "or", "pass", "raise", "return", "True", "try", "while",
+    "with", "yield",
+];
+
+/// Tokenizes a shell or Python line: a `#` comment, quoted strings, numbers
+/// and names. `keywords` selects the language's reserved words.
+fn highlight_hash_line(line: &str, keywords: &[&str]) -> Vec<HighlightSpan> {
+    let chars: Vec<char> = line.chars().collect();
+    let mut spans: Vec<HighlightSpan> = Vec::new();
+    let mut punct = String::new();
+    let mut index = 0;
+    while index < chars.len() {
+        let c = chars[index];
+        // A comment runs to the end of the line.
+        if c == '#' {
+            let word: String = chars[index..].iter().collect();
+            punct = flush(&mut spans, punct);
+            push_span(&mut spans, HighlightToken::Comment, &word);
+            break;
+        }
+        // A quoted string.
+        if c == '"' || c == '\'' {
+            let start = index;
+            index += 1;
+            while index < chars.len() {
+                if chars[index] == '\\' {
+                    index += 2;
+                    continue;
+                }
+                if chars[index] == c {
+                    index += 1;
+                    break;
+                }
+                index += 1;
+            }
+            let word: String = chars[start..index.min(chars.len())].iter().collect();
+            punct = flush(&mut spans, punct);
+            push_span(&mut spans, HighlightToken::Str, &word);
+            continue;
+        }
+        // A number.
+        if c.is_ascii_digit() {
+            let start = index;
+            while index < chars.len()
+                && (chars[index].is_ascii_alphanumeric() || matches!(chars[index], '.' | '_'))
+            {
+                index += 1;
+            }
+            let word: String = chars[start..index].iter().collect();
+            punct = flush(&mut spans, punct);
+            push_span(&mut spans, HighlightToken::Number, &word);
+            continue;
+        }
+        // A name: a keyword, a call, or plain text.
+        if c.is_alphabetic() || c == '_' {
+            let start = index;
+            while index < chars.len() && (chars[index].is_alphanumeric() || chars[index] == '_') {
+                index += 1;
+            }
+            let word: String = chars[start..index].iter().collect();
+            let mut lookahead = index;
+            while lookahead < chars.len() && chars[lookahead].is_whitespace() {
+                lookahead += 1;
+            }
+            let called = lookahead < chars.len() && chars[lookahead] == '(';
+            let token = if keywords.contains(&word.as_str()) {
+                HighlightToken::Keyword
+            } else if called {
+                HighlightToken::Func
+            } else {
+                HighlightToken::Text
+            };
+            punct = flush(&mut spans, punct);
+            push_span(&mut spans, token, &word);
+            continue;
+        }
+        punct.push(c);
+        index += 1;
+    }
+    flush(&mut spans, punct);
+    spans
+}
+
+/// Tokenizes shell code one line at a time for the read-only panes.
+pub fn highlight_shell_lines(text: &str) -> Vec<Vec<HighlightSpan>> {
+    text.split('\n')
+        .map(|line| highlight_hash_line(line, &[]))
+        .collect()
+}
+
+/// Tokenizes Python one line at a time for the read-only panes.
+pub fn highlight_python_lines(text: &str) -> Vec<Vec<HighlightSpan>> {
+    text.split('\n')
+        .map(|line| highlight_hash_line(line, PYTHON_KEYWORDS))
+        .collect()
 }
 
 #[cfg(test)]

@@ -21,7 +21,6 @@ impl BrunoApp {
             error: None,
         });
         self.runner_active = true;
-        self.terminal_active = false;
         self.env_editor_active = false;
         let (sender, receiver) = mpsc::channel();
         self.runner_rx = Some(receiver);

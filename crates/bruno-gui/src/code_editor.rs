@@ -46,9 +46,11 @@ pub(crate) fn highlighted_lines(kind: HighlightKind, text: &str) -> Vec<Vec<High
     let mut lines = match kind {
         HighlightKind::JavaScript => highlight::highlight_js_lines(text),
         HighlightKind::Markdown => highlight::highlight_markdown_lines(text),
+        HighlightKind::Shell => highlight::highlight_shell_lines(text),
+        HighlightKind::Python => highlight::highlight_python_lines(text),
         _ => split_spans(highlight::highlight(kind, text)),
     };
-    lines.resize_with(expected, Vec::new);
+    lines.resize_with(expected, || Vec::new());
     lines
 }
 
@@ -99,17 +101,29 @@ fn gutter(ui: &mut Ui<'_>, lines: usize, color: Color, line: f32, advance: f32) 
 }
 
 /// A read-only code area, used by the Generate Code dialog. The snippet is
-/// drawn as monospace text from the top, inside a scroll, so the first line
-/// is always shown and long snippets stay reachable.
-pub(crate) fn code_preview(ui: &mut Ui<'_>, code: &str) {
-    ui.scroll().w_fill().h(300.0).children(|ui| {
-        for line in code.lines() {
-            if line.is_empty() {
-                // A space keeps the empty line's height.
-                ui.text(" ").mono();
-            } else {
-                ui.text(line.to_string()).mono();
-            }
+/// colored with the syntax of its language and drawn inside a scroll, so the
+/// first line is always shown and long snippets stay reachable.
+pub(crate) fn code_preview(ui: &mut Ui<'_>, code: &str, kind: HighlightKind) {
+    let t = ui.theme();
+    let (line, _advance) = line_metrics(ui);
+    let lines = highlighted_lines(kind, code);
+    ui.scroll().w_fill().h(440.0).children(|ui| {
+        for spans in &lines {
+            ui.rich_text::<()>(|rt| {
+                if spans.is_empty() {
+                    // Keeps an empty line one line tall.
+                    rt.text(" ");
+                } else {
+                    for span in spans {
+                        rt.text(&span.text)
+                            .mono()
+                            .text_color(token_color(&t, span.token));
+                    }
+                }
+            })
+            .line_height(line)
+            .text_size(t.font_size)
+            .w_fill();
         }
     });
 }
@@ -153,6 +167,8 @@ pub(crate) fn code_editor(
                 .placeholder("...")
                 .mono()
                 .multiline(rows)
+                // Soft wrap would push the lines off their numbers.
+                .no_wrap()
                 .w_fill();
         });
         return;
@@ -224,6 +240,8 @@ pub(crate) fn code_editor(
                         .mono()
                         .unframed()
                         .multiline(rows)
+                        // Soft wrap would push the lines off their numbers.
+                        .no_wrap()
                         .w_fill()
                         .response()
                 }));
