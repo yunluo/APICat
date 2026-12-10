@@ -1,4 +1,4 @@
-//! Lightweight syntax highlighting for response bodies.
+//! Lightweight syntax highlighting for response bodies and code editors.
 //!
 //! The tokenizers are deliberately simple: they color JSON and markup
 //! (XML/HTML/SVG) well enough for a response pane, and never fail — anything

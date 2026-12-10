@@ -76,7 +76,6 @@ pub(crate) fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool
                             ui,
                             run,
                             &mut editor.response_search,
-                            &mut editor.response_highlight,
                             response_image.as_ref(),
                             &content_type,
                         );
@@ -297,7 +296,6 @@ pub(crate) fn response_body(
     ui: &mut Ui<'_>,
     run: &RequestRun,
     search: &mut String,
-    highlight_enabled: &mut bool,
     image: Option<&cpui::Bitmap>,
     content_type: &str,
 ) -> ResponseAction {
@@ -329,9 +327,6 @@ pub(crate) fn response_body(
             action = ResponseAction::Download(body.clone());
         }
         ui.spacer();
-        if image.is_none() && kind != highlight::HighlightKind::Plain {
-            ui.checkbox(highlight_enabled, tr("Syntax highlighting"));
-        }
         ui.text_input(search).placeholder(tr("Filter lines")).w(180);
     });
     ui.scroll().h_fill().children(|ui| {
@@ -347,27 +342,18 @@ pub(crate) fn response_body(
             ui.text(tr("(empty response body)")).muted().text_sm();
             return;
         }
-        // Highlight only manageable bodies; the rest falls back to plain text.
-        if *highlight_enabled
-            && kind != highlight::HighlightKind::Plain
+        // Highlighting is always on; only plain text, a line filter or an
+        // oversized body falls back to the uncolored view.
+        if kind != highlight::HighlightKind::Plain
             && search.trim().is_empty()
             && body.chars().count() <= 200_000
         {
             let spans = highlight::highlight(kind, &body);
             ui.rich_text::<()>(|rt| {
                 for span in &spans {
-                    let color = match span.token {
-                        highlight::HighlightToken::Key | highlight::HighlightToken::Tag => t.accent,
-                        highlight::HighlightToken::Str => t.success,
-                        highlight::HighlightToken::Number => t.warning,
-                        highlight::HighlightToken::Bool | highlight::HighlightToken::Null => {
-                            t.danger
-                        }
-                        highlight::HighlightToken::Comment => t.muted_foreground,
-                        highlight::HighlightToken::Attr => t.warning,
-                        _ => t.foreground,
-                    };
-                    rt.text(&span.text).mono().text_color(color);
+                    rt.text(&span.text)
+                        .mono()
+                        .text_color(crate::code_editor::token_color(&t, span.token));
                 }
             })
             .text_sm();

@@ -5,7 +5,7 @@
 // The desktop app opens without a console window in release builds.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -138,8 +138,6 @@ struct Editor {
     gql_schema: Option<GqlSchema>,
     gql_schema_error: Option<String>,
     gql_schema_search: String,
-    /// Syntax highlighting for the response body.
-    response_highlight: bool,
     /// The decoded bitmap when the response body is an image.
     response_image: Option<cpui::Bitmap>,
     /// Which half the Script tab shows: 0 = pre request, 1 = post response.
@@ -149,6 +147,9 @@ struct Editor {
     bulk_edit: usize,
     /// The text of the bulk editor.
     bulk_text: String,
+    /// Scroll offsets of the code editors, so the colored copy under the
+    /// transparent input follows it. Keyed by editor name.
+    code_scroll: HashMap<&'static str, f32>,
 }
 
 impl Editor {
@@ -165,11 +166,11 @@ impl Editor {
             gql_schema: None,
             gql_schema_error: None,
             gql_schema_search: String::new(),
-            response_highlight: true,
             response_image: None,
             script_tab: 0,
             bulk_edit: 0,
             bulk_text: String::new(),
+            code_scroll: HashMap::new(),
         }
     }
 

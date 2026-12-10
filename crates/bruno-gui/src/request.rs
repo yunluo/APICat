@@ -651,8 +651,22 @@ pub(crate) fn request_panel(
                 ];
                 ui.tabs(&mut editor.script_tab, &script_tabs);
                 match editor.script_tab {
-                    0 => code_editor(ui, &mut editor.request.script_pre, code_rows),
-                    _ => code_editor(ui, &mut editor.request.script_post, code_rows),
+                    0 => code_editor(
+                        ui,
+                        &mut editor.request.script_pre,
+                        code_rows,
+                        highlight::HighlightKind::JavaScript,
+                        "script_pre",
+                        &mut editor.code_scroll,
+                    ),
+                    _ => code_editor(
+                        ui,
+                        &mut editor.request.script_post,
+                        code_rows,
+                        highlight::HighlightKind::JavaScript,
+                        "script_post",
+                        &mut editor.code_scroll,
+                    ),
                 }
             }
             6 => {
@@ -662,12 +676,26 @@ pub(crate) fn request_panel(
             7 => {
                 // Tests is the same always-editable JavaScript editor as the
                 // official Tests tab.
-                code_editor(ui, &mut editor.request.tests, code_rows);
+                code_editor(
+                    ui,
+                    &mut editor.request.tests,
+                    code_rows,
+                    highlight::HighlightKind::JavaScript,
+                    "tests",
+                    &mut editor.code_scroll,
+                );
             }
             8 => {
                 // The official Docs tab writes markdown, so the source is
                 // edited with a line-number gutter, as in its editor.
-                code_editor(ui, &mut editor.request.docs, code_rows);
+                code_editor(
+                    ui,
+                    &mut editor.request.docs,
+                    code_rows,
+                    highlight::HighlightKind::Markdown,
+                    "docs",
+                    &mut editor.code_scroll,
+                );
             }
             9 => {
                 ui.text(tr("App")).text_sm().muted().font_bold();
@@ -741,8 +769,20 @@ pub(crate) fn body_tab(ui: &mut Ui<'_>, editor: &mut Editor, code_rows: u32) {
         }
         BodyKind::Json | BodyKind::Text | BodyKind::Xml | BodyKind::Sparql => {
             // The official body is a full-height CodeEditor: a gutter and the
-            // text, with no separate format button.
-            code_editor(ui, &mut editor.request.body_text, code_rows);
+            // text, with no separate format button. JSON and XML are colored.
+            let (kind, key) = match editor.request.body_kind {
+                BodyKind::Json => (highlight::HighlightKind::Json, "body_json"),
+                BodyKind::Xml => (highlight::HighlightKind::Markup, "body_xml"),
+                _ => (highlight::HighlightKind::Plain, "body_text"),
+            };
+            code_editor(
+                ui,
+                &mut editor.request.body_text,
+                code_rows,
+                kind,
+                key,
+                &mut editor.code_scroll,
+            );
         }
         BodyKind::Graphql => {
             // The GraphQL pane shows the query editor and, below it, a
@@ -751,9 +791,19 @@ pub(crate) fn body_tab(ui: &mut Ui<'_>, editor: &mut Editor, code_rows: u32) {
                 ui,
                 &mut editor.request.body_text,
                 code_rows.saturating_sub(8).max(6),
+                highlight::HighlightKind::Plain,
+                "graphql_query",
+                &mut editor.code_scroll,
             );
             ui.text(tr("Variables")).text_sm().muted();
-            code_editor(ui, &mut editor.request.graphql_vars, (code_rows / 3).max(4));
+            code_editor(
+                ui,
+                &mut editor.request.graphql_vars,
+                (code_rows / 3).max(4),
+                highlight::HighlightKind::Json,
+                "graphql_vars",
+                &mut editor.code_scroll,
+            );
         }
         BodyKind::FormUrlEncoded | BodyKind::MultipartForm => {
             // The same key/value table as the params and headers tabs, as in
