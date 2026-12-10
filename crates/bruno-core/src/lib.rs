@@ -5,6 +5,7 @@
 
 pub mod auth;
 pub mod bru;
+pub mod bulk;
 pub mod collection;
 pub mod cookies;
 pub mod git;

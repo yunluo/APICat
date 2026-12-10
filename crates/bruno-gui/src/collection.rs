@@ -1,0 +1,338 @@
+//! Collection lifecycle: opening, reloading, item CRUD, renaming, deleting.
+
+use super::*;
+
+impl BrunoApp {
+    pub(crate) fn active_editor(&self) -> Option<&Editor> {
+        self.active_tab.and_then(|index| self.editors.get(index))
+    }
+
+    pub(crate) fn sync_selection(&mut self) {
+        self.selected = self.active_editor().map(|editor| editor.path.clone());
+    }
+
+}
+
+impl BrunoApp {
+    pub(crate) fn open_request(&mut self, path: PathBuf) {
+        self.selected = Some(path.clone());
+        if let Some(index) = self.editors.iter().position(|editor| editor.path == path) {
+            self.active_tab = Some(index);
+            return;
+        }
+        let Some(request) = self
+            .collection
+            .as_ref()
+            .and_then(|collection| collection.find(&path))
+            .and_then(|item| item.request.clone())
+        else {
+            return;
+        };
+        self.editors.push(Editor::new(path, request));
+        self.active_tab = Some(self.editors.len() - 1);
+    }
+
+    pub(crate) fn open_collection_path(&mut self, path: &Path) {
+        if !path.exists() {
+            self.set_status(format!("Path not found: {}", path.display()), true);
+            return;
+        }
+        match load_collection(path) {
+            Ok(collection) => {
+                let root = collection.root.clone();
+                let name = collection.name().to_string();
+                let first = all_requests(&collection)
+                    .first()
+                    .map(|item| item.path.clone());
+                let last_env = self.history.last_environment.clone();
+                let env_index = last_env
+                    .as_ref()
+                    .and_then(|wanted| {
+                        collection
+                            .environments
+                            .iter()
+                            .position(|env| &env.name == wanted)
+                            .map(|index| index + 1)
+                    })
+                    .unwrap_or(0);
+                self.collection = Some(collection);
+                self.collapsed.clear();
+                self.editors.clear();
+                self.active_tab = None;
+                self.selected = None;
+                self.env_index = env_index;
+                self.environment = self
+                    .env_index
+                    .checked_sub(1)
+                    .and_then(|index| self.collection.as_ref()?.environments.get(index))
+                    .map(|env| env.name.clone());
+                self.history.remember_collection(root);
+                let _ = self.history.save();
+                if self.settings.open_first_request {
+                    if let Some(path) = first {
+                        self.open_request(path);
+                    }
+                }
+                self.set_status(format!("Opened {name}"), false);
+            }
+            Err(error) => self.set_status(format!("Could not open collection: {error}"), true),
+        }
+    }
+
+    pub(crate) fn reload_collection(&mut self) {
+        let Some(root) = self
+            .collection
+            .as_ref()
+            .map(|collection| collection.root.clone())
+        else {
+            return;
+        };
+        match load_collection(&root) {
+            Ok(collection) => {
+                self.collection = Some(collection);
+                self.env_index = self.env_index.min(
+                    self.collection
+                        .as_ref()
+                        .map(|collection| collection.environments.len())
+                        .unwrap_or(0),
+                );
+                self.environment = self
+                    .env_index
+                    .checked_sub(1)
+                    .and_then(|index| self.collection.as_ref()?.environments.get(index))
+                    .map(|env| env.name.clone());
+            }
+            Err(error) => self.set_status(format!("Reload failed: {error}"), true),
+        }
+    }
+
+    pub(crate) fn save_editor_at(&mut self, index: usize) -> bool {
+        let Some(editor) = self.editors.get_mut(index) else {
+            return false;
+        };
+        // The blank row the tables keep at their bottom is not written out.
+        let mut request = editor.request.clone();
+        crate::request::strip_blank_rows(&mut request);
+        match save_request(&editor.path, &request) {
+            Ok(()) => {
+                editor.original = request;
+                let name = editor.request.name.clone();
+                self.reload_collection();
+                self.set_status(format!("Saved {name}"), false);
+                true
+            }
+            Err(error) => {
+                self.set_status(format!("Save failed: {error}"), true);
+                false
+            }
+        }
+    }
+
+    pub(crate) fn save_editor(&mut self) -> bool {
+        match self.active_tab {
+            Some(index) => self.save_editor_at(index),
+            None => false,
+        }
+    }
+
+}
+
+impl BrunoApp {
+    pub(crate) fn begin_new_item(&mut self, folder: bool) {
+        let parent = self
+            .selected
+            .as_ref()
+            .and_then(|path| {
+                let item = self.collection.as_ref()?.find(path)?;
+                if item.is_folder() {
+                    Some(item.path.clone())
+                } else {
+                    item.path.parent().map(Path::to_path_buf)
+                }
+            })
+            .or_else(|| {
+                self.collection
+                    .as_ref()
+                    .map(|collection| collection.root.clone())
+            })
+            .unwrap_or_else(|| PathBuf::from("."));
+        self.new_item_parent = parent;
+        self.new_item_kind = if folder { 1 } else { 0 };
+        self.new_item_name.clear();
+    }
+
+    pub(crate) fn create_new_item(&mut self) -> bool {
+        let name = self.new_item_name.trim().to_string();
+        if name.is_empty() {
+            self.set_status("Enter a name for the new item", true);
+            return false;
+        }
+        let result = if self.new_item_kind == 1 {
+            create_folder(&self.new_item_parent, &name)
+        } else {
+            create_request(&self.new_item_parent, &name)
+        };
+        match result {
+            Ok(path) => {
+                self.reload_collection();
+                if self.new_item_kind == 0 {
+                    self.open_request(path);
+                }
+                self.set_status(format!("Created {name}"), false);
+                true
+            }
+            Err(error) => {
+                self.set_status(format!("Could not create item: {error}"), true);
+                false
+            }
+        }
+    }
+
+    pub(crate) fn create_new_collection(&mut self) -> bool {
+        let name = self.new_collection_name.trim().to_string();
+        if name.is_empty() {
+            self.set_status("Enter a collection name", true);
+            return false;
+        }
+        let parent = PathBuf::from(self.new_collection_parent.trim());
+        if !parent.exists() {
+            self.set_status(
+                format!("Directory does not exist: {}", parent.display()),
+                true,
+            );
+            return false;
+        }
+        let target = parent.join(&name);
+        match create_collection(&target, &name) {
+            Ok(()) => {
+                self.open_collection_path(&target);
+                true
+            }
+            Err(error) => {
+                self.set_status(format!("Could not create collection: {error}"), true);
+                false
+            }
+        }
+    }
+
+}
+
+impl BrunoApp {
+    /// The display name of a tree item, falling back to the file name.
+    pub(crate) fn display_name(&self, path: &Path) -> String {
+        self.collection
+            .as_ref()
+            .and_then(|collection| collection.find(path))
+            .map(|item| item.name.clone())
+            .unwrap_or_else(|| {
+                path.file_stem()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("Item")
+                    .to_string()
+            })
+    }
+
+    /// Runs an importer over the chosen source file, creates the
+    /// collection next to the source and opens it.
+    pub(crate) fn run_import<F>(&mut self, source: &Path, import: F, what: &str)
+    where
+        F: FnOnce(&Path, &Path) -> anyhow::Result<PathBuf>,
+    {
+        let output = source
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        match import(source, &output) {
+            Ok(root) => {
+                self.open_collection_path(&root);
+            }
+            Err(error) => {
+                self.set_status(format!("Could not import {what}: {error}"), true);
+            }
+        }
+    }
+
+}
+
+impl BrunoApp {
+    /// Applies a rename from the rename dialog.
+    pub(crate) fn apply_rename(&mut self) -> bool {
+        let Some((path, is_folder)) = self.pending_rename.clone() else {
+            return false;
+        };
+        let name = self.rename_name.trim().to_string();
+        if name.is_empty() {
+            self.set_status("Enter a new name", true);
+            return false;
+        }
+        let result = if is_folder {
+            rename_folder(&path, &name)
+        } else {
+            rename_request(&path, &name)
+        };
+        match result {
+            Ok(new_path) => {
+                self.reload_collection();
+                if is_folder {
+                    for editor in &mut self.editors {
+                        if editor.path.starts_with(&path) {
+                            if let Ok(rest) = editor.path.strip_prefix(&path) {
+                                editor.path = new_path.join(rest);
+                            }
+                        }
+                    }
+                } else if let Some(editor) =
+                    self.editors.iter_mut().find(|editor| editor.path == path)
+                {
+                    editor.path = new_path.clone();
+                }
+                if self.selected.as_ref() == Some(&path) {
+                    self.selected = Some(new_path);
+                }
+                self.set_status(format!("Renamed to {name}"), false);
+                true
+            }
+            Err(error) => {
+                self.set_status(format!("Could not rename: {error}"), true);
+                false
+            }
+        }
+    }
+
+    /// Applies a delete from the confirm dialog.
+    pub(crate) fn apply_delete(&mut self) -> bool {
+        let Some((path, is_folder)) = self.pending_delete.clone() else {
+            return false;
+        };
+        let result = if is_folder {
+            delete_folder(&path)
+        } else {
+            delete_request(&path)
+        };
+        match result {
+            Ok(()) => {
+                self.reload_collection();
+                // Close tabs that pointed at the removed item.
+                self.editors.retain(|editor| {
+                    !(editor.path == path || (is_folder && editor.path.starts_with(&path)))
+                });
+                if self.editors.is_empty() {
+                    self.active_tab = None;
+                } else if let Some(index) = self.active_tab {
+                    if index >= self.editors.len() {
+                        self.active_tab = Some(self.editors.len() - 1);
+                    }
+                }
+                self.sync_selection();
+                self.set_status("Deleted", false);
+                true
+            }
+            Err(error) => {
+                self.set_status(format!("Could not delete: {error}"), true);
+                false
+            }
+        }
+    }
+
+}
+

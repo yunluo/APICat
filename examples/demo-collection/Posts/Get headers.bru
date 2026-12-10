@@ -1,0 +1,22 @@
+meta {
+  name: Get headers
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{host}}/headers
+  body: none
+  auth: inherit
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("returns the request headers", function() {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody().headers).to.not.be.empty;
+  });
+}

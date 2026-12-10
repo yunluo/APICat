@@ -1,0 +1,464 @@
+//! Request/response tab strips and their overflow menus.
+
+use super::*;
+use crate::request::method_color;
+
+pub(crate) fn scrollable_tabs<'u, 'a, V: PartialEq + Clone, T: Display>(
+    ui: &'u mut Ui<'a>,
+    value: &'u mut V,
+    tabs: &'u [(V, T)],
+) {
+    let t = ui.theme();
+    ui.scroll()
+        .flex_row()
+        .w_fill()
+        .h(t.control_height + 2.0)
+        .children(|ui| {
+            ui.tabs(value, tabs).line();
+        });
+}
+
+/// Tab strip where at most `visible` tabs show inline and the rest live in an
+/// overflow ">>" menu, as in the official tab bars. An overflowing active tab
+/// swaps into the last visible slot so its content stays labelled. `trailing`
+/// draws extras at the right end of the row (e.g. the Body type dropdown).
+pub(crate) fn overflow_tabs<'u, 'a, V: PartialEq + Clone + 'u, T: Display + Clone + 'u>(
+    ui: &'u mut Ui<'a>,
+    value: &'u mut V,
+    tabs: &'u [(V, T)],
+    visible: usize,
+    trailing: impl FnOnce(&mut Ui<'_>),
+) {
+    let t = ui.theme();
+    let active = tabs.iter().position(|(tab, _)| tab == value);
+    let mut shown: Vec<usize> = (0..tabs.len().min(visible)).collect();
+    if let Some(active_index) = active {
+        if !shown.contains(&active_index) {
+            let last_slot = shown.len() - 1;
+            shown[last_slot] = active_index;
+        }
+    }
+    ui.row()
+        .w_fill()
+        .h(t.control_height + 2.0)
+        .gap(4)
+        .items_center()
+        .children(|ui| {
+            let overflow: Vec<usize> = (0..tabs.len())
+                .filter(|index| !shown.contains(index))
+                .collect();
+            let shown_tabs: Vec<(V, T)> = shown.iter().map(|&index| tabs[index].clone()).collect();
+            ui.tabs(value, &shown_tabs).line();
+            if !overflow.is_empty() {
+                // The official bar uses a literal ">>" overflow marker; the
+                // More icon renders empty in icon-only buttons.
+                let trigger = ui
+                    .button(">>")
+                    .ghost()
+                    .small()
+                    .tooltip(tr("More tabs"))
+                    .response();
+                ui.dropdown_menu(&trigger).children(|ui| {
+                    for index in &overflow {
+                        let marker = if active == Some(*index) { "✓  " } else { "" };
+                        if ui
+                            .menu_item(format_args!("{marker}{}", tabs[*index].1))
+                            .clicked()
+                        {
+                            *value = tabs[*index].0.clone();
+                        }
+                    }
+                });
+            }
+            trailing(ui);
+        });
+}
+
+/// The request pane tabs, with the indicators the official app shows: a
+/// count of the enabled entries, or a dot when the tab holds something.
+pub(crate) fn request_tabs(request: &Request) -> Vec<(usize, String)> {
+    // The blank row the tables keep at their bottom is not a real entry.
+    let count = |rows: &[KeyValue]| {
+        rows.iter()
+            .filter(|row| row.enabled && !row.key.is_empty())
+            .count()
+    };
+    let params = count(&request.query);
+    let headers = count(&request.headers);
+    let vars = count(&request.vars_pre) + count(&request.vars_post);
+    let asserts = count(&request.asserts);
+    let has_body = request.body_kind != BodyKind::None;
+    let has_auth = !matches!(request.auth_mode, AuthMode::None | AuthMode::Inherit);
+    let has_script = !request.script_pre.trim().is_empty() || !request.script_post.trim().is_empty();
+    let has_tests = !request.tests.trim().is_empty();
+    let has_docs = !request.docs.trim().is_empty();
+    let has_tags = !request.tags.is_empty();
+
+    // Docs sits right after Auth (user preference); the tab index is the
+    // content selector, so the label order here is display-only.
+    let entries: [(usize, &str, Indicator); 12] = [
+        (0, tr("Params"), Indicator::Count(params)),
+        (1, tr("Body"), Indicator::Dot(has_body)),
+        (2, tr("Headers"), Indicator::Count(headers)),
+        (3, tr("Auth"), Indicator::Dot(has_auth)),
+        (8, tr("Docs"), Indicator::Dot(has_docs)),
+        (4, tr("Vars"), Indicator::Count(vars)),
+        (5, tr("Script"), Indicator::Dot(has_script)),
+        (6, tr("Assert"), Indicator::Count(asserts)),
+        (7, tr("Tests"), Indicator::Dot(has_tests)),
+        (9, tr("App"), Indicator::Dot(false)),
+        (10, tr("Settings"), Indicator::Dot(has_tags)),
+        (11, tr("History"), Indicator::Count(0)),
+    ];
+    entries
+        .into_iter()
+        .map(|(index, label, indicator)| {
+            let label = match indicator {
+                Indicator::Count(count) if count > 0 => format!("{label} {count}"),
+                Indicator::Count(_) => label.to_string(),
+                Indicator::Dot(true) => format!("{label} •"),
+                Indicator::Dot(false) => label.to_string(),
+            };
+            (index, label)
+        })
+        .collect()
+}
+
+/// What a tab shows next to its name.
+enum Indicator {
+    /// The number of enabled entries in the tab.
+    Count(usize),
+    /// Whether the tab holds anything.
+    Dot(bool),
+}
+/// Response tabs mirror the official pane: Response, Headers, Timeline, Tests.
+/// Streams add an Events tab and GraphQL requests a Schema tab.
+pub(crate) fn response_tabs(has_events: bool, has_schema: bool) -> Vec<(usize, String)> {
+    let mut tabs: Vec<(usize, String)> = [
+        (0, tr("Response")),
+        (1, tr("Headers")),
+        (2, tr("Timeline")),
+        (3, tr("Tests")),
+    ]
+    .into_iter()
+    .map(|(index, label)| (index, label.to_string()))
+    .collect();
+    if has_events {
+        tabs.push((4, tr("Events").to_string()));
+    }
+    if has_schema {
+        tabs.push((5, tr("Schema").to_string()));
+    }
+    tabs
+}
+
+pub(crate) fn prefs_tabs() -> Vec<(usize, String)> {
+    [
+        (0, tr("General")),
+        (1, tr("Themes")),
+        (2, tr("Display")),
+        (3, tr("Key bindings")),
+        (4, tr("About")),
+    ]
+    .into_iter()
+    .map(|(index, label)| (index, label.to_string()))
+    .collect()
+}
+
+/// (shortcut, description) shown in the preferences key bindings tab.
+pub(crate) fn keybindings() -> Vec<(&'static str, String)> {
+    [
+        ("Ctrl+S", tr("Save the current request")),
+        ("Ctrl+N", tr("New request")),
+        ("Ctrl+Enter", tr("Send the current request")),
+        ("Ctrl+W", tr("Close the current tab")),
+        ("Ctrl+Tab", tr("Next tab")),
+        ("Ctrl+Shift+Tab", tr("Previous tab")),
+        ("Ctrl+,", tr("Open preferences")),
+        ("Ctrl+Shift+F", tr("Global search")),
+    ]
+    .into_iter()
+    .map(|(key, text)| (key, text.to_string()))
+    .collect()
+}
+
+/// The original Bruno dog logo, embedded for the title bar and window icon.
+pub(crate) fn settings_tabs(is_collection: bool) -> Vec<(usize, String)> {
+    let mut tabs: Vec<(usize, String)> = [
+        (0, tr("Overview")),
+        (1, tr("Headers")),
+        (2, tr("Auth")),
+        (3, tr("Vars")),
+        (4, tr("Script")),
+        (5, tr("Tests")),
+        (6, tr("Docs")),
+    ]
+    .into_iter()
+    .map(|(index, label)| (index, label.to_string()))
+    .collect();
+    if is_collection {
+        tabs.push((7, tr("Network").to_string()));
+    }
+    tabs
+}
+
+/// An action requested from the tab strip.
+impl BrunoApp {
+    pub(crate) fn close_tab_now(&mut self, index: usize) {
+        if index >= self.editors.len() {
+            return;
+        }
+        self.editors.remove(index);
+        if self.editors.is_empty() {
+            self.active_tab = None;
+            self.selected = None;
+            return;
+        }
+        let next = index.min(self.editors.len() - 1);
+        self.active_tab = Some(next);
+        self.selected = Some(self.editors[next].path.clone());
+    }
+
+    pub(crate) fn close_tab(&mut self, index: usize, ui: &mut Ui<'_>) {
+        let Some(editor) = self.editors.get(index) else {
+            return;
+        };
+        if editor.dirty() {
+            self.pending_close = Some(index);
+            ui.open_dialog("close-tab");
+        } else {
+            self.close_tab_now(index);
+        }
+    }
+
+    pub(crate) fn cycle_tab(&mut self, direction: isize) {
+        let count = self.editors.len();
+        if count < 2 {
+            return;
+        }
+        let current = self.active_tab.unwrap_or(0) as isize;
+        let next = (current + direction).rem_euclid(count as isize) as usize;
+        self.active_tab = Some(next);
+        self.sync_selection();
+    }
+
+    pub(crate) fn apply_tab_actions(&mut self, ui: &mut Ui<'_>, actions: Vec<TabAction>) {
+        for action in actions {
+            match action {
+                TabAction::Activate(index) => {
+                    if index < self.editors.len() {
+                        self.active_tab = Some(index);
+                        self.runner_active = false;
+                        self.env_editor_active = false;
+                        self.sync_selection();
+                    }
+                }
+                TabAction::Close(index) => self.close_tab(index, ui),
+                TabAction::CloseOthers(keep) => {
+                    let mut dirty = None;
+                    for index in (0..self.editors.len()).rev() {
+                        if index == keep {
+                            continue;
+                        }
+                        if self.editors[index].dirty() {
+                            dirty = Some(index);
+                            continue;
+                        }
+                        self.close_tab_now(index);
+                    }
+                    self.active_tab = Some(keep.min(self.editors.len().saturating_sub(1)));
+                    self.sync_selection();
+                    if let Some(index) = dirty {
+                        self.close_tab(index, ui);
+                    }
+                }
+                TabAction::CloseAll => {
+                    let mut dirty = None;
+                    for index in (0..self.editors.len()).rev() {
+                        if self.editors[index].dirty() {
+                            dirty = Some(index);
+                            continue;
+                        }
+                        self.close_tab_now(index);
+                    }
+                    if let Some(index) = dirty {
+                        self.close_tab(index, ui);
+                    }
+                }
+                TabAction::CloseRunner => {
+                    if self.runner.as_ref().is_some_and(|runner| runner.running) {
+                        self.set_status("A run is in progress; wait for it to finish", true);
+                    } else {
+                        self.runner = None;
+                        self.runner_active = false;
+                    }
+                }
+            }
+        }
+    }
+
+}
+
+impl BrunoApp {
+    pub(crate) fn tab_bar(&mut self, ui: &mut Ui<'_>) {
+        let t = ui.theme();
+        let mut actions: Vec<TabAction> = Vec::new();
+        ui.column().w_fill().children(|ui| {
+            ui.scroll()
+                .flex_row()
+                .w_fill()
+                .h(TAB_BAR_HEIGHT)
+                .px(6)
+                .gap(4)
+                .items_center()
+                .children(|ui| {
+                    let count = self.editors.len();
+                    for (index, editor) in self.editors.iter().enumerate() {
+                        let active = self.active_tab == Some(index);
+                        let method = editor.request.method.clone();
+                        let name = truncate_chars(&editor.request.name, 22);
+                        let dirty = editor.dirty();
+                        let (_, response) = ui
+                            .row()
+                            .w(TAB_WIDTH)
+                            .h(28)
+                            .px(8)
+                            .gap(6)
+                            .items_center()
+                            .rounded(t.radius_sm)
+                            .when(active, |row| row.bg(t.background).border(1, t.border))
+                            .when(!active, |row| row.hover(|style| style.bg(t.muted)))
+                            .children_with_response(|ui| {
+                                ui.text(method.clone())
+                                    .text_sm()
+                                    .mono()
+                                    .font_bold()
+                                    .text_color(method_color(&t, &method));
+                                ui.text(name).truncate();
+                                if dirty {
+                                    ui.text("\u{2022}").font_bold().text_color(t.accent);
+                                }
+                                ui.spacer();
+                                if ui
+                                    .button("")
+                                    .icon(IconName::Close)
+                                    .icon_only()
+                                    .ghost()
+                                    .small()
+                                    .tooltip(tr("Close"))
+                                    .clicked()
+                                {
+                                    actions.push(TabAction::Close(index));
+                                }
+                            });
+                        if response.clicked() && !active {
+                            actions.push(TabAction::Activate(index));
+                            self.runner_active = false;
+                        }
+                        if response.secondary_clicked() {
+                            if !active {
+                                actions.push(TabAction::Activate(index));
+                            }
+                            ui.context_menu(&response).children(|ui| {
+                                if ui.menu_item(tr("Close")).clicked() {
+                                    actions.push(TabAction::Close(index));
+                                }
+                                if count > 1 && ui.menu_item(tr("Close others")).clicked() {
+                                    actions.push(TabAction::CloseOthers(index));
+                                }
+                                if ui.menu_item(tr("Close all")).clicked() {
+                                    actions.push(TabAction::CloseAll);
+                                }
+                            });
+                        }
+                    }
+                    if self.env_editor_active {
+                        let (_, tab_response) = ui
+                            .row()
+                            .w(TAB_WIDTH)
+                            .h(28)
+                            .px(8)
+                            .gap(6)
+                            .items_center()
+                            .rounded(t.radius_sm)
+                            .when(true, |row| row.bg(t.background).border(1, t.border))
+                            .children_with_response(|ui| {
+                                ui.icon(IconName::Layers).size(14).text_color(t.accent);
+                                ui.text(tr("Environments")).truncate();
+                                ui.spacer();
+                                if ui
+                                    .button("")
+                                    .icon(IconName::Close)
+                                    .icon_only()
+                                    .ghost()
+                                    .small()
+                                    .tooltip(tr("Close environments"))
+                                    .clicked()
+                                {
+                                    self.env_editor_active = false;
+                                }
+                            });
+                        if tab_response.clicked() {
+                            // already active; clicking just refocuses the pane
+                        }
+                    }
+                    if self.runner.is_some() {
+                        let active = self.runner_active;
+                        let (_, tab_response) = ui
+                            .row()
+                            .w(TAB_WIDTH)
+                            .h(28)
+                            .px(8)
+                            .gap(6)
+                            .items_center()
+                            .rounded(t.radius_sm)
+                            .when(active, |row| row.bg(t.background).border(1, t.border))
+                            .when(!active, |row| row.hover(|style| style.bg(t.muted)))
+                            .children_with_response(|ui| {
+                                ui.icon(IconName::Play).size(14).text_color(t.success);
+                                ui.text(tr("Runner")).truncate();
+                                ui.spacer();
+                                if ui
+                                    .button("")
+                                    .icon(IconName::Close)
+                                    .icon_only()
+                                    .ghost()
+                                    .small()
+                                    .tooltip(tr("Close runner"))
+                                    .clicked()
+                                {
+                                    actions.push(TabAction::CloseRunner);
+                                }
+                            });
+                        if tab_response.clicked() && !active {
+                            self.runner_active = true;
+                        }
+                        if tab_response.secondary_clicked() {
+                            ui.context_menu(&tab_response).children(|ui| {
+                                if ui.menu_item(tr("Close runner")).clicked() {
+                                    actions.push(TabAction::CloseRunner);
+                                }
+                            });
+                        }
+                    }
+                    if ui
+                        .button("")
+                        .icon(IconName::Plus)
+                        .icon_only()
+                        .ghost()
+                        .small()
+                        .tooltip(tr("New request"))
+                        .clicked()
+                    {
+                        self.begin_new_item(false);
+                        ui.open_dialog("new-item");
+                    }
+                });
+            ui.column().w_fill().h(1).bg(t.border);
+        });
+        let actions = actions;
+        self.apply_tab_actions(ui, actions);
+    }
+
+}
+

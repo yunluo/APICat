@@ -1,0 +1,1260 @@
+//! The request editor: URL bar, tab panels and key/value tables.
+
+use super::*;
+use crate::code_editor::code_editor;
+use crate::tabs::request_tabs;
+use crate::tabs::overflow_tabs;
+
+/// The color of a method badge. The official app uses its pastel palette for
+/// them, not the loud green and orange of a traffic light.
+pub(crate) fn method_color(theme: &cpui::Theme, method: &str) -> Color {
+    let dark = theme.is_dark();
+    match method.to_ascii_uppercase().as_str() {
+        "GET" => Color::hex(if dark { 0x7dd3a8 } else { 0x3c9d7c }),
+        "POST" => Color::hex(if dark { 0xc4a6f0 } else { 0x7a70b5 }),
+        "PUT" => Color::hex(if dark { 0xf0b87d } else { 0xb57f3d }),
+        "PATCH" => Color::hex(if dark { 0xf0d77d } else { 0xb08d1f }),
+        "DELETE" => Color::hex(if dark { 0xf0887d } else { 0xc75b63 }),
+        "OPTIONS" => Color::hex(if dark { 0x7dd3c9 } else { 0x3f9c92 }),
+        "HEAD" => Color::hex(if dark { 0x7db8f0 } else { 0x3a7fc4 }),
+        _ => theme.muted_foreground,
+    }
+}
+
+pub(crate) fn kv_editor(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>, key_hint: &str, value_hint: &str) {
+    let t = ui.theme();
+    let mut remove = None;
+    for (index, row) in rows.iter_mut().enumerate() {
+        ui.row().w_fill().gap(6).items_center().children(|ui| {
+            ui.checkbox(&mut row.enabled, "");
+            if row.local {
+                ui.text("@").mono().text_color(t.accent);
+            }
+            ui.text_input(&mut row.key).placeholder(key_hint).w(180);
+            ui.text_input(&mut row.value)
+                .placeholder(value_hint)
+                .w_fill();
+            if ui
+                .button(tr("Delete"))
+                .small()
+                .ghost()
+                .icon(IconName::Trash)
+                .clicked()
+            {
+                remove = Some(index);
+            }
+        });
+    }
+    if let Some(index) = remove {
+        rows.remove(index);
+    }
+    ui.row().gap(6).children(|ui| {
+        if ui
+            .button(tr("Add row"))
+            .small()
+            .outline()
+            .icon(IconName::Plus)
+            .clicked()
+        {
+            rows.push(KeyValue::new("", ""));
+        }
+    });
+}
+
+/// Which parts of a key/value table are drawn.
+#[derive(Clone, Copy)]
+pub(crate) struct TableFlags {
+    /// The checkbox in front of every row.
+    pub checkbox: bool,
+    /// The delete button at the end of every row.
+    pub delete: bool,
+    /// A blank row at the bottom that becomes a new pair.
+    pub add_row: bool,
+}
+
+impl Default for TableFlags {
+    fn default() -> Self {
+        TableFlags {
+            checkbox: true,
+            delete: true,
+            add_row: true,
+        }
+    }
+}
+
+/// Grid-style key/value editor with column headers, matching the official
+/// Params table (Name / Value / Description columns and an inline delete).
+pub(crate) fn kv_table(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>, key_hint: &str, value_hint: &str) {
+    kv_table_with(
+        ui,
+        rows,
+        key_hint,
+        value_hint,
+        None,
+        TableFlags::default(),
+    )
+}
+
+/// A key/value table like the official one: a header row, the rows and a
+/// blank row at the bottom that turns into a new pair as soon as it is
+/// filled in. The link below the table opens the bulk editor.
+pub(crate) fn kv_table_with(
+    ui: &mut Ui<'_>,
+    rows: &mut Vec<KeyValue>,
+    key_hint: &str,
+    value_hint: &str,
+    bulk: Option<&mut bool>,
+    flags: TableFlags,
+) {
+    let t = ui.theme();
+    // The official table always keeps one blank row at the bottom.
+    if flags.add_row {
+        let blank = rows
+            .last()
+            .map(|row| row.key.is_empty() && row.value.is_empty())
+            .unwrap_or(false);
+        if !blank {
+            rows.push(KeyValue::new("", ""));
+        }
+    }
+    let last_index = rows.len();
+    // Header row, as in the official table.
+    ui.row()
+        .w_fill()
+        .h(34)
+        .items_center()
+        .border(1, t.border)
+        .rounded(t.radius_sm)
+        .children(|ui| {
+            if flags.checkbox {
+                ui.row().w(28);
+            }
+            ui.row().w(110).px(6).children(|ui| {
+                ui.text(key_hint).text_sm().font_bold();
+            });
+            ui.row().w_fill().children(|ui| {
+                ui.text(value_hint).text_sm().font_bold();
+            });
+            ui.row().w(120).px(6).children(|ui| {
+                ui.text(tr("Description")).text_sm().font_bold();
+            });
+            if flags.delete {
+                ui.row().w(36);
+            }
+        });
+    let mut remove = None;
+    for (index, row) in rows.iter_mut().enumerate() {
+        // The blank row at the bottom has no delete button, as in the official.
+        let blank = flags.add_row && index + 1 == last_index;
+        ui.row()
+            .w_fill()
+            .h(36)
+            .items_center()
+            .border(1, t.border)
+            .children(|ui| {
+                if flags.checkbox {
+                    ui.row().w(28).justify_center().children(|ui| {
+                        ui.checkbox(&mut row.enabled, "");
+                    });
+                }
+                ui.text_input(&mut row.key).placeholder(key_hint).w(104);
+                ui.text_input(&mut row.value)
+                    .placeholder(value_hint)
+                    .w_fill();
+                let mut description = row.description.clone().unwrap_or_default();
+                ui.text_input(&mut description).w(112);
+                row.description = if description.is_empty() {
+                    None
+                } else {
+                    Some(description)
+                };
+                if flags.delete {
+                    if blank {
+                        ui.row().w(36);
+                    } else if ui
+                        .button("")
+                        .icon(IconName::Trash)
+                        .icon_only()
+                        .ghost()
+                        .small()
+                        .w(36)
+                        .tooltip(tr("Delete"))
+                        .clicked()
+                    {
+                        remove = Some(index);
+                    }
+                }
+            });
+    }
+    if let Some(index) = remove {
+        rows.remove(index);
+    }
+    if let Some(bulk) = bulk {
+        ui.row().w_fill().justify_end().py(4).children(|ui| {
+            if ui.button(tr("Bulk Edit")).small().ghost().clicked() {
+                *bulk = true;
+            }
+        });
+    }
+}
+
+/// The bulk editor of the official app: the pairs as plain text, one
+/// `name:value` per line, with a link back to the table.
+pub(crate) fn bulk_editor(
+    ui: &mut Ui<'_>,
+    text: &mut String,
+    rows: &mut Vec<KeyValue>,
+    mode: &mut usize,
+) {
+    ui.row().w_fill().h(200.0).items_start().children(|ui| {
+        ui.textarea(text).placeholder("...").multiline(9).w_fill();
+    });
+    // The text is the source of truth while the bulk editor is open.
+    let parsed = bruno_core::bulk::parse(text, rows);
+    *rows = parsed;
+    ui.row().w_fill().justify_end().pt(10.0).children(|ui| {
+        if ui.button(tr("Key/Value Edit")).small().ghost().clicked() {
+            *mode = 0;
+        }
+    });
+}
+
+/// Removes the blank rows the tables keep at their bottom, so they are
+/// neither written to the file nor counted as a change.
+pub(crate) fn strip_blank_rows(request: &mut Request) {
+    for rows in [
+        &mut request.query,
+        &mut request.path_params,
+        &mut request.headers,
+        &mut request.vars_pre,
+        &mut request.vars_post,
+        &mut request.asserts,
+    ] {
+        while rows
+            .last()
+            .map(|row| row.key.is_empty() && row.value.is_empty())
+            .unwrap_or(false)
+        {
+            rows.pop();
+        }
+    }
+}
+
+
+/// The assert table with an Expr / Operator / Value / Description layout,
+/// matching the official tab. The operator lives inside the stored value
+/// (`eq 200`), so it is split for display and rejoined on write.
+pub(crate) fn assert_table(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>) {
+    const OPERATORS: [&str; 8] = [
+        "eq",
+        "neq",
+        "contains",
+        "not contains",
+        "gt",
+        "lt",
+        "gte",
+        "lte",
+    ];
+    let t = ui.theme();
+    // The official table always keeps one blank row at the bottom.
+    let blank = rows
+        .last()
+        .map(|row| row.key.is_empty() && row.value.is_empty())
+        .unwrap_or(false);
+    if !blank {
+        rows.push(KeyValue::new("", ""));
+    }
+    ui.row()
+        .w_fill()
+        .h(34)
+        .items_center()
+        .border(1, t.border)
+        .rounded(t.radius_sm)
+        .children(|ui| {
+            ui.row().w(196).px(6).children(|ui| {
+                ui.text(tr("Expr")).text_sm().font_bold();
+            });
+            ui.row().w(150).px(6).children(|ui| {
+                ui.text(tr("Operator")).text_sm().font_bold();
+            });
+            ui.row().w_fill().children(|ui| {
+                ui.text(tr("Value")).text_sm().font_bold();
+            });
+            ui.row().w(150).px(6).children(|ui| {
+                ui.text(tr("Description")).text_sm().font_bold();
+            });
+            ui.row().w(36);
+        });
+    let mut remove = None;
+    for (index, row) in rows.iter_mut().enumerate() {
+        // Split "eq 200" into ("eq", "200"); a bare value means "eq".
+        let (operator, operand) = match row.value.split_once(' ') {
+            Some((op, rest)) if OPERATORS.contains(&op) => (op.to_string(), rest.to_string()),
+            _ => ("eq".to_string(), row.value.clone()),
+        };
+        let mut operator = operator;
+        let mut operand = operand;
+        let mut description = row.description.clone().unwrap_or_default();
+        ui.row()
+            .w_fill()
+            .h(36)
+            .items_center()
+            .border(1, t.border)
+            .children(|ui| {
+                ui.row().w(28).justify_center().children(|ui| {
+                    ui.checkbox(&mut row.enabled, "");
+                });
+                ui.text_input(&mut row.key).placeholder(tr("Expr")).w(162);
+                let (_, trigger) = ui
+                    .row()
+                    .w(144)
+                    .h(28)
+                    .px(6)
+                    .gap(4)
+                    .items_center()
+                    .rounded(t.radius_sm)
+                    .hover(|style| style.bg(t.muted))
+                    .children_with_response(|ui| {
+                        ui.text(operator.clone()).truncate();
+                        ui.spacer();
+                        ui.icon(IconName::ChevronDown).size(12);
+                    });
+                ui.dropdown_menu(&trigger).children(|ui| {
+                    for candidate in OPERATORS {
+                        let marker = if candidate == operator { "✓  " } else { "" };
+                        if ui
+                            .menu_item(format_args!("{marker}{candidate}"))
+                            .clicked()
+                        {
+                            operator = candidate.to_string();
+                        }
+                    }
+                });
+                ui.text_input(&mut operand).placeholder(tr("Value")).w_fill();
+                ui.text_input(&mut description).w(142);
+                if ui
+                    .button("")
+                    .icon(IconName::Trash)
+                    .icon_only()
+                    .ghost()
+                    .small()
+                    .w(36)
+                    .tooltip(tr("Delete"))
+                    .clicked()
+                {
+                    remove = Some(index);
+                }
+            });
+        // Rejoin the operator and operand for storage.
+        row.value = if operand.is_empty() {
+            operator
+        } else {
+            format!("{operator} {operand}")
+        };
+        row.description = if description.is_empty() {
+            None
+        } else {
+            Some(description)
+        };
+    }
+    if let Some(index) = remove {
+        rows.remove(index);
+    }
+}
+
+/// Collection network settings: proxy, client certificates and cookies.
+pub(crate) fn auth_field_mut<'a>(fields: &'a mut Vec<KeyValue>, key: &str) -> &'a mut String {
+    let index = fields
+        .iter()
+        .position(|field| field.key.eq_ignore_ascii_case(key));
+    let index = match index {
+        Some(index) => index,
+        None => {
+            fields.push(KeyValue::new(key, ""));
+            fields.len() - 1
+        }
+    };
+    &mut fields[index].value
+}
+
+/// The method badge, URL field and send controls. Sits above both the
+/// request and response panes and spans the full window width, as in the
+/// official app.
+pub(crate) fn url_bar(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool) -> EditorAction {
+    let mut action = EditorAction::None;
+    let t = ui.theme();
+    ui.row()
+        .w_fill()
+        .px(10)
+        .pt(6)
+        .pb(2)
+        .gap(8)
+        .items_center()
+        .children(|ui| {
+            // Method badge with a dropdown, as in the official URL bar.
+            let method_color = method_color(&t, &editor.request.method);
+            let (_, method_trigger) = ui
+                .row()
+                .px(8)
+                .h(28)
+                .gap(4)
+                .items_center()
+                .rounded(t.radius_sm)
+                .hover(|style| style.bg(t.muted))
+                .children_with_response(|ui| {
+                    ui.text(editor.request.method.clone())
+                        .mono()
+                        .font_bold()
+                        .text_color(method_color);
+                    ui.icon(IconName::ChevronDown)
+                        .size(12)
+                        .text_color(t.muted_foreground);
+                });
+            ui.dropdown_menu(&method_trigger).children(|ui| {
+                for method in METHODS {
+                    let marker = if method.eq_ignore_ascii_case(&editor.request.method) {
+                        "✓  "
+                    } else {
+                        ""
+                    };
+                    if ui.menu_item(format_args!("{marker}{method}")).clicked() {
+                        editor.request.method = method.to_string();
+                    }
+                }
+            });
+            let url = ui
+                .text_input(&mut editor.request.url)
+                .placeholder("https://api.example.com/users")
+                .w_fill();
+            let submitted = url.submitted();
+            if ui
+                .button("")
+                .icon(IconName::Save)
+                .icon_only()
+                .ghost()
+                .small()
+                .tooltip(if editor.dirty() {
+                    tr("Save *")
+                } else {
+                    tr("Save")
+                })
+                .clicked()
+            {
+                action = EditorAction::Save;
+            }
+            if ui
+                .button(if editor.dirty() {
+                    tr("Send *")
+                } else {
+                    tr("Send")
+                })
+                .primary()
+                .icon(IconName::Send)
+                .clicked()
+                || submitted
+            {
+                action = EditorAction::Send;
+            }
+            if sending
+                && ui
+                    .button(tr("Cancel"))
+                    .small()
+                    .outline()
+                    .icon(IconName::Close)
+                    .clicked()
+            {
+                action = EditorAction::Cancel;
+            }
+        });
+    action
+}
+
+pub(crate) fn request_panel(
+    ui: &mut Ui<'_>,
+    editor: &mut Editor,
+    history: &History,
+    code_rows: u32,
+) -> EditorAction {
+    // Tab content has no actions of its own yet; sends and saves come from
+    // the URL bar above the panes.
+    ui.column().w_fill().h_fill().gap(8).p(10).children(|ui| {
+        let tabs = request_tabs(&editor.request);
+        // The body type dropdown sits at the right end of the tab row, as in
+        // the official pane. The tab strip gets the rest of the width so the
+        // dropdown is never pushed out of view. Docs sits inline; only App and
+        // Settings overflow.
+        let tab = editor.tab;
+        let body_kind = &mut editor.request.body_kind;
+        let body_text = &mut editor.request.body_text;
+        if tab == 1 {
+            let available = ui.available_width();
+            // The mode selector's width varies with its label ("No Body" up to
+            // "Form URL Encoded"); reserve that plus Prettify when it shows.
+            let prettify = if matches!(*body_kind, BodyKind::Json | BodyKind::Xml) {
+                62.0
+            } else {
+                0.0
+            };
+            let reserve = body_kind.label().chars().count() as f32 * 7.0 + 56.0 + prettify;
+            // Fit the inline tabs to the room left beside the mode selector;
+            // the rest live under ">>", and the active tab stays in view.
+            let inline = (((available - reserve) / 72.0).floor() as usize).clamp(4, 9);
+            ui.row().w_fill().items_center().gap(4).children(|ui| {
+                ui.column()
+                    .w((available - reserve).max(200.0))
+                    .children(|ui| {
+                        overflow_tabs(ui, &mut editor.tab, &tabs, inline, |_ui| {});
+                    });
+                body_kind_dropdown(ui, body_kind);
+                // The official mode selector puts Prettify beside it for the
+                // raw JSON and XML bodies.
+                if matches!(*body_kind, BodyKind::Json | BodyKind::Xml)
+                    && ui.button(tr("Prettify")).small().ghost().clicked()
+                {
+                    prettify_body(*body_kind, body_text);
+                }
+            });
+        } else {
+            overflow_tabs(ui, &mut editor.tab, &tabs, 9, |_ui| {});
+        }
+        ui.scroll().w_fill().h_fill().children(|ui| match editor.tab {
+            0 => {
+                // The official Params tab titles the two tables "Query" and
+                // "Path" and puts "Bulk Edit" on the right of the first one.
+                ui.text(tr("Query")).text_sm().muted();
+                if editor.bulk_edit == 1 {
+                    bulk_editor(
+                        ui,
+                        &mut editor.bulk_text,
+                        &mut editor.request.query,
+                        &mut editor.bulk_edit,
+                    );
+                } else {
+                    let mut bulk = false;
+                    kv_table_with(
+                        ui,
+                        &mut editor.request.query,
+                        tr("Name"),
+                        tr("Value"),
+                        Some(&mut bulk),
+                        TableFlags::default(),
+                    );
+                    if bulk {
+                        editor.bulk_edit = 1;
+                        editor.bulk_text = bruno_core::bulk::serialize(&editor.request.query);
+                    }
+                }
+                ui.spacer();
+                ui.row().gap(4).items_center().children(|ui| {
+                    ui.text(tr("Path")).text_sm().muted();
+                    if ui
+                        .button("")
+                        .icon(IconName::Help)
+                        .icon_only()
+                        .ghost()
+                        .small()
+                        .tooltip(tr("Path parameters are substituted into the URL"))
+                        .clicked()
+                    {}
+                });
+                // The official app shows the path table only when it has rows.
+                if !editor.request.path_params.is_empty() {
+                    kv_table_with(
+                        ui,
+                        &mut editor.request.path_params,
+                        tr("Name"),
+                        tr("Value"),
+                        None,
+                        TableFlags {
+                            checkbox: false,
+                            delete: false,
+                            add_row: false,
+                        },
+                    );
+                }
+            }
+            1 => body_tab(ui, editor, code_rows),
+            2 => {
+                // The official Headers tab is a plain table with the bulk
+                // editor link below it.
+                if editor.bulk_edit == 2 {
+                    bulk_editor(
+                        ui,
+                        &mut editor.bulk_text,
+                        &mut editor.request.headers,
+                        &mut editor.bulk_edit,
+                    );
+                } else {
+                    let mut bulk = false;
+                    kv_table_with(
+                        ui,
+                        &mut editor.request.headers,
+                        tr("Name"),
+                        tr("Value"),
+                        Some(&mut bulk),
+                        TableFlags::default(),
+                    );
+                    if bulk {
+                        editor.bulk_edit = 2;
+                        editor.bulk_text = bruno_core::bulk::serialize(&editor.request.headers);
+                    }
+                }
+            }
+            3 => auth_tab(ui, editor),
+            4 => {
+                // Two tables like the official Vars tab: values on pre request,
+                // expressions on post response.
+                ui.text(tr("Pre Request")).text_sm().muted().font_bold();
+                kv_table(ui, &mut editor.request.vars_pre, tr("Name"), tr("Value"));
+                ui.spacer();
+                ui.text(tr("Post Response")).text_sm().muted().font_bold();
+                kv_table(ui, &mut editor.request.vars_post, tr("Name"), tr("Value"));
+            }
+            5 => {
+                // Pre/post scripts as a sub-tab pair with a full-width editor,
+                // as in the official Script tab. The official editor is always
+                // editable, so there is no view/edit switch.
+                let dot = |label: &str, filled: bool| {
+                    if filled {
+                        format!("{label} •")
+                    } else {
+                        label.to_string()
+                    }
+                };
+                let script_tabs: Vec<(usize, String)> = vec![
+                    (
+                        0,
+                        dot(
+                            tr("Pre Request"),
+                            !editor.request.script_pre.trim().is_empty(),
+                        ),
+                    ),
+                    (
+                        1,
+                        dot(
+                            tr("Post Response"),
+                            !editor.request.script_post.trim().is_empty(),
+                        ),
+                    ),
+                ];
+                ui.tabs(&mut editor.script_tab, &script_tabs);
+                match editor.script_tab {
+                    0 => code_editor(ui, &mut editor.request.script_pre, code_rows),
+                    _ => code_editor(ui, &mut editor.request.script_post, code_rows),
+                }
+            }
+            6 => {
+                ui.text(tr("Assertions")).text_sm().muted().font_bold();
+                assert_table(ui, &mut editor.request.asserts);
+            }
+            7 => {
+                // Tests is the same always-editable JavaScript editor as the
+                // official Tests tab.
+                code_editor(ui, &mut editor.request.tests, code_rows);
+            }
+            8 => {
+                // The official Docs tab writes markdown, so the source is
+                // edited with a line-number gutter, as in its editor.
+                code_editor(ui, &mut editor.request.docs, code_rows);
+            }
+            9 => {
+                ui.text(tr("App")).text_sm().muted().font_bold();
+                ui.text("The official app preview turns a request into a small interface.")
+                    .muted()
+                    .text_sm();
+                ui.text("This feature is not implemented in the Rust version yet.")
+                    .muted()
+                    .text_sm();
+            }
+            10 => settings_tab(ui, editor),
+            _ => history_tab(ui, editor, history),
+        });
+    });
+    EditorAction::None
+}
+
+/// The history of the current request, as the official app shows it in its
+/// own tab.
+fn history_tab(ui: &mut Ui<'_>, editor: &Editor, history: &History) {
+    let t = ui.theme();
+    let path = &editor.path;
+    let entries: Vec<&HistoryEntry> = history
+        .entries
+        .iter()
+        .filter(|entry| &entry.request_path == path)
+        .collect();
+    if entries.is_empty() {
+        // The official tab shows a centered note when there is nothing yet.
+        ui.column().w_fill().items_center().pt(60.0).gap(8.0).children(|ui| {
+            ui.icon(IconName::History).size(28).text_color(t.muted_foreground);
+            ui.text(tr("No request history yet")).font_bold();
+            ui.text(tr("Requests you send from this request will show up here."))
+                .muted()
+                .text_sm();
+        });
+        return;
+    }
+    ui.scroll().w_fill().h_fill().children(|ui| {
+        for entry in entries {
+            let (label, color) = match entry.status {
+                Some(status) if (200..300).contains(&status) => {
+                    (format!("{status} {}", entry.status_text), t.success)
+                }
+                Some(status) => (format!("{status} {}", entry.status_text), t.danger),
+                None => (tr("error").to_string(), t.danger),
+            };
+            ui.row().w_fill().gap(8).py(6).items_center().children(|ui| {
+                ui.text(entry.method.clone())
+                    .mono()
+                    .font_bold()
+                    .text_color(method_color(&t, &entry.method));
+                ui.column().gap(1).w_fill().children(|ui| {
+                    ui.text(entry.url.clone()).truncate();
+                    ui.text(entry.sent_at.format("%Y-%m-%d %H:%M:%S").to_string())
+                        .text_sm()
+                        .muted();
+                });
+                ui.text(label).text_sm().text_color(color);
+            });
+        }
+    });
+}
+
+pub(crate) fn body_tab(ui: &mut Ui<'_>, editor: &mut Editor, code_rows: u32) {
+    match editor.request.body_kind {
+        BodyKind::None => {
+            // The official tab shows a plain muted "No Body" note; the type
+            // dropdown lives at the right end of the tab row.
+            ui.text(tr("No Body")).muted();
+        }
+        BodyKind::Json | BodyKind::Text | BodyKind::Xml | BodyKind::Sparql => {
+            // The official body is a full-height CodeEditor: a gutter and the
+            // text, with no separate format button.
+            code_editor(ui, &mut editor.request.body_text, code_rows);
+        }
+        BodyKind::Graphql => {
+            // The GraphQL pane shows the query editor and, below it, a
+            // smaller editor for the variables.
+            code_editor(
+                ui,
+                &mut editor.request.body_text,
+                code_rows.saturating_sub(8).max(6),
+            );
+            ui.text(tr("Variables")).text_sm().muted();
+            code_editor(ui, &mut editor.request.graphql_vars, (code_rows / 3).max(4));
+        }
+        BodyKind::FormUrlEncoded | BodyKind::MultipartForm => {
+            // The same key/value table as the params and headers tabs, as in
+            // the official form bodies.
+            kv_table(ui, &mut editor.request.body_form, "Key", tr("Value"));
+        }
+        BodyKind::File => {
+            kv_table(
+                ui,
+                &mut editor.request.body_form,
+                "File",
+                "Content-Type",
+            );
+        }
+    }
+}
+
+/// The Body type dropdown at the right end of the request tab row, as in
+/// the official app: the modes are grouped Form / Raw / Other.
+fn body_kind_dropdown(ui: &mut Ui<'_>, kind: &mut BodyKind) {
+    let t = ui.theme();
+    let (_, trigger) = ui
+        .row()
+        .px(8)
+        .h(28)
+        .gap(4)
+        .items_center()
+        .rounded(t.radius_sm)
+        .hover(|style| style.bg(t.muted))
+        .children_with_response(|ui| {
+            ui.text(kind.label());
+            ui.icon(IconName::ChevronDown)
+                .size(12)
+                .text_color(t.muted_foreground);
+        });
+    ui.dropdown_menu(&trigger).children(|ui| {
+        // The official order: Form, Raw, Other.
+        let modes = [
+            BodyKind::MultipartForm,
+            BodyKind::FormUrlEncoded,
+            BodyKind::Json,
+            BodyKind::Xml,
+            BodyKind::Text,
+            BodyKind::Sparql,
+            BodyKind::Graphql,
+            BodyKind::File,
+            BodyKind::None,
+        ];
+        for (index, candidate) in modes.into_iter().enumerate() {
+            if index == 2 || index == 7 {
+                ui.menu_separator();
+            }
+            let marker = if candidate == *kind { "✓  " } else { "" };
+            if ui
+                .menu_item(format_args!("{marker}{}", candidate.label()))
+                .clicked()
+            {
+                *kind = candidate;
+            }
+        }
+    });
+}
+
+/// Formats a JSON or XML body the way the official Prettify action does.
+fn prettify_body(kind: BodyKind, text: &mut String) {
+    match kind {
+        BodyKind::Json => {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(text) {
+                if let Ok(pretty) = serde_json::to_string_pretty(&value) {
+                    *text = pretty;
+                }
+            }
+        }
+        BodyKind::Xml => {
+            if let Some(pretty) = prettify_xml(text) {
+                *text = pretty;
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A small XML indenter: every tag starts a line and nesting adds two spaces.
+fn prettify_xml(input: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut depth = 0usize;
+    let mut rest = input.trim();
+    while !rest.is_empty() {
+        if let Some(start) = rest.find('<') {
+            let text = rest[..start].trim();
+            if !text.is_empty() {
+                out.push_str(&"  ".repeat(depth));
+                out.push_str(text);
+                out.push('\n');
+            }
+            rest = &rest[start..];
+        }
+        let end = rest.find('>')?;
+        let tag = &rest[..=end];
+        if tag.starts_with("</") {
+            depth = depth.saturating_sub(1);
+            out.push_str(&"  ".repeat(depth));
+            out.push_str(tag);
+        } else if tag.starts_with("<?") || tag.starts_with("<!") || tag.ends_with("/>") {
+            out.push_str(&"  ".repeat(depth));
+            out.push_str(tag);
+        } else {
+            out.push_str(&"  ".repeat(depth));
+            out.push_str(tag);
+            depth += 1;
+        }
+        out.push('\n');
+        rest = &rest[end + 1..];
+    }
+    Some(out.trim_end().to_string())
+}
+
+pub(crate) fn auth_tab(ui: &mut Ui<'_>, editor: &mut Editor) {
+    auth_editor(
+        ui,
+        &mut editor.request.auth_mode,
+        &mut editor.request.auth_fields,
+    );
+}
+
+/// The auth editor shared by the request pane and the settings dialogs.
+pub(crate) fn auth_editor(ui: &mut Ui<'_>, mode: &mut AuthMode, fields: &mut Vec<KeyValue>) {
+    let mut modes = AuthMode::SUPPORTED_MODES.to_vec();
+    // Keep modes found in existing files selectable even when the core
+    // cannot execute them yet, so opening a file never silently rewrites it.
+    if !modes.contains(mode) {
+        modes.push(*mode);
+    }
+    let t = ui.theme();
+    let (_, trigger) = ui
+        .row()
+        .px(8)
+        .h(28)
+        .gap(4)
+        .items_center()
+        .rounded(t.radius_sm)
+        .hover(|style| style.bg(t.muted))
+        .children_with_response(|ui| {
+            ui.text(mode.label());
+            ui.icon(IconName::ChevronDown)
+                .size(12)
+                .text_color(t.muted_foreground);
+        });
+    ui.dropdown_menu(&trigger).children(|ui| {
+        for candidate in &modes {
+            let marker = if candidate == mode { "✓  " } else { "" };
+            if ui
+                .menu_item(format_args!("{marker}{}", candidate.label()))
+                .clicked()
+            {
+                *mode = *candidate;
+            }
+        }
+    });
+    ui.separator();
+    match mode {
+        AuthMode::None => {
+            ui.text(tr("No authentication is added by this request."))
+                .muted()
+                .text_sm();
+        }
+        AuthMode::Inherit => {
+            // The official tab points at the inherited source with a link.
+            ui.row().gap(6).items_center().children(|ui| {
+                ui.text(tr("Auth inherited from Collection:")).text_sm();
+                ui.text(tr("No Auth")).text_sm().text_color(t.accent);
+                if ui
+                    .button("")
+                    .icon(IconName::ExternalLink)
+                    .icon_only()
+                    .ghost()
+                    .small()
+                    .tooltip(tr("Open collection settings"))
+                    .clicked()
+                {}
+            });
+        }
+        AuthMode::Basic => {
+            ui.text(tr("Username")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "username")).w_fill();
+            ui.text(tr("Password")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "password"))
+                .password()
+                .w_fill();
+        }
+        AuthMode::Bearer => {
+            ui.text(tr("Token")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "token"))
+                .password()
+                .w_fill();
+        }
+        AuthMode::ApiKey => {
+            ui.text(tr("Key")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "key")).w_fill();
+            ui.text(tr("Value")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "value"))
+                .password()
+                .w_fill();
+            ui.text(tr("Placement")).text_sm().muted();
+            let mut placement =
+                if auth_field_str(fields, "placement").eq_ignore_ascii_case("queryparams") {
+                    1
+                } else {
+                    0
+                };
+            if ui
+                .select(
+                    &mut placement,
+                    &[(0usize, "Header"), (1, tr("Query parameters"))],
+                )
+                .w_fill()
+                .changed()
+            {
+                let target = if placement == 1 {
+                    "queryparams"
+                } else {
+                    "header"
+                };
+                *auth_field_mut(fields, "placement") = target.to_string();
+            }
+        }
+        AuthMode::Digest | AuthMode::Wsse => {
+            ui.text(tr("Username")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "username")).w_fill();
+            ui.text(tr("Password")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "password"))
+                .password()
+                .w_fill();
+        }
+        AuthMode::OAuth2 => {
+            ui.text(tr("Grant type")).text_sm().muted();
+            let mut grant = if auth_field_str(fields, "grant_type").eq_ignore_ascii_case("password")
+            {
+                1
+            } else {
+                0
+            };
+            if ui
+                .select(
+                    &mut grant,
+                    &[
+                        (0usize, tr("Client Credentials")),
+                        (1, tr("Password Credentials")),
+                    ],
+                )
+                .w_fill()
+                .changed()
+            {
+                *auth_field_mut(fields, "grant_type") = if grant == 1 {
+                    "password".to_string()
+                } else {
+                    "client_credentials".to_string()
+                };
+            }
+            ui.text(tr("Access token URL")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "access_token_url"))
+                .w_fill();
+            ui.text(tr("Client ID")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "client_id")).w_fill();
+            ui.text(tr("Client secret")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "client_secret"))
+                .password()
+                .w_fill();
+            ui.text(tr("Scope")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "scope")).w_fill();
+            if auth_field_str(fields, "grant_type").eq_ignore_ascii_case("password") {
+                ui.text(tr("Username")).text_sm().muted();
+                ui.text_input(auth_field_mut(fields, "username")).w_fill();
+                ui.text(tr("Password")).text_sm().muted();
+                ui.text_input(auth_field_mut(fields, "password"))
+                    .password()
+                    .w_fill();
+            }
+        }
+        AuthMode::Ntlm => {
+            ui.text(tr("Username")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "username")).w_fill();
+            ui.text(tr("Password")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "password"))
+                .password()
+                .w_fill();
+            ui.text(tr("Domain")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "domain"))
+                .placeholder(tr("Optional, or use DOMAIN\\user"))
+                .w_fill();
+        }
+        AuthMode::Oauth1 => {
+            ui.text(tr("Consumer key")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "consumerKey"))
+                .w_fill();
+            ui.text(tr("Consumer secret")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "consumerSecret"))
+                .password()
+                .w_fill();
+            ui.text(tr("Access token")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "accessToken"))
+                .w_fill();
+            ui.text(tr("Token secret")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "accessTokenSecret"))
+                .password()
+                .w_fill();
+            ui.text(tr("Signature method")).text_sm().muted();
+            let methods = ["HMAC-SHA1", "HMAC-SHA256", "PLAINTEXT"];
+            let mut method_index = methods
+                .iter()
+                .position(|method| auth_field_str(fields, "signatureMethod") == *method)
+                .unwrap_or(0);
+            let method_labels: Vec<(usize, &str)> = methods
+                .iter()
+                .enumerate()
+                .map(|(index, method)| (index, *method))
+                .collect();
+            if ui
+                .select(&mut method_index, &method_labels)
+                .w_fill()
+                .changed()
+            {
+                *auth_field_mut(fields, "signatureMethod") = methods[method_index].to_string();
+            }
+            ui.text(tr("Add params to")).text_sm().muted();
+            let placements = ["header", "query", "body"];
+            let mut placement_index = placements
+                .iter()
+                .position(|placement| auth_field_str(fields, "placement") == *placement)
+                .unwrap_or(0);
+            let placement_labels: Vec<(usize, &str)> = vec![
+                (0usize, tr("Header")),
+                (1, tr("Query params")),
+                (2, tr("Body")),
+            ];
+            if ui
+                .select(&mut placement_index, &placement_labels)
+                .w_fill()
+                .changed()
+            {
+                *auth_field_mut(fields, "placement") = placements[placement_index].to_string();
+            }
+            ui.text(tr("Realm")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "realm"))
+                .placeholder(tr("Optional"))
+                .w_fill();
+            ui.text(tr("Nonce")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "nonce"))
+                .placeholder(tr("Auto-generated"))
+                .w_fill();
+            ui.text(tr("Timestamp")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "timestamp"))
+                .placeholder(tr("Current Unix time"))
+                .w_fill();
+            ui.text(tr("Version")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "version"))
+                .placeholder("1.0")
+                .w_fill();
+        }
+        AuthMode::AwsV4 => {
+            ui.text(tr("Access key ID")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "accessKeyId"))
+                .w_fill();
+            ui.text(tr("Secret access key")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "secretAccessKey"))
+                .password()
+                .w_fill();
+            ui.text(tr("Session token")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "sessionToken"))
+                .password()
+                .w_fill();
+            ui.text(tr("Service")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "service")).w_fill();
+            ui.text(tr("Region")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "region")).w_fill();
+        }
+        AuthMode::EdgeGrid => {
+            ui.text(tr("Client token")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "clientToken"))
+                .password()
+                .w_fill();
+            ui.text(tr("Access token")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "accessToken"))
+                .password()
+                .w_fill();
+            ui.text(tr("Client secret")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "clientSecret"))
+                .password()
+                .w_fill();
+            ui.text(tr("Nonce")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "nonce"))
+                .placeholder(tr("Auto-generated"))
+                .w_fill();
+            ui.text(tr("Timestamp")).text_sm().muted();
+            ui.text_input(auth_field_mut(fields, "timestamp"))
+                .placeholder("20260101T00:00:00+0000")
+                .w_fill();
+        }
+    }
+}
+
+/// Reads one auth field's value without creating it.
+pub(crate) fn auth_field_str(fields: &[KeyValue], key: &str) -> String {
+    fields
+        .iter()
+        .find(|field| field.key.eq_ignore_ascii_case(key))
+        .map(|field| field.value.clone())
+        .unwrap_or_default()
+}
+
+pub(crate) fn settings_tab(ui: &mut Ui<'_>, editor: &mut Editor) {
+    let t = ui.theme();
+    ui.text(tr("Configure request settings for this item."))
+        .text_sm()
+        .muted();
+    ui.text(tr("Tags")).text_sm().muted().font_bold();
+    let mut tags = editor.request.tags.join(", ");
+    ui.row().w_fill().children(|ui| {
+        if ui
+            .text_input(&mut tags)
+            .placeholder(tr("e.g. Production ready"))
+            .w_fill()
+            .changed()
+        {
+            editor.request.tags = tags
+                .split(',')
+                .map(|tag| tag.trim().to_string())
+                .filter(|tag| !tag.is_empty())
+                .collect();
+        }
+    });
+    ui.separator();
+    // Label on the left, switch on the right, as in the official pane.
+    let mut switch_row = |ui: &mut Ui<'_>, label: &str, hint: &str, value: &mut bool| {
+        ui.row().w_fill().gap(16).items_center().children(|ui| {
+            ui.column().w_fill().children(|ui| {
+                ui.text(label.to_string()).text_sm();
+                ui.text(hint.to_string()).text_sm().muted();
+            });
+            ui.checkbox(value, "");
+        });
+    };
+    let mut follow = editor.request.follow_redirects.unwrap_or(true);
+    ui.row().w_fill().gap(16).items_center().children(|ui| {
+        ui.column().w_fill().children(|ui| {
+            ui.text(tr("Follow Redirects")).text_sm();
+            ui.text(tr("Automatically follow query parameters in the URL."))
+                .text_sm()
+                .muted();
+        });
+        ui.checkbox(&mut follow, "");
+    });
+    if follow != editor.request.follow_redirects.unwrap_or(true) {
+        editor.request.follow_redirects = Some(follow);
+    }
+    let mut verify = editor.request.verify_tls.unwrap_or(true);
+    ui.row().w_fill().gap(16).items_center().children(|ui| {
+        ui.column().w_fill().children(|ui| {
+            ui.text(tr("Verify TLS Certificate")).text_sm();
+            ui.text(tr("Verify the TLS certificate of the server."))
+                .text_sm()
+                .muted();
+        });
+        ui.checkbox(&mut verify, "");
+    });
+    if verify != editor.request.verify_tls.unwrap_or(true) {
+        editor.request.verify_tls = Some(verify);
+    }
+    let mut encode = editor.request.encode_url.unwrap_or(false);
+    ui.row().w_fill().gap(16).items_center().children(|ui| {
+        ui.column().w_fill().children(|ui| {
+            ui.text(tr("URL Encoding")).text_sm();
+            ui.text(tr("Encode URL characters automatically.")).text_sm().muted();
+        });
+        ui.checkbox(&mut encode, "");
+    });
+    if encode != editor.request.encode_url.unwrap_or(false) {
+        editor.request.encode_url = Some(encode);
+    }
+    let _ = &mut switch_row;
+    ui.spacer();
+    ui.row().gap(8).items_center().children(|ui| {
+        ui.text(tr("Timeout (ms)")).text_sm().muted();
+        let mut timeout = editor
+            .request
+            .timeout_ms
+            .map(|value| value.to_string())
+            .unwrap_or_default();
+        if ui
+            .text_input(&mut timeout)
+            .placeholder("30000")
+            .w(140)
+            .changed()
+        {
+            editor.request.timeout_ms = timeout.trim().parse::<u64>().ok();
+        }
+    });
+    ui.text(tr("Use 0 for no timeout, for example with SSE streams."))
+        .text_sm()
+        .muted();
+    ui.separator();
+    ui.text(format_args!("File: {}", editor.path.display()))
+        .text_sm()
+        .muted();
+    ui.text(format_args!(
+        "Body kind: {}",
+        editor.request.body_kind.label()
+    ))
+    .text_sm()
+    .muted();
+    ui.text(format_args!("Auth: {}", editor.request.auth_mode.label()))
+        .text_sm()
+        .muted()
+        .text_color(t.muted_foreground);
+}
+

@@ -91,22 +91,25 @@ impl ResolvedColors {
             text_muted: 0x737373,
             border: 0xe5e5e5,
             border_strong: 0xd4d4d4,
-            accent: 0xd37f17,
+            accent: 0x2563eb,
             selection: None,
             success: 0x16a34a,
             danger: 0xdc2626,
             warning: 0xd97706,
         };
+        // Values sampled from the official Bruno dark theme: the main area is
+        // #1E1E1E, chrome (title bar, sidebar, status bar) is #252525, and the
+        // primary action blue is #307DC9.
         const DARK: ResolvedColors = ResolvedColors {
-            frame: 0x1a1a1a,
-            card: 0x232323,
-            panel: 0x2a2a2a,
+            frame: 0x1e1e1e,
+            card: 0x252525,
+            panel: 0x252525,
             text: 0xe8e8e8,
             text_muted: 0x9b9b9b,
             border: 0x333333,
             border_strong: 0x474747,
-            accent: 0xe4ae49,
-            selection: None,
+            accent: 0x307dc9,
+            selection: Some(0x8a8a8f),
             success: 0x22c55e,
             danger: 0xef4444,
             warning: 0xf59e0b,
@@ -680,8 +683,8 @@ mod tests {
         };
         let colors = resolve_colors(&file, false);
         assert_eq!(colors.accent, 0x123456);
-        assert_eq!(colors.frame, 0x1a1a1a);
-        assert_eq!(colors.selection, None);
+        assert_eq!(colors.frame, 0x1e1e1e);
+        assert_eq!(colors.selection, Some(0x8a8a8f));
     }
 
     #[test]

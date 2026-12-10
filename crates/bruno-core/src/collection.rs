@@ -11,7 +11,7 @@ use crate::model::{
     Collection, CollectionConfig, Environment, Item, ItemKind, KeyValue, Request, RequestDefaults,
 };
 
-const SKIP_DIRS: &[&str] = &[".git", ".hg", ".svn", "node_modules", "target", ".bruno"];
+const SKIP_DIRS: &[&str] = &[".git", ".hg", ".svn", "node_modules", "target"];
 
 pub fn is_collection_root(path: &Path) -> bool {
     path.join("bruno.json").is_file()
@@ -86,7 +86,9 @@ fn load_items(dir: &Path) -> Result<Vec<Item>> {
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
-        if name.starts_with('.') {
+        // Dot folders are housekeeping, except the collection's own .bruno
+        // folder, which the official sidebar shows in the tree.
+        if name.starts_with('.') && name != ".bruno" {
             continue;
         }
         let file_type = match entry.file_type() {
@@ -144,13 +146,16 @@ fn load_items(dir: &Path) -> Result<Vec<Item>> {
 }
 
 fn sort_items(items: &mut [Item]) {
+    // The official app lists the folders of a level first and the requests
+    // after them; inside each group the sequence number decides.
     items.sort_by(|a, b| {
-        let seq = match (a.seq, b.seq) {
-            (Some(a), Some(b)) => a.cmp(&b),
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (None, None) => std::cmp::Ordering::Equal,
-        };
+        let group = a.is_folder().cmp(&b.is_folder()).reverse();
+        if group != std::cmp::Ordering::Equal {
+            return group;
+        }
+        // An item without a sequence number sorts as if it were first, as in
+        // the official app; the name breaks the remaining ties.
+        let seq = a.seq.unwrap_or(0).cmp(&b.seq.unwrap_or(0));
         seq.then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
 }
@@ -561,6 +566,16 @@ mod manage_tests {
         create_request(&dir, "First").expect("request");
         create_folder(&dir, "Group").expect("folder");
         dir
+    }
+
+    #[test]
+    fn shows_the_bruno_folder_and_lists_folders_first() {
+        let root = temp_collection();
+        fs::create_dir_all(root.join(".bruno")).expect("dot folder");
+        let collection = load_collection(&root).expect("load");
+        let names: Vec<&str> = collection.items.iter().map(|item| item.name.as_str()).collect();
+        assert_eq!(names, vec![".bruno", "Group", "Get todo", "First"]);
+        fs::remove_dir_all(&root).ok();
     }
 
     #[test]

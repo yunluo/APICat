@@ -88,16 +88,17 @@ impl BodyKind {
     }
 
     pub fn label(self) -> &'static str {
+        // The names the official body mode selector shows.
         match self {
-            BodyKind::None => "None",
+            BodyKind::None => "No Body",
             BodyKind::Json => "JSON",
-            BodyKind::Text => "Text",
+            BodyKind::Text => "TEXT",
             BodyKind::Xml => "XML",
             BodyKind::Sparql => "SPARQL",
             BodyKind::FormUrlEncoded => "Form URL Encoded",
             BodyKind::MultipartForm => "Multipart Form",
             BodyKind::Graphql => "GraphQL",
-            BodyKind::File => "File",
+            BodyKind::File => "File / Binary",
         }
     }
 

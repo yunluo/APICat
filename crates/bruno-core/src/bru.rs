@@ -838,8 +838,11 @@ fn write_text_section(out: &mut String, name: &str, text: &str) {
     out.push_str(name);
     out.push_str(" {\n");
     for line in text.lines() {
-        out.push_str("  ");
-        out.push_str(line);
+        // An empty line stays empty: indenting it would leave trailing spaces.
+        if !line.is_empty() {
+            out.push_str("  ");
+            out.push_str(line);
+        }
         out.push('\n');
     }
     out.push_str("}\n");
@@ -894,6 +897,14 @@ fn trim_end(out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_that_inherits_auth_keeps_it() {
+        let text = "meta {\n  name: X\n  type: http\n}\n\nget {\n  url: {{host}}/json\n  body: none\n  auth: inherit\n}\n";
+        let request = parse_request(text);
+        assert_eq!(request.auth_mode, AuthMode::Inherit);
+        assert!(request.auth_fields.is_empty());
+    }
 
     #[test]
     fn preserves_proxy_and_client_certificates() {
