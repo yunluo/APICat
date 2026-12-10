@@ -83,42 +83,10 @@ pub struct ResolvedColors {
 
 impl ResolvedColors {
     fn builtin(id: &str) -> Option<Self> {
-        const LIGHT: ResolvedColors = ResolvedColors {
-            frame: 0xffffff,
-            card: 0xffffff,
-            panel: 0xf8f8f8,
-            text: 0x343434,
-            text_muted: 0x737373,
-            border: 0xe5e5e5,
-            border_strong: 0xd4d4d4,
-            accent: 0x2563eb,
-            selection: None,
-            success: 0x16a34a,
-            danger: 0xdc2626,
-            warning: 0xd97706,
-        };
-        // Values sampled from the official Bruno dark theme: the main area is
-        // #1E1E1E, chrome (title bar, sidebar, status bar) is #252525, and the
-        // primary action blue is #307DC9.
-        const DARK: ResolvedColors = ResolvedColors {
-            frame: 0x1e1e1e,
-            card: 0x252525,
-            panel: 0x252525,
-            text: 0xe8e8e8,
-            text_muted: 0x9b9b9b,
-            border: 0x333333,
-            border_strong: 0x474747,
-            accent: 0x307dc9,
-            selection: Some(0x8a8a8f),
-            success: 0x22c55e,
-            danger: 0xef4444,
-            warning: 0xf59e0b,
-        };
-        match id {
-            BRUNO_LIGHT => Some(LIGHT),
-            BRUNO_DARK => Some(DARK),
-            _ => None,
-        }
+        BUILTIN_THEMES
+            .iter()
+            .find(|theme| theme.id == id)
+            .map(|theme| theme.colors)
     }
 
     fn as_map(&self) -> BTreeMap<String, String> {
@@ -148,6 +116,235 @@ impl ResolvedColors {
     }
 }
 
+/// One theme shipped with the app.
+struct BuiltinTheme {
+    id: &'static str,
+    name: &'static str,
+    dark: bool,
+    colors: ResolvedColors,
+}
+
+/// Declares a built-in theme. The colors are taken from the official Bruno
+/// theme of the same id; `selection` is left to the accent so selected text
+/// stays readable in every palette.
+macro_rules! builtin_theme {
+    (
+        $id:expr, $name:expr, $dark:expr,
+        frame: $frame:expr, card: $card:expr, panel: $panel:expr,
+        text: $text:expr, muted: $muted:expr,
+        border: $border:expr, border_strong: $border_strong:expr,
+        accent: $accent:expr, success: $success:expr,
+        danger: $danger:expr, warning: $warning:expr $(,)?
+    ) => {
+        BuiltinTheme {
+            id: $id,
+            name: $name,
+            dark: $dark,
+            colors: ResolvedColors {
+                frame: $frame,
+                card: $card,
+                panel: $panel,
+                text: $text,
+                text_muted: $muted,
+                border: $border,
+                border_strong: $border_strong,
+                accent: $accent,
+                selection: None,
+                success: $success,
+                danger: $danger,
+                warning: $warning,
+            },
+        }
+    };
+}
+
+/// The built-in themes, in the order the official app lists them: light
+/// themes first, then dark ones. The ids follow the official theme ids; the
+/// two defaults keep their historical `bruno-` ids so saved settings stay
+/// valid. Colors are the official palettes: frame = background.base,
+/// card = surface0, panel = mantle, and the intents are the theme's
+/// success/warning/danger colors.
+const BUILTIN_THEMES: [BuiltinTheme; 22] = [
+    // Light.
+    builtin_theme!(
+        BRUNO_LIGHT, "Light", false,
+        frame: 0xffffff, card: 0xf1f1f1, panel: 0xf8f8f8,
+        text: 0x343434, muted: 0x838383,
+        border: 0xe5e5e5, border_strong: 0xcccccc,
+        accent: 0xd37f17, success: 0x2e8a54,
+        danger: 0xce4f3b, warning: 0xc67a10,
+    ),
+    builtin_theme!(
+        "light-monochrome", "Light Monochrome", false,
+        frame: 0xffffff, card: 0xeaeaea, panel: 0xf8f8f8,
+        text: 0x343434, muted: 0x838383,
+        border: 0xe5e5e5, border_strong: 0xcbcbcb,
+        accent: 0x525252, success: 0x525252,
+        danger: 0x404040, warning: 0x666666,
+    ),
+    builtin_theme!(
+        "light-pastel", "Light Pastel", false,
+        frame: 0xfdfaf7, card: 0xe2dbd1, panel: 0xf7f4ef,
+        text: 0x2b2f3a, muted: 0x6e7380,
+        border: 0xe2dbd1, border_strong: 0xd3cabc,
+        accent: 0xd16c6c, success: 0x3c9d7c,
+        danger: 0xc75b63, warning: 0xdd8a52,
+    ),
+    builtin_theme!(
+        "catppuccin-latte", "Catppuccin Latte", false,
+        frame: 0xeff1f5, card: 0xccd0da, panel: 0xe6e9ef,
+        text: 0x4c4f69, muted: 0x6c6f85,
+        border: 0xbcc0cc, border_strong: 0xacb0be,
+        accent: 0x8839ef, success: 0x40a02b,
+        danger: 0xd20f39, warning: 0xfe640b,
+    ),
+    builtin_theme!(
+        "gruvbox-light-soft", "Gruvbox Light Soft", false,
+        frame: 0xf2e5bc, card: 0xebdbb2, panel: 0xf2e5bc,
+        text: 0x3c3836, muted: 0x665c54,
+        border: 0xd5c4a1, border_strong: 0xbdae93,
+        accent: 0xd79921, success: 0x79740e,
+        danger: 0x9d0006, warning: 0xaf3a03,
+    ),
+    builtin_theme!(
+        "gruvbox-light-medium", "Gruvbox Light Medium", false,
+        frame: 0xfbf1c7, card: 0xebdbb2, panel: 0xfbf1c7,
+        text: 0x3c3836, muted: 0x665c54,
+        border: 0xd5c4a1, border_strong: 0xbdae93,
+        accent: 0xd79921, success: 0x79740e,
+        danger: 0x9d0006, warning: 0xaf3a03,
+    ),
+    builtin_theme!(
+        "gruvbox-light-hard", "Gruvbox Light Hard", false,
+        frame: 0xf9f5d7, card: 0xebdbb2, panel: 0xf9f5d7,
+        text: 0x3c3836, muted: 0x665c54,
+        border: 0xd5c4a1, border_strong: 0xbdae93,
+        accent: 0xd79921, success: 0x79740e,
+        danger: 0x9d0006, warning: 0xaf3a03,
+    ),
+    builtin_theme!(
+        "vscode-light", "VS Code Light", false,
+        frame: 0xffffff, card: 0xdddddd, panel: 0xf3f3f3,
+        text: 0x000000, muted: 0x6e7681,
+        border: 0xe5e5e5, border_strong: 0xd4d4d4,
+        accent: 0x007acc, success: 0x098658,
+        danger: 0xcd3131, warning: 0x795e26,
+    ),
+    builtin_theme!(
+        "cyberdream-light", "Cyberdream Light", false,
+        frame: 0xffffff, card: 0xdbdbdb, panel: 0xeaeaea,
+        text: 0x16181a, muted: 0x5f6878,
+        border: 0xcbcbcb, border_strong: 0xacacac,
+        accent: 0x008c99, success: 0x008b0c,
+        danger: 0xd11500, warning: 0xd17c00,
+    ),
+    // Dark.
+    builtin_theme!(
+        BRUNO_DARK, "Dark", true,
+        frame: 0x1a1a1a, card: 0x26292b, panel: 0x222224,
+        text: 0xcccccc, muted: 0xaaaaaa,
+        border: 0x333333, border_strong: 0x444444,
+        accent: 0xe4ae49, success: 0x73e89a,
+        danger: 0xda462f, warning: 0xf6ab79,
+    ),
+    builtin_theme!(
+        "dark-monochrome", "Dark Monochrome", true,
+        frame: 0x1e1e1e, card: 0x3d3d3d, panel: 0x252526,
+        text: 0xd4d4d4, muted: 0x858585,
+        border: 0x444444, border_strong: 0x666666,
+        accent: 0xa3a3a3, success: 0xa3a3a3,
+        danger: 0xc0c0c0, warning: 0xb0b0b0,
+    ),
+    builtin_theme!(
+        "dark-pastel", "Dark Pastel", true,
+        frame: 0x1a1625, card: 0x352e4d, panel: 0x1f1a2e,
+        text: 0xe8e0f0, muted: 0xa89fc4,
+        border: 0x453d5c, border_strong: 0x5c5478,
+        accent: 0xf0a6ca, success: 0x7dd3a8,
+        danger: 0xf0887d, warning: 0xf0b87d,
+    ),
+    builtin_theme!(
+        "catppuccin-frappe", "Catppuccin Frappé", true,
+        frame: 0x303446, card: 0x414559, panel: 0x292c3c,
+        text: 0xc6d0f5, muted: 0xa5adce,
+        border: 0x51576d, border_strong: 0x626880,
+        accent: 0xca9ee6, success: 0xa6d189,
+        danger: 0xe78284, warning: 0xef9f76,
+    ),
+    builtin_theme!(
+        "catppuccin-macchiato", "Catppuccin Macchiato", true,
+        frame: 0x24273a, card: 0x363a4f, panel: 0x1e2030,
+        text: 0xcad3f5, muted: 0xa5adcb,
+        border: 0x494d64, border_strong: 0x5b6078,
+        accent: 0xc6a0f6, success: 0xa6da95,
+        danger: 0xed8796, warning: 0xf5a97f,
+    ),
+    builtin_theme!(
+        "catppuccin-mocha", "Catppuccin Mocha", true,
+        frame: 0x1e1e2e, card: 0x313244, panel: 0x181825,
+        text: 0xcdd6f4, muted: 0xa6adc8,
+        border: 0x45475a, border_strong: 0x585b70,
+        accent: 0xcba6f7, success: 0xa6e3a1,
+        danger: 0xf38ba8, warning: 0xfab387,
+    ),
+    builtin_theme!(
+        "gruvbox-dark-soft", "Gruvbox Dark Soft", true,
+        frame: 0x32302f, card: 0x3c3836, panel: 0x32302f,
+        text: 0xebdbb2, muted: 0xbdae93,
+        border: 0x3c3836, border_strong: 0x504945,
+        accent: 0xd79921, success: 0xb8bb26,
+        danger: 0xfb4934, warning: 0xfe8019,
+    ),
+    builtin_theme!(
+        "gruvbox-dark-medium", "Gruvbox Dark Medium", true,
+        frame: 0x282828, card: 0x32302f, panel: 0x282828,
+        text: 0xebdbb2, muted: 0xbdae93,
+        border: 0x3c3836, border_strong: 0x504945,
+        accent: 0xd79921, success: 0xb8bb26,
+        danger: 0xfb4934, warning: 0xfe8019,
+    ),
+    builtin_theme!(
+        "gruvbox-dark-hard", "Gruvbox Dark Hard", true,
+        frame: 0x1d2021, card: 0x282828, panel: 0x1d2021,
+        text: 0xebdbb2, muted: 0xbdae93,
+        border: 0x3c3836, border_strong: 0x504945,
+        accent: 0xd79921, success: 0xb8bb26,
+        danger: 0xfb4934, warning: 0xfe8019,
+    ),
+    builtin_theme!(
+        "nord", "Nord", true,
+        frame: 0x2e3440, card: 0x434c5e, panel: 0x3b4252,
+        text: 0xd8dee9, muted: 0x7b88a1,
+        border: 0x434c5e, border_strong: 0x4c566a,
+        accent: 0x88c0d0, success: 0xa3be8c,
+        danger: 0xbf616a, warning: 0xd08770,
+    ),
+    builtin_theme!(
+        "dracula", "Dracula", true,
+        frame: 0x282a36, card: 0x343746, panel: 0x21222c,
+        text: 0xf8f8f2, muted: 0x6272a4,
+        border: 0x343746, border_strong: 0x44475a,
+        accent: 0xbd93f9, success: 0x50fa7b,
+        danger: 0xff5555, warning: 0xffb86c,
+    ),
+    builtin_theme!(
+        "vscode-dark", "VS Code Dark", true,
+        frame: 0x1e1e1e, card: 0x3c3c3c, panel: 0x252526,
+        text: 0xd4d4d4, muted: 0x808080,
+        border: 0x454545, border_strong: 0x5a5a5a,
+        accent: 0x007acc, success: 0x4ec9b0,
+        danger: 0xf14c4c, warning: 0xce9178,
+    ),
+    builtin_theme!(
+        "cyberdream-dark", "Cyberdream Dark", true,
+        frame: 0x16181a, card: 0x26292d, panel: 0x1e2124,
+        text: 0xffffff, muted: 0x7b8496,
+        border: 0x2d3136, border_strong: 0x3c4048,
+        accent: 0x5ef1ff, success: 0x5eff6c,
+        danger: 0xff6e5e, warning: 0xffbd5e,
+    ),
+];
+
 /// The default built-in id for an appearance.
 pub fn default_id(dark: bool) -> &'static str {
     if dark {
@@ -167,11 +364,11 @@ pub fn themes_dir() -> PathBuf {
 
 /// All selectable themes for an appearance: built-ins first, then user files.
 pub fn entries(set: &ThemeSet, dark: bool) -> Vec<ThemeEntry> {
-    let mut list = vec![
-        builtin_entry(BRUNO_LIGHT, dark),
-        builtin_entry(BRUNO_DARK, dark),
-    ];
-    list.retain(|entry| entry.dark == dark);
+    let mut list: Vec<ThemeEntry> = BUILTIN_THEMES
+        .iter()
+        .filter(|theme| theme.dark == dark)
+        .map(|theme| builtin_entry(theme.id))
+        .collect();
     for (path, file) in &set.user {
         let effective_dark = file
             .dark
@@ -194,23 +391,26 @@ pub fn entries(set: &ThemeSet, dark: bool) -> Vec<ThemeEntry> {
 }
 
 fn builtin_dark(id: &str) -> Option<bool> {
-    match id {
-        BRUNO_LIGHT => Some(false),
-        BRUNO_DARK => Some(true),
-        _ => None,
-    }
+    BUILTIN_THEMES
+        .iter()
+        .find(|theme| theme.id == id)
+        .map(|theme| theme.dark)
 }
 
-fn builtin_entry(id: &str, _dark: bool) -> ThemeEntry {
-    ThemeEntry {
-        id: id.to_string(),
-        name: match id {
-            BRUNO_LIGHT => "Bruno Light".to_string(),
-            BRUNO_DARK => "Bruno Dark".to_string(),
-            _ => id.to_string(),
+fn builtin_entry(id: &str) -> ThemeEntry {
+    match BUILTIN_THEMES.iter().find(|theme| theme.id == id) {
+        Some(theme) => ThemeEntry {
+            id: theme.id.to_string(),
+            name: theme.name.to_string(),
+            dark: theme.dark,
+            path: None,
         },
-        dark: builtin_dark(id).unwrap_or(false),
-        path: None,
+        None => ThemeEntry {
+            id: id.to_string(),
+            name: id.to_string(),
+            dark: false,
+            path: None,
+        },
     }
 }
 
@@ -267,7 +467,7 @@ impl ThemeSet {
         entries(self, dark)
             .into_iter()
             .find(|entry| entry.id == id)
-            .unwrap_or_else(|| builtin_entry(default_id(dark), dark))
+            .unwrap_or_else(|| builtin_entry(default_id(dark)))
     }
 }
 
@@ -683,8 +883,28 @@ mod tests {
         };
         let colors = resolve_colors(&file, false);
         assert_eq!(colors.accent, 0x123456);
-        assert_eq!(colors.frame, 0x1e1e1e);
-        assert_eq!(colors.selection, Some(0x8a8a8f));
+        assert_eq!(colors.frame, 0x1a1a1a);
+        assert_eq!(colors.selection, None);
+    }
+
+    #[test]
+    fn ships_the_official_theme_set() {
+        let set = ThemeSet::default();
+        let light = entries(&set, false);
+        let dark = entries(&set, true);
+        assert_eq!(light.len(), 9);
+        assert_eq!(dark.len(), 13);
+        assert!(light.iter().all(|entry| !entry.dark));
+        assert!(dark.iter().all(|entry| entry.dark));
+        for entry in light.iter().chain(&dark) {
+            assert!(!entry.name.is_empty());
+            assert!(BUILTIN_THEMES.iter().any(|theme| theme.id == entry.id));
+        }
+        assert!(light.iter().any(|entry| entry.name == "Catppuccin Latte"));
+        assert!(dark.iter().any(|entry| entry.name == "Catppuccin Mocha"));
+        assert!(dark.iter().any(|entry| entry.name == "Dracula"));
+        assert!(dark.iter().any(|entry| entry.name == "Nord"));
+        assert_eq!(set.entry("nord", true).name, "Nord");
     }
 
     #[test]
