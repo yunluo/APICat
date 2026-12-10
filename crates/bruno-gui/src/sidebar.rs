@@ -57,8 +57,10 @@ impl BrunoApp {
             .map(|collection| collection.root.clone())
             .unwrap_or_default();
         // The rows' `⋮` buttons show while the row was hovered last frame;
-        // this frame's hovered rows feed the set for the next one.
+        // this frame's hovered rows feed the set for the next one. The row
+        // with an open menu keeps its button and menu until the menu closes.
         let shown_dots = std::mem::take(&mut self.sidebar_dots);
+        let mut open_menu = std::mem::take(&mut self.sidebar_menu_open);
         let mut hovered_dots = HashSet::new();
         // The width comes from the draggable divider in the main layout; the
         // column fills the pane it is given.
@@ -322,6 +324,7 @@ impl BrunoApp {
                                 &search,
                                 &mut action,
                                 &shown_dots,
+                                &mut open_menu,
                                 &mut hovered_dots,
                             );
                         }
@@ -371,6 +374,7 @@ impl BrunoApp {
                 }
             });
         self.sidebar_dots = hovered_dots;
+        self.sidebar_menu_open = open_menu;
     }
 
     fn apply_sidebar_action(&mut self, ui: &mut Ui<'_>, action: SidebarAction) {
@@ -535,6 +539,7 @@ pub(crate) fn render_level(
     search: &str,
     action: &mut Option<SidebarAction>,
     shown_dots: &HashSet<PathBuf>,
+    open_menu: &mut Option<PathBuf>,
     hovered_dots: &mut HashSet<PathBuf>,
 ) {
     for item in items.iter_mut() {
@@ -550,6 +555,7 @@ pub(crate) fn render_level(
             search,
             action,
             shown_dots,
+            open_menu,
             hovered_dots,
         );
     }
@@ -661,13 +667,17 @@ pub(crate) fn render_row(
     search: &str,
     action: &mut Option<SidebarAction>,
     shown_dots: &HashSet<PathBuf>,
+    open_menu: &mut Option<PathBuf>,
     hovered_dots: &mut HashSet<PathBuf>,
 ) {
     let t = ui.theme();
     let is_selected = selected.as_ref() == Some(&item.path);
     // The row's `⋮` shows while the pointer rests on the row; the set written
-    // here feeds the next frame.
-    let show_dots = shown_dots.contains(&item.path);
+    // here feeds the next frame. While the row's menu is open the button stays
+    // put: a menu whose trigger stops being declared would close at once, so
+    // moving the pointer onto the menu itself must not hide it.
+    let menu_open = open_menu.as_ref() == Some(&item.path);
+    let show_dots = shown_dots.contains(&item.path) || menu_open;
     if item.kind == ItemKind::Folder {
         // A search shows the matching items wherever they live, so folders
         // open themselves while filtering.
@@ -706,10 +716,18 @@ pub(crate) fn render_row(
                                 .response();
                             if trigger.clicked() {
                                 show_menu = true;
+                                *open_menu = Some(item.path.clone());
                             }
-                            ui.dropdown_menu(&trigger).children(|ui| {
+                            // `Some` while this row's menu is open; `None`
+                            // once it closes, by a choice, Escape or a press
+                            // outside. Only this row's closed menu clears the
+                            // state, not another row's closed one.
+                            let open_menu_shown = ui.dropdown_menu(&trigger).children(|ui| {
                                 folder_menu(ui, item, open, action);
                             });
+                            if menu_open && open_menu_shown.is_none() {
+                                *open_menu = None;
+                            }
                         } else {
                             // Keeps the row's layout steady until the dots appear.
                             ui.row().w(28.0).children(|_| {});
@@ -749,6 +767,7 @@ pub(crate) fn render_row(
                         search,
                         action,
                         shown_dots,
+                        open_menu,
                         hovered_dots,
                     );
                 });
@@ -825,10 +844,18 @@ pub(crate) fn render_row(
                                 .response();
                             if trigger.clicked() {
                                 show_menu = true;
+                                *open_menu = Some(item.path.clone());
                             }
-                            ui.dropdown_menu(&trigger).children(|ui| {
+                            // `Some` while this row's menu is open; `None`
+                            // once it closes, by a choice, Escape or a press
+                            // outside. Only this row's closed menu clears the
+                            // state, not another row's closed one.
+                            let open_menu_shown = ui.dropdown_menu(&trigger).children(|ui| {
                                 request_menu(ui, item, selected, action);
                             });
+                            if menu_open && open_menu_shown.is_none() {
+                                *open_menu = None;
+                            }
                         } else {
                             // Keeps the row's layout steady until the dots appear.
                             ui.row().w(28.0).children(|_| {});

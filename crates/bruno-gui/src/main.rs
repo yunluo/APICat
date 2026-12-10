@@ -340,6 +340,10 @@ struct BrunoApp {
     sidebar_width: f32,
     /// The sidebar rows hovered last frame, which show their `⋮` button.
     sidebar_dots: HashSet<PathBuf>,
+    /// The tree row whose `⋮` menu is open; the row keeps the button (and the
+    /// menu itself) declared until the menu closes, even with the pointer
+    /// elsewhere.
+    sidebar_menu_open: Option<PathBuf>,
 }
 
 impl BrunoApp {
@@ -436,6 +440,7 @@ impl BrunoApp {
             auth_visible: HashMap::new(),
             sidebar_width: SIDEBAR_WIDTH,
             sidebar_dots: HashSet::new(),
+            sidebar_menu_open: None,
         };
         if let Some(path) = initial.or(reopen) {
             app.open_collection_path(&path);
