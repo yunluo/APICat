@@ -109,6 +109,103 @@ fn builtin(name: &str) -> Option<String> {
     }
 }
 
+/// The `{{?name}}` prompt variables of a text, in order of first appearance
+/// and deduplicated. As in the official app the name may contain inner
+/// spaces, but may not start or end with one and may not contain braces;
+/// `{{? name}}` with a space after the marker is not a prompt variable.
+pub fn extract_prompt_variables(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for token in brace_tokens(text) {
+        let Some(name) = token.strip_prefix('?') else {
+            continue;
+        };
+        if is_prompt_name(name) && !out.iter().any(|seen| seen == name) {
+            out.push(name.to_string());
+        }
+    }
+    out
+}
+
+fn is_prompt_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with(['{', '}', ' ', '\t'])
+        && !name.ends_with(['{', '}', ' ', '\t'])
+        && !name.contains(['{', '}'])
+}
+
+/// The `{{name}}` references of a text, first appearance first and
+/// deduplicated. Prompt (`?`) and dynamic (`$`) variables are left out: the
+/// prompts are asked per send and the `$` ones resolve at runtime.
+pub fn extract_references(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for token in brace_tokens(text) {
+        if token.starts_with(['?', '$']) {
+            continue;
+        }
+        let name = token.trim();
+        if name.is_empty() || name.contains("{{") {
+            continue;
+        }
+        if !out.iter().any(|seen| seen == name) {
+            out.push(name.to_string());
+        }
+    }
+    out
+}
+
+/// The texts between `{{` and `}}` markers, left to right. An unterminated
+/// marker yields nothing; nested braces read greedily, as in interpolation.
+fn brace_tokens(text: &str) -> Vec<&str> {
+    let mut tokens = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("{{") {
+        let after = &rest[start + 2..];
+        match after.find("}}") {
+            Some(end) => {
+                tokens.push(&after[..end]);
+                rest = &after[end + 2..];
+            }
+            None => break,
+        }
+    }
+    tokens
+}
+
+/// The prompt variables a request asks for when it is sent: the URL, the
+/// tables, the body, the auth fields and the variable values are scanned,
+/// as in the official app's send path.
+pub fn prompt_variables_of_request(request: &crate::model::Request) -> Vec<String> {
+    let mut texts: Vec<&str> = vec![
+        request.url.as_str(),
+        request.body_text.as_str(),
+        request.graphql_vars.as_str(),
+    ];
+    for rows in [
+        &request.query,
+        &request.path_params,
+        &request.headers,
+        &request.body_form,
+        &request.auth_fields,
+        &request.vars_pre,
+        &request.vars_post,
+        &request.asserts,
+    ] {
+        for row in rows {
+            texts.push(row.key.as_str());
+            texts.push(row.value.as_str());
+        }
+    }
+    let mut out: Vec<String> = Vec::new();
+    for text in texts {
+        for name in extract_prompt_variables(text) {
+            if !out.contains(&name) {
+                out.push(name);
+            }
+        }
+    }
+    out
+}
+
 /// Replaces {{name}} placeholders until no known variable remains, leaving unknown ones intact.
 pub fn interpolate(input: &str, vars: &Vars) -> String {
     let mut current = input.to_string();
@@ -215,5 +312,40 @@ mod tests {
         );
         // Leave the global table empty for the other tests.
         set_dotenv(HashMap::new());
+    }
+
+    #[test]
+    fn extracts_prompt_variables_deduplicated() {
+        let text = "{{?token}}/x/{{?user name}}?t={{?token}}";
+        assert_eq!(
+            extract_prompt_variables(text),
+            vec!["token".to_string(), "user name".to_string()]
+        );
+        // A space after the marker or inside braces is not a prompt variable.
+        assert!(extract_prompt_variables("{{? token}}").is_empty());
+        assert!(extract_prompt_variables("{{?}}").is_empty());
+        assert_eq!(extract_references(text), Vec::<String>::new());
+    }
+
+    #[test]
+    fn extracts_references_without_prompts_and_dynamics() {
+        let text = "{{host}}/{{?ask}}/{{$timestamp}}/{{ base }}";
+        assert_eq!(
+            extract_references(text),
+            vec!["host".to_string(), "base".to_string()]
+        );
+    }
+
+    #[test]
+    fn finds_the_prompts_a_request_asks_for() {
+        use crate::model::{KeyValue, Request};
+        let mut request = Request::new("r", "GET");
+        request.url = "{{base}}/{{?path}}".to_string();
+        request.query.push(KeyValue::new("t", "{{?token}}"));
+        request.query.push(KeyValue::new("plain", "1"));
+        assert_eq!(
+            prompt_variables_of_request(&request),
+            vec!["path".to_string(), "token".to_string()]
+        );
     }
 }

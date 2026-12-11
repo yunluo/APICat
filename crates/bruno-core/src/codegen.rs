@@ -158,8 +158,19 @@ impl Snippet {
     ) -> Self {
         let chain = collection.defaults_for(path);
         let env = environment.and_then(|name| collection.environment(name));
+        let globals = crate::globals::active_global();
         let runtime = Vars::new();
-        let vars = build_vars(collection, &chain, request, env, &[], &[], &runtime);
+        let vars = build_vars(
+            collection,
+            &chain,
+            request,
+            env,
+            globals.as_ref(),
+            &[],
+            &[],
+            &[],
+            &runtime,
+        );
         // With interpolation off, an empty variable set leaves every `{{var}}`
         // placeholder as typed.
         let empty = Vars::new();

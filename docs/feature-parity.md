@@ -1,7 +1,7 @@
 # Bruno Rust 版功能对照清单
 
 > 对照基准：官方 Bruno 2.x（`D:\DOWNLOAD\Compressed\bruno-main`，2026-12 快照，`packages/bruno-app`）
-> 当前实现：Rust 工作区 0.1.22（2026-12-11 更新：secret 变量编辑、.env 加载、编辑器查找、Toast、Runner 配置与数据驱动）
+> 当前实现：Rust 工作区 0.1.23（2026-12-11 更新：全局环境、变量侧栏、Set as Variable、Prompt 变量、脚本全局环境 API、官方变量优先级）
 > 图例：✅ 已对齐　🟡 可用但与官方有差距　❌ 未实现　⚪ 商业/暂不考虑
 > 复杂度：S ≈ 1 天内　M ≈ 1–3 天　L ≈ 1 周以上（单人估算，含测试）
 
@@ -108,18 +108,18 @@
 | 功能 | 官方 | 当前 | 状态 | 复杂度 |
 |---|---|---|---|---|
 | 环境变量 | ✅ | ✅ 编辑器（Variables 表格） | ✅ | — |
-| 密钥变量（secret） | ✅ | ✅ Secrets 页可增删改（值掩码 + 眼睛切换），内核解析/写出 `vars:secret`（`~` 为禁用，兼容官方格式） | ✅ | S |
-| 集合/文件夹变量 | ✅ | ✅ 设置对话框 Vars 页（pre/post） | ✅ | — |
-| 变量侧栏（跨 scope 查看/编辑） | ✅ 2.x VariablesSidebar | 无 | ❌ | M |
-| 单元格"设为变量"（Set as Variable） | ✅ 2.x | 无 | ❌ | S |
-| 运行时变量 `bru.setVar/getVar` | ✅ | ✅ | ✅ | — |
+| 密钥变量（secret） | ✅ | ✅ Secrets 页可增删改（值掩码 + 眼睛切换），内核解析/写出 `vars:secret`（`~` 为禁用，兼容官方格式）；全局环境同样支持 | ✅ | S |
+| 集合/文件夹变量 | ✅ | ✅ 设置对话框 Vars 页（pre/post）；变量侧栏可直接编辑 | ✅ | — |
+| 变量侧栏（跨 scope 查看/编辑） | ✅ 2.x VariablesSidebar | ✅ 工具栏按钮右侧停靠面板：运行时/请求/各文件夹/环境/集合/全局/进程环境按优先级分组，值就地编辑写回；「请求中使用的变量」视图按实际解析分组 + 未定义引用一键定义（官方可拖宽与跳转定义处，此处宽度可拖、无跳转） | 🟡 | — |
+| 单元格"设为变量"（Set as Variable） | ✅ 2.x | ✅ Params/Headers 行内 `{{}}` 按钮：目标范围下拉（请求/文件夹/集合/环境/全局）、密钥可选、自动替换为 `{{name}}`；官方支持编辑器内选区右键与脚本内 API 替换，此处为整行值 | 🟡 | — |
+| 运行时变量 `bru.setVar/getVar` | ✅ | ✅ 会话内跨请求保留（侧栏可查看/编辑/删除） | ✅ | — |
 | 前置/后置脚本、Tests、断言 | ✅ | ✅ | ✅ | — |
 | `expect` 断言 API | ✅ Chai 子集 | 🟡 基础子集 | 🟡 | S |
 | `console` 日志 | ✅ | ✅ | ✅ | — |
 | `require` 本地模块 / npm 包 | ✅ | ❌ 显式抛错不支持 | ❌ | L |
-| Prompt 变量 `{{?name}}` | ✅ | 无 | ❌ | S |
-| `.env` 文件加载 | ✅ | ✅ 集合根 `.env*` 打开时读入 `{{process.env.X}}` 与脚本 `process.env`；环境编辑器列出/创建文件 | ✅ | S |
-| 全局环境（global environment） | ✅ | 无 | ❌ | S |
+| Prompt 变量 `{{?name}}` | ✅ | ✅ 发送前弹窗询问（取消则不发送、未填置空、不持久化）、优先级最高、脚本经插值可解析；集合运行器跳过并标注（与官方一致）。官方取消会 reject 且 CLI 直接跳过，语义一致 | ✅ | — |
+| `.env` 文件加载 | ✅ | ✅ 集合根 `.env*` 打开时读入 `{{process.env.X}}` 与脚本 `process.env`；环境编辑器列出/创建文件；变量侧栏只读展示 | ✅ | S |
+| 全局环境（global environment） | ✅ | ✅ 应用级多命名环境 + 激活项（`global-environments.json`），环境选择器切换、管理对话框增删改名与编辑变量/密钥；插值优先级最低（官方顺序），Runner 与单发均生效；脚本 `getGlobalEnvVar/setGlobalEnvVar/deleteGlobalEnvVar/getAllGlobalEnvVars/hasGlobalEnvVar/getGlobalEnvName` 读写并自动落盘（官方 `extends` 继承与颜色标记未做） | 🟡 | — |
 | 脚本沙箱/超时/权限 | ✅ | 🟡 独立线程与栈限制，无超时、无沙箱模式选项 | 🟡 | M |
 | JS 沙箱模式设置（safe/standard/developer） | ✅ 2.x SecuritySettings | 无 | ❌ | S |
 | Cookie Jar | ✅ | ✅ 按集合持久化（`.bruno/cookies.json`） | ✅ | — |
@@ -206,7 +206,7 @@
 | 批次 | 内容 | 价值 | 估算 |
 |---|---|---|---|
 | ~~R1~~ | ✅ 大部分已交付（0.1.22）：secret 变量编辑、`.env` 加载、编辑器内查找、Toast；剩 JSON 折叠、Timeline 分解 | 日常手感 | — |
-| R2 | 变量体系：全局环境、变量侧栏、Set as Variable、JS 沙箱设置 | 与官方 2.x 变量体验对齐 | 3–4 天 |
+| ~~R2~~ | ✅ 大部分已交付（0.1.23）：全局环境（含脚本 API 与官方优先级）、变量侧栏、Set as Variable、Prompt 变量；剩 JS 沙箱设置（安全模式选项） | 与官方 2.x 变量体验对齐 | — |
 | ~~R3~~ | ✅ 大部分已交付（0.1.22）：运行配置对话框、CSV/JSON 数据驱动；剩结果筛选与单请求重跑 | 测试工作流闭环 | — |
 | R4 | 响应示例 + 临时请求 + 请求 tags chips | 对齐官方 2.x 新交互 | 3–4 天 |
 | R5 | 导入导出补全：Postman 环境、OpenAPI URL、Insomnia、导出 OpenAPI/Postman、HTML 文档站、分享集合 | 生态与迁移 | 1–2 周 |

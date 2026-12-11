@@ -38,11 +38,24 @@ pub struct TestResult {
     pub error: Option<String>,
 }
 
+/// The active global environment a script sees through the
+/// `bru.getGlobalEnvVar` family.
+#[derive(Debug, Clone, Default)]
+pub struct ScriptGlobals {
+    pub name: Option<String>,
+    pub vars: HashMap<String, String>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct ScriptOutcome {
     pub vars: HashMap<String, String>,
     pub env_vars: HashMap<String, String>,
     pub remove_vars: Vec<String>,
+    /// Writes `bru.setGlobalEnvVar` collected; applied to the global
+    /// environment store by the runner.
+    pub global_env_vars: HashMap<String, String>,
+    /// Keys `bru.deleteGlobalEnvVar` removed.
+    pub global_env_remove: Vec<String>,
     pub tests: Vec<TestResult>,
     pub logs: Vec<String>,
     pub errors: Vec<String>,
@@ -63,6 +76,8 @@ struct Input<'a> {
     res: Option<&'a ScriptResponse>,
     vars: HashMap<String, String>,
     process_env: HashMap<String, String>,
+    global_env_name: Option<String>,
+    global_env: HashMap<String, String>,
     cwd: String,
 }
 
@@ -74,6 +89,10 @@ struct Output {
     env_vars: HashMap<String, String>,
     #[serde(default)]
     remove_vars: Vec<String>,
+    #[serde(default)]
+    global_env_vars: HashMap<String, String>,
+    #[serde(default)]
+    global_env_remove: Vec<String>,
     #[serde(default)]
     tests: Vec<TestResult>,
     #[serde(default)]
@@ -94,6 +113,7 @@ pub fn run(
     request: &ScriptRequest,
     response: Option<&ScriptResponse>,
     vars: &Vars,
+    globals: &ScriptGlobals,
     cwd: &str,
 ) -> Result<ScriptOutcome> {
     if script.trim().is_empty() {
@@ -110,6 +130,8 @@ pub fn run(
         res: response,
         vars: vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
         process_env,
+        global_env_name: globals.name.clone(),
+        global_env: globals.vars.clone(),
         cwd: cwd.to_string(),
     };
     let input_json = serde_json::to_string(&input)?;
@@ -155,6 +177,8 @@ fn evaluate(source: &str) -> Result<ScriptOutcome> {
         vars: out.vars,
         env_vars: out.env_vars,
         remove_vars: out.remove_vars,
+        global_env_vars: out.global_env_vars,
+        global_env_remove: out.global_env_remove,
         tests: out.tests,
         logs: out.logs,
         errors: out.errors,
@@ -167,13 +191,15 @@ fn evaluate(source: &str) -> Result<ScriptOutcome> {
 fn prelude() -> &'static str {
     r#"
 globalThis.__bruno_out = {
-  vars: {}, env_vars: {}, remove_vars: [], tests: [], errors: [], logs: [],
+  vars: {}, env_vars: {}, remove_vars: [], global_env_vars: {}, global_env_remove: [],
+  tests: [], errors: [], logs: [],
   stop: false, next_request: null, request: null
 };
 (function () {
   const input = __bruno_input;
   const out = __bruno_out;
   const store = Object.assign({}, input.vars);
+  const globals = Object.assign({}, input.global_env);
   const headersObject = (rows) => {
     const o = {};
     for (const [k, v] of rows) o[k] = v;
@@ -240,6 +266,23 @@ globalThis.__bruno_out = {
     setEnvVar: setEnvVar,
     getEnvVar(name) { return input.vars[name] === undefined ? null : input.vars[name]; },
     deleteEnvVar(name) { out.remove_vars.push("env:" + String(name)); },
+    setGlobalEnvVar(name, value) {
+      const key = String(name);
+      globals[key] = String(value);
+      out.global_env_vars[key] = String(value);
+    },
+    getGlobalEnvVar(name) {
+      const key = String(name);
+      return Object.prototype.hasOwnProperty.call(globals, key) ? globals[key] : null;
+    },
+    hasGlobalEnvVar(name) { return Object.prototype.hasOwnProperty.call(globals, String(name)); },
+    deleteGlobalEnvVar(name) {
+      const key = String(name);
+      delete globals[key];
+      out.global_env_remove.push(key);
+    },
+    getAllGlobalEnvVars() { return Object.assign({}, globals); },
+    getGlobalEnvName() { return input.global_env_name === null ? undefined : input.global_env_name; },
     cwd() { return input.cwd; },
     runner: {
       stopExecution() { out.stop = true; },
@@ -375,7 +418,7 @@ test("failure", function () { expect(1).to.equal(2); });
 bru.setVar("token", "abc");
 "#;
         let vars = Vars::new();
-        let out = run(script, &request(), None, &vars, ".").unwrap();
+        let out = run(script, &request(), None, &vars, &ScriptGlobals::default(), ".").unwrap();
         assert_eq!(out.tests.len(), 2);
         assert!(out.tests[0].passed);
         assert!(!out.tests[1].passed);
@@ -391,7 +434,37 @@ bru.setVar("token", "abc");
             body_text: r#"{"name":"bruno"}"#.into(),
             ..ScriptResponse::default()
         };
-        let out = run(script, &request(), Some(&response), &Vars::new(), ".").unwrap();
+        let out = run(
+            script,
+            &request(),
+            Some(&response),
+            &Vars::new(),
+            &ScriptGlobals::default(),
+            ".",
+        )
+        .unwrap();
         assert!(out.tests[0].passed, "{:?}", out.tests);
+    }
+
+    #[test]
+    fn reads_and_writes_global_env() {
+        let mut globals = ScriptGlobals::default();
+        globals.name = Some("staging".into());
+        globals.vars.insert("host".into(), "staging.example.com".into());
+        let script = r#"
+const seen = bru.getGlobalEnvVar("host");
+const named = bru.getGlobalEnvName();
+bru.setGlobalEnvVar("host", "prod.example.com");
+bru.deleteGlobalEnvVar("gone");
+test("reads", function () { expect(seen).to.equal("staging.example.com"); expect(named).to.equal("staging"); });
+test("sees the write in place", function () { expect(bru.getGlobalEnvVar("host")).to.equal("prod.example.com"); });
+"#;
+        let out = run(script, &request(), None, &Vars::new(), &globals, ".").unwrap();
+        assert!(out.tests.iter().all(|test| test.passed), "{:?}", out.tests);
+        assert_eq!(
+            out.global_env_vars.get("host").map(String::as_str),
+            Some("prod.example.com")
+        );
+        assert_eq!(out.global_env_remove, vec!["gone".to_string()]);
     }
 }

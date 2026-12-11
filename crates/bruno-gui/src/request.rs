@@ -72,6 +72,8 @@ pub(crate) struct TableFlags {
     pub delete: bool,
     /// A blank row at the bottom that becomes a new pair.
     pub add_row: bool,
+    /// The braces button that opens Set as variable for the row's value.
+    pub set_var: bool,
 }
 
 impl Default for TableFlags {
@@ -80,6 +82,7 @@ impl Default for TableFlags {
             checkbox: true,
             delete: true,
             add_row: true,
+            set_var: false,
         }
     }
 }
@@ -87,19 +90,20 @@ impl Default for TableFlags {
 /// Grid-style key/value editor with column headers, matching the official
 /// Params table (Name / Value / Description columns and an inline delete).
 pub(crate) fn kv_table(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>, key_hint: &str, value_hint: &str) {
-    kv_table_with(
+    let _ = kv_table_with(
         ui,
         rows,
         key_hint,
         value_hint,
         None,
         TableFlags::default(),
-    )
+    );
 }
 
 /// A key/value table like the official one: a header row, the rows and a
 /// blank row at the bottom that turns into a new pair as soon as it is
-/// filled in. The link below the table opens the bulk editor.
+/// filled in. The link below the table opens the bulk editor. Returns the
+/// index of the row whose Set-as-variable button was clicked, if any.
 pub(crate) fn kv_table_with(
     ui: &mut Ui<'_>,
     rows: &mut Vec<KeyValue>,
@@ -107,7 +111,7 @@ pub(crate) fn kv_table_with(
     value_hint: &str,
     bulk: Option<&mut bool>,
     flags: TableFlags,
-) {
+) -> Option<usize> {
     let t = ui.theme();
     // The official table always keeps one blank row at the bottom.
     if flags.add_row {
@@ -141,6 +145,9 @@ pub(crate) fn kv_table_with(
             ui.row().w_fill().children(|ui| {
                 ui.text(value_hint).text_sm().font_bold();
             });
+            if flags.set_var {
+                ui.row().w(28).children(|_| {});
+            }
             ui.row().w(112).px(6).children(|ui| {
                 ui.text(tr("Description")).text_sm().font_bold();
             });
@@ -149,6 +156,7 @@ pub(crate) fn kv_table_with(
             }
         });
     let mut remove = None;
+    let mut set_var_row = None;
     for (index, row) in rows.iter_mut().enumerate() {
         // The blank row at the bottom has no delete button, as in the official.
         let blank = flags.add_row && index + 1 == last_index;
@@ -169,6 +177,21 @@ pub(crate) fn kv_table_with(
                 ui.text_input(&mut row.value)
                     .placeholder(value_hint)
                     .w_fill();
+                if flags.set_var {
+                    if blank {
+                        ui.row().w(28).children(|_| {});
+                    } else if ui
+                        .button("")
+                        .icon(IconName::Braces)
+                        .icon_only()
+                        .ghost()
+                        .small()
+                        .tooltip(tr("Set as variable"))
+                        .clicked()
+                    {
+                        set_var_row = Some(index);
+                    }
+                }
                 let mut description = row.description.clone().unwrap_or_default();
                 ui.text_input(&mut description).w(112);
                 row.description = if description.is_empty() {
@@ -204,6 +227,7 @@ pub(crate) fn kv_table_with(
             }
         });
     }
+    set_var_row
 }
 
 /// The bulk editor of the official app: the pairs as plain text, one
@@ -492,8 +516,9 @@ pub(crate) fn request_panel(
     code_rows: u32,
     find_want: bool,
 ) -> EditorAction {
-    // Tab content has no actions of its own yet; sends and saves come from
-    // the URL bar above the panes.
+    // The Params and Headers tables report their Set-as-variable clicks here:
+    // (row index, table: 0 = query, 1 = headers).
+    let mut set_var_action: Option<(usize, u8)> = None;
     ui.column().w_fill().h_fill().gap(8).p(10).children(|ui| {
         let tabs = request_tabs(&editor.request);
         // The body type dropdown sits at the right end of the tab row, as in
@@ -554,17 +579,23 @@ pub(crate) fn request_panel(
                     );
                 } else {
                     let mut bulk = false;
-                    kv_table_with(
+                    let set_var = kv_table_with(
                         ui,
                         &mut editor.request.query,
                         tr("Name"),
                         tr("Value"),
                         Some(&mut bulk),
-                        TableFlags::default(),
+                        TableFlags {
+                            set_var: true,
+                            ..TableFlags::default()
+                        },
                     );
                     if bulk {
                         editor.bulk_edit = 1;
                         editor.bulk_text = bruno_core::bulk::serialize(&editor.request.query);
+                    }
+                    if let Some(row) = set_var {
+                        set_var_action = Some((row, 0));
                     }
                 }
                 ui.spacer();
@@ -582,7 +613,7 @@ pub(crate) fn request_panel(
                 });
                 // The official app shows the path table only when it has rows.
                 if !editor.request.path_params.is_empty() {
-                    kv_table_with(
+                    let _ = kv_table_with(
                         ui,
                         &mut editor.request.path_params,
                         tr("Name"),
@@ -592,6 +623,7 @@ pub(crate) fn request_panel(
                             checkbox: false,
                             delete: false,
                             add_row: false,
+                            set_var: false,
                         },
                     );
                 }
@@ -609,17 +641,23 @@ pub(crate) fn request_panel(
                     );
                 } else {
                     let mut bulk = false;
-                    kv_table_with(
+                    let set_var = kv_table_with(
                         ui,
                         &mut editor.request.headers,
                         tr("Name"),
                         tr("Value"),
                         Some(&mut bulk),
-                        TableFlags::default(),
+                        TableFlags {
+                            set_var: true,
+                            ..TableFlags::default()
+                        },
                     );
                     if bulk {
                         editor.bulk_edit = 2;
                         editor.bulk_text = bruno_core::bulk::serialize(&editor.request.headers);
+                    }
+                    if let Some(row) = set_var {
+                        set_var_action = Some((row, 1));
                     }
                 }
             }
@@ -733,6 +771,9 @@ pub(crate) fn request_panel(
             _ => history_tab(ui, editor, history),
         });
     });
+    if let Some((row, table)) = set_var_action {
+        return EditorAction::SetAsVariable { row, table };
+    }
     EditorAction::None
 }
 

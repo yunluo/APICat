@@ -92,7 +92,7 @@ impl BrunoApp {
 /// names appear in its secret list. A secret with no row in `vars` — the
 /// official app keeps secret values out of the file — is materialized as an
 /// empty editable row, so saving cannot silently drop its name.
-fn split_secret_vars(
+pub(crate) fn split_secret_vars(
     vars: &[KeyValue],
     secrets: &[SecretVar],
 ) -> (Vec<KeyValue>, Vec<KeyValue>) {
@@ -132,7 +132,7 @@ pub(crate) fn dotenv_files(root: &Path) -> Vec<PathBuf> {
 
 /// The secrets table: like the variables table, but the values are dots
 /// until the header's eye button reveals them, as in the official editor.
-fn secret_table(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>, shown: &mut bool) {
+pub(crate) fn secret_table(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>, shown: &mut bool) {
     let t = ui.theme();
     // Keep one blank row at the bottom for the next pair.
     let blank = rows

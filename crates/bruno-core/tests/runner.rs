@@ -982,3 +982,135 @@ fn runs_the_collection_once_per_iteration() {
     drop(summary);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The official precedence, lowest first: global environment < collection <
+/// environment < folder < request < prompt. The requests point at a closed
+/// port on purpose; only the interpolated URL is checked.
+#[test]
+fn merges_variable_scopes_in_official_precedence() {
+    let dir = temp_collection();
+    std::fs::write(
+        dir.join("bruno.json"),
+        r#"{ "version": "1", "name": "Test Collection", "type": "collection" }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("collection.bru"),
+        "vars {\n  scope: collection\n  shared: from-collection\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("environments").join("Local.bru"),
+        "vars {\n  scope: environment\n  shared: from-environment\n}\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    std::fs::write(
+        dir.join("sub").join("folder.bru"),
+        "vars:pre-request {\n  scope: folder\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Prompted.bru"),
+        "meta {\n  name: Prompted\n  type: http\n}\n\nget {\n  url: http://127.0.0.1:9/{{?scope}}\n  body: none\n}\n\nvars:pre-request {\n  scope: request\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("sub").join("Inherited.bru"),
+        "meta {\n  name: Inherited\n  type: http\n}\n\nget {\n  url: http://127.0.0.1:9/{{scope}}\n  body: none\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("GlobalOnly.bru"),
+        "meta {\n  name: GlobalOnly\n  type: http\n}\n\nget {\n  url: http://127.0.0.1:9/{{g-only}}\n  body: none\n}\n",
+    )
+    .unwrap();
+
+    let mut globals = bruno_core::GlobalEnvironments::default();
+    globals.environments.push(bruno_core::Environment {
+        name: "G".into(),
+        vars: {
+            use bruno_core::KeyValue;
+            vec![KeyValue::new("scope", "global"), KeyValue::new("g-only", "gval")]
+        },
+        ..bruno_core::Environment::default()
+    });
+    globals.active = Some("G".into());
+    bruno_core::globals::set_shared(globals);
+
+    // The prompt value rides through the desktop app's single-send path.
+    let collection = bruno_core::load_collection(&dir).unwrap();
+    let prompted_path = dir.join("Prompted.bru");
+    let prompted = bruno_core::read_request(&prompted_path).unwrap();
+    let prompted_run = bruno_core::run_single(
+        &collection,
+        &prompted_path,
+        &prompted,
+        Some("Local"),
+        &[],
+        &RunOptions {
+            prompt_vars: vec![("?scope".into(), "prompt".into())],
+            ..RunOptions::default()
+        },
+    );
+
+    let summary = run_path(
+        &dir,
+        &RunOptions {
+            environment: Some("Local".into()),
+            ..RunOptions::default()
+        },
+    )
+    .unwrap();
+
+    bruno_core::globals::set_shared(bruno_core::GlobalEnvironments::default());
+
+    assert!(
+        prompted_run.url.ends_with("/prompt"),
+        "prompt wins: {}",
+        prompted_run.url
+    );
+    let find = |name: &str| {
+        summary
+            .runs
+            .iter()
+            .find(|run| run.name == name)
+            .unwrap_or_else(|| panic!("missing run {name}"))
+    };
+    assert!(
+        find("Inherited").url.ends_with("/folder"),
+        "folder beats environment, which beats collection: {}",
+        find("Inherited").url
+    );
+    assert!(
+        find("GlobalOnly").url.ends_with("/gval"),
+        "global env feeds its own keys: {}",
+        find("GlobalOnly").url
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A batch cannot stop to ask for prompt values, so the request is skipped
+/// with a note instead of being sent with unresolved placeholders.
+#[test]
+fn skips_prompt_variable_requests_in_a_batch() {
+    let dir = temp_collection();
+    std::fs::write(
+        dir.join("bruno.json"),
+        r#"{ "version": "1", "name": "Test Collection", "type": "collection" }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Asked.bru"),
+        "meta {\n  name: Asked\n  type: http\n}\n\nget {\n  url: http://127.0.0.1:9/{{?token}}\n  body: none\n}\n",
+    )
+    .unwrap();
+
+    let summary = run_path(&dir, &RunOptions::default()).unwrap();
+    assert_eq!(summary.runs.len(), 1);
+    let run = &summary.runs[0];
+    assert!(run.skipped);
+    assert!(!run.success);
+    assert!(run.error.as_deref().is_some_and(|error| error.contains("prompt")));
+    let _ = std::fs::remove_dir_all(&dir);
+}

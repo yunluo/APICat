@@ -55,6 +55,7 @@ mod send;
 mod sidebar;
 mod tabs;
 mod theme;
+mod vars_sidebar;
 use bruno_core::theme::{
     create_theme_file, entries as theme_entries, import_vscode, themes_dir, ResolvedColors,
     ThemeSet,
@@ -87,6 +88,9 @@ enum EditorAction {
     Send,
     /// The user asked for the Generate Code dialog for this request.
     GenerateCode,
+    /// A table's braces button: turn the row's value into a variable.
+    /// (row index, table: 0 = query params, 1 = headers)
+    SetAsVariable { row: usize, table: u8 },
 }
 
 /// An action requested from the response pane.
@@ -262,6 +266,21 @@ struct RunConfig {
     data_file: Option<PathBuf>,
 }
 
+/// The Set as Variable dialog: the captured value, the name to save it under
+/// and the scope it lands in. `origin` remembers the table cell the value
+/// came from so confirming can rewrite it as `{{name}}`.
+#[derive(Clone)]
+struct SetVarState {
+    value: String,
+    name: String,
+    /// Index into the scope list the dialog renders.
+    scope: usize,
+    secret: bool,
+    replace: bool,
+    /// (editor path, row index, table tag: 0 = query, 1 = headers).
+    origin: Option<(PathBuf, usize, u8)>,
+}
+
 /// The runner dialog's draft while it is open.
 struct RunConfigState {
     target: PathBuf,
@@ -383,6 +402,30 @@ struct BrunoApp {
     /// menu itself) declared until the menu closes, even with the pointer
     /// elsewhere.
     sidebar_menu_open: Option<PathBuf>,
+    /// The app-wide global environments and their active entry.
+    global_envs: bruno_core::GlobalEnvironments,
+    /// Session runtime variables: seeded into every send, shown and edited in
+    /// the variables sidebar.
+    runtime_vars: Vec<(String, String)>,
+    /// The variables sidebar docked right of the request pane.
+    vars_sidebar_open: bool,
+    vars_sidebar_width: f32,
+    /// 0 = used in request, 1 = all variables.
+    vars_sidebar_tab: usize,
+    /// Secret values the sidebar reveals. Keyed by section name.
+    vars_shown: HashMap<String, bool>,
+    /// The Input Required dialog: the prompt names and the draft values.
+    prompt_names: Vec<String>,
+    prompt_values: Vec<String>,
+    /// The Set as Variable dialog draft while it is open.
+    set_var: Option<SetVarState>,
+    /// The global environments manager's draft while its dialog is open.
+    global_edit_index: usize,
+    global_edit_name: String,
+    global_edit_vars: Vec<KeyValue>,
+    global_edit_secrets: Vec<KeyValue>,
+    /// Whether the manager's secrets table shows values instead of dots.
+    global_secrets_shown: bool,
 }
 
 impl BrunoApp {
@@ -485,6 +528,24 @@ impl BrunoApp {
             sidebar_width: SIDEBAR_WIDTH,
             sidebar_dots: HashSet::new(),
             sidebar_menu_open: None,
+            global_envs: {
+                let loaded = bruno_core::GlobalEnvironments::load();
+                bruno_core::globals::set_shared(loaded.clone());
+                loaded
+            },
+            runtime_vars: Vec::new(),
+            vars_sidebar_open: false,
+            vars_sidebar_width: 340.0,
+            vars_sidebar_tab: 1,
+            vars_shown: HashMap::new(),
+            prompt_names: Vec::new(),
+            prompt_values: Vec::new(),
+            set_var: None,
+            global_edit_index: 0,
+            global_edit_name: String::new(),
+            global_edit_vars: Vec::new(),
+            global_edit_secrets: Vec::new(),
+            global_secrets_shown: false,
         };
         if let Some(path) = initial.or(reopen) {
             app.open_collection_path(&path);
@@ -587,12 +648,30 @@ impl BrunoApp {
                 self.save_editor();
             }
             EditorAction::Send => {
-                let waker = ui.waker();
-                self.send_current(waker);
+                self.send_current(ui);
             }
             EditorAction::GenerateCode => {
                 if let Some(path) = self.active_editor().map(|editor| editor.path.clone()) {
                     self.open_generate_code(ui, path);
+                }
+            }
+            EditorAction::SetAsVariable { row, table } => {
+                if let Some(editor) = self.active_editor() {
+                    let value = match table {
+                        1 => editor.request.headers.get(row),
+                        _ => editor.request.query.get(row),
+                    }
+                    .map(|kv| kv.value.clone())
+                    .unwrap_or_default();
+                    self.set_var = Some(SetVarState {
+                        value,
+                        name: String::new(),
+                        scope: 0,
+                        secret: false,
+                        replace: true,
+                        origin: Some((editor.path.clone(), row, table)),
+                    });
+                    ui.open_dialog("set-as-variable");
                 }
             }
             EditorAction::None => {}
@@ -710,8 +789,7 @@ impl App for BrunoApp {
             ui.open_dialog("new-item");
         }
         if ui.shortcut_pressed(Shortcut::command(Key::Enter)) && self.active_tab.is_some() {
-            let waker = ui.waker();
-            self.send_current(waker);
+            self.send_current(ui);
         }
         if ui.shortcut_pressed(Shortcut::command('w')) {
             if let Some(index) = self.active_tab {
@@ -786,6 +864,8 @@ impl App for BrunoApp {
                     // The sidebar drags wider and narrower on the divider; the
                     // column inside fills the pane, so the drag is instant.
                     let mut width = self.sidebar_width;
+                    let mut vars_width = self.vars_sidebar_width;
+                    let vars_open = self.vars_sidebar_open;
                     ui.resizable(&mut width)
                         .min(180.0)
                         .max(480.0)
@@ -793,12 +873,30 @@ impl App for BrunoApp {
                             self.sidebar(ui);
                         })
                         .second(|ui| {
-                            ui.column().w_fill().h_fill().children(|ui| {
-                                self.tab_bar(ui);
-                                self.main_panel(ui);
-                            });
+                            if vars_open {
+                                // The variables sidebar docks right of the
+                                // request pane, dragging on its own divider.
+                                ui.resizable(&mut vars_width)
+                                    .min(280.0)
+                                    .max(560.0)
+                                    .first(|ui| {
+                                        ui.column().w_fill().h_fill().children(|ui| {
+                                            self.tab_bar(ui);
+                                            self.main_panel(ui);
+                                        });
+                                    })
+                                    .second(|ui| {
+                                        self.vars_sidebar(ui);
+                                    });
+                            } else {
+                                ui.column().w_fill().h_fill().children(|ui| {
+                                    self.tab_bar(ui);
+                                    self.main_panel(ui);
+                                });
+                            }
                         });
                     self.sidebar_width = width;
+                    self.vars_sidebar_width = vars_width;
                 } else {
                     self.welcome(ui);
                 }

@@ -264,7 +264,18 @@ impl BrunoApp {
                     }
                 });
                 ui.spacer();
-                // Right: runner, git, environment selector.
+                // Right: variables sidebar, runner, git, environment selector.
+                if ui
+                    .button("")
+                    .icon(IconName::Braces)
+                    .icon_only()
+                    .ghost()
+                    .small()
+                    .tooltip(tr("Variables"))
+                    .clicked()
+                {
+                    self.vars_sidebar_open = !self.vars_sidebar_open;
+                }
                 if ui
                     .button(tr("Runner"))
                     .ghost()
@@ -327,9 +338,38 @@ impl BrunoApp {
                             self.apply_environment_selection();
                         }
                     }
+                    // The app-wide global environments, as in the official
+                    // selector's Global tab.
+                    ui.menu_separator();
+                    if ui.menu_item(tr("No global environment")).clicked() {
+                        self.global_envs.active = None;
+                        self.save_global_envs();
+                    }
+                    let active_global = self.global_envs.active.clone();
+                    let global_names: Vec<String> = self
+                        .global_envs
+                        .environments
+                        .iter()
+                        .map(|env| env.name.clone())
+                        .collect();
+                    for name in global_names {
+                        let marker = if active_global.as_deref() == Some(name.as_str()) {
+                            "✓  "
+                        } else {
+                            ""
+                        };
+                        if ui.menu_item(format_args!("{marker}{name}")).clicked() {
+                            self.global_envs.active = Some(name);
+                            self.save_global_envs();
+                        }
+                    }
                     ui.menu_separator();
                     if ui.menu_item(tr("Edit environments")).clicked() {
                         self.begin_env_edit();
+                    }
+                    if ui.menu_item(tr("Manage global environments")).clicked() {
+                        self.begin_global_edit();
+                        ui.open_dialog("global-envs");
                     }
                 });
             });

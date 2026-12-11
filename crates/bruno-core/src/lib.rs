@@ -12,6 +12,7 @@ pub mod cookies;
 pub mod dotenv;
 pub mod docs;
 pub mod git;
+pub mod globals;
 pub mod graphql;
 pub mod highlight;
 pub mod history;
@@ -37,6 +38,7 @@ pub use collection::{
     InsertPosition,
 };
 pub use docs::collection_markdown;
+pub use globals::GlobalEnvironments;
 pub use history::{History, HistoryEntry};
 pub use http::{HttpOptions, HttpResponse, PreparedBody, PreparedRequest};
 pub use model::{

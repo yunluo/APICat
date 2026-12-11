@@ -3,11 +3,28 @@
 use super::*;
 
 impl BrunoApp {
-    pub(crate) fn send_current(&mut self, waker: Waker) {
+    pub(crate) fn send_current(&mut self, ui: &mut Ui<'_>) {
         if self.sending {
             self.set_status("A request is already running", true);
             return;
         }
+        let Some(editor) = self.active_editor() else {
+            return;
+        };
+        // The request's {{?prompt}} variables ask for values before the send;
+        // cancelling keeps the request unsent, as in the official app.
+        let prompts = bruno_core::vars::prompt_variables_of_request(&editor.request);
+        if prompts.is_empty() {
+            let waker = ui.waker();
+            self.start_send(Vec::new(), waker);
+            return;
+        }
+        self.prompt_names = prompts;
+        self.prompt_values = vec![String::new(); self.prompt_names.len()];
+        ui.open_dialog("input-required");
+    }
+
+    pub(crate) fn start_send(&mut self, prompt_vars: Vec<(String, String)>, waker: Waker) {
         let Some(index) = self.active_tab else {
             return;
         };
@@ -20,6 +37,7 @@ impl BrunoApp {
         let path = editor.path.clone();
         let request = editor.request.clone();
         let environment = self.environment.clone();
+        let runtime_vars = self.runtime_vars.clone();
         let collection_root = collection.root.clone();
         let collection_name = collection.name().to_string();
         let (sender, receiver) = mpsc::channel();
@@ -38,6 +56,8 @@ impl BrunoApp {
             let event_path = path.clone();
             let options = RunOptions {
                 environment: environment.clone(),
+                runtime_vars,
+                prompt_vars,
                 cancel: Some(cancel_flag),
                 on_event: Some(Arc::new(move |event| {
                     let _ = event_sender.send(SendMessage::Event {
@@ -111,6 +131,11 @@ impl BrunoApp {
                     editor.response = Some((*run).clone());
                     editor.gql_schema = schema;
                     editor.gql_schema_error = schema_error;
+                    // The sidebar shows the run's runtime variables until the
+                    // next send; scripts may also have written the global
+                    // environment store.
+                    self.runtime_vars = run.runtime_vars.clone();
+                    self.global_envs = bruno_core::globals::shared();
                     let content_type = run
                         .response
                         .as_ref()

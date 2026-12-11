@@ -37,6 +37,7 @@ impl BrunoApp {
         let iterations = config.iterations;
         let delay_ms = config.delay_ms;
         let data_file = config.data_file.clone();
+        let runtime_vars = self.runtime_vars.clone();
         let cancel_flag = Arc::new(AtomicBool::new(false));
         self.runner = Some(RunnerState {
             target: target.clone(),
@@ -56,6 +57,7 @@ impl BrunoApp {
         std::thread::spawn(move || {
             let options = RunOptions {
                 environment: environment.clone(),
+                runtime_vars,
                 cancel: Some(cancel_flag),
                 iterations,
                 delay_ms,
@@ -75,6 +77,21 @@ impl BrunoApp {
         match receiver.try_recv() {
             Ok(Ok(summary)) => {
                 self.runner_rx = None;
+                // The run's runtime variables feed the sidebar and the next
+                // run, like the official app keeps them on the collection.
+                for run in &summary.runs {
+                    for (key, value) in &run.runtime_vars {
+                        match self
+                            .runtime_vars
+                            .iter_mut()
+                            .find(|(name, _)| name == key)
+                        {
+                            Some(slot) => slot.1 = value.clone(),
+                            None => self.runtime_vars.push((key.clone(), value.clone())),
+                        }
+                    }
+                }
+                self.global_envs = bruno_core::globals::shared();
                 if let Some(runner) = self.runner.as_mut() {
                     runner.running = false;
                     runner.cancel_flag = None;

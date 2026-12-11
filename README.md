@@ -18,7 +18,11 @@ A Rust reimplementation of the [Bruno](https://www.usebruno.com/) API client: a 
 - **请求体**：JSON、文本、XML、SPARQL、GraphQL（含 variables）、`x-www-form-urlencoded`、`multipart/form-data`、单文件上传。
 - **GraphQL Schema 内省**：发送成功后自动向同一端点发送内省查询，响应区 **Schema** 标签页可按类型/字段过滤浏览 Query/Mutation/Subscription 及全部类型。
 - **鉴权**：Basic、Bearer Token、API Key（Header 或查询参数），以及从文件夹/集合继承的鉴权配置。
-- **变量**：递归解析 `{{变量}}`，支持集合、文件夹、环境、请求和运行时变量，以及 `process.env` 和常用内置函数；集合根目录的 `.env*` 文件在打开集合时自动读入 `{{process.env.NAME}}` 与脚本的 `process.env`。
+- **变量**：递归解析 `{{变量}}`，支持全局环境、集合、文件夹、环境、请求和运行时变量，以及 `process.env` 和常用内置函数；集合根目录的 `.env*` 文件在打开集合时自动读入 `{{process.env.NAME}}` 与脚本的 `process.env`。
+- **Prompt 变量 `{{?名称}}`**：发送时弹窗逐项询问值（取消则本次不发送），值不落盘、每次发送重新询问；优先级最高，集合运行器中含 prompt 变量的请求按官方做法跳过并标注。
+- **全局环境**：应用级多套命名全局环境，环境选择器下方切换激活项，「管理全局环境」对话框可新建/重命名/删除并编辑变量与密钥；脚本提供 `bru.getGlobalEnvVar` 系列读写并自动落盘。
+- **变量侧栏**：工具栏 `{{}}` 按钮在请求区右侧停靠「变量」面板，按优先级从高到低分组展示运行时/请求/文件夹/环境/集合/全局/进程环境变量，值可直接编辑并写回对应文件；「请求中使用的变量」视图把每个 `{{引用}}` 归入它实际解析到的分组，未定义的引用可一键「设为变量」。
+- **设为变量**：Params/Headers 表格每行的 `{{}}` 按钮把单元格值保存为变量，目标范围（请求/各文件夹/集合/环境/全局环境）下拉选择，可选密钥存储，并自动把原值替换为 `{{变量名}}` 引用。
 - **环境密钥变量**：环境编辑器的 Secrets 页可增删改密钥变量，值默认以圆点掩码显示、表头眼睛按钮切换明文；保存为官方的 `vars:secret` 格式（`~` 前缀表示禁用）。
 - **代码编辑器查找**：`Ctrl+F` 在获得焦点的代码编辑器（Body/Script/Tests/Docs）上方打开查找条：匹配计数、上一个/下一个导航，当前匹配行高亮并自动滚动到视野。
 - **脚本与测试**：使用纯 Rust 的 [Boa](https://crates.io/crates/boa_engine) 引擎运行 Bruno 预请求脚本、后置脚本和测试；提供 `bru`、`req`、`res`、`expect`、`test`、`console`。
@@ -126,11 +130,12 @@ cargo run -p bruno-gui -- examples\demo-collection
 - 在偏好设置中可以一键新建主题文件（写出全部颜色，改哪行改哪个色），或直接导入 VS Code 配色主题（`.json`，自动跟随 `include` 链并合成透明色）。
 - 保存后通过偏好设置重新选择即可生效；文件位置可用「Copy folder path」复制。
 
-历史、最近集合与设置位于：
+历史、最近集合、设置与全局环境位于：
 
 ```text
 %APPDATA%\bruno-rust\history.json
 %APPDATA%\bruno-rust\settings.json
+%APPDATA%\bruno-rust\global-environments.json
 %APPDATA%\bruno-rust\themes\
 ```
 
@@ -170,10 +175,10 @@ cargo run -p bruno-gui -- examples\demo-collection
 
 ### 变量优先级
 
-从低到高：
+从低到高（与官方一致）：
 
 ```text
-集合默认值 < 文件夹默认值 < 环境变量 < 请求变量 < 运行时变量（脚本捕获、响应提取）
+全局环境 < 集合默认值 < 环境变量 < 文件夹默认值 < 请求变量 < 运行时变量（脚本捕获、响应提取）< Prompt 变量
 ```
 
 变量值会递归展开，最多迭代若干轮以解析 `{{a}}` 中引用 `{{b}}` 的情况。未解析的变量会保留原样，便于发现拼写错误。
@@ -211,7 +216,7 @@ assert {
 
 - `req`：`method`、`url`、`headers`、`body`，以及 `getUrl/setUrl`、`getMethod/setMethod`、`getHeader/setHeader/removeHeader`、`getBody/setBody`。
 - `res`：`status`、`statusText`、`body`、`headers`、`responseTime`、`size`，以及 `getStatus`、`getBody`、`getHeader`、`getHeaders`、`getResponseTime`、`getSize`。
-- `bru`：`setVar`、`getVar`、`deleteVar`、`setEnvVar`、`getEnvVar`、`deleteEnvVar`、`cwd`。
+- `bru`：`setVar`、`getVar`、`deleteVar`、`setEnvVar`、`getEnvVar`、`deleteEnvVar`、`getGlobalEnvVar`、`setGlobalEnvVar`、`deleteGlobalEnvVar`、`getAllGlobalEnvVars`、`hasGlobalEnvVar`、`getGlobalEnvName`、`cwd`。
 - `expect`：`to.equal/equals/eql`、`include/contain`、`match`、`property`、`lengthOf`、`above/below/atLeast/atMost`、`a/an`、`true/false/null/undefined/ok/empty`，以及 `.not` 取反。
 - `test(name, fn)` / `it(name, fn)` 与 `console.log/info/warn/error`。
 
@@ -260,7 +265,11 @@ MIT，见 [LICENSE](LICENSE)。
 - **Bodies**: JSON, text, XML, SPARQL, GraphQL (with variables), `x-www-form-urlencoded`, `multipart/form-data` and raw file upload.
 - **GraphQL schema introspection**: after a successful send, the introspection query goes to the same endpoint, and the **Schema** tab in the response pane browses Query/Mutation/Subscription and every type with a filter.
 - **Auth**: Basic, Bearer, API Key (header or query), Digest (401 challenge), OAuth 1.0 (HMAC-SHA1/SHA-256/PLAINTEXT), OAuth 2.0 (client credentials and password grants, cached tokens), NTLMv2, AWS Signature v4, WSSE and Akamai EdgeGrid, with inheritance from folders and the collection.
-- **Variables**: recursive `{{var}}` interpolation across collection, folders, environments, requests and runtime values, plus `process.env` and built-ins.
+- **Variables**: recursive `{{var}}` interpolation across global environments, collection, folders, environments, requests and runtime values, plus `process.env` and built-ins.
+- **Prompt variables `{{?name}}`**: the app asks for their values in a dialog on every send (cancel keeps the request unsent); values never persist, and the collection runner skips such requests with a note, as the official app does.
+- **Global environments**: app-wide named environments with one active entry, switched in the environment selector and managed (create/rename/delete, variables and secrets) in their own dialog; scripts read and write them via the `bru.getGlobalEnvVar` family and writes persist.
+- **Variables sidebar**: the toolbar `{{}}` button docks a variables panel right of the request pane, grouped runtime / request / folders / environment / collection / global / process env from highest precedence down; values edit in place back to their file, and the "Used in request" view places every `{{reference}}` in the scope that resolves it, with one-click "Set as variable" for the undefined ones.
+- **Set as variable**: the `{{}}` button on every Params/Headers row saves the cell's value as a variable — target scope dropdown (request / each folder / collection / environment / global), optional secret storage, and the source value becomes a `{{name}}` reference.
 - **Scripts and tests**: Bruno pre-request scripts, post-response scripts and tests run in the pure-Rust [Boa](https://crates.io/crates/boa_engine) engine, exposing `bru`, `req`, `res`, `expect`, `test` and `console`.
 - **Assertions**: concise checks for status, response body fields, headers and more.
 - **Markdown docs preview**: the request Docs tab renders Markdown by default (headings, lists, task boxes, quotes, highlighted code, tables, links); the **Edit/Preview** toggle sits at the top right, where the official app puts it. Collection and folder docs in settings preview the same way, and the collection menu exports the whole tree's docs as one Markdown file.
@@ -348,11 +357,12 @@ Theme files are JSON in `%APPDATA%\bruno-rust\themes\`:
 - Preferences can create a theme file for you (every color written out, edit one line to change one color) or import a VS Code color theme (`.json`, following `include` chains and compositing alpha).
 - Pick the theme in Preferences to apply it; use "Copy folder path" to locate the folder.
 
-History, recent collections and settings:
+History, recent collections, settings and global environments:
 
 ```text
 %APPDATA%\bruno-rust\history.json
 %APPDATA%\bruno-rust\settings.json
+%APPDATA%\bruno-rust\global-environments.json
 %APPDATA%\bruno-rust\themes\
 ```
 
@@ -392,10 +402,10 @@ Saving merges into the original document, so fields this app does not model (`ex
 
 ### Variable precedence
 
-Low to high:
+Low to high (matching the official app):
 
 ```text
-collection defaults < folder defaults < environment < request < runtime values (scripts, response capture)
+global environment < collection defaults < environment < folder defaults < request < runtime values (scripts, response capture) < prompt variables
 ```
 
 Values are interpolated recursively over several passes so `{{a}}` can reference `{{b}}`. Unknown variables are left intact, which makes typos easy to spot.
@@ -433,7 +443,7 @@ Scripts run in Boa on a dedicated 32 MB-stack thread (the Windows main thread's 
 
 - `req`: `method`, `url`, `headers`, `body`, plus `getUrl/setUrl`, `getMethod/setMethod`, `getHeader/setHeader/removeHeader`, `getBody/setBody`.
 - `res`: `status`, `statusText`, `body`, `headers`, `responseTime`, `size`, plus `getStatus`, `getBody`, `getHeader`, `getHeaders`, `getResponseTime`, `getSize`.
-- `bru`: `setVar`, `getVar`, `deleteVar`, `setEnvVar`, `getEnvVar`, `deleteEnvVar`, `cwd`.
+- `bru`: `setVar`, `getVar`, `deleteVar`, `setEnvVar`, `getEnvVar`, `deleteEnvVar`, `getGlobalEnvVar`, `setGlobalEnvVar`, `deleteGlobalEnvVar`, `getAllGlobalEnvVars`, `hasGlobalEnvVar`, `getGlobalEnvName`, `cwd`.
 - `expect`: `to.equal/equals/eql`, `include/contain`, `match`, `property`, `lengthOf`, `above/below/atLeast/atMost`, `a/an`, `true/false/null/undefined/ok/empty`, and `.not`.
 - `test(name, fn)` / `it(name, fn)` and `console.log/info/warn/error`.
 

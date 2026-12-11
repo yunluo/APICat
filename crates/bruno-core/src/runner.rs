@@ -47,6 +47,13 @@ pub struct RunOptions {
     /// A CSV or JSON file of data rows; each row becomes variables for one
     /// iteration, so a data file of N rows runs the target N times.
     pub data_file: Option<PathBuf>,
+    /// Session runtime variables the run starts with. The desktop app keeps
+    /// the variables sidebar's runtime edits here between sends.
+    pub runtime_vars: Vec<(String, String)>,
+    /// Values for the request's `{{?name}}` prompt variables, keyed with the
+    /// `?` prefix as the official app keys them. The desktop app collects
+    /// them in a dialog before sending.
+    pub prompt_vars: Vec<(String, String)>,
     /// Receives server-sent events while a streaming response is consumed.
     pub on_event: Option<crate::sse::EventSink>,
     /// Set to true to ask the running request to abort itself.
@@ -77,6 +84,8 @@ impl Default for RunOptions {
             recursive: true,
             iterations: 1,
             data_file: None,
+            runtime_vars: Vec::new(),
+            prompt_vars: Vec::new(),
             on_event: None,
             cancel: None,
         }
@@ -113,6 +122,8 @@ pub struct RequestRun {
     pub sent_body: String,
     /// Server-sent events received while the response was streamed.
     pub events: Vec<SseEvent>,
+    /// The runtime variables (`bru.setVar`) after the run finished.
+    pub runtime_vars: Vec<(String, String)>,
     /// The 1-based run number: which pass over the target this result is
     /// from, when the batch iterates or a data file drives the run.
     pub iteration: u32,
@@ -169,6 +180,16 @@ fn batch_cancelled(options: &RunOptions) -> bool {
         .is_some_and(|flag| flag.load(Ordering::Relaxed))
 }
 
+/// The runtime variables a run starts with: the desktop app's session
+/// runtime, kept alive between sends by the variables sidebar.
+fn seeded_runtime(options: &RunOptions) -> Vars {
+    let mut runtime = Vars::new();
+    for (key, value) in &options.runtime_vars {
+        runtime.insert(key.clone(), value.clone());
+    }
+    runtime
+}
+
 /// A placeholder for a request that was never started because the batch was
 /// cancelled before it got a turn.
 fn cancelled_run(item: &Item, request: &Request, iteration: u32) -> RequestRun {
@@ -191,6 +212,37 @@ fn cancelled_run(item: &Item, request: &Request, iteration: u32) -> RequestRun {
         sent_headers: Vec::new(),
         sent_body: String::new(),
         events: Vec::new(),
+        runtime_vars: Vec::new(),
+        iteration,
+    }
+}
+
+/// A placeholder for a request that asks for `{{?prompt}}` variables: the
+/// batch cannot stop and ask, so it is skipped with a note, as the official
+/// runner does.
+fn prompt_skipped_run(request: &Request, path: &Path, iteration: u32) -> RequestRun {
+    RequestRun {
+        name: request.name.clone(),
+        path: path.to_path_buf(),
+        method: request.method.clone(),
+        url: String::new(),
+        status: None,
+        status_text: String::new(),
+        success: false,
+        skipped: true,
+        error: Some(
+            "Requests with {{?prompt}} variables are skipped in a collection run".to_string(),
+        ),
+        duration_ms: 0,
+        response_size: 0,
+        assertions: Vec::new(),
+        tests: Vec::new(),
+        logs: Vec::new(),
+        response: None,
+        sent_headers: Vec::new(),
+        sent_body: String::new(),
+        events: Vec::new(),
+        runtime_vars: Vec::new(),
         iteration,
     }
 }
@@ -395,12 +447,20 @@ pub fn run_path(path: &Path, options: &RunOptions) -> Result<RunSummary, RunErro
         };
         let iterations = options.iterations.max(1) as usize;
         let row_count = data_rows.len().max(1);
-        let mut runtime = Vars::new();
+        let mut runtime = seeded_runtime(options);
         let mut runs = Vec::new();
         for pass in 0..iterations {
             for row_index in 0..row_count {
                 if batch_cancelled(options) {
                     break;
+                }
+                if !vars::prompt_variables_of_request(&request).is_empty() {
+                    runs.push(prompt_skipped_run(
+                        &request,
+                        path,
+                        (pass * row_count + row_index + 1) as u32,
+                    ));
+                    continue;
                 }
                 let data = data_rows
                     .get(row_index)
@@ -436,7 +496,7 @@ pub fn run_path(path: &Path, options: &RunOptions) -> Result<RunSummary, RunErro
     let iterations = options.iterations.max(1) as usize;
     let row_count = data_rows.len().max(1);
     let started = Instant::now();
-    let mut runtime = Vars::new();
+    let mut runtime = seeded_runtime(options);
     let mut runs = Vec::new();
     let mut first = true;
     let mut passed_runs = 0u32;
@@ -456,6 +516,12 @@ pub fn run_path(path: &Path, options: &RunOptions) -> Result<RunSummary, RunErro
                 if batch_cancelled(options) {
                     runs.push(cancelled_run(item, request, passed_runs));
                     break 'passes;
+                }
+                // A batch cannot stop to ask for {{?prompt}} values, so the
+                // request is skipped with a note.
+                if !vars::prompt_variables_of_request(request).is_empty() {
+                    runs.push(prompt_skipped_run(request, &item.path, passed_runs));
+                    continue;
                 }
                 if options.tests_only && !has_executable_tests(&collection, item, request) {
                     continue;
@@ -501,7 +567,7 @@ pub fn run_single(
     overrides: &[(String, String)],
     options: &RunOptions,
 ) -> RequestRun {
-    let mut runtime = Vars::new();
+    let mut runtime = seeded_runtime(options);
     execute_request(
         collection,
         path,
@@ -573,11 +639,38 @@ fn execute_request(
         sent_headers: Vec::new(),
         sent_body: String::new(),
         events: Vec::new(),
+        runtime_vars: Vec::new(),
         iteration,
     };
     let env = environment.and_then(|name| collection.environment(name));
+    let globals = crate::globals::active_global();
     let chain = collection.defaults_for(path);
-    let mut vars = build_vars(collection, &chain, request, env, overrides, data, runtime);
+    let mut vars = build_vars(
+        collection,
+        &chain,
+        request,
+        env,
+        globals.as_ref(),
+        overrides,
+        data,
+        &options.prompt_vars,
+        runtime,
+    );
+    // Scripts read and write the active global environment through the
+    // `bru.getGlobalEnvVar` family; writes land back in the store.
+    let mut script_globals = script::ScriptGlobals {
+        name: globals.as_ref().map(|env| env.name.clone()),
+        vars: globals
+            .as_ref()
+            .map(|env| {
+                env.vars
+                    .iter()
+                    .filter(|row| row.enabled && !row.key.is_empty())
+                    .map(|row| (row.key.clone(), row.value.clone()))
+                    .collect()
+            })
+            .unwrap_or_default(),
+    };
 
     // Pre-request scripts run against an interpolated view of the request, and can change it.
     let mut script_req = ScriptRequest {
@@ -588,8 +681,16 @@ fn execute_request(
     };
     let pre_script = inherited_scripts(collection, &chain, |d| &d.script_pre, &request.script_pre);
     for source in &pre_script {
-        match script::run(source, &script_req, None, &vars, &cwd(path)) {
+        match script::run(
+            source,
+            &script_req,
+            None,
+            &vars,
+            &script_globals,
+            &cwd(path),
+        ) {
             Ok(outcome) => {
+                apply_global_updates(&mut script_globals, &outcome);
                 run.logs.extend(outcome.logs);
                 run.logs
                     .extend(outcome.errors.iter().map(|e| format!("script error: {e}")));
@@ -683,10 +784,18 @@ fn execute_request(
             &script_req_final,
             Some(&script_response),
             &vars,
+            &script_globals,
             &cwd(path),
         ) {
             Ok(outcome) => {
-                apply_script_outcome(&mut vars, runtime, &mut run, &mut script_req_final, outcome);
+                apply_script_outcome(
+                    &mut vars,
+                    runtime,
+                    &mut run,
+                    &mut script_req_final,
+                    &mut script_globals,
+                    outcome,
+                );
             }
             Err(error) => run.logs.push(format!("script error: {error}")),
         }
@@ -698,6 +807,7 @@ fn execute_request(
             &script_req_final,
             Some(&script_response),
             &vars,
+            &script_globals,
             &cwd(path),
         ) {
             Ok(outcome) => {
@@ -711,7 +821,14 @@ fn execute_request(
                         ));
                     }
                 }
-                apply_script_outcome(&mut vars, runtime, &mut run, &mut script_req_final, outcome);
+                apply_script_outcome(
+                    &mut vars,
+                    runtime,
+                    &mut run,
+                    &mut script_req_final,
+                    &mut script_globals,
+                    outcome,
+                );
             }
             Err(error) => run.logs.push(format!("tests error: {error}")),
         }
@@ -739,6 +856,11 @@ fn execute_request(
         && run.test_failures() == 0
         && run.error.is_none()
         && run.logs.iter().all(|l| !l.starts_with("script error"));
+    // The variables sidebar shows these until the next run replaces them.
+    run.runtime_vars = runtime
+        .iter()
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
     run.events = response.events.clone();
     run.response = Some(response);
     run
@@ -749,8 +871,10 @@ fn apply_script_outcome(
     runtime: &mut Vars,
     run: &mut RequestRun,
     script_req: &mut ScriptRequest,
+    script_globals: &mut script::ScriptGlobals,
     outcome: script::ScriptOutcome,
 ) {
+    apply_global_updates(script_globals, &outcome);
     run.logs.extend(outcome.logs);
     for error in &outcome.errors {
         run.logs.push(format!("script error: {error}"));
@@ -774,6 +898,22 @@ fn apply_script_outcome(
     if outcome.stop {
         run.skipped = true;
     }
+}
+
+/// Applies a script's `bru.setGlobalEnvVar` / `deleteGlobalEnvVar` writes to
+/// the script's view and persists them in the shared global-environment
+/// store, as the official app saves script global-environment changes.
+fn apply_global_updates(script_globals: &mut script::ScriptGlobals, outcome: &script::ScriptOutcome) {
+    if outcome.global_env_vars.is_empty() && outcome.global_env_remove.is_empty() {
+        return;
+    }
+    for (key, value) in &outcome.global_env_vars {
+        script_globals.vars.insert(key.clone(), value.clone());
+    }
+    for key in &outcome.global_env_remove {
+        script_globals.vars.remove(key);
+    }
+    let _ = crate::globals::apply_updates(&outcome.global_env_vars, &outcome.global_env_remove);
 }
 
 fn has_executable_tests(collection: &Collection, item: &Item, request: &Request) -> bool {
@@ -809,22 +949,30 @@ fn cwd(path: &Path) -> String {
         .to_string()
 }
 
+/// The variable scopes merged into one map for a request, later inserts
+/// winning, matching the official precedence: global environment < collection
+/// < environment < folder < data row < request < override < runtime < prompt.
 pub(crate) fn build_vars(
     collection: &Collection,
     chain: &[&crate::model::RequestDefaults],
     request: &Request,
     env: Option<&crate::model::Environment>,
+    globals: Option<&crate::model::Environment>,
     overrides: &[(String, String)],
     data: &[(String, String)],
+    prompt: &[(String, String)],
     runtime: &Vars,
 ) -> Vars {
     let mut vars = Vars::new();
-    vars.merge_kv(&collection.defaults.vars_pre);
-    for defaults in chain {
-        vars.merge_kv(&defaults.vars_pre);
+    if let Some(globals) = globals {
+        vars.merge_kv(&globals.vars);
     }
+    vars.merge_kv(&collection.defaults.vars_pre);
     if let Some(env) = env {
         vars.merge_kv(&env.vars);
+    }
+    for defaults in chain {
+        vars.merge_kv(&defaults.vars_pre);
     }
     // A data-driven run's row beats the environment but loses to the
     // request's own vars and the run overrides.
@@ -836,6 +984,10 @@ pub(crate) fn build_vars(
         vars.insert(key.clone(), value.clone());
     }
     for (key, value) in runtime.iter() {
+        vars.insert(key.clone(), value.clone());
+    }
+    // Prompt variables answer to nobody: the user typed them this send.
+    for (key, value) in prompt {
         vars.insert(key.clone(), value.clone());
     }
     // Resolve variables that refer to other variables, deepest first, a few times.
