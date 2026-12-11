@@ -62,18 +62,12 @@ APICat is a Rust API client compatible with [Bruno](https://www.usebruno.com/)'s
 
 ### 构建
 
-```powershell
-.\build-windows.ps1
-```
-
-或使用不依赖 PowerShell 的批处理脚本：
-
 ```bat
 .\build-windows.bat          :: 构建（实时显示每个编译信息）
 .\build-windows.bat -v       :: 额外显示每条 rustc 命令
 ```
 
-两个脚本默认按宿主三元组直接构建（本机即 `x86_64-pc-windows-msvc`），也可以传一个目标三元组显式指定。产物统一复制到 `dist\APICat.exe`，不再保留 `target\x86_64-pc-windows-msvc` 目录。
+脚本默认按宿主三元组直接构建（本机即 `x86_64-pc-windows-msvc`），也可以传一个目标三元组显式指定。产物统一复制到 `dist\APICat.exe`，不再保留 `target\x86_64-pc-windows-msvc` 目录。
 
 或手动构建：
 
@@ -336,8 +330,8 @@ MIT，见 [LICENSE](LICENSE)。
 
 ### Build
 
-```powershell
-.\build-windows.ps1
+```bat
+.\build-windows.bat
 ```
 
 or manually:

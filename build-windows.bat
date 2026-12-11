@@ -59,3 +59,4 @@ echo ---------------------------------------------------------------
 echo [3/3] Artifacts written to %ROOT%dist
 dir "%ROOT%dist\*.exe" | findstr /i "apicat"
 endlocal
+pause
