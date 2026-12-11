@@ -44,7 +44,7 @@ impl BrunoApp {
                         }
                         ui.menu_separator();
                         if ui.menu_item(tr("Save request")).clicked() {
-                            self.save_editor();
+                            self.save_editor(ui);
                         }
                         ui.menu_separator();
                         if ui.menu_item(tr("History")).clicked() {

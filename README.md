@@ -23,6 +23,9 @@ A Rust reimplementation of the [Bruno](https://www.usebruno.com/) API client: a 
 - **全局环境**：应用级多套命名全局环境，环境选择器下方切换激活项，「管理全局环境」对话框可新建/重命名/删除并编辑变量与密钥；脚本提供 `bru.getGlobalEnvVar` 系列读写并自动落盘。
 - **变量侧栏**：工具栏 `{{}}` 按钮在请求区右侧停靠「变量」面板，按优先级从高到低分组展示运行时/请求/文件夹/环境/集合/全局/进程环境变量，值可直接编辑并写回对应文件；「请求中使用的变量」视图把每个 `{{引用}}` 归入它实际解析到的分组，未定义的引用可一键「设为变量」。
 - **设为变量**：Params/Headers 表格每行的 `{{}}` 按钮把单元格值保存为变量，目标范围（请求/各文件夹/集合/环境/全局环境）下拉选择，可选密钥存储，并自动把原值替换为 `{{变量名}}` 引用。
+- **响应示例**：响应区书签按钮把当前请求/响应对保存为示例，写入请求 `.bru` 文件的官方 `example {}` 块（含 URL、方法、参数、请求头、请求体与状态码/响应头/响应体）；请求面板新增 Examples 标签列出示例，可 Try（以临时请求发送）或删除。
+- **临时请求**：标签栏 `+` 新建不落盘的临时请求（`Untitled N`，存于应用临时目录）；`Ctrl+S` 时选择目标文件夹保存到集合，关闭标签即丢弃临时文件；示例的 Try 也走这条通道。
+- **请求标签（tags）**：Settings 页的标签编辑为胶囊 chips（回车添加、X 移除，支持逗号分隔批量粘贴），集合/文件夹的 meta tags 会级联到请求；Runner 运行对话框新增 Include/Exclude 标签筛选（包含需命中至少一个、排除命中即剔除，与官方一致）。
 - **环境密钥变量**：环境编辑器的 Secrets 页可增删改密钥变量，值默认以圆点掩码显示、表头眼睛按钮切换明文；保存为官方的 `vars:secret` 格式（`~` 前缀表示禁用）。
 - **代码编辑器查找**：`Ctrl+F` 在获得焦点的代码编辑器（Body/Script/Tests/Docs）上方打开查找条：匹配计数、上一个/下一个导航，当前匹配行高亮并自动滚动到视野。
 - **脚本与测试**：使用纯 Rust 的 [Boa](https://crates.io/crates/boa_engine) 引擎运行 Bruno 预请求脚本、后置脚本和测试；提供 `bru`、`req`、`res`、`expect`、`test`、`console`。
@@ -153,6 +156,8 @@ cargo run -p bruno-gui -- examples\demo-collection
 - `script:pre-request`、`script:post-response`、`tests`、`docs`
 - `assert` / `asserts`
 - `settings`（`timeout`、`followRedirects`、`verifyTls`、`encodeUrl`）
+- `example {}` 示例块（`name`、`description`、`request` 的 url/method/mode/params/headers/body，`response` 的 status/headers/body）
+- `meta.tags` 列表（请求与文件夹/集合，文件夹 tags 级联到请求）
 - 环境文件中的 `vars` 与 `vars:secret`
 - 集合/文件夹的 `bruno.json` 与 `folder.bru` 默认配置
 
@@ -270,6 +275,9 @@ MIT，见 [LICENSE](LICENSE)。
 - **Global environments**: app-wide named environments with one active entry, switched in the environment selector and managed (create/rename/delete, variables and secrets) in their own dialog; scripts read and write them via the `bru.getGlobalEnvVar` family and writes persist.
 - **Variables sidebar**: the toolbar `{{}}` button docks a variables panel right of the request pane, grouped runtime / request / folders / environment / collection / global / process env from highest precedence down; values edit in place back to their file, and the "Used in request" view places every `{{reference}}` in the scope that resolves it, with one-click "Set as variable" for the undefined ones.
 - **Set as variable**: the `{{}}` button on every Params/Headers row saves the cell's value as a variable — target scope dropdown (request / each folder / collection / environment / global), optional secret storage, and the source value becomes a `{{name}}` reference.
+- **Response examples**: the response pane's bookmark button saves the current request/response pair as an example, written into the request's `.bru` file as the official `example {}` blocks (URL, method, params, headers and body, with status, headers and body of the response). An Examples tab lists them with Try (sends as a transient request) and Delete.
+- **Transient requests**: the tab bar's `+` opens an unsaved request (`Untitled N`, kept in the app's temp directory); `Ctrl+S` asks for a target folder to save it into the collection, and closing the tab discards the temp file. An example's Try reuses this path.
+- **Request tags**: the Settings tab edits tags as chips (Enter adds, X removes, pasted comma lists split); folder and collection meta tags cascade into requests. The runner dialog gains Include/Exclude tag filters (include needs at least one match, any exclude match drops the request, as in the official runner).
 - **Scripts and tests**: Bruno pre-request scripts, post-response scripts and tests run in the pure-Rust [Boa](https://crates.io/crates/boa_engine) engine, exposing `bru`, `req`, `res`, `expect`, `test` and `console`.
 - **Assertions**: concise checks for status, response body fields, headers and more.
 - **Markdown docs preview**: the request Docs tab renders Markdown by default (headings, lists, task boxes, quotes, highlighted code, tables, links); the **Edit/Preview** toggle sits at the top right, where the official app puts it. Collection and folder docs in settings preview the same way, and the collection menu exports the whole tree's docs as one Markdown file.
@@ -380,6 +388,8 @@ Supported sections:
 - `script:pre-request`, `script:post-response`, `tests`, `docs`
 - `assert` / `asserts`
 - `settings` (`timeout`, `followRedirects`, `verifyTls`, `encodeUrl`)
+- `example {}` blocks (`name`, `description`, the `request` url/method/mode/params/headers/body and the `response` status/headers/body)
+- `meta.tags` lists on requests and folders/collections; folder tags cascade into requests
 - Environment `vars` and `vars:secret`
 - Collection/folder defaults in `bruno.json` and `folder.bru`
 

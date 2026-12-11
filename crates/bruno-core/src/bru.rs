@@ -343,6 +343,10 @@ fn entries_to_kv(entries: &[BruEntry]) -> Vec<KeyValue> {
 pub fn parse_request(text: &str) -> Request {
     let doc = parse_doc(text);
     let mut req = Request::default();
+    // Examples are nested `example { }` blocks; the flat section scanner
+    // would cut them at the first closing brace, so they are read from the
+    // raw text instead.
+    req.examples = parse_examples(text);
     let mut method_block = String::new();
     let mut meta_entries: &[BruEntry] = &[];
     let mut body_token = String::new();
@@ -532,6 +536,11 @@ pub fn parse_defaults(text: &str) -> RequestDefaults {
     if let Some(meta) = doc.section("meta") {
         defaults.name = entry_value(&meta.entries, "name");
         defaults.seq = entry_value(&meta.entries, "seq").parse::<i64>().ok();
+        defaults.tags = entry_value(&meta.entries, "tags")
+            .split([',', '\n'])
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
     }
     for section in &doc.sections {
         match section.name.as_str() {
@@ -750,6 +759,7 @@ pub fn write_request(req: &Request) -> String {
         }
         out.push_str("}\n");
     }
+    write_examples(&mut out, &req.examples);
     trim_end(&mut out);
     out.push('\n');
     out
@@ -768,6 +778,13 @@ pub fn write_defaults(defaults: &RequestDefaults, is_collection: bool) -> String
     });
     if let Some(seq) = defaults.seq {
         out.push_str(&format!("  seq: {}\n", seq));
+    }
+    if !defaults.tags.is_empty() {
+        out.push_str("  tags: [\n");
+        for tag in &defaults.tags {
+            out.push_str(&format!("    {tag}\n"));
+        }
+        out.push_str("  ]\n");
     }
     out.push_str("}\n");
     write_kv_section(&mut out, "headers", &defaults.headers);
@@ -835,6 +852,360 @@ pub fn write_environment(env: &Environment) -> String {
 
 pub fn write_collection_config(config: &CollectionConfig) -> String {
     serde_json::to_string_pretty(config).unwrap_or_else(|_| "{}".to_string()) + "\n"
+}
+
+/// The lines of every top-level `example { }` block, balanced across the
+/// nested `request:`/`response:` blocks. Lines inside a `'''` span are never
+/// counted, so JSON bodies with braces stay intact.
+fn example_blocks(text: &str) -> Vec<Vec<&str>> {
+    let lines: Vec<&str> = text.lines().map(|l| l.trim_end_matches('\r')).collect();
+    let mut blocks = Vec::new();
+    let mut i = 0usize;
+    while i < lines.len() {
+        let Some((name, true)) = header(lines[i]) else {
+            i += 1;
+            continue;
+        };
+        if name != "example" {
+            i += 1;
+            continue;
+        }
+        let (body, _next) = collect_block(&lines, i + 1);
+        blocks.push(body);
+        i += 1;
+        // Skip past the collected block; collect_block returned its lines,
+        // and the scan resumes after the closing brace.
+        while i < lines.len() && lines[i].trim() != "}" {
+            i += 1;
+        }
+        i += 1;
+    }
+    blocks
+}
+
+/// Collects the lines of a `{ }` block that starts on the line before
+/// `start`, until the braces balance. Returns the lines without the closing
+/// brace and the index of the closing brace line.
+fn collect_block<'a>(lines: &[&'a str], start: usize) -> (Vec<&'a str>, usize) {
+    let mut depth = 1i32;
+    let mut in_quotes = false;
+    let mut body = Vec::new();
+    let mut i = start;
+    while i < lines.len() && depth > 0 {
+        let line = lines[i];
+        let mut rest = line;
+        if in_quotes {
+            if let Some(close) = rest.find("'''") {
+                in_quotes = false;
+                rest = &rest[close + 3..];
+            } else {
+                // Still inside the content span; braces never count here.
+                body.push(line);
+                i += 1;
+                continue;
+            }
+        } else if let Some(open) = rest.find("'''") {
+            // Braces before the span still count: `body { content: '''`.
+            depth += brace_delta(&rest[..open]);
+            in_quotes = true;
+            rest = &rest[open + 3..];
+            if let Some(close) = rest.find("'''") {
+                in_quotes = false;
+                rest = &rest[close + 3..];
+            } else {
+                rest = "";
+            }
+        }
+        if !in_quotes {
+            depth += brace_delta(rest);
+        }
+        body.push(line);
+        i += 1;
+    }
+    // The last line is the block's closing brace; drop it.
+    while body.last().is_some_and(|line| line.trim() == "}") {
+        body.pop();
+    }
+    (body, i)
+}
+
+fn brace_delta(line: &str) -> i32 {
+    let mut delta = 0;
+    for c in line.chars() {
+        match c {
+            '{' => delta += 1,
+            '}' => delta -= 1,
+            _ => {}
+        }
+    }
+    delta
+}
+
+/// Reads every `example { }` block of a request file.
+pub fn parse_examples(text: &str) -> Vec<crate::model::RequestExample> {
+    example_blocks(text)
+        .iter()
+        .map(|lines| parse_example(lines))
+        .collect()
+}
+
+/// One nested block inside an example: `request: {`, `body:json: {`, ...
+fn nested_block<'a>(lines: &[&'a str], i: &mut usize) -> Option<(String, Vec<&'a str>)> {
+    let (name, true) = header(lines[*i])? else {
+        return None;
+    };
+    let name = name.trim_end_matches(':').to_string();
+    let (body, next) = collect_block(lines, *i + 1);
+    *i = next;
+    if *i < lines.len() {
+        *i += 1; // past the closing brace line
+    }
+    Some((name, body))
+}
+
+fn parse_example(lines: &[&str]) -> crate::model::RequestExample {
+    use crate::model::RequestExample;
+    let mut example = RequestExample::default();
+    let mut top = Vec::new();
+    let mut i = 0usize;
+    while i < lines.len() {
+        if header(lines[i]).is_some() {
+            if let Some((name, body)) = nested_block(lines, &mut i) {
+                match name.as_str() {
+                    "request" => example.request = parse_example_request(&body),
+                    "response" => example.response = parse_example_response(&body),
+                    _ => {}
+                }
+                continue;
+            }
+        }
+        top.push(lines[i]);
+        i += 1;
+    }
+    let entries = parse_entries(&top);
+    example.name = entry_value(&entries, "name");
+    let description = entry_value(&entries, "description");
+    example.description = if description.is_empty() {
+        None
+    } else {
+        Some(description)
+    };
+    example
+}
+
+/// The content of a bare `''' ... '''` span inside a nested block. Unlike
+/// parse_entries, the span has no `key:` prefix, so its lines are never read
+/// as key/value rows.
+fn triple_quoted_content(lines: &[&str]) -> Option<String> {
+    let start = lines.iter().position(|line| line.contains("'''"))?;
+    let mut end = start + 1;
+    while end < lines.len() && !lines[end].contains("'''") {
+        end += 1;
+    }
+    if start + 1 > end {
+        return None;
+    }
+    let body: Vec<&str> = lines[start + 1..end.min(lines.len())].to_vec();
+    if body.is_empty() {
+        return None;
+    }
+    Some(dedent(&body))
+}
+
+fn parse_example_request(lines: &[&str]) -> crate::model::ExampleRequest {
+    use crate::model::ExampleRequest;
+    let mut out = ExampleRequest::default();
+    let mut plain = Vec::new();
+    let mut i = 0usize;
+    while i < lines.len() {
+        if header(lines[i]).is_some() {
+            if let Some((name, body)) = nested_block(lines, &mut i) {
+                let entries = parse_entries(&body);
+                match name.as_str() {
+                    "params:query" => out.query = entries_to_kv(&entries),
+                    "headers" => out.headers = entries_to_kv(&entries),
+                    token if token.starts_with("body:") => {
+                        let token = token.trim_start_matches("body:").to_string();
+                        let text_body = matches!(
+                            token.as_str(),
+                            "json" | "text" | "xml" | "sparql" | "graphql" | "graphql:vars"
+                        );
+                        if text_body {
+                            out.body_text = triple_quoted_content(&body);
+                        } else {
+                            out.body_form = entries_to_kv(&entries);
+                        }
+                        out.mode = Some(token);
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+        }
+        plain.push(lines[i]);
+        i += 1;
+    }
+    let entries = parse_entries(&plain);
+    out.url = entry_value(&entries, "url");
+    out.method = entry_value(&entries, "method");
+    let mode = entry_value(&entries, "mode");
+    if !mode.is_empty() {
+        out.mode = Some(mode);
+    }
+    out
+}
+
+fn parse_example_response(lines: &[&str]) -> crate::model::ExampleResponse {
+    use crate::model::ExampleResponse;
+    let mut out = ExampleResponse::default();
+    let mut plain = Vec::new();
+    let mut i = 0usize;
+    while i < lines.len() {
+        if header(lines[i]).is_some() {
+            if let Some((name, body)) = nested_block(lines, &mut i) {
+                let entries = parse_entries(&body);
+                match name.as_str() {
+                    "status" => {
+                        out.status = entry_value(&entries, "code").parse().unwrap_or(0);
+                        out.status_text = entry_value(&entries, "text");
+                    }
+                    "headers" => out.headers = entries_to_kv(&entries),
+                    "body" => {
+                        out.body_type = entry_value(&entries, "type");
+                        out.body = entry_value(&entries, "content");
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+        }
+        plain.push(lines[i]);
+        i += 1;
+    }
+    out
+}
+
+/// Appends every example as an `example { }` block, as the official
+/// jsonToBru example serializer lays them out.
+fn write_examples(out: &mut String, examples: &[crate::model::RequestExample]) {
+    use crate::model::ExampleRequest;
+    for example in examples {
+        out.push_str("\nexample {\n");
+        out.push_str(&format!("  name: {}\n", format_value(&example.name)));
+        if let Some(description) = example
+            .description
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+        {
+            out.push_str(&format!("  description: {}\n", format_value(description)));
+        }
+        let request: &ExampleRequest = &example.request;
+        let method = if request.method.trim().is_empty() {
+            "get".to_string()
+        } else {
+            request.method.trim().to_ascii_lowercase()
+        };
+        out.push_str("\n  request: {\n");
+        out.push_str(&format!("    url: {}\n", format_value(&request.url)));
+        out.push_str(&format!("    method: {method}\n"));
+        if let Some(mode) = request.mode.as_deref().filter(|m| !m.trim().is_empty()) {
+            out.push_str(&format!("    mode: {mode}\n"));
+        }
+        nested_kv(out, "params:query", &request.query);
+        nested_kv(out, "headers", &request.headers);
+        match request.mode.as_deref() {
+            Some("form-urlencoded") | Some("multipart-form") | Some("file") => {
+                nested_kv(out, &format!("body:{}", request.mode.clone().unwrap()), &request.body_form);
+            }
+            _ => {
+                if let Some(text) = request
+                    .body_text
+                    .as_deref()
+                    .filter(|text| !text.trim().is_empty())
+                {
+                    let token = request.mode.clone().unwrap_or_else(|| "json".to_string());
+                    nested_text(out, &format!("body:{token}:"), text);
+                }
+            }
+        }
+        out.push_str("  }\n");
+        out.push_str("\n  response: {\n");
+        out.push_str("    status: {\n");
+        out.push_str(&format!("      code: {}\n", example.response.status));
+        if !example.response.status_text.trim().is_empty() {
+            out.push_str(&format!(
+                "      text: {}\n",
+                format_value(example.response.status_text.trim())
+            ));
+        }
+        out.push_str("    }\n");
+        nested_kv(out, "headers", &example.response.headers);
+        if !example.response.body.trim().is_empty() || !example.response.body_type.is_empty() {
+            out.push_str("\n    body {\n");
+            if !example.response.body_type.is_empty() {
+                out.push_str(&format!("      type: {}\n", example.response.body_type));
+            }
+            if !example.response.body.trim().is_empty() {
+                out.push_str("      content: '''\n");
+                for line in example.response.body.lines() {
+                    if line.is_empty() {
+                        out.push('\n');
+                    } else {
+                        out.push_str("      ");
+                        out.push_str(line);
+                        out.push('\n');
+                    }
+                }
+                out.push_str("      '''\n");
+            }
+            out.push_str("    }\n");
+        }
+        out.push_str("  }\n");
+        out.push_str("}\n");
+    }
+}
+
+/// A `name { }` block nested inside an example, at one indent level deeper
+/// than `write_kv_section` emits.
+fn nested_kv(out: &mut String, name: &str, entries: &[KeyValue]) {
+    if entries.is_empty() {
+        return;
+    }
+    out.push('\n');
+    out.push_str("    ");
+    out.push_str(name);
+    out.push_str(" {\n");
+    for entry in entries {
+        out.push_str("      ");
+        out.push_str(&format_entry_line(entry));
+        out.push('\n');
+    }
+    out.push_str("    }\n");
+}
+
+/// A `name: { ''' ... ''' }` text block inside an example.
+fn nested_text(out: &mut String, name: &str, text: &str) {
+    let text = text.trim_end_matches(['\r', '\n']);
+    if text.trim().is_empty() {
+        return;
+    }
+    out.push('\n');
+    out.push_str("    ");
+    out.push_str(name);
+    out.push_str(" {\n");
+    out.push_str("      '''\n");
+    for line in text.lines() {
+        if line.is_empty() {
+            out.push('\n');
+        } else {
+            out.push_str("      ");
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out.push_str("      '''\n");
+    out.push_str("    }\n");
 }
 
 fn write_kv_section(out: &mut String, name: &str, entries: &[KeyValue]) {
@@ -1176,5 +1547,126 @@ auth:oauth2 {
         let written = write_environment(&env);
         assert!(written.contains("vars:secret [\n  token,\n  ~old\n]"));
         assert!(written.contains("~old: xyz"));
+    }
+
+    /// The example block layout of the official
+    /// `v2/tests/examples/fixtures/bru/examples-complex.bru` fixture.
+    const EXAMPLES_FIXTURE: &str = r#"meta {
+  name: With Examples
+  type: http
+  seq: 1
+}
+
+get {
+  url: https://api.example.com/json
+  body: none
+  auth: none
+}
+
+example {
+  name: JSON API Example
+  description: An example using JSON format
+
+  request: {
+    url: https://api.example.com/json
+    method: post
+    mode: json
+
+    params:query {
+      limit: 10
+    }
+
+    headers {
+      accept: application/json
+    }
+
+    body:json: {
+      '''
+      { "format": "json", "nested": { "brace": 1 } }
+      '''
+    }
+  }
+
+  response: {
+    status: {
+      code: 201
+      text: Created
+    }
+
+    headers {
+      content-type: application/json
+    }
+
+    body {
+      type: json
+      content: '''
+      { "id": 1, "ok": true }
+      '''
+    }
+  }
+}
+
+example {
+  name: Form Example
+
+  request: {
+    url: https://api.example.com/form
+    method: post
+    mode: form-urlencoded
+
+    body:form-urlencoded {
+      key: value
+    }
+  }
+
+  response: {
+    status: {
+      code: 200
+    }
+
+    body {
+      type: text
+      content: '''
+      done
+      '''
+    }
+  }
+}
+"#;
+
+    #[test]
+    fn parses_and_writes_examples() {
+        let req = parse_request(EXAMPLES_FIXTURE);
+        assert_eq!(req.examples.len(), 2, "both example blocks");
+
+        let first = &req.examples[0];
+        assert_eq!(first.name, "JSON API Example");
+        assert_eq!(first.description.as_deref(), Some("An example using JSON format"));
+        assert_eq!(first.request.url, "https://api.example.com/json");
+        assert_eq!(first.request.method, "post");
+        assert_eq!(first.request.mode.as_deref(), Some("json"));
+        assert_eq!(first.request.query.len(), 1);
+        assert_eq!(first.request.query[0].key, "limit");
+        assert_eq!(first.request.headers[0].key, "accept");
+        assert!(first.request.body_text.as_deref().is_some_and(|body| body.contains("\"nested\"")));
+        assert_eq!(first.response.status, 201);
+        assert_eq!(first.response.status_text, "Created");
+        assert_eq!(first.response.body_type, "json");
+        assert!(first.response.body.contains("\"ok\": true"));
+
+        let second = &req.examples[1];
+        assert_eq!(second.description, None);
+        assert_eq!(second.request.mode.as_deref(), Some("form-urlencoded"));
+        assert_eq!(second.request.body_form[0].key, "key");
+        assert_eq!(second.response.status, 200);
+        assert_eq!(second.response.body_type, "text");
+
+        // The written file parses back into the same examples.
+        let written = write_request(&req);
+        let again = parse_request(&written);
+        assert_eq!(again.examples, req.examples);
+        assert!(written.contains("example {"));
+        assert!(written.contains("body:json: {"));
+        assert!(written.contains("content: '''"));
     }
 }

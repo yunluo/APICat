@@ -18,6 +18,7 @@ impl BrunoApp {
             iterations: "1".to_string(),
             delay_ms: "0".to_string(),
             data_file: None,
+            tags: TagFilterDraft::default(),
         });
         ui.open_dialog("run-config");
     }
@@ -37,6 +38,8 @@ impl BrunoApp {
         let iterations = config.iterations;
         let delay_ms = config.delay_ms;
         let data_file = config.data_file.clone();
+        let include_tags = config.include_tags.clone();
+        let exclude_tags = config.exclude_tags.clone();
         let runtime_vars = self.runtime_vars.clone();
         let cancel_flag = Arc::new(AtomicBool::new(false));
         self.runner = Some(RunnerState {
@@ -62,6 +65,8 @@ impl BrunoApp {
                 iterations,
                 delay_ms,
                 data_file,
+                include_tags,
+                exclude_tags,
                 ..RunOptions::default()
             };
             let result = run_path(&target, &options).map_err(|error| error.to_string());
@@ -180,6 +185,20 @@ impl BrunoApp {
                         ui.text_input(&mut state.delay_ms).w(160.0);
                     });
                 });
+                ui.row().gap(8).children(|ui| {
+                    ui.column().gap(4).children(|ui| {
+                        ui.text(tr("Include tags")).text_sm().muted();
+                        ui.text_input(&mut state.tags.include)
+                            .placeholder(tr("comma separated"))
+                            .w(200.0);
+                    });
+                    ui.column().gap(4).children(|ui| {
+                        ui.text(tr("Exclude tags")).text_sm().muted();
+                        ui.text_input(&mut state.tags.exclude)
+                            .placeholder(tr("comma separated"))
+                            .w(200.0);
+                    });
+                });
                 ui.text(tr("Data file")).text_sm().muted();
                 ui.row().gap(8).items_center().children(|ui| {
                     if ui
@@ -271,11 +290,20 @@ impl BrunoApp {
                     .get(index)
                     .map(|env| env.name.clone())
             });
+        // Comma-separated tag filters, as typed in the dialog.
+        let split_tags = |text: &str| -> Vec<String> {
+            text.split(',')
+                .map(|tag| tag.trim().to_string())
+                .filter(|tag| !tag.is_empty())
+                .collect()
+        };
         let config = RunConfig {
             environment,
             iterations,
             delay_ms,
             data_file: state.data_file.clone(),
+            include_tags: split_tags(&state.tags.include),
+            exclude_tags: split_tags(&state.tags.exclude),
         };
         let waker = ui.waker();
         self.start_runner(state.target, state.label, config, waker);

@@ -54,6 +54,11 @@ pub struct RunOptions {
     /// `?` prefix as the official app keys them. The desktop app collects
     /// them in a dialog before sending.
     pub prompt_vars: Vec<(String, String)>,
+    /// Tag filters of the official runner: a non-empty include list needs at
+    /// least one match on the request's effective tags; any exclude match
+    /// drops the request.
+    pub include_tags: Vec<String>,
+    pub exclude_tags: Vec<String>,
     /// Receives server-sent events while a streaming response is consumed.
     pub on_event: Option<crate::sse::EventSink>,
     /// Set to true to ask the running request to abort itself.
@@ -86,6 +91,8 @@ impl Default for RunOptions {
             data_file: None,
             runtime_vars: Vec::new(),
             prompt_vars: Vec::new(),
+            include_tags: Vec::new(),
+            exclude_tags: Vec::new(),
             on_event: None,
             cancel: None,
         }
@@ -188,6 +195,38 @@ fn seeded_runtime(options: &RunOptions) -> Vars {
         runtime.insert(key.clone(), value.clone());
     }
     runtime
+}
+
+/// The request's effective tags: its own plus every folder above it, root
+/// first, as the official runner resolves them.
+pub fn effective_tags(collection: &Collection, item: &Item, request: &Request) -> Vec<String> {
+    let mut tags = Vec::new();
+    let push = |tag: &String, tags: &mut Vec<String>| {
+        if !tag.trim().is_empty() && !tags.contains(tag) {
+            tags.push(tag.clone());
+        }
+    };
+    for defaults in collection.defaults_for(&item.path) {
+        for tag in &defaults.tags {
+            push(tag, &mut tags);
+        }
+    }
+    for tag in &request.tags {
+        push(tag, &mut tags);
+    }
+    tags
+}
+
+/// The official include/exclude semantics: a non-empty include list needs at
+/// least one match, and any exclude match drops the request.
+pub fn tags_allowed(tags: &[String], include: &[String], exclude: &[String]) -> bool {
+    if !include.is_empty() && !include.iter().any(|tag| tags.contains(tag)) {
+        return false;
+    }
+    if exclude.iter().any(|tag| tags.contains(tag)) {
+        return false;
+    }
+    true
 }
 
 /// A placeholder for a request that was never started because the batch was
@@ -511,6 +550,15 @@ pub fn run_path(path: &Path, options: &RunOptions) -> Result<RunSummary, RunErro
                 let Some(request) = &item.request else {
                     continue;
                 };
+                // Requests outside the tag filters are not part of the run at
+                // all, as in the official runner.
+                if !tags_allowed(
+                    &effective_tags(&collection, item, request),
+                    &options.include_tags,
+                    &options.exclude_tags,
+                ) {
+                    continue;
+                }
                 // A cancel ends the whole batch: the remaining iterations and
                 // data rows are not listed as placeholders.
                 if batch_cancelled(options) {

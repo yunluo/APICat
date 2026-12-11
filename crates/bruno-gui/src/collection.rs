@@ -7,6 +7,10 @@ impl BrunoApp {
         self.active_tab.and_then(|index| self.editors.get(index))
     }
 
+    pub(crate) fn active_editor_mut(&mut self) -> Option<&mut Editor> {
+        self.active_tab.and_then(|index| self.editors.get_mut(index))
+    }
+
     pub(crate) fn sync_selection(&mut self) {
         self.selected = self.active_editor().map(|editor| editor.path.clone());
     }
@@ -131,11 +135,47 @@ impl BrunoApp {
         }
     }
 
-    pub(crate) fn save_editor(&mut self) -> bool {
+    pub(crate) fn save_editor(&mut self, ui: &mut Ui<'_>) -> bool {
         match self.active_tab {
-            Some(index) => self.save_editor_at(index),
+            Some(index) => {
+                // A transient request has no home yet: saving asks where to
+                // keep it, as in the official app.
+                if self.editors.get(index).is_some_and(|editor| editor.transient) {
+                    self.begin_save_transient(ui);
+                    return false;
+                }
+                self.save_editor_at(index)
+            }
             None => false,
         }
+    }
+
+    /// Opens the save-transient dialog for the active transient request.
+    pub(crate) fn begin_save_transient(&mut self, ui: &mut Ui<'_>) {
+        let Some(editor) = self.active_editor() else {
+            return;
+        };
+        self.save_transient_name = editor.request.name.clone();
+        self.save_transient_folder = 0;
+        ui.open_dialog("save-transient");
+    }
+
+    /// The save target folders: the collection root first, then every folder.
+    pub(crate) fn folder_options(&self) -> Vec<(PathBuf, String)> {
+        fn walk(items: &[Item], out: &mut Vec<(PathBuf, String)>) {
+            for item in items {
+                if item.is_folder() {
+                    out.push((item.path.clone(), item.name.clone()));
+                    walk(&item.children, out);
+                }
+            }
+        }
+        let mut options = Vec::new();
+        if let Some(collection) = &self.collection {
+            options.push((collection.root.clone(), collection.name().to_string()));
+            walk(&collection.items, &mut options);
+        }
+        options
     }
 
 }
@@ -189,6 +229,85 @@ impl BrunoApp {
                 false
             }
         }
+    }
+
+    /// Runs a saved example: builds a transient request from its request half
+    /// and sends it right away, as the official Try button does.
+    pub(crate) fn try_example(&mut self, index: usize) {
+        let Some(example) = self
+            .active_editor()
+            .and_then(|editor| editor.request.examples.get(index))
+            .cloned()
+        else {
+            return;
+        };
+        let _ = std::fs::create_dir_all(&self.transient_dir);
+        self.transient_count += 1;
+        let name = if example.name.trim().is_empty() {
+            format!("Untitled {}", self.transient_count)
+        } else {
+            example.name.clone()
+        };
+        let mut file = self
+            .transient_dir
+            .join(format!("{}.bru", sanitize_file_name(&name)));
+        if file.exists() {
+            file = self.transient_dir.join(format!(
+                "{}-{}.bru",
+                sanitize_file_name(&name),
+                self.transient_count
+            ));
+        }
+        let method = if example.request.method.trim().is_empty() {
+            "GET".to_string()
+        } else {
+            example.request.method.clone()
+        };
+        let mut request = Request::new(name, method);
+        request.url = example.request.url.clone();
+        request.query = example.request.query.clone();
+        request.headers = example.request.headers.clone();
+        match example.request.mode.as_deref() {
+            Some("form-urlencoded") => {
+                request.body_kind = BodyKind::FormUrlEncoded;
+                request.body_form = example.request.body_form.clone();
+            }
+            Some("multipart-form") => {
+                request.body_kind = BodyKind::MultipartForm;
+                request.body_form = example.request.body_form.clone();
+            }
+            Some("file") => {
+                request.body_kind = BodyKind::File;
+                request.body_form = example.request.body_form.clone();
+            }
+            Some(token) => {
+                request.body_kind = match token {
+                    "json" => BodyKind::Json,
+                    "xml" => BodyKind::Xml,
+                    "sparql" => BodyKind::Sparql,
+                    "graphql" => BodyKind::Graphql,
+                    "text" => BodyKind::Text,
+                    _ => BodyKind::Text,
+                };
+                request.body_text = example.request.body_text.clone().unwrap_or_default();
+            }
+            None => {}
+        }
+        match save_request(&file, &request) {
+            Ok(()) => {}
+            Err(error) => {
+                self.set_status(format!("Could not create example request: {error}"), true);
+                return;
+            }
+        }
+        let mut editor = Editor::new(file.clone(), request);
+        editor.transient = true;
+        self.editors.push(editor);
+        self.active_tab = Some(self.editors.len() - 1);
+        self.runner_active = false;
+        self.env_editor_active = false;
+        self.sync_selection();
+        self.auto_send_path = Some(file);
     }
 
     pub(crate) fn create_new_collection(&mut self) -> bool {

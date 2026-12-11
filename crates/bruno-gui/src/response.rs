@@ -191,6 +191,19 @@ pub(crate) fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool
                 // pane, instead of taking a row of their own above the body.
                 if *response_tab == 0 && response.is_some() {
                     if has_body {
+                        // The bookmark saves the request/response pair as an
+                        // example, as the official ResponseBookmark does.
+                        if ui
+                            .button("")
+                            .icon(IconName::Bookmark)
+                            .icon_only()
+                            .ghost()
+                            .small()
+                            .tooltip(tr("Save as example"))
+                            .clicked()
+                        {
+                            action = ResponseAction::SaveExample;
+                        }
                         if ui
                             .button("")
                             .icon(IconName::Copy)

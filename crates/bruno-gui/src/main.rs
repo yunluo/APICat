@@ -81,6 +81,29 @@ const TAB_BAR_HEIGHT: f32 = 36.0;
 const TAB_WIDTH: f32 = 160.0;
 const STATUS_BAR_HEIGHT: f32 = 26.0;
 
+/// The temp directory holding this session's transient requests, keyed by
+/// process id like the official app. Directories of earlier sessions are
+/// dead drafts and are removed on startup.
+fn transient_dir() -> PathBuf {
+    let root = dirs::data_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("bruno-rust")
+        .join("tmp");
+    let _ = std::fs::create_dir_all(&root);
+    let current = format!("transient-{}", std::process::id());
+    if let Ok(entries) = std::fs::read_dir(&root) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with("transient-") && name != current {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+    let dir = root.join(current);
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EditorAction {
     None,
@@ -91,6 +114,8 @@ enum EditorAction {
     /// A table's braces button: turn the row's value into a variable.
     /// (row index, table: 0 = query params, 1 = headers)
     SetAsVariable { row: usize, table: u8 },
+    /// Send a saved example as a transient request.
+    TryExample(usize),
 }
 
 /// An action requested from the response pane.
@@ -98,6 +123,8 @@ enum ResponseAction {
     None,
     /// Save the response body to a file chosen by the user.
     Download(String),
+    /// Save the current request and response as an example.
+    SaveExample,
 }
 
 /// An action requested from the sidebar tree by a click or a context menu.
@@ -177,6 +204,11 @@ struct Editor {
     find: Option<crate::code_editor::FindState>,
     /// Auth fields whose value the eye button reveals. Keyed by field name.
     auth_visible: HashMap<String, bool>,
+    /// A transient request: the file lives in the app's temp directory, so
+    /// closing the tab discards it and saving asks where to put it.
+    transient: bool,
+    /// The Settings tab's tag input: Enter adds the tag as a chip.
+    tag_input: String,
 }
 
 impl Editor {
@@ -202,6 +234,8 @@ impl Editor {
             code_scroll: HashMap::new(),
             find: None,
             auth_visible: HashMap::new(),
+            transient: false,
+            tag_input: String::new(),
         }
     }
 
@@ -264,6 +298,15 @@ struct RunConfig {
     iterations: u32,
     delay_ms: u64,
     data_file: Option<PathBuf>,
+    include_tags: Vec<String>,
+    exclude_tags: Vec<String>,
+}
+
+/// The runner dialog's tag filters, typed as comma-separated lists.
+#[derive(Default)]
+struct TagFilterDraft {
+    include: String,
+    exclude: String,
 }
 
 /// The Set as Variable dialog: the captured value, the name to save it under
@@ -290,6 +333,7 @@ struct RunConfigState {
     iterations: String,
     delay_ms: String,
     data_file: Option<PathBuf>,
+    tags: TagFilterDraft,
 }
 
 struct BrunoApp {
@@ -426,6 +470,19 @@ struct BrunoApp {
     global_edit_secrets: Vec<KeyValue>,
     /// Whether the manager's secrets table shows values instead of dots.
     global_secrets_shown: bool,
+    /// The temp directory holding this session's transient requests, and the
+    /// Untitled counter they are named with.
+    transient_dir: PathBuf,
+    transient_count: usize,
+    /// The save-transient dialog's draft: the target name and folder index.
+    save_transient_name: String,
+    save_transient_folder: usize,
+    /// The save-example dialog's draft: name and description.
+    example_name: String,
+    example_description: String,
+    /// A transient request created from an example that should send as soon
+    /// as its tab is active.
+    auto_send_path: Option<PathBuf>,
 }
 
 impl BrunoApp {
@@ -546,6 +603,13 @@ impl BrunoApp {
             global_edit_vars: Vec::new(),
             global_edit_secrets: Vec::new(),
             global_secrets_shown: false,
+            transient_dir: transient_dir(),
+            transient_count: 0,
+            save_transient_name: String::new(),
+            save_transient_folder: 0,
+            example_name: String::new(),
+            example_description: String::new(),
+            auto_send_path: None,
         };
         if let Some(path) = initial.or(reopen) {
             app.open_collection_path(&path);
@@ -645,7 +709,7 @@ impl BrunoApp {
         };
         match action {
             EditorAction::Save => {
-                self.save_editor();
+                self.save_editor(ui);
             }
             EditorAction::Send => {
                 self.send_current(ui);
@@ -674,16 +738,23 @@ impl BrunoApp {
                     ui.open_dialog("set-as-variable");
                 }
             }
+            EditorAction::TryExample(index) => {
+                self.try_example(index);
+            }
             EditorAction::None => {}
         }
-        if let ResponseAction::Download(body) = response_action {
-            self.save_response_body = Some(body);
-            ui.show_file_dialog(
-                "save-response",
-                FileDialog::save_file()
-                    .title("Save response")
-                    .file_name("response.txt"),
-            );
+        match response_action {
+            ResponseAction::Download(body) => {
+                self.save_response_body = Some(body);
+                ui.show_file_dialog(
+                    "save-response",
+                    FileDialog::save_file()
+                        .title("Save response")
+                        .file_name("response.txt"),
+                );
+            }
+            ResponseAction::SaveExample => self.begin_save_example(ui),
+            ResponseAction::None => {}
         }
     }
 }
@@ -782,7 +853,7 @@ impl App for BrunoApp {
         }
         // Shortcuts.
         if ui.shortcut_pressed(Shortcut::command('s')) {
-            self.save_editor();
+            self.save_editor(ui);
         }
         if ui.shortcut_pressed(Shortcut::command('n')) && self.collection.is_some() {
             self.begin_new_item(false);
@@ -903,6 +974,14 @@ impl App for BrunoApp {
                 self.status_bar(ui);
             });
         self.dialogs(ui);
+        // An example's Try opens a transient request that sends itself.
+        if let Some(path) = self.auto_send_path.clone() {
+            let active = self.active_editor().map(|editor| editor.path.clone());
+            if active.as_ref() == Some(&path) && !self.sending {
+                self.auto_send_path = None;
+                self.send_current(ui);
+            }
+        }
         // The Ctrl+F wish was offered to this frame's code editors.
         self.find_want = false;
     }

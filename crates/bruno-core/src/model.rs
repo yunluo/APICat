@@ -288,6 +288,63 @@ pub struct Request {
     /// model survive a round trip.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra_yml: Option<serde_yaml::Value>,
+    /// Saved request/response examples, stored as `example { }` blocks in the
+    /// same `.bru` file, as in the official app.
+    #[serde(default)]
+    pub examples: Vec<RequestExample>,
+}
+
+/// One saved example: a named snapshot of a request and its response, kept
+/// inside the request's own `.bru` file. Examples have no seq, settings,
+/// tags, scripts or assertions.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RequestExample {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub request: ExampleRequest,
+    #[serde(default)]
+    pub response: ExampleResponse,
+}
+
+/// The request half of an example: url, method, headers, query and body.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ExampleRequest {
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub method: String,
+    /// The body token (`json`, `text`, `xml`, `form-urlencoded`, ...), as in
+    /// the example's `mode` entry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub query: Vec<KeyValue>,
+    #[serde(default)]
+    pub headers: Vec<KeyValue>,
+    /// The body of a text mode (`body:json: { ... }`), verbatim.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_text: Option<String>,
+    /// The rows of a form mode (`body:form-urlencoded { ... }`).
+    #[serde(default)]
+    pub body_form: Vec<KeyValue>,
+}
+
+/// The response half of an example: status, headers and a typed body.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ExampleResponse {
+    #[serde(default)]
+    pub status: u16,
+    #[serde(default)]
+    pub status_text: String,
+    #[serde(default)]
+    pub headers: Vec<KeyValue>,
+    /// The body type label (`json`, `text`, `xml`, ...).
+    #[serde(default)]
+    pub body_type: String,
+    #[serde(default)]
+    pub body: String,
 }
 
 impl Request {
@@ -336,6 +393,9 @@ pub struct RequestDefaults {
     pub vars_pre: Vec<KeyValue>,
     pub vars_post: Vec<KeyValue>,
     pub asserts: Vec<KeyValue>,
+    /// Tags from the `meta` block; requests inherit them from their folders.
+    #[serde(default)]
+    pub tags: Vec<String>,
     pub script_pre: String,
     pub script_post: String,
     pub tests: String,

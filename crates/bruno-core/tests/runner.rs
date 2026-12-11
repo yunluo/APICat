@@ -1114,3 +1114,74 @@ fn skips_prompt_variable_requests_in_a_batch() {
     assert!(run.error.as_deref().is_some_and(|error| error.contains("prompt")));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The runner's include/exclude tag filters, with folder tags cascading into
+/// the requests below them.
+#[test]
+fn filters_requests_by_tags() {
+    let dir = temp_collection();
+    std::fs::write(
+        dir.join("bruno.json"),
+        r#"{ "version": "1", "name": "Test Collection", "type": "collection" }"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.join("api")).unwrap();
+    std::fs::write(
+        dir.join("api").join("folder.bru"),
+        "meta {\n  tags: [\n    api\n  ]\n}\n",
+    )
+    .unwrap();
+    for (name, tags) in [
+        ("TaggedA", "  tags: [\n    a\n  ]"),
+        ("Untagged", ""),
+    ] {
+        let meta = if tags.is_empty() {
+            String::new()
+        } else {
+            format!("  {tags}\n")
+        };
+        std::fs::write(
+            dir.join(format!("{name}.bru")),
+            format!("meta {{\n  name: {name}\n  type: http\n{meta}}}\n\nget {{\n  url: http://127.0.0.1:9/\n  body: none\n}}\n"),
+        )
+        .unwrap();
+    }
+    // Inside the api folder: inherits the folder tag.
+    std::fs::write(
+        dir.join("api").join("Nested.bru"),
+        "meta {\n  name: Nested\n  type: http\n}\n\nget {\n  url: http://127.0.0.1:9/\n  body: none\n}\n",
+    )
+    .unwrap();
+
+    let run = |include: &[&str], exclude: &[&str]| {
+        run_path(
+            &dir,
+            &RunOptions {
+                include_tags: include.iter().map(|s| s.to_string()).collect(),
+                exclude_tags: exclude.iter().map(|s| s.to_string()).collect(),
+                ..RunOptions::default()
+            },
+        )
+        .unwrap()
+        .runs
+        .iter()
+        .map(|run| run.name.clone())
+        .collect::<Vec<_>>()
+    };
+
+    let mut names = run(&["api"], &[]);
+    names.sort();
+    assert_eq!(names, vec!["Nested"], "include picks the folder tag too");
+
+    let mut names = run(&["a"], &[]);
+    names.sort();
+    assert_eq!(names, vec!["TaggedA"], "include matches the request's own tag");
+
+    let mut names = run(&[], &["api"]);
+    names.sort();
+    assert_eq!(names, vec!["TaggedA", "Untagged"], "exclude drops the folder subtree");
+
+    let names = run(&["missing"], &[]);
+    assert!(names.is_empty(), "an unknown include tag matches nothing");
+    let _ = std::fs::remove_dir_all(&dir);
+}

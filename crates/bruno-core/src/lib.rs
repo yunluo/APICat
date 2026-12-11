@@ -42,8 +42,8 @@ pub use globals::GlobalEnvironments;
 pub use history::{History, HistoryEntry};
 pub use http::{HttpOptions, HttpResponse, PreparedBody, PreparedRequest};
 pub use model::{
-    AuthMode, BodyKind, Collection, CollectionConfig, Environment, Item, ItemKind, KeyValue,
-    Request, RequestDefaults, SecretVar,
+    AuthMode, BodyKind, Collection, CollectionConfig, Environment, ExampleRequest, ExampleResponse,
+    Item, ItemKind, KeyValue, Request, RequestDefaults, RequestExample, SecretVar,
 };
 pub use runner::{run_path, run_single, CheckResult, RequestRun, RunError, RunOptions, RunSummary};
 pub use settings::{AppearanceMode, Settings};

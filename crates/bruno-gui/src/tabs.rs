@@ -106,12 +106,13 @@ pub(crate) fn request_tabs(request: &Request) -> Vec<(usize, String)> {
 
     // Docs sits right after Auth (user preference); the tab index is the
     // content selector, so the label order here is display-only.
-    let entries: [(usize, &str, Indicator); 12] = [
+    let entries: [(usize, &str, Indicator); 13] = [
         (0, tr("Params"), Indicator::Count(params)),
         (1, tr("Body"), Indicator::Dot(has_body)),
         (2, tr("Headers"), Indicator::Count(headers)),
         (3, tr("Auth"), Indicator::Dot(has_auth)),
         (8, tr("Docs"), Indicator::Dot(has_docs)),
+        (12, tr("Examples"), Indicator::Count(request.examples.len())),
         (4, tr("Vars"), Indicator::Count(vars)),
         (5, tr("Script"), Indicator::Dot(has_script)),
         (6, tr("Assert"), Indicator::Count(asserts)),
@@ -218,6 +219,10 @@ impl BrunoApp {
         if index >= self.editors.len() {
             return;
         }
+        // A closed transient tab is discarded: its temp file goes with it.
+        if self.editors[index].transient {
+            let _ = std::fs::remove_file(&self.editors[index].path);
+        }
         self.editors.remove(index);
         if self.editors.is_empty() {
             self.active_tab = None;
@@ -233,12 +238,37 @@ impl BrunoApp {
         let Some(editor) = self.editors.get(index) else {
             return;
         };
-        if editor.dirty() {
+        // A transient tab closes without a save prompt: saving is an explicit
+        // Ctrl+S, which asks where to keep it.
+        if editor.transient || !editor.dirty() {
+            self.close_tab_now(index);
+        } else {
             self.pending_close = Some(index);
             ui.open_dialog("close-tab");
-        } else {
-            self.close_tab_now(index);
         }
+    }
+
+    /// Creates a transient request: a real file in the session's temp
+    /// directory, named `Untitled N`, as in the official tab's "+" button.
+    pub(crate) fn new_transient_request(&mut self) {
+        let _ = std::fs::create_dir_all(&self.transient_dir);
+        self.transient_count += 1;
+        let name = format!("Untitled {}", self.transient_count);
+        let request = Request::new(name.clone(), "GET");
+        let file = self
+            .transient_dir
+            .join(format!("{}.bru", sanitize_file_name(&name)));
+        if let Err(error) = save_request(&file, &request) {
+            self.set_status(format!("Could not create transient request: {error}"), true);
+            return;
+        }
+        let mut editor = Editor::new(file, request);
+        editor.transient = true;
+        self.editors.push(editor);
+        self.active_tab = Some(self.editors.len() - 1);
+        self.runner_active = false;
+        self.env_editor_active = false;
+        self.sync_selection();
     }
 
     pub(crate) fn cycle_tab(&mut self, direction: isize) {
@@ -452,17 +482,29 @@ impl BrunoApp {
                             });
                         }
                     }
-                    if ui
+                    // The "+" creates a transient request, as in the official
+                    // tab bar; right-click keeps the classic new-item dialog.
+                    let plus = ui
                         .button("")
                         .icon(IconName::Plus)
                         .icon_only()
                         .ghost()
                         .small()
-                        .tooltip(tr("New request"))
-                        .clicked()
-                    {
-                        self.begin_new_item(false);
-                        ui.open_dialog("new-item");
+                        .tooltip(tr("New transient request"))
+                        .response();
+                    if plus.clicked() {
+                        self.new_transient_request();
+                    }
+                    if plus.secondary_clicked() {
+                        ui.context_menu(&plus).children(|ui| {
+                            if ui.menu_item(tr("New request")).clicked() {
+                                self.begin_new_item(false);
+                                ui.open_dialog("new-item");
+                            }
+                            if ui.menu_item(tr("New transient request")).clicked() {
+                                self.new_transient_request();
+                            }
+                        });
                     }
                 });
             ui.column().w_fill().h(1).bg(t.border);

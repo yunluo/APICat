@@ -7,6 +7,88 @@ use crate::tabs::request_tabs;
 use crate::tabs::overflow_tabs;
 use std::collections::HashMap;
 
+/// The saved examples of a request: name, description, status, with Try and
+/// Delete actions. Returns the example index whose Try button was clicked.
+fn examples_tab(ui: &mut Ui<'_>, editor: &mut Editor) -> Option<usize> {
+    let t = ui.theme();
+    if editor.request.examples.is_empty() {
+        ui.column().w_fill().items_center().pt(60.0).gap(8.0).children(|ui| {
+            ui.icon(IconName::Bookmark)
+                .size(28)
+                .text_color(t.muted_foreground);
+            ui.text(tr("No examples yet")).font_bold();
+            ui.text(tr("Send a request and bookmark the response to keep it here."))
+                .muted()
+                .text_sm();
+        });
+        return None;
+    }
+    let mut try_index = None;
+    let mut remove = None;
+    let rows: Vec<(usize, String, String, String, u16, String)> = editor
+        .request
+        .examples
+        .iter()
+        .enumerate()
+        .map(|(index, example)| {
+            (
+                index,
+                example.name.clone(),
+                example.description.clone().unwrap_or_default(),
+                example.request.method.clone(),
+                example.response.status,
+                example.request.url.clone(),
+            )
+        })
+        .collect();
+    ui.scroll().w_fill().h_fill().children(|ui| {
+        for (index, name, description, method, status, url) in rows {
+            ui.row().w_fill().py(4).gap(8).items_center().children(|ui| {
+                ui.text(method.clone())
+                    .mono()
+                    .font_bold()
+                    .text_color(method_color(&t, &method));
+                ui.column().gap(1).children(|ui| {
+                    ui.text(name).font_bold();
+                    if !description.is_empty() {
+                        ui.text(description).text_sm().muted().truncate();
+                    }
+                });
+                ui.spacer();
+                if status > 0 {
+                    ui.text(status.to_string()).text_sm().muted();
+                }
+                if ui
+                    .button(tr("Try"))
+                    .small()
+                    .outline()
+                    .icon(IconName::Send)
+                    .clicked()
+                {
+                    try_index = Some(index);
+                }
+                if ui
+                    .button("")
+                    .icon(IconName::Trash)
+                    .icon_only()
+                    .ghost()
+                    .small()
+                    .tooltip(tr("Delete"))
+                    .clicked()
+                {
+                    remove = Some(index);
+                }
+            });
+            ui.text(url).text_sm().muted().truncate();
+            ui.separator();
+        }
+    });
+    if let Some(index) = remove {
+        editor.request.examples.remove(index);
+    }
+    try_index
+}
+
 /// The color of a method badge. The official app uses its pastel palette for
 /// them, not the loud green and orange of a traffic light.
 pub(crate) fn method_color(theme: &cpui::Theme, method: &str) -> Color {
@@ -519,6 +601,8 @@ pub(crate) fn request_panel(
     // The Params and Headers tables report their Set-as-variable clicks here:
     // (row index, table: 0 = query, 1 = headers).
     let mut set_var_action: Option<(usize, u8)> = None;
+    // The Examples tab reports the example whose Try button fired.
+    let mut try_example_action: Option<usize> = None;
     ui.column().w_fill().h_fill().gap(8).p(10).children(|ui| {
         let tabs = request_tabs(&editor.request);
         // The body type dropdown sits at the right end of the tab row, as in
@@ -768,11 +852,19 @@ pub(crate) fn request_panel(
                     .text_sm();
             }
             10 => settings_tab(ui, editor),
+            12 => {
+                if let Some(index) = examples_tab(ui, editor) {
+                    try_example_action = Some(index);
+                }
+            }
             _ => history_tab(ui, editor, history),
         });
     });
     if let Some((row, table)) = set_var_action {
         return EditorAction::SetAsVariable { row, table };
+    }
+    if let Some(index) = try_example_action {
+        return EditorAction::TryExample(index);
     }
     EditorAction::None
 }
@@ -1398,27 +1490,71 @@ pub(crate) fn auth_field_str(fields: &[KeyValue], key: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Tags as removable chips plus an input that adds on Enter, as the official
+/// TagList does. Commas separate a pasted list.
+fn tags_editor(ui: &mut Ui<'_>, tags: &mut Vec<String>, input: &mut String) {
+    let t = ui.theme();
+    let mut remove: Option<usize> = None;
+    if !tags.is_empty() {
+        ui.row().w_fill().gap(6).items_center().children(|ui| {
+            for (index, tag) in tags.iter().enumerate() {
+                ui.row()
+                    .px(8)
+                    .h(24)
+                    .gap(2)
+                    .items_center()
+                    .rounded(t.radius_sm)
+                    .bg(t.muted)
+                    .children(|ui| {
+                        ui.text(tag.clone()).text_sm();
+                        if ui
+                            .button("")
+                            .icon(IconName::Close)
+                            .icon_only()
+                            .ghost()
+                            .small()
+                            .w(20)
+                            .tooltip(tr("Remove tag"))
+                            .clicked()
+                        {
+                            remove = Some(index);
+                        }
+                    });
+            }
+        });
+    }
+    if let Some(index) = remove {
+        tags.remove(index);
+    }
+    let submitted = ui
+        .text_input(input)
+        .placeholder(tr("Add a tag and press Enter"))
+        .w_fill()
+        .submitted();
+    if submitted {
+        for tag in input.split(',') {
+            let tag = tag.trim().to_string();
+            if !tag.is_empty() && !tags.contains(&tag) {
+                tags.push(tag);
+            }
+        }
+        input.clear();
+    }
+}
+
 pub(crate) fn settings_tab(ui: &mut Ui<'_>, editor: &mut Editor) {
     let t = ui.theme();
     ui.text(tr("Configure request settings for this item."))
         .text_sm()
         .muted();
     ui.text(tr("Tags")).text_sm().muted().font_bold();
-    let mut tags = editor.request.tags.join(", ");
-    ui.row().w_fill().children(|ui| {
-        if ui
-            .text_input(&mut tags)
-            .placeholder(tr("e.g. Production ready"))
-            .w_fill()
-            .changed()
-        {
-            editor.request.tags = tags
-                .split(',')
-                .map(|tag| tag.trim().to_string())
-                .filter(|tag| !tag.is_empty())
-                .collect();
-        }
-    });
+    tags_editor(
+        ui,
+        &mut editor.request.tags,
+        &mut editor.tag_input,
+    );
+    // Folder tags cascade into the request and the runner's filters see the
+    // effective set, so show where the inherited ones come from.
     ui.separator();
     // Label on the left, switch on the right, as in the official pane.
     let mut switch_row = |ui: &mut Ui<'_>, label: &str, hint: &str, value: &mut bool| {

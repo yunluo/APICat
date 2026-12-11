@@ -157,6 +157,8 @@ impl BrunoApp {
         self.input_required_dialog(ui);
         self.set_as_variable_dialog(ui);
         self.global_envs_dialog(ui);
+        self.save_transient_dialog(ui);
+        self.save_example_dialog(ui);
     }
 
     /// Opens the Generate Code dialog for `path`, using the editor's unsaved
@@ -1824,6 +1826,237 @@ impl BrunoApp {
             .collect();
         self.save_global_envs();
         self.set_status("Saved global environment", false);
+    }
+
+    pub(crate) fn save_transient_dialog(&mut self, ui: &mut Ui<'_>) {
+        if !ui.is_dialog_open("save-transient") {
+            return;
+        }
+        if ui.dialog_dismissed("save-transient") {
+            return;
+        }
+        let folders = self.folder_options();
+        let labels: Vec<(usize, String)> = folders
+            .iter()
+            .enumerate()
+            .map(|(index, (_, name))| (index, name.clone()))
+            .collect();
+        let mut save = false;
+        ui.dialog("save-transient")
+            .title(tr("Save transient request"))
+            .children(|ui| {
+                ui.text(tr("Pick where to keep this request. The temp copy is deleted."))
+                    .text_sm()
+                    .muted();
+                ui.row().w_fill().gap(8).items_center().children(|ui| {
+                    ui.row().w(90).children(|ui| {
+                        ui.text(tr("Name")).text_sm();
+                    });
+                    ui.text_input(&mut self.save_transient_name).w_fill();
+                });
+                ui.row().w_fill().gap(8).items_center().children(|ui| {
+                    ui.row().w(90).children(|ui| {
+                        ui.text(tr("Folder")).text_sm();
+                    });
+                    ui.select(&mut self.save_transient_folder, &labels).w_fill();
+                });
+                ui.row().justify_end().gap(8).children(|ui| {
+                    if ui.button(tr("Cancel")).outline().clicked() {
+                        ui.close_dialog("save-transient");
+                    }
+                    if ui
+                        .button(tr("Save"))
+                        .primary()
+                        .icon(IconName::Save)
+                        .clicked()
+                    {
+                        save = true;
+                    }
+                });
+            });
+        if save {
+            self.confirm_save_transient();
+        }
+    }
+
+    /// Opens the save-example dialog for the active editor's last response.
+    pub(crate) fn begin_save_example(&mut self, ui: &mut Ui<'_>) {
+        let Some(editor) = self.active_editor() else {
+            return;
+        };
+        if editor
+            .response
+            .as_ref()
+            .and_then(|run| run.response.as_ref())
+            .is_none()
+        {
+            self.set_status("Send the request first", true);
+            return;
+        }
+        self.example_name = format!("{} example", editor.request.name);
+        self.example_description.clear();
+        ui.open_dialog("save-example");
+    }
+
+    pub(crate) fn save_example_dialog(&mut self, ui: &mut Ui<'_>) {
+        if !ui.is_dialog_open("save-example") {
+            return;
+        }
+        if ui.dialog_dismissed("save-example") {
+            return;
+        }
+        let mut save = false;
+        ui.dialog("save-example")
+            .title(tr("Save as example"))
+            .children(|ui| {
+                ui.row().w_fill().gap(8).items_center().children(|ui| {
+                    ui.row().w(90).children(|ui| {
+                        ui.text(tr("Name")).text_sm();
+                    });
+                    ui.text_input(&mut self.example_name).w_fill();
+                });
+                ui.row().w_fill().gap(8).items_center().children(|ui| {
+                    ui.row().w(90).children(|ui| {
+                        ui.text(tr("Description")).text_sm();
+                    });
+                    ui.text_input(&mut self.example_description).w_fill();
+                });
+                ui.row().justify_end().gap(8).children(|ui| {
+                    if ui.button(tr("Cancel")).outline().clicked() {
+                        ui.close_dialog("save-example");
+                    }
+                    if ui
+                        .button(tr("Save"))
+                        .primary()
+                        .icon(IconName::Save)
+                        .clicked()
+                    {
+                        save = true;
+                    }
+                });
+            });
+        if save {
+            self.confirm_save_example(ui);
+        }
+    }
+
+    /// Stores the current request/response pair on the request's examples.
+    fn confirm_save_example(&mut self, ui: &mut Ui<'_>) {
+        let name = self.example_name.trim().to_string();
+        if name.is_empty() {
+            self.set_status("Enter an example name", true);
+            return;
+        }
+        let description = self.example_description.trim().to_string();
+        let Some(editor) = self.active_editor_mut() else {
+            return;
+        };
+        let Some(run) = editor.response.as_ref() else {
+            return;
+        };
+        let Some(response) = run.response.as_ref() else {
+            return;
+        };
+        let request = &editor.request;
+        let body_content = if matches!(
+            request.body_kind,
+            BodyKind::Json
+                | BodyKind::Text
+                | BodyKind::Xml
+                | BodyKind::Sparql
+                | BodyKind::Graphql
+        ) {
+            Some(request.body_text.clone())
+        } else {
+            None
+        };
+        let body_form = if matches!(
+            request.body_kind,
+            BodyKind::FormUrlEncoded | BodyKind::MultipartForm | BodyKind::File
+        ) {
+            request.body_form.clone()
+        } else {
+            Vec::new()
+        };
+        let content_type = response
+            .headers
+            .iter()
+            .find(|(header, _)| header.eq_ignore_ascii_case("content-type"))
+            .map(|(_, value)| value.clone())
+            .unwrap_or_default();
+        let body_type = if content_type.contains("json") {
+            "json".to_string()
+        } else if content_type.contains("xml") || content_type.contains("html") {
+            "xml".to_string()
+        } else {
+            "text".to_string()
+        };
+        editor.request.examples.push(bruno_core::RequestExample {
+            name,
+            description: if description.is_empty() {
+                None
+            } else {
+                Some(description)
+            },
+            request: bruno_core::ExampleRequest {
+                url: request.url.clone(),
+                method: request.method.to_ascii_lowercase(),
+                mode: if request.body_kind == BodyKind::None {
+                    None
+                } else {
+                    Some(request.body_kind.token().to_string())
+                },
+                query: request.query.clone(),
+                headers: request.headers.clone(),
+                body_text: body_content,
+                body_form,
+            },
+            response: bruno_core::ExampleResponse {
+                status: response.status,
+                status_text: response.status_text.clone(),
+                headers: response
+                    .headers
+                    .iter()
+                    .map(|(key, value)| KeyValue::new(key.clone(), value.clone()))
+                    .collect(),
+                body_type,
+                body: response.text.clone(),
+            },
+        });
+        ui.close_dialog("save-example");
+        self.set_status("Example saved; Ctrl+S writes the request file", false);
+    }
+
+    fn confirm_save_transient(&mut self) {
+        let name = self.save_transient_name.trim().to_string();
+        if name.is_empty() {
+            self.set_status("Enter a name for the request", true);
+            return;
+        }
+        let folders = self.folder_options();
+        let Some((dir, _)) = folders.get(self.save_transient_folder.min(folders.len() - 1)) else {
+            return;
+        };
+        let path = dir.join(format!("{}.bru", sanitize_file_name(&name)));
+        if path.exists() {
+            self.set_status(format!("Already exists: {}", path.display()), true);
+            return;
+        }
+        let Some(index) = self.active_tab else {
+            return;
+        };
+        let mut request = self.editors[index].request.clone();
+        request.name = name.clone();
+        match save_request(&path, &request) {
+            Ok(()) => {
+                // Closing the transient tab also deletes its temp file.
+                self.close_tab_now(index);
+                self.reload_collection();
+                self.open_request(path);
+                self.set_status(format!("Saved {name}"), false);
+            }
+            Err(error) => self.set_status(format!("Could not save request: {error}"), true),
+        }
     }
 }
 
