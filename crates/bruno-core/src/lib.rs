@@ -6,7 +6,8 @@
 pub mod auth;
 pub mod assertion;
 pub mod body;
-pub mod bru;pub mod bulk;
+pub mod bru;
+pub mod bulk;
 pub mod codegen;
 pub mod collection;
 pub mod cookies;

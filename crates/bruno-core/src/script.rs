@@ -135,10 +135,13 @@ pub fn run(
         cwd: cwd.to_string(),
     };
     let input_json = serde_json::to_string(&input)?;
+    // The script runs between the prelude and the epilogue, so the epilogue
+    // snapshots the request after the script could change it.
     let source = format!(
-        "const __bruno_input = {input_json};\n{}\n{}\nJSON.stringify(__bruno_out)",
+        "const __bruno_input = {input_json};\n{}\n{}\n{}\nJSON.stringify(__bruno_out)",
         prelude(),
-        script
+        script,
+        epilogue()
     );
     // Boa's parser and VM are recursive. The Windows main thread has a 1 MB stack by
     // default, so evaluate scripts on a thread with headroom instead of risking a crash.
@@ -387,7 +390,17 @@ globalThis.__bruno_out = {
   } catch (error) {
     out.errors.push(String(error && error.message || error));
   }
-  out.request = {
+})();
+"#
+}
+
+/// Runs after the script: the request it leaves behind is the one the script
+/// changed. While this snapshot ran before the script, `req.setHeader`,
+/// `req.setUrl`, `req.setMethod` and `req.setBody` had no effect.
+fn epilogue() -> &'static str {
+    r#"
+(function () {
+  __bruno_out.request = {
     method: req.method,
     url: req.url,
     headers: Object.keys(req.headers).map((k) => [k, req.headers[k]]),
@@ -444,6 +457,22 @@ bru.setVar("token", "abc");
         )
         .unwrap();
         assert!(out.tests[0].passed, "{:?}", out.tests);
+    }
+
+    #[test]
+    fn returns_the_request_the_script_changed() {
+        // The snapshot of `req` runs after the script, so its changes survive.
+        let script = r#"
+req.setHeader("X-Trace", "1");
+req.setUrl("https://example.com/other");
+req.setBody("a=1");
+"#;
+        let out =
+            run(script, &request(), None, &Vars::new(), &ScriptGlobals::default(), ".").unwrap();
+        let request = out.request.expect("the script's request is returned");
+        assert_eq!(request.url, "https://example.com/other");
+        assert_eq!(request.body, "a=1");
+        assert_eq!(request.headers, vec![("X-Trace".to_string(), "1".to_string())]);
     }
 
     #[test]

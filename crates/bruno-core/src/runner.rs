@@ -726,7 +726,7 @@ fn execute_request(
         method: request.method.clone(),
         url: vars::interpolate(&request.url, &vars),
         headers: effective_headers(collection, &chain, request, &vars),
-        body: vars::interpolate(&request.body_text, &vars),
+        body: script_body_text(request, &vars),
     };
     let pre_script = inherited_scripts(collection, &chain, |d| &d.script_pre, &request.script_pre);
     for source in &pre_script {
@@ -1550,6 +1550,46 @@ fn upsert_header(headers: &mut Vec<(String, String)>, name: &str, value: &str) {
     }
 }
 
+/// The body a pre-request script starts from: the text of a text body, or
+/// the encoded pairs of a form body. A form body must not show the text of
+/// an earlier JSON body here.
+fn script_body_text(request: &Request, vars: &Vars) -> String {
+    match request.body_kind {
+        BodyKind::Json | BodyKind::Text | BodyKind::Xml | BodyKind::Sparql => {
+            vars::interpolate(&request.body_text, vars)
+        }
+        BodyKind::FormUrlEncoded => form_body_text(&request.body_form, vars),
+        BodyKind::MultipartForm | BodyKind::File | BodyKind::None => String::new(),
+    }
+}
+
+/// The text a text body sends: the one a pre-request script set with
+/// `req.setBody`, or else the request's own.
+fn text_body_text(request: &Request, vars: &Vars, script_body: &str) -> String {
+    if script_body.is_empty() {
+        vars::interpolate(&request.body_text, vars)
+    } else {
+        script_body.to_string()
+    }
+}
+
+/// The enabled rows of a form body as the `a=1&b=2` string that goes out.
+fn form_body_text(rows: &[KeyValue], vars: &Vars) -> String {
+    let pairs: Vec<(String, String)> = rows
+        .iter()
+        .filter(|row| row.enabled && !row.key.is_empty())
+        .map(|row| {
+            (
+                vars::interpolate(&row.key, vars),
+                vars::interpolate(&row.value, vars),
+            )
+        })
+        .collect();
+    url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(pairs)
+        .finish()
+}
+
 fn build_body(
     request: &Request,
     vars: &Vars,
@@ -1559,53 +1599,34 @@ fn build_body(
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     let body = match request.body_kind {
         BodyKind::None => return Ok(None),
-        BodyKind::Json => {
-            let text = if script_body.is_empty() {
-                vars::interpolate(&request.body_text, vars)
+        // A pre-request script's `req.setBody` replaces the text, whatever the
+        // body type. A body the script left alone is the request's own text.
+        BodyKind::Json => (
+            PreparedBody::Text(text_body_text(request, vars, script_body).into_bytes()),
+            Some("application/json".to_string()),
+        ),
+        BodyKind::Text => (
+            PreparedBody::Text(text_body_text(request, vars, script_body).into_bytes()),
+            Some("text/plain".to_string()),
+        ),
+        BodyKind::Xml => (
+            PreparedBody::Text(text_body_text(request, vars, script_body).into_bytes()),
+            Some("application/xml".to_string()),
+        ),
+        BodyKind::Sparql => (
+            PreparedBody::Text(text_body_text(request, vars, script_body).into_bytes()),
+            Some("application/sparql-query".to_string()),
+        ),
+        BodyKind::FormUrlEncoded => {
+            let encoded = form_body_text(&request.body_form, vars);
+            // A pre-request script's `req.setBody("a=1&b=2")` replaces the
+            // pairs, as it replaces a JSON body. The script starts from the
+            // encoded pairs, so leaving the body alone sends them unchanged.
+            let encoded = if script_body.is_empty() {
+                encoded
             } else {
                 script_body.to_string()
             };
-            (
-                PreparedBody::Text(text.into_bytes()),
-                Some("application/json".to_string()),
-            )
-        }
-        BodyKind::Text => {
-            let text = vars::interpolate(&request.body_text, vars);
-            (
-                PreparedBody::Text(text.into_bytes()),
-                Some("text/plain".to_string()),
-            )
-        }
-        BodyKind::Xml => {
-            let text = vars::interpolate(&request.body_text, vars);
-            (
-                PreparedBody::Text(text.into_bytes()),
-                Some("application/xml".to_string()),
-            )
-        }
-        BodyKind::Sparql => {
-            let text = vars::interpolate(&request.body_text, vars);
-            (
-                PreparedBody::Text(text.into_bytes()),
-                Some("application/sparql-query".to_string()),
-            )
-        }
-        BodyKind::FormUrlEncoded => {
-            let pairs: Vec<(String, String)> = request
-                .body_form
-                .iter()
-                .filter(|row| row.enabled && !row.key.is_empty())
-                .map(|row| {
-                    (
-                        vars::interpolate(&row.key, vars),
-                        vars::interpolate(&row.value, vars),
-                    )
-                })
-                .collect();
-            let encoded = url::form_urlencoded::Serializer::new(String::new())
-                .extend_pairs(pairs)
-                .finish();
             (
                 PreparedBody::Text(encoded.into_bytes()),
                 Some("application/x-www-form-urlencoded".to_string()),
@@ -2169,6 +2190,71 @@ mod tests {
 
     fn actual_string(text: &str) -> Actual {
         Actual::value(text.to_string(), JsonKind::String)
+    }
+
+    /// The text and the content type `build_body` sends for a request.
+    fn sent_text(request: &Request, vars: &Vars, script_body: &str) -> (String, Option<String>) {
+        let (body, content_type) = build_body(request, vars, Path::new("."), script_body)
+            .expect("body")
+            .expect("a body is sent");
+        let PreparedBody::Text(bytes) = body else {
+            panic!("the body is sent as text");
+        };
+        (String::from_utf8(bytes).expect("utf-8"), content_type)
+    }
+
+    #[test]
+    fn a_form_body_is_the_encoded_pairs_unless_a_script_replaces_it() {
+        let mut request = Request::new("Post form", "POST");
+        request.body_kind = BodyKind::FormUrlEncoded;
+        // Text left over from an earlier JSON body must not leak anywhere.
+        request.body_text = r#"{"stale": true}"#.to_string();
+        request.body_form = vec![
+            KeyValue::new("title", "{{title}}"),
+            KeyValue::new("a&b", "c=d e"),
+            KeyValue::new("off", "not sent"),
+        ];
+        request.body_form[2].enabled = false;
+        let mut vars = Vars::new();
+        vars.insert("title", "a title");
+
+        // A pre-request script sees the pairs, not the stale JSON text.
+        let pairs = script_body_text(&request, &vars);
+        assert_eq!(pairs, "title=a+title&a%26b=c%3Dd+e");
+        // Without a script body, and with the pairs the script read and left alone.
+        for script_body in ["", pairs.as_str()] {
+            let (sent, content_type) = sent_text(&request, &vars, script_body);
+            assert_eq!(sent, pairs);
+            assert_eq!(
+                content_type.as_deref(),
+                Some("application/x-www-form-urlencoded")
+            );
+        }
+        // `req.setBody("grant_type=client_credentials")` replaces the pairs.
+        let (sent, _) = sent_text(&request, &vars, "grant_type=client_credentials");
+        assert_eq!(sent, "grant_type=client_credentials");
+    }
+
+    #[test]
+    fn a_text_body_a_script_sets_replaces_the_stored_one() {
+        for (kind, content_type) in [
+            (BodyKind::Json, "application/json"),
+            (BodyKind::Text, "text/plain"),
+            (BodyKind::Xml, "application/xml"),
+            (BodyKind::Sparql, "application/sparql-query"),
+        ] {
+            let mut request = Request::new("Body", "POST");
+            request.body_kind = kind;
+            request.body_text = "stored".to_string();
+            let vars = Vars::new();
+
+            let (sent, type_of) = sent_text(&request, &vars, "");
+            assert_eq!(sent, "stored");
+            assert_eq!(type_of.as_deref(), Some(content_type));
+
+            let (sent, _) = sent_text(&request, &vars, "set by the script");
+            assert_eq!(sent, "set by the script");
+        }
     }
 
     /// Collection > Folder (Basic) > Request, for the inheritance tests.

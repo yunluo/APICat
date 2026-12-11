@@ -6,6 +6,13 @@ info:
 http:
   method: POST
   url: "{{host}}/post"
+  body:
+    type: form-urlencoded
+    data:
+      - name: title
+        value: '{{title}}'
+      - name: body
+        value: Created from a collection file
   auth: inherit
 
 runtime:

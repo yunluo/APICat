@@ -342,6 +342,8 @@ pub(crate) fn strip_blank_rows(request: &mut Request) {
         &mut request.headers,
         &mut request.vars_pre,
         &mut request.vars_post,
+        // The form bodies use the same table, with the same blank row.
+        &mut request.body_form,
     ] {
         while rows
             .last()
