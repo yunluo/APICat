@@ -267,13 +267,12 @@ enum SendMessage {
 
 /// A finished background git job.
 enum GitJob {
-    /// Status, recent log, branches and conflicts; `None` status means the
-    /// folder is not a repo.
+    /// Status, recent log and conflicts; `None` status means the folder is
+    /// not a repo.
     Refreshed(
         Result<
             (
                 Option<git::GitStatus>,
-                Vec<String>,
                 Vec<String>,
                 Vec<String>,
             ),
@@ -398,14 +397,10 @@ struct BrunoApp {
     git_busy: bool,
     git_loaded: bool,
     git_rx: Option<Receiver<GitJob>>,
-    /// The local branches of the repository, for the branch picker.
-    git_branches: Vec<String>,
     /// The file whose changes the git panel shows.
     git_diff_file: Option<String>,
     /// The diff of that file.
     git_diff: String,
-    /// The name of a new branch, typed in the git panel.
-    git_new_branch: String,
     /// The file whose changes the user is about to throw away.
     pending_discard: Option<String>,
     /// The files with an unresolved merge conflict.
@@ -586,10 +581,8 @@ impl BrunoApp {
             git_busy: false,
             git_loaded: false,
             git_rx: None,
-            git_branches: Vec::new(),
             git_diff_file: None,
             git_diff: String::new(),
-            git_new_branch: String::new(),
             pending_discard: None,
             git_conflicts: Vec::new(),
             settings_target: None,

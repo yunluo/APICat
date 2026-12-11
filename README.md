@@ -41,7 +41,7 @@ APICat is a Rust API client compatible with [Bruno](https://www.usebruno.com/)'s
 - **响应高亮与格式切换**：JSON/XML/HTML/JavaScript 响应语法高亮，JSON/XML/HTML/JavaScript/Raw/Hex/Base64 格式可切换；按需求只保留源码视图，不再提供渲染预览。
 - **环境管理**：环境对话框中新建、重命名、删除环境并直接编辑其变量。
 - **导入与导出**：Postman v2.1 集合、Postman 环境、Insomnia v4/v5 与 OpenAPI 3 / Swagger 2（本地文件或 URL）导入为 YAML 集合；集合可导出为 Postman v2.1、OpenAPI 3 YAML 或单文件 HTML 文档。
-- **Git**：查看分支与变更文件、暂存、提交、拉取、推送（调用系统 git 客户端）。
+- **Git**：查看变更文件、暂存、提交、获取（fetch）、拉取、推送（调用系统 git 客户端）。
 - **三语界面**：简体中文 / 繁體中文 / English（默认跟随系统，偏好设置可切换）。
 - **本地优先**：无需账号、无需云端；历史和最近集合仅保存在本机用户目录。
 - **HTTPS 忽略证书校验**：内网自签名证书或主机名不匹配的 HTTPS 请求可直接发送（不校验证书链与主机名）；客户端证书支持 PFX 与 PKCS#8 PEM（按域名选择）。HTTP/2 支持 h2c 与 TLS。
@@ -107,7 +107,7 @@ cargo run -p bruno-gui -- examples\demo-collection
 - 偏好设置：外观（跟随系统/浅色/深色）、浅色与深色主题选择、新建主题文件、导入 VS Code 配色、正文字号、默认布局、自动保存、清空历史、快捷键编辑，以右侧面板打开，分区沿左侧竖向排列。
 - 状态栏：请求状态、环境、请求数、布局切换（左右/上下）、版本号。
 - 快捷键：`Ctrl+S` 保存、`Ctrl+N` 新建请求、`Ctrl+Enter` 发送、`Ctrl+W` 关闭标签、`Ctrl+Tab` / `Ctrl+Shift+Tab` 切换标签、`Ctrl+K` 全局搜索、`Ctrl+,` 偏好设置；完整清单与改键见偏好设置的「快捷键」页。
-- Git 面板：分支下拉切换与新建分支、变更文件逐个暂存/撤销暂存/丢弃（丢弃需确认）、点击文件查看该文件的 diff（增删行着色），冲突文件会在顶部提示。
+- Git 面板：显示变更文件，逐个暂存/撤销暂存/丢弃（丢弃需确认）、点击文件查看该文件的 diff（增删行着色），获取 / 拉取 / 推送，冲突文件会在顶部提示；分支管理不在这里做，面板只显示当前分支。
 - 发送请求在后台线程执行，UI 不会卡住；结果会写入本地历史。
 
 ### 自定义主题
@@ -309,7 +309,7 @@ MIT，见 [LICENSE](LICENSE)。
 - **Response highlighting and formats**: JSON/XML/HTML/JavaScript responses are syntax highlighted, with JSON/XML/HTML/JavaScript/Raw/Hex/Base64 formats. Only the source view remains; rendered previews were intentionally removed.
 - **Environment management**: create, rename and delete environments and edit their variables in the environments dialog.
 - **Import and export**: Postman v2.1 collections, Postman environments, Insomnia v4/v5 and OpenAPI 3 / Swagger 2 (local file or URL) import as YAML collections; a collection exports to Postman v2.1, OpenAPI 3 YAML or a single-file HTML documentation page.
-- **Git**: branch, changed files, stage, commit, pull and push via the system git client.
+- **Git**: changed files, stage, commit, fetch, pull and push via the system git client.
 - **Three languages**: 简体中文 / 繁體中文 / English (follows the system by default; switch in Preferences).
 - **Local-first**: no account or cloud; history lives only on your machine.
 - **HTTPS ignores certificate validation**: intranet requests with self-signed certificates or hostname mismatches work directly (certificate chain and hostname are not verified); client certificates support PFX and PKCS#8 PEM, selected by domain. HTTP/2 works over TLS and cleartext h2c.
@@ -364,7 +364,7 @@ Starting without an argument shows a welcome page with an open button and recent
 - Preferences: appearance (system/light/dark), light and dark theme pickers, new theme file, VS Code theme import, text size, default layout, automatic saving, clear history, key bindings editor, in a side panel with the sections listed down the left.
 - Status bar: request status, environment, request count, layout toggle (side-by-side / stacked), version.
 - Shortcuts: `Ctrl+S` save, `Ctrl+N` new request, `Ctrl+Enter` send, `Ctrl+W` close tab, `Ctrl+Tab` / `Ctrl+Shift+Tab` switch tabs, `Ctrl+K` global search, `Ctrl+,` preferences. The preferences page lists them all and lets you rebind them.
-- Git panel: a branch picker that switches or creates branches, per-file stage / unstage / discard (discard asks first), a diff of the clicked file with the added and removed lines in colour, and a warning listing the files with unresolved conflicts.
+- Git panel: the changed files with per-file stage / unstage / discard (discard asks first), a diff of the clicked file with the added and removed lines in colour, fetch / pull / push, and a warning listing the files with unresolved conflicts. Branches are not managed here; the panel only shows the current one.
 - Sends run on a background thread and repaint when finished; results are recorded in local history.
 
 ### Custom themes

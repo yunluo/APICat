@@ -21,14 +21,13 @@ impl BrunoApp {
         self.git_rx = Some(receiver);
         std::thread::spawn(move || {
             let result = if !git::is_repo(&root) {
-                Ok((None, Vec::new(), Vec::new(), Vec::new()))
+                Ok((None, Vec::new(), Vec::new()))
             } else {
                 match git::status(&root) {
                     Ok(status) => {
                         let log = git::recent_log(&root, 5).unwrap_or_default();
-                        let branches = git::branches(&root).unwrap_or_default();
                         let conflicts = git::conflicts(&root).unwrap_or_default();
-                        Ok((Some(status), log, branches, conflicts))
+                        Ok((Some(status), log, conflicts))
                     }
                     Err(error) => Err(error.to_string()),
                 }
@@ -88,17 +87,15 @@ impl BrunoApp {
                 self.git_rx = None;
                 self.git_busy = false;
                 match result {
-                    Ok((status, log, branches, conflicts)) => {
+                    Ok((status, log, conflicts)) => {
                         self.git_status = status;
                         self.git_log = log;
-                        self.git_branches = branches;
                         self.git_conflicts = conflicts;
                         self.git_error = None;
                     }
                     Err(error) => {
                         self.git_status = None;
                         self.git_log.clear();
-                        self.git_branches.clear();
                         self.git_conflicts.clear();
                         self.git_error = Some(error);
                     }
@@ -149,7 +146,8 @@ impl BrunoApp {
         }
     }
 
-    /// The git dialog: status, changed files, staging, commit, push, pull.
+    /// The git dialog: status, changed files, staging, commit, fetch, pull
+    /// and push. Branches are not managed here.
     pub(crate) fn git_dialog(&mut self, ui: &mut Ui<'_>) {
         if !ui.is_dialog_open("git") {
             self.git_status = None;
@@ -181,45 +179,13 @@ impl BrunoApp {
             let git_status = self.git_status.clone();
             match git_status {
                 Some(status) => {
-                    // The branch row: the current branch, a picker for the
-                    // others and a field for a new one.
+                    // The branch row: the current branch and how far it is
+                    // from its remote. Branches are managed outside the app.
                     ui.row().w_fill().gap(8).items_center().children(|ui| {
                         ui.icon(IconName::GitBranch)
                             .size(14)
                             .text_color(t.muted_foreground);
-                        let branches = self.git_branches.clone();
-                        let current = status.branch.clone();
-                        let (_, trigger) = ui
-                            .row()
-                            .px(8)
-                            .h(28)
-                            .gap(4)
-                            .items_center()
-                            .rounded(t.radius_sm)
-                            .hover(|style| style.bg(t.muted))
-                            .children_with_response(|ui| {
-                                ui.text(current.clone()).mono();
-                                ui.icon(IconName::ChevronDown)
-                                    .size(12)
-                                    .text_color(t.muted_foreground);
-                            });
-                        ui.dropdown_menu(&trigger).children(|ui| {
-                            for branch in &branches {
-                                let marker = if *branch == current { "✓  " } else { "" };
-                                if ui
-                                    .menu_item(format_args!("{marker}{branch}"))
-                                    .clicked()
-                                {
-                                    let branch = branch.clone();
-                                    let root = root.clone();
-                                    self.start_git_job(ui.waker(), "checkout", move || {
-                                        git::switch_branch(&root, &branch)
-                                            .map(|_| String::new())
-                                            .map_err(|e| e.to_string())
-                                    });
-                                }
-                            }
-                        });
+                        ui.text(status.branch.clone()).mono();
                         if status.ahead > 0 {
                             ui.text(format_args!("↑{}", status.ahead))
                                 .text_sm()
@@ -242,27 +208,6 @@ impl BrunoApp {
                             .clicked()
                         {
                             self.refresh_git(ui.waker());
-                        }
-                    });
-                    ui.row().w_fill().gap(6).items_center().children(|ui| {
-                        ui.text_input(&mut self.git_new_branch)
-                            .placeholder(tr("New branch"))
-                            .w(180);
-                        if ui
-                            .button(tr("Create and switch"))
-                            .small()
-                            .outline()
-                            .disabled(self.git_busy || self.git_new_branch.trim().is_empty())
-                            .clicked()
-                        {
-                            let name = self.git_new_branch.trim().to_string();
-                            self.git_new_branch.clear();
-                            let root = root.clone();
-                            self.start_git_job(ui.waker(), "branch", move || {
-                                git::create_branch(&root, &name)
-                                    .map(|_| String::new())
-                                    .map_err(|e| e.to_string())
-                            });
                         }
                     });
                     ui.separator();
@@ -432,6 +377,22 @@ impl BrunoApp {
                             });
                         }
                         ui.spacer();
+                        // Fetch only brings the remote's state down, so the
+                        // ahead/behind counts are right without touching the
+                        // working tree; the status reloads once it is done.
+                        if ui
+                            .button(tr("Fetch"))
+                            .small()
+                            .outline()
+                            .icon(IconName::Cloud)
+                            .disabled(self.git_busy)
+                            .clicked()
+                        {
+                            self.start_git_job(ui.waker(), "fetch", {
+                                let root = root.clone();
+                                move || git::fetch(&root).map_err(|e| e.to_string())
+                            });
+                        }
                         if ui
                             .button(tr("Pull"))
                             .small()

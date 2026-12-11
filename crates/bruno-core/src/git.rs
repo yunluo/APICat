@@ -155,42 +155,16 @@ pub fn pull(root: &Path) -> Result<String> {
     run(root, &["pull", "--no-rebase"])
 }
 
+/// Fetches the remote's branches without merging them, which brings the
+/// ahead/behind counts up to date.
+pub fn fetch(root: &Path) -> Result<String> {
+    run(root, &["fetch"])
+}
+
 /// The last `count` commits, one `hash subject` per line.
 pub fn recent_log(root: &Path, count: usize) -> Result<Vec<String>> {
     let text = run(root, &["log", "--oneline", &format!("-{count}")])?;
     Ok(text.lines().map(str::to_string).collect())
-}
-
-/// The local branches, the current one first.
-pub fn branches(root: &Path) -> Result<Vec<String>> {
-    let text = run(
-        root,
-        &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
-    )?;
-    Ok(text
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(str::to_string)
-        .collect())
-}
-
-/// Switches to another branch.
-pub fn switch_branch(root: &Path, branch: &str) -> Result<()> {
-    let branch = branch.trim();
-    if branch.is_empty() {
-        return Err(anyhow!("the branch name is empty"));
-    }
-    run(root, &["checkout", branch]).map(|_| ())
-}
-
-/// Creates a branch and switches to it.
-pub fn create_branch(root: &Path, branch: &str) -> Result<()> {
-    let branch = branch.trim();
-    if branch.is_empty() {
-        return Err(anyhow!("the branch name is empty"));
-    }
-    run(root, &["checkout", "-b", branch]).map(|_| ())
 }
 
 /// The diff of one file against the index: the unstaged changes, or the
@@ -318,32 +292,6 @@ mod tests {
         let log = recent_log(&dir, 5).expect("log");
         assert_eq!(log.len(), 1);
         assert!(log[0].ends_with("first commit"));
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn branches_can_be_listed_created_and_switched() {
-        if !git_available() {
-            return;
-        }
-        let dir = temp_repo();
-        let file = dir.join("notes.txt");
-        std::fs::write(&file, "hello").expect("write");
-        stage_all(&dir).expect("stage");
-        commit(&dir, "first commit").expect("commit");
-
-        let list = branches(&dir).expect("branches");
-        assert_eq!(list.len(), 1);
-        let initial = list[0].clone();
-
-        create_branch(&dir, "feature").expect("create");
-        // The list is in name order, so the current branch is read from the
-        // status instead.
-        assert_eq!(status(&dir).expect("status").branch, "feature");
-        assert!(branches(&dir).expect("branches").contains(&"feature".to_string()));
-
-        switch_branch(&dir, &initial).expect("switch back");
-        assert_eq!(status(&dir).expect("status").branch, initial);
         std::fs::remove_dir_all(&dir).ok();
     }
 
