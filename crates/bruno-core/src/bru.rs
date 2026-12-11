@@ -573,8 +573,12 @@ pub fn parse_request(text: &str) -> Request {
         };
         let active = AuthMode::from_token(&selected);
         for (token, fields) in &auth_blocks {
-            if AuthMode::from_token(token) == active && token == &selected {
-                req.auth_fields = fields.clone();
+            if token == &selected {
+                let mut fields = fields.clone();
+                if active == AuthMode::Oauth1 {
+                    normalize_oauth1_fields(&mut fields);
+                }
+                req.auth_fields = fields;
             }
         }
         req.auth_mode = active;
@@ -582,9 +586,14 @@ pub fn parse_request(text: &str) -> Request {
             .into_iter()
             .filter(|(token, _)| token != &selected)
             .collect();
+    } else if !auth_token.is_empty() {
+        // A selector without a block, such as the `auth { mode: none }` this
+        // app writes for "No Auth": keep the selected mode, so `none` still
+        // opts the request out of the collection and folder auth.
+        req.auth_mode = AuthMode::from_token(&auth_token);
     } else {
         // No auth anywhere: Bruno requests inherit collection and folder
-        // auth unless they opt out with auth: none.
+        // auth.
         req.auth_mode = AuthMode::Inherit;
     }
     if req.name.is_empty() {
@@ -603,6 +612,28 @@ fn parse_bool(value: &str) -> Option<bool> {
         "true" | "yes" | "1" => Some(true),
         "false" | "no" | "0" => Some(false),
         _ => None,
+    }
+}
+
+/// Renames OAuth1 field keys to the official `.bru` spellings, so requests
+/// written by older releases of this app (camelCase) open filled-in and the
+/// editor, the runner and the writers all share one set of keys.
+fn normalize_oauth1_fields(fields: &mut [KeyValue]) {
+    const RENAMES: [(&str, &str); 6] = [
+        ("consumerKey", "consumer_key"),
+        ("consumerSecret", "consumer_secret"),
+        ("accessToken", "access_token"),
+        ("accessTokenSecret", "token_secret"),
+        ("signatureMethod", "signature_method"),
+        ("placement", "add_params_to"),
+    ];
+    for field in fields {
+        if let Some((_, to)) = RENAMES.iter().find(|(from, _)| field.key == *from) {
+            field.key = to.to_string();
+        }
+        if field.key == "add_params_to" && field.value == "query" {
+            field.value = "queryparams".to_string();
+        }
     }
 }
 
@@ -652,7 +683,11 @@ pub fn parse_defaults(text: &str) -> RequestDefaults {
         let active = AuthMode::from_token(&selected);
         for (token, fields) in &auth_blocks {
             if token == &selected {
-                defaults.auth_fields = fields.clone();
+                let mut fields = fields.clone();
+                if active == AuthMode::Oauth1 {
+                    normalize_oauth1_fields(&mut fields);
+                }
+                defaults.auth_fields = fields;
             }
         }
         defaults.auth_mode = active;
@@ -1419,6 +1454,40 @@ mod tests {
         let request = parse_request(text);
         assert_eq!(request.auth_mode, AuthMode::Inherit);
         assert!(request.auth_fields.is_empty());
+    }
+
+    #[test]
+    fn a_request_without_auth_stays_without_auth() {
+        // "No Auth" must survive the round trip: it opts the request out of
+        // the collection and folder auth at send time.
+        let text = "meta {\n  name: X\n  type: http\n}\n\nget {\n  url: {{host}}/json\n  body: none\n  auth: none\n}\n";
+        let request = parse_request(text);
+        assert_eq!(request.auth_mode, AuthMode::None);
+        assert!(request.auth_fields.is_empty());
+        // And the selector the writer emits round-trips as well.
+        assert!(write_request(&request).contains("auth: none"));
+    }
+
+    #[test]
+    fn official_oauth1_field_spellings_are_read() {
+        // Official Bruno writes snake_case keys in `auth:oauth1` (upstream
+        // bruToJson.js); the request must open with the values in place.
+        let text = "meta {\n  name: X\n  type: http\n}\n\nget {\n  url: {{host}}/json\n  body: none\n  auth: oauth1\n}\n\nauth:oauth1 {\n  consumer_key: ck\n  consumer_secret: cs\n  access_token: at\n  token_secret: ts\n  signature_method: HMAC-SHA256\n  add_params_to: header\n}\n";
+        let request = parse_request(text);
+        assert_eq!(request.auth_mode, AuthMode::Oauth1);
+        let field = |key: &str| {
+            request
+                .auth_fields
+                .iter()
+                .find(|field| field.key == key)
+                .map(|field| field.value.as_str())
+        };
+        assert_eq!(field("consumer_key"), Some("ck"));
+        assert_eq!(field("consumer_secret"), Some("cs"));
+        assert_eq!(field("access_token"), Some("at"));
+        assert_eq!(field("token_secret"), Some("ts"));
+        assert_eq!(field("signature_method"), Some("HMAC-SHA256"));
+        assert_eq!(field("add_params_to"), Some("header"));
     }
 
     #[test]

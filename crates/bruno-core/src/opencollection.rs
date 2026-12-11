@@ -158,6 +158,20 @@ fn field_present(fields: &[KeyValue], key: &str) -> bool {
         .any(|field| field.key.eq_ignore_ascii_case(key))
 }
 
+/// Reads the first spelling that carries a value, for fields stored under
+/// either the YAML camelCase or the official `.bru` snake_case key.
+fn field_any(fields: &[KeyValue], keys: &[&str]) -> String {
+    keys.iter()
+        .find_map(|key| {
+            fields
+                .iter()
+                .find(|field| field.key.eq_ignore_ascii_case(key))
+                .map(|field| field.value.clone())
+                .filter(|value| !value.is_empty())
+        })
+        .unwrap_or_default()
+}
+
 fn parse_bool_field(fields: &[KeyValue], key: &str) -> Option<bool> {
     match field(fields, key).trim().to_ascii_lowercase().as_str() {
         "true" | "1" | "yes" => Some(true),
@@ -1099,21 +1113,32 @@ fn parse_auth_value(value: Option<&Value>, mode: &mut AuthMode, fields: &mut Vec
                 }
                 "oauth1" => {
                     *mode = AuthMode::Oauth1;
-                    for key in [
-                        "consumerKey",
-                        "consumerSecret",
-                        "accessToken",
-                        "accessTokenSecret",
-                        "callbackUrl",
-                        "verifier",
-                        "signatureMethod",
-                        "timestamp",
-                        "nonce",
-                        "version",
-                        "realm",
-                        "placement",
+                    // Normalized to the official `.bru` spellings, so the
+                    // editor and the runner see one set of keys regardless
+                    // of the source format.
+                    for (yaml_key, bru_key) in [
+                        ("consumerKey", "consumer_key"),
+                        ("consumerSecret", "consumer_secret"),
+                        ("accessToken", "access_token"),
+                        ("accessTokenSecret", "token_secret"),
+                        ("callbackUrl", "callbackUrl"),
+                        ("verifier", "verifier"),
+                        ("signatureMethod", "signature_method"),
+                        ("timestamp", "timestamp"),
+                        ("nonce", "nonce"),
+                        ("version", "version"),
+                        ("realm", "realm"),
                     ] {
-                        push(fields, key);
+                        if let Some(value) = str_at(auth, yaml_key) {
+                            fields.push(KeyValue::new(bru_key, value));
+                        }
+                    }
+                    if let Some(placement) = str_at(auth, "placement") {
+                        let placement = match placement {
+                            "query" => "queryparams",
+                            other => other,
+                        };
+                        fields.push(KeyValue::new("add_params_to", placement));
                     }
                     if let Some(private_key) = auth.get("privateKey") {
                         if let Value::Mapping(key) = private_key {
@@ -1332,21 +1357,37 @@ fn write_auth(section: &mut Mapping, mode: AuthMode, fields: &[KeyValue]) {
             }
         }
         AuthMode::Oauth1 => {
-            for key in [
-                "consumerKey",
-                "consumerSecret",
-                "accessToken",
+            // The fields live under the official `.bru` spellings since the
+            // normalization on parse; the YAML side keeps camelCase.
+            let put_any = |auth: &mut Mapping, yaml_key: &str, sources: &[&str]| {
+                let value = field_any(fields, sources);
+                if !value.is_empty() {
+                    set_str(auth, yaml_key, &value);
+                }
+            };
+            put_any(&mut auth, "consumerKey", &["consumer_key", "consumerKey"]);
+            put_any(&mut auth, "consumerSecret", &["consumer_secret", "consumerSecret"]);
+            put_any(&mut auth, "accessToken", &["access_token", "accessToken"]);
+            put_any(
+                &mut auth,
                 "accessTokenSecret",
-                "callbackUrl",
-                "verifier",
+                &["token_secret", "accessTokenSecret"],
+            );
+            put_any(
+                &mut auth,
                 "signatureMethod",
-                "timestamp",
-                "nonce",
-                "version",
-                "realm",
-                "placement",
+                &["signature_method", "signatureMethod"],
+            );
+            put_any(&mut auth, "placement", &["add_params_to", "placement"]);
+            for (yaml_key, source) in [
+                ("callbackUrl", "callbackUrl"),
+                ("verifier", "verifier"),
+                ("timestamp", "timestamp"),
+                ("nonce", "nonce"),
+                ("version", "version"),
+                ("realm", "realm"),
             ] {
-                put(&mut auth, key);
+                put_any(&mut auth, yaml_key, &[source]);
             }
             let private_key = field(fields, "privateKey");
             if !private_key.is_empty() {

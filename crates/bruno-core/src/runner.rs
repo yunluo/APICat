@@ -1238,13 +1238,17 @@ fn prepare_request(
         AuthMode::Basic => {
             let username = auth_field(&auth_fields, "username", vars);
             let password = auth_field(&auth_fields, "password", vars);
-            let token =
-                base64::engine::general_purpose::STANDARD.encode(format!("{username}:{password}"));
-            upsert_header(
-                &mut prepared.headers,
-                "Authorization",
-                &format!("Basic {token}"),
-            );
+            // Empty credentials would send `Authorization: Basic base64(":")`,
+            // which no server wants; skip like the other header schemes do.
+            if !username.is_empty() || !password.is_empty() {
+                let token = base64::engine::general_purpose::STANDARD
+                    .encode(format!("{username}:{password}"));
+                upsert_header(
+                    &mut prepared.headers,
+                    "Authorization",
+                    &format!("Basic {token}"),
+                );
+            }
         }
         AuthMode::Bearer => {
             let token = auth_field(&auth_fields, "token", vars);
@@ -1288,13 +1292,29 @@ fn prepare_request(
             };
         }
         AuthMode::Oauth1 => {
-            let consumer_key = auth_field(&auth_fields, "consumerKey", vars);
+            // Official `.bru` files store snake_case keys, while YAML imports
+            // and older collections of this app use camelCase; read both.
+            let consumer_key =
+                auth_field_first(&auth_fields, &["consumer_key", "consumerKey"], vars);
             if !consumer_key.is_empty() {
-                let consumer_secret = auth_field(&auth_fields, "consumerSecret", vars);
-                let access_token = auth_field(&auth_fields, "accessToken", vars);
-                let access_token_secret = auth_field(&auth_fields, "accessTokenSecret", vars);
+                let consumer_secret = auth_field_first(
+                    &auth_fields,
+                    &["consumer_secret", "consumerSecret"],
+                    vars,
+                );
+                let access_token =
+                    auth_field_first(&auth_fields, &["access_token", "accessToken"], vars);
+                let access_token_secret = auth_field_first(
+                    &auth_fields,
+                    &["token_secret", "accessTokenSecret"],
+                    vars,
+                );
                 let signature_method = {
-                    let value = auth_field(&auth_fields, "signatureMethod", vars);
+                    let value = auth_field_first(
+                        &auth_fields,
+                        &["signature_method", "signatureMethod"],
+                        vars,
+                    );
                     if value.is_empty() {
                         "HMAC-SHA1".to_string()
                     } else {
@@ -1302,11 +1322,14 @@ fn prepare_request(
                     }
                 };
                 let placement = {
-                    let value = auth_field(&auth_fields, "placement", vars);
-                    if value.is_empty() {
-                        "header".to_string()
-                    } else {
-                        value.to_ascii_lowercase()
+                    // Official `.bru` spells the field `add_params_to`; the
+                    // canonical values here match the ApiKey placement.
+                    let value =
+                        auth_field_first(&auth_fields, &["add_params_to", "placement"], vars);
+                    match value.to_ascii_lowercase().as_str() {
+                        "queryparams" | "query" => "query".to_string(),
+                        "body" => "body".to_string(),
+                        _ => "header".to_string(),
                     }
                 };
                 let realm = auth_field(&auth_fields, "realm", vars);
@@ -2146,6 +2169,81 @@ mod tests {
 
     fn actual_string(text: &str) -> Actual {
         Actual::value(text.to_string(), JsonKind::String)
+    }
+
+    /// Collection > Folder (Basic) > Request, for the inheritance tests.
+    fn auth_collection() -> Collection {
+        use crate::model::{CollectionConfig, ItemKind, RequestDefaults};
+        Collection {
+            root: std::path::PathBuf::from("C:/demo"),
+            config: CollectionConfig {
+                version: "1".into(),
+                name: "Demo".into(),
+                kind: "collection".into(),
+                http: None,
+                proxy: None,
+                client_certificates: None,
+                extra: Default::default(),
+            },
+            defaults: RequestDefaults {
+                auth_mode: AuthMode::Bearer,
+                auth_fields: vec![KeyValue::new("token", "collection-token")],
+                ..RequestDefaults::default()
+            },
+            items: vec![Item {
+                name: "Api".into(),
+                path: std::path::PathBuf::from("C:/demo/Api"),
+                seq: None,
+                kind: ItemKind::Folder,
+                defaults: RequestDefaults {
+                    name: "Api".into(),
+                    auth_mode: AuthMode::Basic,
+                    auth_fields: vec![
+                        KeyValue::new("username", "folder-user"),
+                        KeyValue::new("password", "folder-pass"),
+                    ],
+                    ..RequestDefaults::default()
+                },
+                request: None,
+                children: vec![Item {
+                    name: "Get".into(),
+                    path: std::path::PathBuf::from("C:/demo/Api/Get.bru"),
+                    seq: None,
+                    kind: ItemKind::Request,
+                    defaults: RequestDefaults::default(),
+                    request: None,
+                    children: vec![],
+                }],
+            }],
+            environments: vec![],
+        }
+    }
+
+    #[test]
+    fn inherit_resolves_to_the_nearest_folder_then_the_collection() {
+        let collection = auth_collection();
+        let request_path = std::path::PathBuf::from("C:/demo/Api/Get.bru");
+        let chain = collection.defaults_for(&request_path);
+        let request = Request::new("Get", "GET");
+
+        // The folder defines Basic, so it wins over the collection's Bearer.
+        let (mode, fields) = resolve_auth(&collection, &chain, &request);
+        assert_eq!(mode, AuthMode::Basic);
+        assert_eq!(fields[0].value, "folder-user");
+
+        // An explicit "No Auth" is never overridden by inherited credentials.
+        let mut opt_out = Request::new("Get", "GET");
+        opt_out.auth_mode = AuthMode::None;
+        let (mode, fields) = resolve_auth(&collection, &chain, &opt_out);
+        assert_eq!(mode, AuthMode::None);
+        assert!(fields.is_empty());
+
+        // A request outside the folder falls back to the collection.
+        let elsewhere = std::path::PathBuf::from("C:/demo/Other.bru");
+        let chain = collection.defaults_for(&elsewhere);
+        let (mode, fields) = resolve_auth(&collection, &chain, &request);
+        assert_eq!(mode, AuthMode::Bearer);
+        assert_eq!(fields[0].value, "collection-token");
     }
 
     #[test]

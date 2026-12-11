@@ -342,7 +342,6 @@ pub(crate) fn strip_blank_rows(request: &mut Request) {
         &mut request.headers,
         &mut request.vars_pre,
         &mut request.vars_post,
-        &mut request.asserts,
     ] {
         while rows
             .last()
@@ -352,6 +351,35 @@ pub(crate) fn strip_blank_rows(request: &mut Request) {
             rows.pop();
         }
     }
+    // Assertion blank rows also count a bare `eq` as empty, since the
+    // operator/operand split turns the empty value into `eq`.
+    while request
+        .asserts
+        .last()
+        .map(|row| blank_assertion_row(row))
+        .unwrap_or(false)
+    {
+        request.asserts.pop();
+    }
+    // The auth form keeps an entry per rendered field of the active mode;
+    // entries with an empty value are placeholders, not data, and must
+    // neither count as a change nor reach the file.
+    request.auth_fields.retain(|field| !field.value.is_empty());
+}
+
+/// A blank assertion row: empty expr plus an empty value or a bare `eq`.
+/// The operator split renders `""` as `eq`, so the plain key/value emptiness
+/// check used by the other tables is not enough here.
+fn blank_assertion_row(row: &KeyValue) -> bool {
+    row.key.is_empty() && blank_assertion_value(&row.value)
+}
+
+/// An assertion value that carries no assertion at all.
+fn blank_assertion_value(value: &str) -> bool {
+    matches!(
+        bruno_core::assertion::Operator::parse(value),
+        (bruno_core::assertion::Operator::Eq, "")
+    )
 }
 
 
@@ -362,10 +390,7 @@ pub(crate) fn assert_table(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>) {
     let operators = bruno_core::assertion::Operator::ALL;
     let t = ui.theme();
     // The official table always keeps one blank row at the bottom.
-    let blank = rows
-        .last()
-        .map(|row| row.key.is_empty() && row.value.is_empty())
-        .unwrap_or(false);
+    let blank = rows.last().map(blank_assertion_row).unwrap_or(false);
     if !blank {
         rows.push(KeyValue::new("", ""));
     }
@@ -460,13 +485,20 @@ pub(crate) fn assert_table(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>) {
             });
         // Rejoin the operator and operand for storage; unary operators carry
         // no operand, so anything typed there is dropped.
-        row.value = match bruno_core::assertion::Operator::ALL
+        let joined = match bruno_core::assertion::Operator::ALL
             .iter()
             .find(|candidate| candidate.as_str() == operator)
         {
             Some(candidate) => candidate.join(&operand),
             None => format!("{operator} {operand}"),
         };
+        // A row that stays blank through the rejoin keeps its empty value:
+        // writing back `eq` would defeat the blank-row check above and add
+        // a row every frame. Picking another operator or typing a value
+        // still makes the row meaningful and gets stored.
+        if !blank_assertion_row(row) || !blank_assertion_value(&joined) {
+            row.value = joined;
+        }
         row.description = if description.is_empty() {
             None
         } else {
@@ -593,12 +625,15 @@ pub(crate) fn request_panel(
     history: &History,
     code_rows: u32,
     find_want: bool,
+    inherited_auth: Option<(String, String)>,
 ) -> EditorAction {
     // The Params and Headers tables report their Set-as-variable clicks here:
     // (row index, table: 0 = query, 1 = headers).
     let mut set_var_action: Option<(usize, u8)> = None;
     // The Examples tab reports the example whose Try button fired.
     let mut try_example_action: Option<usize> = None;
+    // The auth tab's Inherit panel reports the collection-settings link.
+    let mut open_collection_settings = false;
     ui.column().w_fill().h_fill().gap(8).p(10).children(|ui| {
         let tabs = request_tabs(&editor.request);
         // The body type dropdown sits at the right end of the tab row, as in
@@ -741,7 +776,11 @@ pub(crate) fn request_panel(
                     }
                 }
             }
-            3 => auth_tab(ui, editor),
+            3 => {
+                if auth_tab(ui, editor, inherited_auth.clone()) {
+                    open_collection_settings = true;
+                }
+            }
             4 => {
                 // Two tables like the official Vars tab: values on pre request,
                 // expressions on post response.
@@ -838,7 +877,7 @@ pub(crate) fn request_panel(
                     );
                 }
             }
-            10 => settings_tab(ui, editor),
+            10 => settings_tab(ui, editor, inherited_auth.clone()),
             12 => {
                 if let Some(index) = examples_tab(ui, editor) {
                     try_example_action = Some(index);
@@ -852,6 +891,9 @@ pub(crate) fn request_panel(
     }
     if let Some(index) = try_example_action {
         return EditorAction::TryExample(index);
+    }
+    if open_collection_settings {
+        return EditorAction::OpenCollectionSettings;
     }
     EditorAction::None
 }
@@ -1049,13 +1091,24 @@ pub(crate) fn prettify_xml(input: &str) -> Option<String> {
     Some(out.trim_end().to_string())
 }
 
-pub(crate) fn auth_tab(ui: &mut Ui<'_>, editor: &mut Editor) {
+/// The request pane's auth tab. `inherited` is the auth a mode of "inherit"
+/// resolves to: `(source label, resolved mode label)`. Returns true when the
+/// user clicked the link to the collection settings.
+pub(crate) fn auth_tab(
+    ui: &mut Ui<'_>,
+    editor: &mut Editor,
+    inherited: Option<(String, String)>,
+) -> bool {
+    let inherited = inherited
+        .as_ref()
+        .map(|(source, label)| (source.as_str(), label.as_str()));
     auth_editor(
         ui,
         &mut editor.request.auth_mode,
         &mut editor.request.auth_fields,
         &mut editor.auth_visible,
-    );
+        inherited,
+    )
 }
 
 /// One field of the auth form: the label above a full-width control, as in
@@ -1106,18 +1159,18 @@ fn secret_value(
 }
 
 /// The auth editor shared by the request pane and the settings dialogs.
+/// `inherited` feeds the Inherit panel: `(source label, resolved mode
+/// label)`. Returns true when the "open the collection settings" link was
+/// clicked.
 pub(crate) fn auth_editor(
     ui: &mut Ui<'_>,
     mode: &mut AuthMode,
     fields: &mut Vec<KeyValue>,
     visible: &mut HashMap<String, bool>,
-) {
-    let mut modes = AuthMode::SUPPORTED_MODES.to_vec();
-    // Keep modes found in existing files selectable even when the core
-    // cannot execute them yet, so opening a file never silently rewrites it.
-    if !modes.contains(mode) {
-        modes.push(*mode);
-    }
+    inherited: Option<(&str, &str)>,
+) -> bool {
+    let mut open_settings = false;
+    let modes = AuthMode::SUPPORTED_MODES.to_vec();
     let t = ui.theme();
     // The mode box reads as a select, as in the official tab.
     let (_, trigger) = ui
@@ -1143,6 +1196,11 @@ pub(crate) fn auth_editor(
                 .clicked()
             {
                 *mode = *candidate;
+                // Official Bruno replaces the auth block on a mode switch:
+                // keep only fields the new mode knows with actual values, so
+                // one mode's credentials never leak into another mode's
+                // block in the file.
+                candidate.prune_fields(fields);
             }
         }
     });
@@ -1158,9 +1216,13 @@ pub(crate) fn auth_editor(
         }
         AuthMode::Inherit => {
             // The official tab points at the inherited source with a link.
+            // The source and mode names are dynamic, so only the prefix
+            // goes through the translation table.
+            let (source, label) = inherited.unwrap_or(("Collection", "No Auth"));
             ui.row().gap(6).items_center().children(|ui| {
-                ui.text(tr("Auth inherited from Collection:")).text_sm();
-                ui.text(tr("No Auth")).text_sm().text_color(t.accent);
+                ui.text(format_args!("{}: {source}", tr("Auth inherited from")))
+                    .text_sm();
+                ui.text(label).text_sm().text_color(t.accent);
                 if ui
                     .button("")
                     .icon(IconName::ExternalLink)
@@ -1169,7 +1231,9 @@ pub(crate) fn auth_editor(
                     .small()
                     .tooltip(tr("Open collection settings"))
                     .clicked()
-                {}
+                {
+                    open_settings = true;
+                }
             });
         }
         AuthMode::Basic => {
@@ -1291,27 +1355,29 @@ pub(crate) fn auth_editor(
             });
         }
         AuthMode::Oauth1 => {
+            // Field keys follow the official `.bru` spellings (snake_case),
+            // so files written by either app open filled-in.
             auth_row(ui, tr("Consumer key"), |ui| {
-                ui.text_input(auth_field_mut(fields, "consumerKey"))
+                ui.text_input(auth_field_mut(fields, "consumer_key"))
                     .w_fill();
             });
             auth_row(ui, tr("Consumer secret"), |ui| {
                 secret_value(
                     ui,
-                    auth_field_mut(fields, "consumerSecret"),
-                    "consumerSecret",
+                    auth_field_mut(fields, "consumer_secret"),
+                    "consumer_secret",
                     visible,
                 );
             });
             auth_row(ui, tr("Access token"), |ui| {
-                ui.text_input(auth_field_mut(fields, "accessToken"))
+                ui.text_input(auth_field_mut(fields, "access_token"))
                     .w_fill();
             });
             auth_row(ui, tr("Token secret"), |ui| {
                 secret_value(
                     ui,
-                    auth_field_mut(fields, "accessTokenSecret"),
-                    "accessTokenSecret",
+                    auth_field_mut(fields, "token_secret"),
+                    "token_secret",
                     visible,
                 );
             });
@@ -1319,7 +1385,7 @@ pub(crate) fn auth_editor(
                 let methods = ["HMAC-SHA1", "HMAC-SHA256", "PLAINTEXT"];
                 let mut method_index = methods
                     .iter()
-                    .position(|method| auth_field_str(fields, "signatureMethod") == *method)
+                    .position(|method| auth_field_str(fields, "signature_method") == *method)
                     .unwrap_or(0);
                 let method_labels: Vec<(usize, &str)> = methods
                     .iter()
@@ -1331,15 +1397,15 @@ pub(crate) fn auth_editor(
                     .w_fill()
                     .changed()
                 {
-                    *auth_field_mut(fields, "signatureMethod") =
+                    *auth_field_mut(fields, "signature_method") =
                         methods[method_index].to_string();
                 }
             });
             auth_row(ui, tr("Add params to"), |ui| {
-                let placements = ["header", "query", "body"];
+                let placements = ["header", "queryparams", "body"];
                 let mut placement_index = placements
                     .iter()
-                    .position(|placement| auth_field_str(fields, "placement") == *placement)
+                    .position(|placement| auth_field_str(fields, "add_params_to") == *placement)
                     .unwrap_or(0);
                 let placement_labels: Vec<(usize, &str)> = vec![
                     (0usize, tr("Header")),
@@ -1351,7 +1417,8 @@ pub(crate) fn auth_editor(
                     .w_fill()
                     .changed()
                 {
-                    *auth_field_mut(fields, "placement") = placements[placement_index].to_string();
+                    *auth_field_mut(fields, "add_params_to") =
+                        placements[placement_index].to_string();
                 }
             });
             auth_row(ui, tr("Realm"), |ui| {
@@ -1440,15 +1507,16 @@ pub(crate) fn auth_editor(
             });
         }
     }
+    open_settings
 }
 
 /// Reads one auth field's value without creating it.
-pub(crate) fn auth_field_str(fields: &[KeyValue], key: &str) -> String {
+pub(crate) fn auth_field_str<'a>(fields: &'a [KeyValue], key: &str) -> &'a str {
     fields
         .iter()
         .find(|field| field.key.eq_ignore_ascii_case(key))
-        .map(|field| field.value.clone())
-        .unwrap_or_default()
+        .map(|field| field.value.as_str())
+        .unwrap_or("")
 }
 
 /// Tags as removable chips plus an input that adds on Enter, as the official
@@ -1503,7 +1571,11 @@ fn tags_editor(ui: &mut Ui<'_>, tags: &mut Vec<String>, input: &mut String) {
     }
 }
 
-pub(crate) fn settings_tab(ui: &mut Ui<'_>, editor: &mut Editor) {
+pub(crate) fn settings_tab(
+    ui: &mut Ui<'_>,
+    editor: &mut Editor,
+    inherited_auth: Option<(String, String)>,
+) {
     let t = ui.theme();
     ui.text(tr("Configure request settings for this item."))
         .text_sm()
@@ -1592,7 +1664,16 @@ pub(crate) fn settings_tab(ui: &mut Ui<'_>, editor: &mut Editor) {
     ))
     .text_sm()
     .muted();
-    ui.text(format_args!("Auth: {}", editor.request.auth_mode.label()))
+    let auth_label = match editor.request.auth_mode {
+        AuthMode::Inherit => match &inherited_auth {
+            Some((source, label)) => {
+                format!("Inherit ({source}: {label})")
+            }
+            None => "Inherit".to_string(),
+        },
+        other => other.label().to_string(),
+    };
+    ui.text(format_args!("Auth: {auth_label}"))
         .text_sm()
         .muted()
         .text_color(t.muted_foreground);

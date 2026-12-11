@@ -196,7 +196,11 @@ impl Snippet {
                 let name = auth_field(&auth_fields, "key", vars);
                 let value = auth_field(&auth_fields, "value", vars);
                 let placement = auth_field(&auth_fields, "placement", vars);
-                if placement.eq_ignore_ascii_case("query") {
+                // The editor stores "queryparams"; the YAML import maps
+                // "query" onto it, so accept both spellings.
+                if placement.eq_ignore_ascii_case("queryparams")
+                    || placement.eq_ignore_ascii_case("query")
+                {
                     let encoded = encode_pair(&name, &value);
                     url.push(if url.contains('?') { '&' } else { '?' });
                     url.push_str(&encoded);

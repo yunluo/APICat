@@ -274,7 +274,7 @@ fn dispatch(
                 return Err(anyhow!("OAuth2 access token URL is not configured"));
             }
             let cache_key = format!(
-                "{token_url}\u{1f}{grant_type}\u{1f}{client_id}\u{1f}{scope}\u{1f}{username}"
+                "{token_url}\u{1f}{grant_type}\u{1f}{client_id}\u{1f}{client_secret}\u{1f}{scope}\u{1f}{username}"
             );
             let now = std::time::Instant::now();
             if let Some((token, expires_at)) = oauth2_cache()

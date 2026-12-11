@@ -77,6 +77,10 @@ impl BrunoApp {
     /// Saves the settings dialog back to collection.bru / folder.bru.
     pub(crate) fn save_settings(&mut self) -> bool {
         self.settings_defaults.name = self.settings_name.clone();
+        // Empty auth fields are form placeholders from the render, not data.
+        self.settings_defaults
+            .auth_fields
+            .retain(|field| !field.value.is_empty());
         let Some(target) = self.settings_target.clone() else {
             return false;
         };
@@ -417,11 +421,30 @@ impl BrunoApp {
                     kv_editor(ui, &mut defaults.headers, "Header", tr("Value"));
                 }
                 2 => {
+                    // The collection is the chain root: nothing to inherit
+                    // from. A folder inherits the collection's auth.
+                    let inherited = if is_collection {
+                        None
+                    } else {
+                        self.collection.as_ref().map(|collection| {
+                            let label =
+                                if collection.defaults.auth_mode == AuthMode::Inherit {
+                                    "No Auth"
+                                } else {
+                                    collection.defaults.auth_mode.label()
+                                };
+                            (collection.config.name.clone(), label.to_string())
+                        })
+                    };
+                    let inherited = inherited
+                        .as_ref()
+                        .map(|(source, label)| (source.as_str(), label.as_str()));
                     auth_editor(
                         ui,
                         &mut defaults.auth_mode,
                         &mut defaults.auth_fields,
                         &mut self.auth_visible,
+                        inherited,
                     );
                 }
                 3 => {

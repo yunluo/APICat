@@ -119,7 +119,6 @@ pub fn digest_authorization(
     let qop = get("qop");
     let algorithm = get("algorithm").to_ascii_uppercase();
     let opaque = get("opaque");
-    let charset = get("charset").to_ascii_uppercase();
 
     let hash = |bytes: &[u8]| -> String {
         match algorithm.as_str() {
@@ -127,10 +126,6 @@ pub fn digest_authorization(
             _ => hex::encode(Md5::digest(bytes)),
         }
     };
-    // UTF-8 is what md5/sha see; the MD5-sess variants are not supported.
-    if charset.contains("UTF-8") {
-        // fine: our inputs are already UTF-8
-    }
 
     let ha1 = hash(format!("{username}:{realm}:{password}").as_bytes());
     let ha2 = hash(format!("{method}:{uri}").as_bytes());

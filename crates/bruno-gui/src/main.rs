@@ -113,6 +113,8 @@ enum EditorAction {
     SetAsVariable { row: usize, table: u8 },
     /// Send a saved example as a transient request.
     TryExample(usize),
+    /// The auth tab's Inherit panel link: open the collection settings.
+    OpenCollectionSettings,
 }
 
 /// An action requested from the response pane.
@@ -666,6 +668,28 @@ impl BrunoApp {
         let _ = self.ui_state.save();
     }
 
+    /// The auth a request set to "inherit" actually resolves to:
+    /// `(source label, mode label)` — the nearest folder that defines one,
+    /// otherwise the collection. Mirrors the runner's `resolve_auth`.
+    fn inherited_auth(&self, path: &std::path::Path) -> Option<(String, String)> {
+        let collection = self.collection.as_ref()?;
+        let chain = collection.defaults_for(path);
+        let (source, mode) = match chain.iter().rev().find(|d| d.auth_mode != AuthMode::Inherit)
+        {
+            Some(defaults) => (defaults.name.clone(), defaults.auth_mode),
+            None => (
+                collection.config.name.clone(),
+                collection.defaults.auth_mode,
+            ),
+        };
+        let label = if mode == AuthMode::Inherit {
+            "No Auth"
+        } else {
+            mode.label()
+        };
+        Some((source, label.to_string()))
+    }
+
     fn main_panel(&mut self, ui: &mut Ui<'_>) {
         if self.runner_active && self.runner.is_some() {
             self.runner_panel(ui);
@@ -682,6 +706,10 @@ impl BrunoApp {
         let sending = self.sending;
         let sending_path = self.sending_path.clone();
         let layout_horizontal = self.layout_horizontal;
+        let inherited_auth = self
+            .active_editor()
+            .map(|editor| self.inherited_auth(&editor.path))
+            .unwrap_or(None);
         let mut response_action = ResponseAction::None;
         let (action, tab_action) = {
             let BrunoApp {
@@ -717,7 +745,14 @@ impl BrunoApp {
                 ui.resizable(split_horizontal)
                     .min(360)
                     .first(|ui| {
-                        tab_action = request_panel(ui, editor, history, code_rows, find_want);
+                        tab_action = request_panel(
+                            ui,
+                            editor,
+                            history,
+                            code_rows,
+                            find_want,
+                            inherited_auth.clone(),
+                        );
                     })
                     .second(|ui| {
                         response_action = response_panel(ui, editor, sending_here);
@@ -727,7 +762,14 @@ impl BrunoApp {
                     .vertical()
                     .min(180)
                     .first(|ui| {
-                        tab_action = request_panel(ui, editor, history, code_rows, find_want);
+                        tab_action = request_panel(
+                            ui,
+                            editor,
+                            history,
+                            code_rows,
+                            find_want,
+                            inherited_auth.clone(),
+                        );
                     })
                     .second(|ui| {
                         response_action = response_panel(ui, editor, sending_here);
@@ -744,6 +786,9 @@ impl BrunoApp {
         match action {
             EditorAction::Save => {
                 self.save_editor(ui);
+            }
+            EditorAction::OpenCollectionSettings => {
+                self.open_settings(SettingsTarget::Collection);
             }
             EditorAction::Send => {
                 self.send_current(ui);

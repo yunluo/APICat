@@ -215,6 +215,102 @@ impl AuthMode {
             _ => AuthMode::None,
         }
     }
+
+    /// The field keys each mode uses inside its `auth:{mode}` block, in the
+    /// official `.bru` spellings (oauth1 is snake_case, awsv4 and edgegrid
+    /// are camelCase, matching upstream `bruToJson.js`). The editor prunes
+    /// foreign keys on a mode switch, so one mode's credentials never leak
+    /// into another mode's block.
+    pub fn bru_field_keys(self) -> &'static [&'static str] {
+        match self {
+            AuthMode::None | AuthMode::Inherit => &[],
+            AuthMode::Basic | AuthMode::Digest | AuthMode::Wsse => &["username", "password"],
+            AuthMode::Bearer => &["token"],
+            AuthMode::ApiKey => &["key", "value", "placement"],
+            AuthMode::Ntlm => &["username", "password", "domain"],
+            AuthMode::Oauth1 => &[
+                "consumer_key",
+                "consumer_secret",
+                "access_token",
+                "token_secret",
+                "signature_method",
+                "add_params_to",
+                "realm",
+                "nonce",
+                "timestamp",
+                "version",
+            ],
+            AuthMode::OAuth2 => &[
+                "grant_type",
+                "access_token_url",
+                "client_id",
+                "client_secret",
+                "scope",
+                "username",
+                "password",
+            ],
+            AuthMode::AwsV4 => &[
+                "accessKeyId",
+                "secretAccessKey",
+                "sessionToken",
+                "service",
+                "region",
+            ],
+            AuthMode::EdgeGrid => &[
+                "clientToken",
+                "accessToken",
+                "clientSecret",
+                "nonce",
+                "timestamp",
+            ],
+        }
+    }
+
+    /// Keeps only the fields of this mode with actual values, as the
+    /// official app replaces the auth block on a mode switch: credentials
+    /// of the previous mode never reach the new mode's block in the file.
+    pub fn prune_fields(self, fields: &mut Vec<crate::model::KeyValue>) {
+        let known = self.bru_field_keys();
+        fields.retain(|field| known.contains(&field.key.as_str()) && !field.value.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pruning_keeps_only_values_of_the_selected_mode() {
+        let mut fields = vec![
+            KeyValue::new("username", "u"),
+            KeyValue::new("password", "p"),
+            KeyValue::new("token", ""),
+            KeyValue::new("consumer_key", "ck"),
+        ];
+        AuthMode::Bearer.prune_fields(&mut fields);
+        assert_eq!(fields.len(), 1);
+        assert_eq!(fields[0].key, "token");
+
+        // Empty values are placeholders from the editor, never data.
+        let mut filled = vec![KeyValue::new("token", "t")];
+        AuthMode::Bearer.prune_fields(&mut filled);
+        assert_eq!(filled.len(), 1);
+
+        // None and Inherit have no fields of their own.
+        AuthMode::None.prune_fields(&mut filled);
+        assert!(filled.is_empty());
+    }
+
+    #[test]
+    fn oauth1_uses_the_official_dot_bru_spellings() {
+        let keys = AuthMode::Oauth1.bru_field_keys();
+        for key in ["consumer_key", "token_secret", "signature_method", "add_params_to"] {
+            assert!(keys.contains(&key), "missing {key}");
+        }
+        // The other schemes keep the official camelCase or lowercase keys.
+        assert!(AuthMode::AwsV4.bru_field_keys().contains(&"accessKeyId"));
+        assert!(AuthMode::Basic.bru_field_keys().contains(&"username"));
+    }
 }
 
 /// A parsed .bru request. The same model is used by the app and the CLI.

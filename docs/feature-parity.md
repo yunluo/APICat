@@ -78,8 +78,8 @@
 | Inherit / None / Basic / Bearer / API Key | ✅ | ✅ | ✅ | — |
 | Digest | ✅ | ✅ 401 质询重试 | ✅ | — |
 | NTLM | ✅ | ✅ NTLMv2 三次握手 | ✅ | — |
-| OAuth 1.0 | ✅ | ✅ HMAC-SHA1/SHA-256/PLAINTEXT | ✅ | — |
-| OAuth 2.0（授权码/客户端凭证/隐式/密码） | ✅ | 🟡 客户端凭证 / 密码授权 | 🟡 | L |
+| OAuth 1.0 | ✅ | ✅ HMAC-SHA1/SHA-256/PLAINTEXT；字段键用官方 `.bru` 拼写（snake_case），旧 camelCase 文件读取时自动归一 | ✅ | — |
+| OAuth 2.0（授权码/客户端凭证/隐式/密码） | ✅ | 🟡 客户端凭证 / 密码授权；令牌缓存键含 client_secret，凭证变更即重取 | 🟡 | L |
 | AWS Signature v4 / WSSE / Akamai EdgeGrid | ✅ | ✅ | ✅ | — |
 | 集合/文件夹级认证 + 继承 | ✅ | ✅ 设置界面可编辑，内核解析继承 | ✅ | — |
 | OAuth2 令牌缓存/刷新 | ✅ | 🟡 进程内缓存（expires_in），无刷新令牌 | 🟡 | M |
