@@ -21,6 +21,7 @@ anyhow.workspace = true
 base64.workspace = true
 chrono.workspace = true
 cpui.workspace = true
+cpui-render.workspace = true
 dirs.workspace = true
 serde.workspace = true
 serde_json.workspace = true

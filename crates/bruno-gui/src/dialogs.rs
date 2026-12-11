@@ -813,6 +813,65 @@ impl BrunoApp {
                 .muted();
         });
         ui.separator();
+        ui.text(tr("Interface zoom")).text_sm().muted().font_bold();
+        ui.row().gap(10).items_center().children(|ui| {
+            let mut zoom = self.settings.zoom;
+            if ui.slider(&mut zoom, ZOOM_MIN..=ZOOM_MAX).w(240).changed() {
+                self.settings.zoom = Settings::clamp_zoom(zoom);
+                let _ = self.settings.save();
+            }
+            ui.text(format_args!("{:.0}%", self.settings.zoom * 100.0))
+                .text_sm()
+                .muted();
+        });
+        ui.separator();
+        ui.text(tr("Code font")).text_sm().muted().font_bold();
+        // Reading the installed fonts opens every font file, so it runs once,
+        // off the interface thread.
+        if self.code_fonts.is_none() && self.code_font_rx.is_none() {
+            let (sender, receiver) = mpsc::channel();
+            self.code_font_rx = Some(receiver);
+            let waker = ui.waker();
+            std::thread::spawn(move || {
+                let names: Vec<String> = cpui_render::installed_fonts()
+                    .iter()
+                    .filter(|family| family.monospaced)
+                    .map(|family| family.name.clone())
+                    .collect();
+                let _ = sender.send(names);
+                waker.wake();
+            });
+        }
+        let fonts_read = self
+            .code_font_rx
+            .as_ref()
+            .and_then(|receiver| receiver.try_recv().ok());
+        if let Some(names) = fonts_read {
+            self.code_fonts = Some(names);
+            self.code_font_rx = None;
+        }
+        // The font in use stays listed even when it is gone from the system,
+        // so the picker keeps showing it.
+        let mut options: Vec<(String, String)> =
+            vec![(String::new(), tr("Default").to_string())];
+        for name in self.code_fonts.iter().flatten() {
+            options.push((name.clone(), name.clone()));
+        }
+        let in_use = self.settings.code_font.clone();
+        if !in_use.is_empty() && !options.iter().any(|(value, _)| *value == in_use) {
+            options.push((in_use.clone(), in_use));
+        }
+        if ui
+            .select(&mut self.settings.code_font, &options)
+            .w_fill()
+            .changed()
+        {
+            let _ = self.settings.save();
+        }
+        ui.text(tr("The code font changes the next time the app starts."))
+            .text_sm()
+            .muted();
+        ui.separator();
         if ui.button(tr("Reset to defaults")).outline().clicked() {
             let defaults = Settings::default();
             self.settings.appearance = defaults.appearance;
@@ -824,6 +883,8 @@ impl BrunoApp {
             self.settings.open_first_request = defaults.open_first_request;
             self.settings.auto_save = defaults.auto_save;
             self.settings.auto_save_delay_ms = defaults.auto_save_delay_ms;
+            self.settings.zoom = defaults.zoom;
+            self.settings.code_font = defaults.code_font.clone();
             self.layout_horizontal = defaults.horizontal_layout;
             self.theme_dirty = true;
             let _ = self.settings.save();

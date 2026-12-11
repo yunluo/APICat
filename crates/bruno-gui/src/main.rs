@@ -37,7 +37,7 @@ use bruno_core::openapi::{export_openapi, import_openapi};
 use bruno_core::postman::{export_postman, import_postman, import_postman_environment};
 use bruno_core::runner::{run_path, run_single, RequestRun, RunOptions, RunSummary};
 use bruno_core::search::search;
-use bruno_core::settings::{AppearanceMode, Settings, UiLanguage};
+use bruno_core::settings::{AppearanceMode, Settings, UiLanguage, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP};
 use bruno_core::sse::SseEvent;
 mod i18n;
 
@@ -405,6 +405,11 @@ struct BrunoApp {
     pending_discard: Option<String>,
     /// The files with an unresolved merge conflict.
     git_conflicts: Vec<String>,
+    /// The installed monospaced font families, for the code font picker,
+    /// once they have been read.
+    code_fonts: Option<Vec<String>>,
+    /// The thread reading the installed fonts, while it runs.
+    code_font_rx: Option<Receiver<Vec<String>>>,
     settings_target: Option<SettingsTarget>,
     settings_tab: usize,
     /// Whether the settings Docs tab shows the rendered Markdown.
@@ -585,6 +590,8 @@ impl BrunoApp {
             git_diff: String::new(),
             pending_discard: None,
             git_conflicts: Vec::new(),
+            code_fonts: None,
+            code_font_rx: None,
             settings_target: None,
             settings_tab: 0,
             settings_docs_preview: true,
@@ -1282,6 +1289,13 @@ impl App for BrunoApp {
             UiLanguage::TraditionalChinese => cpui::Locale::zh_tw(),
         });
 
+        // Interface zoom: applied as soon as the preference differs from what
+        // the window shows.
+        if (ui.zoom() - self.settings.zoom).abs() > 0.001 {
+            ui.set_zoom(self.settings.zoom);
+            self.repaint_frames = 30;
+        }
+
         // Theme: rebuilt from the selected theme files when preferences change.
         if self.theme_dirty {
             self.theme_set = ThemeSet::load(&themes_dir());
@@ -1319,7 +1333,6 @@ impl App for BrunoApp {
             .children(|ui| {
                 self.title_bar(ui);
                 if self.collection.is_some() {
-                    self.collection_toolbar(ui);
                     // The sidebar drags wider and narrower on the divider; the
                     // column inside fills the pane, so the drag is instant.
                     let mut width = self.sidebar_width;
@@ -1396,10 +1409,17 @@ fn truncate_chars(text: &str, max: usize) -> String {
 fn main() -> Result<(), cpui::Error> {
     let initial = std::env::args().nth(1).map(PathBuf::from);
     let icon = cpui::Bitmap::from_png(LOGO_PNG).ok();
+    // The zoom and the code font are read before the first frame: fonts are
+    // loaded once, at startup, and the window opens at the saved zoom.
+    let settings = Settings::load();
     let mut options = Options::new("APICat")
         .size(1360, 860)
         .min_size(960, 600)
-        .decorations(false);
+        .decorations(false)
+        .zoom(settings.zoom);
+    if !settings.code_font.is_empty() {
+        options = options.mono_font(cpui::FontSpec::Name(settings.code_font.clone()));
+    }
     if let Some(icon) = icon {
         options = options.icon(icon);
     }

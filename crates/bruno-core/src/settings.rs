@@ -73,6 +73,13 @@ impl AppearanceMode {
     }
 }
 
+/// The smallest interface zoom factor.
+pub const ZOOM_MIN: f32 = 0.8;
+/// The largest interface zoom factor.
+pub const ZOOM_MAX: f32 = 1.5;
+/// How much one step of the zoom buttons changes the zoom factor.
+pub const ZOOM_STEP: f32 = 0.1;
+
 /// User preferences shared by the desktop app.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -99,6 +106,12 @@ pub struct Settings {
     pub auto_save_delay_ms: u64,
     /// The user's keyboard shortcut overrides.
     pub keybindings: crate::keybindings::KeyBindings,
+    /// The interface zoom factor: 1 is the natural size.
+    pub zoom: f32,
+    /// The family of the font of code (bodies, scripts, responses); empty is
+    /// the default one. Fonts are loaded when the app starts, so a change
+    /// applies to the next start.
+    pub code_font: String,
 }
 
 impl Default for Settings {
@@ -114,6 +127,8 @@ impl Default for Settings {
             auto_save: false,
             auto_save_delay_ms: 1500,
             keybindings: crate::keybindings::KeyBindings::default(),
+            zoom: 1.0,
+            code_font: String::new(),
         }
     }
 }
@@ -184,7 +199,18 @@ impl Settings {
         if settings.font_size == 13.0 {
             settings.font_size = 14.0;
         }
+        settings.zoom = Self::clamp_zoom(settings.zoom);
         Ok(settings)
+    }
+
+    /// Keeps a zoom factor within the range; anything unusable is the natural
+    /// size.
+    pub fn clamp_zoom(zoom: f32) -> f32 {
+        if zoom.is_finite() && zoom > 0.0 {
+            zoom.clamp(ZOOM_MIN, ZOOM_MAX)
+        } else {
+            1.0
+        }
     }
 
     pub fn save(&self) -> Result<()> {
@@ -285,6 +311,31 @@ mod tests {
         fs::write(&path, "font_size = 13.0\n").expect("write");
         let loaded = Settings::load_from(&path).expect("load");
         assert_eq!(loaded.font_size, 14.0);
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_zoom_outside_the_range_is_brought_back() {
+        assert_eq!(Settings::clamp_zoom(1.25), 1.25);
+        assert_eq!(Settings::clamp_zoom(0.1), ZOOM_MIN);
+        assert_eq!(Settings::clamp_zoom(9.0), ZOOM_MAX);
+        assert_eq!(Settings::clamp_zoom(f32::NAN), 1.0);
+        assert_eq!(Settings::clamp_zoom(0.0), 1.0);
+        let path = std::env::temp_dir().join("bruno-settings-zoom.toml");
+        fs::write(&path, "zoom = 4.0\ncode_font = \"Consolas\"\n").expect("write");
+        let loaded = Settings::load_from(&path).expect("load");
+        assert_eq!(loaded.zoom, ZOOM_MAX);
+        assert_eq!(loaded.code_font, "Consolas");
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn settings_saved_before_zoom_and_code_font_get_their_defaults() {
+        let path = std::env::temp_dir().join("bruno-settings-no-zoom.toml");
+        fs::write(&path, "font_size = 15.0\n").expect("write");
+        let loaded = Settings::load_from(&path).expect("load");
+        assert_eq!(loaded.zoom, 1.0);
+        assert_eq!(loaded.code_font, "");
         let _ = fs::remove_file(&path);
     }
 

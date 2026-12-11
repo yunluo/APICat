@@ -27,7 +27,7 @@ APICat is a Rust API client compatible with [Bruno](https://www.usebruno.com/)'s
 - **请求标签（tags）**：Settings 页的标签编辑为胶囊 chips（回车添加、X 移除，支持逗号分隔批量粘贴），集合/文件夹的 tags（`.bru` 的 `meta.tags`、YAML 的 `info.tags`）会级联到请求；Runner 运行对话框新增 Include/Exclude 标签筛选（包含需命中至少一个、排除命中即剔除，与官方一致）。
 - **YAML 为主力格式**：新建集合默认使用 OpenCollection YAML；请求/文件夹的 tags、响应示例、环境、默认请求配置等均按官方 filestore 的 YAML 语义读写，已知命令与字段原样保留。
 - **环境密钥变量**：环境编辑器的 Secrets 页可增删改密钥变量，值默认以圆点掩码显示、表头眼睛按钮切换明文；保存为官方的 `vars:secret` 格式（`~` 前缀表示禁用）。
-- **代码编辑器查找**：`Ctrl+F` 在获得焦点的代码编辑器（Body/Script/Tests/Docs）上方打开查找条：匹配计数、上一个/下一个导航，当前匹配行高亮并自动滚动到视野。
+- **代码编辑器查找**：`Ctrl+F` 在获得焦点的代码编辑器（Body/Script/Tests/Docs）右上角弹出悬浮查找条，不挤压编辑区：匹配计数、上一个/下一个导航，当前匹配行高亮并自动滚动到视野。
 - **代码编辑器**：自绘编辑区（同 Winc 的做法）——语法高亮、行号、长行软折行，光标/选区/点击与字形精确对齐；支持 Ctrl+Z / Ctrl+Y 撤销重做、Ctrl+A/C/X/V、上下键跨折行段移动。
 - **脚本与测试**：使用纯 Rust 的 [Boa](https://crates.io/crates/boa_engine) 引擎运行 Bruno 预请求脚本、后置脚本和测试；提供 `bru`、`req`、`res`、`expect`、`test`、`console`。
 - **断言**：在 `.bru` 中用简洁语法做状态码、响应体字段、响应头等校验。
@@ -102,10 +102,10 @@ cargo run -p bruno-gui -- examples\demo-collection
 - 启动时自动恢复上次打开的集合，无需每次手动选择。
 - 响应为 `text/event-stream` 时自动按 SSE 流式解析：事件实时出现在 **Events** 标签页，长连接可在请求设置里把超时设为 0（不超时）。
 - 发送在后台线程执行，发送期间界面仍可操作；结果返回后自动写入响应区与本地历史。
-- 标题栏：工作区菜单、偏好设置（`Ctrl+,`）、主题切换、历史。
+- 标题栏：左侧是应用菜单和集合下拉（新建请求/文件夹、集合设置、导入导出、运行集合等，位置同官方的工作区下拉），中间是 🐱 emoji（直接用 emoji 字体当 logo）和标题，右侧是偏好设置（`Ctrl+,`）、主题切换、历史；没有单独的集合工具栏。
 - 文档导出：集合菜单或侧栏更多菜单中的 **导出文档…** 按“集合 → 文件夹 → 请求”生成包含请求方法、URL 与 Markdown 文档的 `.md` 文件；**导出 HTML 文档…** 生成无需外部资源的单文件文档站（左侧可筛选请求索引）。
-- 偏好设置：外观（跟随系统/浅色/深色）、浅色与深色主题选择、新建主题文件、导入 VS Code 配色、正文字号、默认布局、自动保存、清空历史、快捷键编辑，以右侧面板打开，分区沿左侧竖向排列。
-- 状态栏：请求状态、环境、请求数、布局切换（左右/上下）、版本号。
+- 偏好设置：外观（跟随系统/浅色/深色）、浅色与深色主题选择、新建主题文件、导入 VS Code 配色、正文字号、界面缩放、代码字体、默认布局、自动保存、清空历史、快捷键编辑，以右侧面板打开，分区沿左侧竖向排列。
+- 状态栏：左端是环境下拉；右端依次是变量侧栏 / 运行器 / Git 按钮、请求状态、请求数、布局切换（左右/上下）、界面缩放（− 百分比 +，点百分比回到 100%）与版本号。代码字体在下次启动时生效。
 - 快捷键：`Ctrl+S` 保存、`Ctrl+N` 新建请求、`Ctrl+Enter` 发送、`Ctrl+W` 关闭标签、`Ctrl+Tab` / `Ctrl+Shift+Tab` 切换标签、`Ctrl+K` 全局搜索、`Ctrl+,` 偏好设置；完整清单与改键见偏好设置的「快捷键」页。
 - Git 面板：显示变更文件，逐个暂存/撤销暂存/丢弃（丢弃需确认）、点击文件查看该文件的 diff（增删行着色），获取 / 拉取 / 推送，冲突文件会在顶部提示；分支管理不在这里做，面板只显示当前分支。
 - 发送请求在后台线程执行，UI 不会卡住；结果会写入本地历史。
@@ -360,9 +360,9 @@ Starting without an argument shows a welcome page with an open button and recent
 - Collection settings include a **Network** tab: HTTP/HTTPS/SOCKS4/SOCKS5 proxies (Basic auth and bypass list), client certificates (PFX or PKCS#8 PEM, selected by domain), cookie inspection and clearing, and an HTTP version picker (auto / HTTP/1.1 / HTTP/2, matching the official `bruno.json` `http.version` field). Server certificate and hostname verification are always skipped.
 - Responses with `text/event-stream` are parsed as an SSE stream: events show up live in an **Events** tab, and long-lived streams can set the request timeout to 0 (no timeout).
 - Docs export: **Export documentation…** in the collection menu or sidebar More menu writes a `.md` file with the collection, folder headings and each request's method, URL and Markdown docs; **Export HTML documentation…** writes a self-contained documentation page with a filterable request index.
-- Title bar: workspace menu, preferences (`Ctrl+,`), theme toggle, history.
-- Preferences: appearance (system/light/dark), light and dark theme pickers, new theme file, VS Code theme import, text size, default layout, automatic saving, clear history, key bindings editor, in a side panel with the sections listed down the left.
-- Status bar: request status, environment, request count, layout toggle (side-by-side / stacked), version.
+- Title bar: the app menu and the collection dropdown on the left (new request / folder, collection settings, import and export, run the collection; where the official title bar has the workspace dropdown), the logo and the name in the center, and preferences (`Ctrl+,`), theme toggle and history on the right. There is no separate collection toolbar.
+- Preferences: appearance (system/light/dark), light and dark theme pickers, new theme file, VS Code theme import, text size, interface zoom, code font, default layout, automatic saving, clear history, key bindings editor, in a side panel with the sections listed down the left.
+- Status bar: the environment picker on the left; on the right the variables sidebar / runner / Git buttons, the request status and count, the layout toggle (side-by-side / stacked), the interface zoom (− percentage +; the percentage returns to 100%) and the version. The code font takes effect at the next start.
 - Shortcuts: `Ctrl+S` save, `Ctrl+N` new request, `Ctrl+Enter` send, `Ctrl+W` close tab, `Ctrl+Tab` / `Ctrl+Shift+Tab` switch tabs, `Ctrl+K` global search, `Ctrl+,` preferences. The preferences page lists them all and lets you rebind them.
 - Git panel: the changed files with per-file stage / unstage / discard (discard asks first), a diff of the clicked file with the added and removed lines in colour, fetch / pull / push, and a warning listing the files with unresolved conflicts. Branches are not managed here; the panel only shows the current one.
 - Sends run on a background thread and repaint when finished; results are recorded in local history.

@@ -1,4 +1,4 @@
-//! Window chrome: title bar, collection toolbar, welcome page, status bar.
+//! Window chrome: title bar, welcome page, status bar.
 
 use super::*;
 
@@ -13,7 +13,8 @@ impl BrunoApp {
             .items_center()
             .drag_window()
             .children(|ui| {
-                // Left: app menu, as in the official title bar.
+                // Left: app menu and collection menu, as in the official title
+                // bar.
                 ui.row().pl(6).gap(6).items_center().children(|ui| {
                     let trigger = ui
                         .button("")
@@ -67,14 +68,24 @@ impl BrunoApp {
                             ui.quit();
                         }
                     });
-                    ui.image(&self.logo).w(20).h(20);
+                    // The collection's menu, where the official title bar has
+                    // the workspace.
+                    if self.collection.is_some() {
+                        self.collection_menu(ui);
+                    }
                 });
-                // Center: branding, as in the official title bar.
+                // Center: the logo before the name, as in the official title
+                // bar.
                 ui.spacer();
-                ui.text("APICAT")
-                    .text_sm()
-                    .font_bold()
-                    .text_color(t.muted_foreground);
+                ui.row().gap(6).items_center().children(|ui| {
+                    // The logo is the cat emoji itself, drawn by the emoji
+                    // font, a little larger than the name.
+                    ui.text("\u{1f431}").text_size(t.font_size + 2.0);
+                    ui.text("APICAT")
+                        .text_sm()
+                        .font_bold()
+                        .text_color(t.muted_foreground);
+                });
                 ui.spacer();
                 // Right: settings, theme, history and window controls.
                 ui.row().gap(2).items_center().pr(4).children(|ui| {
@@ -170,11 +181,10 @@ impl BrunoApp {
             });
     }
 
-    /// Collection toolbar between the title bar and the panes, mirroring the
-    /// official app: the collection menu on the left, runner, git and the
-    /// environment selector on the right.
-    pub(crate) fn collection_toolbar(&mut self, ui: &mut Ui<'_>) {
-        let t = ui.theme();
+    /// The collection menu, in the title bar beside the app menu: the name of
+    /// the collection with a chevron, where the official title bar has the
+    /// workspace.
+    fn collection_menu(&mut self, ui: &mut Ui<'_>) {
         let collection_name = self
             .collection
             .as_ref()
@@ -186,15 +196,9 @@ impl BrunoApp {
             .map(|collection| collection.root.display().to_string())
             .unwrap_or_default();
 
-        ui.row()
-            .w_fill()
-            .h(34.0)
-            .px(10)
-            .gap(4)
-            .items_center()
-            .bg(t.muted)
-            .children(|ui| {
-                // Left: collection menu with a chevron, as in the official bar.
+        ui.row().items_center().children(|ui| {
+                // The collection's name with a chevron, as the official title
+                // bar shows the workspace.
                 let trigger = ui
                     .button(truncate_chars(&collection_name, 28))
                     .ghost()
@@ -292,116 +296,124 @@ impl BrunoApp {
                         ui.open_dialog("git");
                     }
                 });
-                ui.spacer();
-                // Right: variables sidebar, runner, git, environment selector.
-                if ui
-                    .button("")
-                    .icon(IconName::Braces)
-                    .icon_only()
-                    .ghost()
-                    .small()
-                    .tooltip(tr("Variables"))
-                    .clicked()
-                {
-                    self.vars_sidebar_open = !self.vars_sidebar_open;
-                }
-                if ui
-                    .button(tr("Runner"))
-                    .ghost()
-                    .small()
-                    .icon(IconName::Play)
-                    .clicked()
-                {
-                    let target = self
-                        .collection
-                        .as_ref()
-                        .map(|collection| collection.root.clone());
-                    if let Some(target) = target {
-                        let label = self
-                            .collection
-                            .as_ref()
-                            .map(|collection| collection.name().to_string())
-                            .unwrap_or_else(|| "Collection".to_string());
-                        self.open_run_config(ui, target, label);
-                    }
-                }
-                if ui
-                    .button("")
-                    .icon(IconName::GitBranch)
-                    .icon_only()
-                    .ghost()
-                    .small()
-                    .tooltip(tr("Git..."))
-                    .clicked()
-                {
-                    self.git_loaded = false;
-                    self.git_error = None;
-                    self.git_status = None;
-                    ui.open_dialog("git");
-                }
-                let env_label = self
-                    .environment
-                    .clone()
-                    .unwrap_or_else(|| tr("No environment").to_string());
-                let env_trigger = ui
-                    .button(truncate_chars(&env_label, 24))
-                    .ghost()
-                    .small()
-                    .icon_end(IconName::ChevronDown)
-                    .response();
-                ui.dropdown_menu(&env_trigger).children(|ui| {
-                    let mut options: Vec<(usize, String)> =
-                        vec![(0, tr("No environment").to_string())];
-                    if let Some(collection) = self.collection.as_ref() {
-                        for (index, env) in collection.environments.iter().enumerate() {
-                            options.push((index + 1, env.name.clone()));
-                        }
-                    }
-                    for (index, name) in &options {
-                        let marker = if self.env_index == *index { "✓  " } else { "" };
-                        if ui
-                            .menu_item(format_args!("{marker}{name}"))
-                            .clicked()
-                        {
-                            self.env_index = *index;
-                            self.apply_environment_selection();
-                        }
-                    }
-                    // The app-wide global environments, as in the official
-                    // selector's Global tab.
-                    ui.menu_separator();
-                    if ui.menu_item(tr("No global environment")).clicked() {
-                        self.global_envs.active = None;
-                        self.save_global_envs();
-                    }
-                    let active_global = self.global_envs.active.clone();
-                    let global_names: Vec<String> = self
-                        .global_envs
-                        .environments
-                        .iter()
-                        .map(|env| env.name.clone())
-                        .collect();
-                    for name in global_names {
-                        let marker = if active_global.as_deref() == Some(name.as_str()) {
-                            "✓  "
-                        } else {
-                            ""
-                        };
-                        if ui.menu_item(format_args!("{marker}{name}")).clicked() {
-                            self.global_envs.active = Some(name);
-                            self.save_global_envs();
-                        }
-                    }
-                    ui.menu_separator();
-                    if ui.menu_item(tr("Edit environments")).clicked() {
-                        self.begin_env_edit();
-                    }
-                    if ui.menu_item(tr("Manage global environments")).clicked() {
-                        self.begin_global_edit();
-                        ui.open_dialog("global-envs");
-                    }
-                });
             });
+    }
+
+    /// The variables sidebar, runner and git buttons, on the right of the
+    /// status bar.
+    fn collection_actions(&mut self, ui: &mut Ui<'_>) {
+        if ui
+            .button("")
+            .icon(IconName::Braces)
+            .icon_only()
+            .ghost()
+            .small()
+            .tooltip(tr("Variables"))
+            .clicked()
+        {
+            self.vars_sidebar_open = !self.vars_sidebar_open;
+        }
+        if ui
+            .button(tr("Runner"))
+            .ghost()
+            .small()
+            .icon(IconName::Play)
+            .clicked()
+        {
+            let target = self
+                .collection
+                .as_ref()
+                .map(|collection| collection.root.clone());
+            if let Some(target) = target {
+                let label = self
+                    .collection
+                    .as_ref()
+                    .map(|collection| collection.name().to_string())
+                    .unwrap_or_else(|| "Collection".to_string());
+                self.open_run_config(ui, target, label);
+            }
+        }
+        if ui
+            .button("")
+            .icon(IconName::GitBranch)
+            .icon_only()
+            .ghost()
+            .small()
+            .tooltip(tr("Git..."))
+            .clicked()
+        {
+            self.git_loaded = false;
+            self.git_error = None;
+            self.git_status = None;
+            ui.open_dialog("git");
+        }
+    }
+
+    /// The environment selector, at the left of the status bar as in the
+    /// official app: the collection's environments, then the app-wide global
+    /// ones, then the commands.
+    fn environment_picker(&mut self, ui: &mut Ui<'_>) {
+        let env_label = self
+            .environment
+            .clone()
+            .unwrap_or_else(|| tr("No environment").to_string());
+        let env_trigger = ui
+            .button(truncate_chars(&env_label, 24))
+            .ghost()
+            .small()
+            .icon_end(IconName::ChevronDown)
+            .response();
+        ui.dropdown_menu(&env_trigger).children(|ui| {
+            let mut options: Vec<(usize, String)> = vec![(0, tr("No environment").to_string())];
+            if let Some(collection) = self.collection.as_ref() {
+                for (index, env) in collection.environments.iter().enumerate() {
+                    options.push((index + 1, env.name.clone()));
+                }
+            }
+            for (index, name) in &options {
+                let marker = if self.env_index == *index { "✓  " } else { "" };
+                if ui
+                    .menu_item(format_args!("{marker}{name}"))
+                    .clicked()
+                {
+                    self.env_index = *index;
+                    self.apply_environment_selection();
+                }
+            }
+            // The app-wide global environments, as in the official
+            // selector's Global tab.
+            ui.menu_separator();
+            if ui.menu_item(tr("No global environment")).clicked() {
+                self.global_envs.active = None;
+                self.save_global_envs();
+            }
+            let active_global = self.global_envs.active.clone();
+            let global_names: Vec<String> = self
+                .global_envs
+                .environments
+                .iter()
+                .map(|env| env.name.clone())
+                .collect();
+            for name in global_names {
+                let marker = if active_global.as_deref() == Some(name.as_str()) {
+                    "✓  "
+                } else {
+                    ""
+                };
+                if ui.menu_item(format_args!("{marker}{name}")).clicked() {
+                    self.global_envs.active = Some(name);
+                    self.save_global_envs();
+                }
+            }
+            ui.menu_separator();
+            if ui.menu_item(tr("Edit environments")).clicked() {
+                self.begin_env_edit();
+            }
+            if ui.menu_item(tr("Manage global environments")).clicked() {
+                self.begin_global_edit();
+                ui.open_dialog("global-envs");
+            }
+        });
     }
 
     pub(crate) fn welcome(&mut self, ui: &mut Ui<'_>) {
@@ -518,8 +530,18 @@ impl BrunoApp {
             .items_center()
             .bg(t.muted)
             .children(|ui| {
+                // The environment selector sits at the left, where the
+                // official status bar has it.
+                if self.collection.is_some() {
+                    self.environment_picker(ui);
+                }
                 ui.text(status).text_sm().text_color(color).truncate();
                 ui.spacer();
+                // The variables sidebar, runner and git, where the collection
+                // toolbar used to hold them.
+                if self.collection.is_some() {
+                    self.collection_actions(ui);
+                }
                 if self.sending {
                     ui.text(tr("Sending...")).text_sm().muted();
                 }
@@ -544,10 +566,52 @@ impl BrunoApp {
                     self.settings.horizontal_layout = self.layout_horizontal;
                     let _ = self.settings.save();
                 }
+                // The interface zoom: a step either way, and the percentage
+                // returns to the natural size.
+                let zoom = self.settings.zoom;
+                if ui
+                    .button("")
+                    .icon(IconName::Minus)
+                    .icon_only()
+                    .ghost()
+                    .small()
+                    .tooltip(tr("Zoom out"))
+                    .disabled(zoom <= ZOOM_MIN)
+                    .clicked()
+                {
+                    self.set_zoom(zoom - ZOOM_STEP);
+                }
+                if ui
+                    .button(format_args!("{:.0}%", zoom * 100.0))
+                    .ghost()
+                    .small()
+                    .tooltip(tr("Reset zoom"))
+                    .clicked()
+                {
+                    self.set_zoom(1.0);
+                }
+                if ui
+                    .button("")
+                    .icon(IconName::Plus)
+                    .icon_only()
+                    .ghost()
+                    .small()
+                    .tooltip(tr("Zoom in"))
+                    .disabled(zoom >= ZOOM_MAX)
+                    .clicked()
+                {
+                    self.set_zoom(zoom + ZOOM_STEP);
+                }
                 ui.text(format_args!("v{}", env!("CARGO_PKG_VERSION")))
                     .text_sm()
                     .muted();
             });
+    }
+
+    /// Sets the interface zoom and saves it; the frame applies it.
+    fn set_zoom(&mut self, zoom: f32) {
+        self.settings.zoom = Settings::clamp_zoom(zoom);
+        let _ = self.settings.save();
     }
 
 }

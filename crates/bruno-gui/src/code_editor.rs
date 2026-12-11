@@ -14,7 +14,7 @@
 
 use super::*;
 use bruno_core::highlight::{self, HighlightKind, HighlightSpan, HighlightToken};
-use cpui::{Font, Rect};
+use cpui::{Font, Place, Rect};
 
 /// The find bar state of one request's code editors. The bar attaches to the
 /// editor whose text area had focus when Ctrl+F opened it.
@@ -112,6 +112,10 @@ impl EditState {
 
 /// How many undos one editor keeps.
 const UNDO_STEPS: usize = 100;
+
+/// The width of the find bar, which floats over the editor's top right
+/// corner.
+const FIND_BAR_W: f32 = 360.0;
 
 /// One state an undo returns to: the whole text, which keeps the history
 /// simple at the size a request body or a script reaches.
@@ -519,9 +523,6 @@ pub(crate) fn code_editor(
     // The find bar lives on the editor whose canvas had focus when Ctrl+F was
     // pressed.
     let find_here = find.as_ref().is_some_and(|state| state.key == key);
-    if find_here {
-        find_bar(ui, find);
-    }
     let lines: Vec<String> = code.split('\n').map(str::to_string).collect();
     let spans = highlighted_lines(kind, code);
     let layout = layout_rows(code, max_cols);
@@ -713,6 +714,20 @@ pub(crate) fn code_editor(
             current: 0,
             jump: false,
         });
+    }
+    // The find bar floats over the editor's top right corner, so opening it
+    // never moves the code. Declared after the canvas, it sits above it.
+    if find.as_ref().is_some_and(|state| state.key == key) {
+        let rect = response.rect();
+        let x = (rect.x + rect.w - FIND_BAR_W - 8.0).max(rect.x + 8.0);
+        ui.overlay(Place::At(x, rect.y + 8.0))
+            .w(FIND_BAR_W)
+            .p(6.0)
+            .rounded(t.radius)
+            .bg(t.surface)
+            .border(1, t.border)
+            .shadow(12, 2, Color::hex(0x000000).alpha(0.14))
+            .children(|ui| find_bar(ui, find));
     }
     let rect = response.rect();
     let local = ui.input().pointer.map(|(x, y)| (x - rect.x, y - rect.y));
@@ -993,11 +1008,11 @@ fn line_end(text: &str, at: usize) -> usize {
         .map_or(text.len(), |index| at + index)
 }
 
-/// The find bar above the code area: the query, the match counter and the
-/// navigation and close buttons.
+/// The find bar floating over the code area: the query, the match counter and
+/// the navigation and close buttons.
 fn find_bar(ui: &mut Ui<'_>, find: &mut Option<FindState>) {
     let t = ui.theme();
-    ui.row().w_fill().pb(6).gap(6).items_center().children(|ui| {
+    ui.row().w_fill().gap(6).items_center().children(|ui| {
         ui.icon(IconName::Search)
             .size(14)
             .text_color(t.muted_foreground);
@@ -1007,7 +1022,7 @@ fn find_bar(ui: &mut Ui<'_>, find: &mut Option<FindState>) {
         ui.text_input(&mut state.query)
             .placeholder(tr("Find"))
             .small()
-            .w(220);
+            .w_fill();
         let total = state.matches.len();
         let shown = if total == 0 {
             "0/0".to_string()
