@@ -106,7 +106,7 @@ pub(crate) fn request_tabs(request: &Request) -> Vec<(usize, String)> {
 
     // Docs sits right after Auth (user preference); the tab index is the
     // content selector, so the label order here is display-only.
-    let entries: [(usize, &str, Indicator); 13] = [
+    let entries: [(usize, &str, Indicator); 12] = [
         (0, tr("Params"), Indicator::Count(params)),
         (1, tr("Body"), Indicator::Dot(has_body)),
         (2, tr("Headers"), Indicator::Count(headers)),
@@ -117,7 +117,6 @@ pub(crate) fn request_tabs(request: &Request) -> Vec<(usize, String)> {
         (5, tr("Script"), Indicator::Dot(has_script)),
         (6, tr("Assert"), Indicator::Count(asserts)),
         (7, tr("Tests"), Indicator::Dot(has_tests)),
-        (9, tr("App"), Indicator::Dot(false)),
         (10, tr("Settings"), Indicator::Dot(has_tags)),
         (11, tr("History"), Indicator::Count(0)),
     ];

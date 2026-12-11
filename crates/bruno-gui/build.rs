@@ -5,7 +5,7 @@
 //! executable's resources, which this script compiles in.
 
 fn main() {
-    println!("cargo:rerun-if-changed=assets/bruno.ico");
+    println!("cargo:rerun-if-changed=assets/apicat.ico");
     println!("cargo:rerun-if-changed=assets/bruno.rc");
     #[cfg(windows)]
     embed_resource::compile("assets/bruno.rc", embed_resource::NONE)

@@ -956,33 +956,15 @@ fn write_assertions(m: &mut Mapping, assertions: &[KeyValue]) {
     set_seq(m, "assertions", items);
 }
 
+/// Splits a stored value such as `eq 200` into operator and operand with the
+/// official operator table, so YAML writes stay valid: unknown first words
+/// become `eq` with the whole string, unary operators omit the value.
 fn split_assertion(value: &str) -> (String, Option<String>) {
-    let trimmed = value.trim();
-    let (first, rest) = match trimmed.split_once(char::is_whitespace) {
-        Some((first, rest)) => (first, Some(rest.trim())),
-        None => (trimmed, None),
-    };
-    const UNARY: &[&str] = &[
-        "isEmpty",
-        "isNotEmpty",
-        "isNull",
-        "isUndefined",
-        "isDefined",
-        "isTruthy",
-        "isFalsy",
-        "isJson",
-        "isNumber",
-        "isString",
-        "isBoolean",
-        "isArray",
-    ];
-    if UNARY.contains(&first) {
-        return (first.to_string(), None);
+    let (operator, operand) = crate::assertion::Operator::parse(value);
+    if operator.is_unary() {
+        return (operator.as_str().to_string(), None);
     }
-    match rest {
-        Some(rest) if !rest.is_empty() => (first.to_string(), Some(rest.to_string())),
-        _ => ("eq".to_string(), Some(trimmed.to_string())),
-    }
+    (operator.as_str().to_string(), Some(operand.to_string()))
 }
 
 fn is_post_response_set(action: &Value) -> bool {
@@ -2110,6 +2092,38 @@ pub fn write_environment(environment: &Environment) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn assertion_split_follows_the_official_operator_table() {
+        assert_eq!(
+            split_assertion("hello world"),
+            ("eq".to_string(), Some("hello world".to_string()))
+        );
+        assert_eq!(
+            split_assertion("eq 200"),
+            ("eq".to_string(), Some("200".to_string()))
+        );
+        assert_eq!(
+            split_assertion("notContains foo"),
+            ("notContains".to_string(), Some("foo".to_string()))
+        );
+        assert_eq!(
+            split_assertion("not contains foo"),
+            ("notContains".to_string(), Some("foo".to_string()))
+        );
+        assert_eq!(split_assertion("isNull"), ("isNull".to_string(), None));
+    }
+
+    #[test]
+    fn yaml_assertions_round_trip_operators_and_values() {
+        let rows = vec![KeyValue::new("res.body.msg", "eq hello world")];
+        let mut mapping = Mapping::new();
+        write_assertions(&mut mapping, &rows);
+        let list = mapping.get("assertions").unwrap().as_sequence().unwrap();
+        let entry = list[0].as_mapping().unwrap();
+        assert_eq!(string_at(entry, "operator"), "eq");
+        assert_eq!(string_at(entry, "value"), "hello world");
+    }
 
     const REQUEST: &str = r#"info:
   name: delayed body

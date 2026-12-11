@@ -63,6 +63,17 @@ impl BrunoApp {
                     .unwrap_or(0);
                 self.collection = Some(collection);
                 self.collapsed.clear();
+                // Restore the tree as the user left it: collapsed folders and
+                // the root row state from the last session with this collection.
+                self.collection_collapsed = false;
+                if let Some(entry) = self.ui_state.entry(&root) {
+                    self.collection_collapsed = entry.collection_collapsed;
+                    self.collapsed = entry
+                        .collapsed_folders
+                        .iter()
+                        .map(|rel| bruno_core::ui_state::abs_path(&root, rel))
+                        .collect();
+                }
                 self.editors.clear();
                 self.active_tab = None;
                 self.selected = None;

@@ -4,6 +4,7 @@
 //! evaluates Bruno scripts and tests in Boa, and reports results for the CLI and the desktop app.
 
 pub mod auth;
+pub mod assertion;
 pub mod bru;
 pub mod bulk;
 pub mod codegen;
@@ -30,6 +31,7 @@ pub mod search;
 pub mod settings;
 pub mod sse;
 pub mod theme;
+pub mod ui_state;
 pub mod vars;
 
 pub use collection::{
@@ -49,4 +51,6 @@ pub use model::{
 };
 pub use runner::{run_path, run_single, CheckResult, RequestRun, RunError, RunOptions, RunSummary};
 pub use settings::{AppearanceMode, Settings};
+pub use ui_state::{CollectionUiState, UiState};
 pub use vars::{interpolate, Vars};
+pub use assertion::Operator;

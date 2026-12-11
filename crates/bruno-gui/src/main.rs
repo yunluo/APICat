@@ -71,8 +71,8 @@ const METHODS: [&str; 8] = [
     "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE",
 ];
 /// Tab order mirrors the official request pane: Params, Body, Headers, Auth,
-/// Vars, Script, Assert, Tests, Docs, App, Settings. The App tab is a
-/// placeholder until the official app-preview feature is implemented.
+/// Vars, Script, Assert, Tests, Docs, Settings. The official app-preview tab
+/// is intentionally not included.
 /// Counts folders recursively for the collection overview.
 const LOGO_PNG: &[u8] = include_bytes!("../assets/logo.png");
 
@@ -342,6 +342,8 @@ struct BrunoApp {
     collapsed: HashSet<PathBuf>,
     /// Whether the collection root row in the sidebar is collapsed.
     collection_collapsed: bool,
+    /// Persisted sidebar state per collection, so collapses survive restarts.
+    ui_state: bruno_core::ui_state::UiState,
     editors: Vec<Editor>,
     active_tab: Option<usize>,
     search: String,
@@ -510,6 +512,7 @@ impl BrunoApp {
             selected: None,
             collapsed: HashSet::new(),
             collection_collapsed: false,
+            ui_state: bruno_core::ui_state::UiState::load(),
             editors: Vec::new(),
             active_tab: None,
             search: String::new(),
@@ -641,6 +644,37 @@ impl BrunoApp {
             message
         };
         self.toast_pending = Some((toast_text, error));
+    }
+
+    /// Persists the sidebar's collapse state when it drifted from the saved
+    /// one, so reopening the collection restores it. Runs once per frame;
+    /// writes happen on the first frame a collection is open and on the
+    /// frames right after a toggle.
+    fn sync_ui_state(&mut self) {
+        let Some(collection) = self.collection.as_ref() else {
+            return;
+        };
+        let root = collection.root.clone();
+        let folders: std::collections::BTreeSet<String> = self
+            .collapsed
+            .iter()
+            .filter_map(|path| bruno_core::ui_state::rel_path(&root, path))
+            .collect();
+        let unchanged = self.ui_state.entry(&root).is_some_and(|entry| {
+            let refs = folders.iter().map(String::as_str).collect();
+            entry.matches(self.collection_collapsed, &refs)
+        });
+        if unchanged {
+            return;
+        }
+        self.ui_state.upsert(bruno_core::ui_state::CollectionUiState {
+            root,
+            collection_collapsed: self.collection_collapsed,
+            collapsed_folders: folders.into_iter().collect(),
+        });
+        // Sidebar state is a cache; a failed write (read-only profile folder)
+        // is not surfaced and simply retries on the next real change.
+        let _ = self.ui_state.save();
     }
 
     fn main_panel(&mut self, ui: &mut Ui<'_>) {
@@ -775,6 +809,7 @@ impl App for BrunoApp {
         self.poll_send();
         self.poll_runner();
         self.poll_git();
+        self.sync_ui_state();
         // The framework queues and fades toasts itself, bottom right.
         if let Some((text, error)) = self.toast_pending.take() {
             let toast = ui.toast(text);

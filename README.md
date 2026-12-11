@@ -98,7 +98,7 @@ cargo run -p bruno-gui -- examples\demo-collection
 - 左侧集合树选择请求：请求/文件夹可拖入文件夹或拖回根节点，同层拖动调整顺序；右键菜单（或悬浮行显示的 `⋮`）提供新建、运行、克隆、复制/粘贴、重命名、复制 URL、在文件夹中显示、设置与删除。侧栏与主区之间可拖动分隔条调整宽度。
 - 多标签页：每个请求一个标签，带未保存标记，可关闭/关闭其他/全部关闭。
 - 方法 + URL 栏；在 URL 输入框按 Enter 或点 **Send** 发送。
-- 请求标签页（与官方一致）：Params、Body、Headers、Auth、Vars、Script、Assert、Tests、Docs、App、Settings。
+- 请求标签页：Params、Body、Headers、Auth、Docs、Examples、Vars、Script、Assert、Tests、Settings、History。
 - 响应标签页：Response（复制/下载/按行过滤）、Headers、Timeline、Tests。
 - 集合设置新增 **网络** 标签：HTTP/HTTPS/SOCKS4/SOCKS5 代理（Basic 认证、bypass 列表）、客户端证书（PFX 或 PKCS#8 PEM，按域名选择）、Cookie 查看与清除，以及 HTTP 版本选择（自动 / HTTP/1.1 / HTTP/2，对应官方 `bruno.json` 的 `http.version` 字段）。服务端证书与主机名校验始终忽略。
 - 认证标签页与官方对齐：模式下拉 + 左标签/右输入的两列布局；密码类字段默认掩码（`•••`），行尾的眼睛按钮可切换明文显示。所有认证字段支持 `{{变量}}` 引用，发送时从集合变量、环境变量或系统环境变量解析。
@@ -216,17 +216,27 @@ assert {
 }
 ```
 
-支持的运算符：
+支持的运算符（与官方 Bruno 一致的 28 个）：
 
 | 运算符 | 说明 |
 | --- | --- |
-| `eq`（默认） | 字符串相等；省略运算符时也按 `eq` 处理 |
+| `eq`（默认） | 严格相等；省略运算符或无法识别时也按 `eq` 处理 |
 | `neq` | 不相等 |
-| `contains` | 包含子串 |
-| `not contains` | 不包含子串 |
-| `gt` / `lt` / `gte` / `lte` | 数值比较 |
+| `gt` / `lt` / `gte` / `lte` | 数值比较（仅数字值可比较） |
+| `in` / `notIn` | 属于 / 不属于逗号分隔列表（支持 `[a, b]` 写法） |
+| `contains` / `notContains` | 包含 / 不包含（字符串为子串，数组为成员） |
+| `length` | 字符串长度、数组元素数或对象键数 |
+| `matches` / `notMatches` | 正则匹配（允许 `/…/` 包裹写法） |
+| `startsWith` / `endsWith` | 前缀 / 后缀 |
+| `between` | 数值闭区间，`min, max` |
+| `isEmpty` / `isNotEmpty` | 空字符串 / 空数组 / 空对象 / null 为空 |
+| `isNull` / `isUndefined` / `isDefined` | 值为 null / 路径不存在 / 路径存在 |
+| `isTruthy` / `isFalsy` | 严格等于布尔 `true` / `false` |
+| `isJson` / `isNumber` / `isString` / `isBoolean` / `isArray` | 类型检查 |
 
-可读取的响应值：`res.status`、`res.statusText`、`res.responseTime`、`res.size`、`res.body`、`res.body.<路径>`、`res.headers.<名称>`。也接受带 `$` 前缀和 `response.` 前缀的写法。
+遗留写法 `not contains` 仍可读取，保存时统一为官方的 `notContains`。官方引擎没有的扩展：`res.size` 为解码后的响应体字节数（非 Content-Length）。
+
+可读取的响应值：`res.status`、`res.statusText`、`res.responseTime`、`res.size`、`res.url`、`res.body`、`res.body.<路径>`（支持官方风格的 `items[0].id`、负下标 `items[-1]` 与 `a["b.c"]` 写法）、`res.headers.<名称>`。也接受带 `$` 前缀和 `response.` 前缀的写法。断言在 post-response 脚本与后置变量捕获之后执行（与官方一致），因此脚本里 `bru.setVar` 的变量可在断言值中使用；文件夹与集合级断言按顺序追加合并（官方未执行文件夹断言，这是 APICat 的扩展）。
 
 ### 脚本与测试
 
@@ -347,7 +357,7 @@ Starting without an argument shows a welcome page with an open button and recent
 - Pick a request in the left tree (right-click for new request/folder, collapse and expand).
 - Multi-tab: one tab per request, dirty markers, close / close others / close all.
 - Method + URL bar; press Enter in the URL field or click **Send**.
-- Request tabs (matching official Bruno): Params, Body, Headers, Auth, Vars, Script, Assert, Tests, Docs, App, Settings.
+- Request tabs: Params, Body, Headers, Auth, Docs, Examples, Vars, Script, Assert, Tests, Settings, History.
 - Response tabs: Response (copy / download / line filter), Headers, Timeline, Tests.
 - Collection settings include a **Network** tab: HTTP/HTTPS/SOCKS4/SOCKS5 proxies (Basic auth and bypass list), client certificates (PFX or PKCS#8 PEM, selected by domain), cookie inspection and clearing, and an HTTP version picker (auto / HTTP/1.1 / HTTP/2, matching the official `bruno.json` `http.version` field). Server certificate and hostname verification are always skipped.
 - Responses with `text/event-stream` are parsed as an SSE stream: events show up live in an **Events** tab, and long-lived streams can set the request timeout to 0 (no timeout).
@@ -462,17 +472,27 @@ assert {
 }
 ```
 
-Operators:
+Operators (the same 28 as official Bruno):
 
 | Operator | Meaning |
 | --- | --- |
-| `eq` (default) | String equality; omitting the operator also means `eq` |
+| `eq` (default) | Strict equality; an omitted or unknown operator also means `eq` |
 | `neq` | Not equal |
-| `contains` | Contains a substring |
-| `not contains` | Does not contain a substring |
-| `gt` / `lt` / `gte` / `lte` | Numeric comparison |
+| `gt` / `lt` / `gte` / `lte` | Numeric comparison (numbers only) |
+| `in` / `notIn` | Member of a comma-separated list (`[a, b]` also accepted) |
+| `contains` / `notContains` | Substring on strings, member on arrays |
+| `length` | String length, array item count or object key count |
+| `matches` / `notMatches` | Regular expression (`/…/` wrapping accepted) |
+| `startsWith` / `endsWith` | Prefix / suffix |
+| `between` | Inclusive numeric range, `min, max` |
+| `isEmpty` / `isNotEmpty` | Empty string / array / object / null |
+| `isNull` / `isUndefined` / `isDefined` | Value is null / path missing / path present |
+| `isTruthy` / `isFalsy` | Strictly the boolean `true` / `false` |
+| `isJson` / `isNumber` / `isString` / `isBoolean` / `isArray` | Type checks |
 
-Readable values: `res.status`, `res.statusText`, `res.responseTime`, `res.size`, `res.body`, `res.body.<path>`, `res.headers.<name>`. A leading `$` and the `response.` prefix are also accepted.
+The legacy `not contains` spelling still reads back; saving normalizes to the official `notContains`. One extension over the official engine: `res.size` is the decoded body byte count (not Content-Length).
+
+Readable values: `res.status`, `res.statusText`, `res.responseTime`, `res.size`, `res.url`, `res.body`, `res.body.<path>` (official-style `items[0].id`, negative `items[-1]` and `a["b.c"]` paths work), `res.headers.<name>`. A leading `$` and the `response.` prefix are also accepted. Assertions run after post-response scripts and captured variables (matching the official order), so variables set via `bru.setVar` are visible; collection- and folder-level asserts merge by append (official Bruno does not execute folder asserts — an APICat extension).
 
 ### Scripts and tests
 

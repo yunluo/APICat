@@ -359,16 +359,7 @@ pub(crate) fn strip_blank_rows(request: &mut Request) {
 /// matching the official tab. The operator lives inside the stored value
 /// (`eq 200`), so it is split for display and rejoined on write.
 pub(crate) fn assert_table(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>) {
-    const OPERATORS: [&str; 8] = [
-        "eq",
-        "neq",
-        "contains",
-        "not contains",
-        "gt",
-        "lt",
-        "gte",
-        "lte",
-    ];
+    let operators = bruno_core::assertion::Operator::ALL;
     let t = ui.theme();
     // The official table always keeps one blank row at the bottom.
     let blank = rows
@@ -405,12 +396,13 @@ pub(crate) fn assert_table(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>) {
         });
     let mut remove = None;
     for (index, row) in rows.iter_mut().enumerate() {
-        // Split "eq 200" into ("eq", "200"); a bare value means "eq".
-        let (operator, operand) = match row.value.split_once(' ') {
-            Some((op, rest)) if OPERATORS.contains(&op) => (op.to_string(), rest.to_string()),
-            _ => ("eq".to_string(), row.value.clone()),
+        // Split "eq 200" into operator and operand; unknown first words and
+        // bare values mean "eq", as in the official parser.
+        let (current, operand) = {
+            let (operator, operand) = bruno_core::assertion::Operator::parse(&row.value);
+            (operator.as_str().to_string(), operand.to_string())
         };
-        let mut operator = operator;
+        let mut operator = current;
         let mut operand = operand;
         let mut description = row.description.clone().unwrap_or_default();
         // The inputs sit apart with a small gap: a border around the whole
@@ -440,7 +432,8 @@ pub(crate) fn assert_table(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>) {
                         ui.icon(IconName::ChevronDown).size(12);
                     });
                 ui.dropdown_menu(&trigger).children(|ui| {
-                    for candidate in OPERATORS {
+                    for candidate in operators {
+                        let candidate = candidate.as_str();
                         let marker = if candidate == operator { "✓  " } else { "" };
                         if ui
                             .menu_item(format_args!("{marker}{candidate}"))
@@ -465,11 +458,14 @@ pub(crate) fn assert_table(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>) {
                     remove = Some(index);
                 }
             });
-        // Rejoin the operator and operand for storage.
-        row.value = if operand.is_empty() {
-            operator
-        } else {
-            format!("{operator} {operand}")
+        // Rejoin the operator and operand for storage; unary operators carry
+        // no operand, so anything typed there is dropped.
+        row.value = match bruno_core::assertion::Operator::ALL
+            .iter()
+            .find(|candidate| candidate.as_str() == operator)
+        {
+            Some(candidate) => candidate.join(&operand),
+            None => format!("{operator} {operand}"),
         };
         row.description = if description.is_empty() {
             None
@@ -841,15 +837,6 @@ pub(crate) fn request_panel(
                         find_want,
                     );
                 }
-            }
-            9 => {
-                ui.text(tr("App")).text_sm().muted().font_bold();
-                ui.text("The official app preview turns a request into a small interface.")
-                    .muted()
-                    .text_sm();
-                ui.text("This feature is not implemented in the Rust version yet.")
-                    .muted()
-                    .text_sm();
             }
             10 => settings_tab(ui, editor),
             12 => {

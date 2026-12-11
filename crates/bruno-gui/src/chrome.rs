@@ -71,7 +71,7 @@ impl BrunoApp {
                 });
                 // Center: branding, as in the official title bar.
                 ui.spacer();
-                ui.text("BRUNO")
+                ui.text("APICAT")
                     .text_sm()
                     .font_bold()
                     .text_color(t.muted_foreground);

@@ -257,11 +257,65 @@ pub fn json_path<'a>(value: &'a serde_json::Value, path: &[&str]) -> Option<&'a 
     for part in path {
         current = match current {
             serde_json::Value::Object(map) => map.get(*part)?,
-            serde_json::Value::Array(items) => items.get(part.parse::<usize>().ok()?)?,
+            serde_json::Value::Array(items) => {
+                // Negative indices count from the end, as in the official
+                // lodash-style access.
+                let index = match part.parse::<i64>() {
+                    Ok(index) if index < 0 => {
+                        let index = items.len() as i64 + index;
+                        if index < 0 {
+                            None
+                        } else {
+                            Some(index as usize)
+                        }
+                    }
+                    Ok(index) => Some(index as usize),
+                    Err(_) => None,
+                }?;
+                items.get(index)?
+            }
             _ => return None,
         };
     }
     Some(current)
+}
+
+/// Splits a lookup path into segments, so `items[0].id`, `a["b.c"]` and
+/// `items[-1]` resolve like the official lodash-style paths.
+pub fn split_json_path(path: &str) -> Vec<String> {
+    let mut segments = Vec::new();
+    let mut current = String::new();
+    let mut chars = path.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '.' => {
+                if !current.is_empty() {
+                    segments.push(std::mem::take(&mut current));
+                }
+            }
+            '[' => {
+                if !current.is_empty() {
+                    segments.push(std::mem::take(&mut current));
+                }
+                let mut bracket = String::new();
+                for inner in chars.by_ref() {
+                    if inner == ']' {
+                        break;
+                    }
+                    bracket.push(inner);
+                }
+                let key = bracket.trim().trim_matches('"').trim_matches('\'');
+                if !key.is_empty() {
+                    segments.push(key.to_string());
+                }
+            }
+            _ => current.push(ch),
+        }
+    }
+    if !current.is_empty() {
+        segments.push(current);
+    }
+    segments
 }
 
 pub fn value_to_string(value: &serde_json::Value) -> String {

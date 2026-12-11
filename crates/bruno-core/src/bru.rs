@@ -208,15 +208,27 @@ fn parse_entries(lines: &[&str]) -> Vec<BruEntry> {
             i += 1;
             continue;
         }
-        // @description("...") annotations belong to the next row; they are
-        // metadata, not variables, so keep them out of the value table.
-        if trimmed.starts_with("@description(") {
-            i += 1;
-            continue;
-        }
+        // Annotations belong to the next row; they are metadata, not values,
+        // so they ride along on the entry (@file, @contentType, ...).
         let Some((key, value)) = split_kv(trimmed) else {
             if trimmed.starts_with('@') {
-                pending.push(trimmed.to_string());
+                // A multiline annotation block, e.g. `@description('''`:
+                // consume the indented body up to the closing line.
+                if let Some(name) = trimmed
+                    .strip_prefix('@')
+                    .and_then(|rest| rest.strip_suffix("('''"))
+                {
+                    let mut body = Vec::new();
+                    i += 1;
+                    while i < lines.len() && lines[i].trim() != "''')" {
+                        body.push(lines[i]);
+                        i += 1;
+                    }
+                    let text = unescape_multiline_description(&dedent(&body));
+                    pending.push(format!("@{}({})", name, text));
+                } else {
+                    pending.push(trimmed.to_string());
+                }
             }
             i += 1;
             continue;
@@ -328,15 +340,92 @@ fn entries_to_kv(entries: &[BruEntry]) -> Vec<KeyValue> {
             key: e.key.clone(),
             value: e.value.clone(),
             enabled: e.enabled,
-            description: None,
+            description: e
+                .annotations
+                .iter()
+                .find_map(|a| annotation_value(a, "description")),
             local: e.local,
             kind: e
                 .annotations
                 .iter()
+                .filter(|a| annotation_name(a) != Some("description"))
                 .find_map(|a| a.strip_prefix('@').map(|s| s.to_string())),
             content_type: None,
         })
         .collect()
+}
+
+/// The annotation's name: `@file(/tmp/x)` yields `file`.
+fn annotation_name(annotation: &str) -> &str {
+    let rest = annotation.strip_prefix('@').unwrap_or(annotation);
+    match rest.find('(') {
+        Some(index) => &rest[..index],
+        None => rest,
+    }
+}
+
+/// The decoded argument of an annotation, following the official forms:
+/// bare text, `'single quoted'` or `"double quoted"` with backslash escapes.
+fn annotation_value(annotation: &str, name: &str) -> Option<String> {
+    let prefix = format!("@{name}(");
+    let rest = annotation.strip_prefix(&prefix)?;
+    let arg = rest.strip_suffix(')')?;
+    if arg.is_empty() {
+        return Some(String::new());
+    }
+    if let Some(quoted) = arg.strip_prefix('"').and_then(|arg| arg.strip_suffix('"')) {
+        Some(unescape_double_quoted(quoted))
+    } else if let Some(quoted) = arg.strip_prefix('\'').and_then(|arg| arg.strip_suffix('\'')) {
+        Some(quoted.to_string())
+    } else {
+        Some(arg.to_string())
+    }
+}
+
+fn unescape_double_quoted(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut chars = value.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            match chars.next() {
+                Some('r') => out.push('\r'),
+                Some('n') => out.push('\n'),
+                Some('t') => out.push('\t'),
+                Some('"') => out.push('"'),
+                Some('\\') => out.push('\\'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn escape_double_quoted(value: &str) -> String {
+    value.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// Escapes a description's own delimiters so it survives inside a `'''`
+/// block, as in the official writer.
+fn escape_multiline_description(value: &str) -> String {
+    value
+        .split("\\'")
+        .join("\\\\'")
+        .split("'''")
+        .join("\\'\\'\\'")
+}
+
+fn unescape_multiline_description(value: &str) -> String {
+    value
+        .split("\\'\\'\\'")
+        .join("'''")
+        .split("\\\\'")
+        .join("\\'")
 }
 
 /// Reads a request from .bru text. Unknown or newer sections are ignored rather than rejected.
@@ -1218,9 +1307,40 @@ fn write_kv_section(out: &mut String, name: &str, entries: &[KeyValue]) {
     out.push_str(name);
     out.push_str(" {\n");
     for entry in entries {
+        if let Some(description) = &entry.description {
+            if !description.is_empty() {
+                for line in description_annotation(description) {
+                    out.push_str("  ");
+                    out.push_str(&line);
+                    out.push('\n');
+                }
+            }
+        }
         out.push_str(&format!("  {}\n", format_entry_line(entry)));
     }
     out.push_str("}\n");
+}
+
+/// The `@description(...)` annotation lines for an entry, following the
+/// official serialization: single-quoted when plain, double-quoted when the
+/// text contains quotes, and a `'''` block across multiple lines.
+fn description_annotation(description: &str) -> Vec<String> {
+    if description.contains('\n') {
+        let mut lines = vec!["@description('''".to_string()];
+        let block = escape_multiline_description(description);
+        for line in block.lines() {
+            lines.push(format!("  {line}"));
+        }
+        lines.push("''')".to_string());
+        return lines;
+    }
+    if description.contains('\'') {
+        return vec![format!(
+            "@description(\"{}\")",
+            escape_double_quoted(description)
+        )];
+    }
+    vec![format!("@description('{description}')")]
 }
 
 fn write_text_section(out: &mut String, name: &str, text: &str) {
@@ -1291,6 +1411,32 @@ fn trim_end(out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn assert_descriptions_round_trip_through_annotations() {
+        let mut plain = KeyValue::new("res.status", "eq 200");
+        plain.description = Some("checks the status".to_string());
+        let mut multiline = KeyValue::new("res.body.id", "eq 1");
+        multiline.enabled = false;
+        multiline.description = Some("line one\nline two".to_string());
+        let rows = vec![plain, multiline];
+        let mut text = String::new();
+        write_kv_section(&mut text, "assert", &rows);
+
+        let request = parse_request(&format!("meta {{\n  name: X\n  type: http\n}}\n{text}"));
+        assert_eq!(request.asserts.len(), 2);
+        assert_eq!(
+            request.asserts[0].description.as_deref(),
+            Some("checks the status")
+        );
+        assert!(request.asserts[0].enabled);
+        // The multiline block keeps its line breaks and the disabled marker.
+        assert_eq!(
+            request.asserts[1].description.as_deref(),
+            Some("line one\nline two")
+        );
+        assert!(!request.asserts[1].enabled);
+    }
 
     #[test]
     fn a_request_that_inherits_auth_keeps_it() {

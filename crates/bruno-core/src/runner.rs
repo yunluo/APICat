@@ -9,6 +9,7 @@ use base64::Engine as _;
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 
 use crate::auth;
+use crate::assertion::Operator;
 use crate::collection::{all_requests, load_collection, requests_in};
 use crate::http::{
     self, AuthExecution, HttpOptions, HttpResponse, MultipartPart, PreparedBody, PreparedRequest,
@@ -800,15 +801,6 @@ fn execute_request(
     run.url = response.final_url.clone();
 
     let parsed_json = serde_json::from_slice::<serde_json::Value>(&response.body).ok();
-    run.assertions = evaluate_assertions(
-        collection,
-        &chain,
-        request,
-        &response,
-        parsed_json.as_ref(),
-        &vars,
-    );
-
     let script_response = ScriptResponse {
         status: response.status,
         status_text: response.status_text.clone(),
@@ -848,6 +840,37 @@ fn execute_request(
             Err(error) => run.logs.push(format!("script error: {error}")),
         }
     }
+
+    // Variables captured from the response, such as token: $res.body.token.
+    for row in inherited_vars(collection, &chain, |d| &d.vars_post, &request.vars_post) {
+        if !row.enabled || row.key.is_empty() {
+            continue;
+        }
+        let value = resolve_value_expression(&row.value, &response, parsed_json.as_ref(), &vars);
+        match value {
+            Some(value) => {
+                vars.insert(row.key.clone(), value.clone());
+                runtime.insert(row.key.clone(), value);
+            }
+            None => run.logs.push(format!(
+                "could not resolve variable {} from {}",
+                row.key, row.value
+            )),
+        }
+    }
+
+    // Assertions run after the post-response scripts and captured variables,
+    // so `{{token}}` set by a script is visible, and before the tests — the
+    // official order.
+    run.assertions = evaluate_assertions(
+        collection,
+        &chain,
+        request,
+        &response,
+        parsed_json.as_ref(),
+        &vars,
+    );
+
     let tests = inherited_scripts(collection, &chain, |d| &d.tests, &request.tests);
     for source in &tests {
         match script::run(
@@ -882,28 +905,13 @@ fn execute_request(
         }
     }
 
-    // Variables captured from the response, such as token: $res.body.token.
-    for row in inherited_vars(collection, &chain, |d| &d.vars_post, &request.vars_post) {
-        if !row.enabled || row.key.is_empty() {
-            continue;
-        }
-        let value = resolve_value_expression(&row.value, &response, parsed_json.as_ref(), &vars);
-        match value {
-            Some(value) => {
-                vars.insert(row.key.clone(), value.clone());
-                runtime.insert(row.key.clone(), value);
-            }
-            None => run.logs.push(format!(
-                "could not resolve variable {} from {}",
-                row.key, row.value
-            )),
-        }
-    }
-
     run.success = run.assertion_failures() == 0
         && run.test_failures() == 0
         && run.error.is_none()
-        && run.logs.iter().all(|l| !l.starts_with("script error"));
+        && run
+            .logs
+            .iter()
+            .all(|l| !l.starts_with("script error") && !l.starts_with("tests error"));
     // The variables sidebar shows these until the next run replaces them.
     run.runtime_vars = runtime
         .iter()
@@ -1698,6 +1706,66 @@ fn resolve_path(dir: &Path, path: &str) -> PathBuf {
 // Assertions and response values
 // ---------------------------------------------------------------------------
 
+/// What an assertion path resolved to. The type is kept alongside the string
+/// form so the typed operators (`isNull`, `isNumber`, ...) behave like the
+/// official engine instead of comparing against rendered text.
+#[derive(Debug, Clone)]
+enum Actual {
+    /// The path did not resolve (the official `undefined`).
+    Missing,
+    /// A JSON null.
+    Null,
+    /// A value with its string form and source JSON kind.
+    Value { text: String, kind: JsonKind },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum JsonKind {
+    Number,
+    String,
+    Boolean,
+    Array,
+    Object,
+}
+
+impl Actual {
+    fn value(text: impl Into<String>, kind: JsonKind) -> Self {
+        Actual::Value {
+            text: text.into(),
+            kind,
+        }
+    }
+
+    /// The rendered form shown in the results table.
+    fn text(&self) -> String {
+        match self {
+            Actual::Missing => "<missing>".to_string(),
+            Actual::Null => "null".to_string(),
+            Actual::Value { text, .. } => text.clone(),
+        }
+    }
+
+    /// Strict `true`/`false` equality, as in the official `isTruthy`/`isFalsy`
+    /// (chai `to.be.true`/`to.be.false`), not JavaScript truthiness.
+    fn is_boolean_literal(&self, expected: bool) -> bool {
+        matches!(
+            self,
+            Actual::Value { text, kind: JsonKind::Boolean }
+                if *text == if expected { "true" } else { "false" }
+        )
+    }
+}
+
+fn json_kind(value: &serde_json::Value) -> JsonKind {
+    match value {
+        serde_json::Value::Number(_) => JsonKind::Number,
+        serde_json::Value::String(_) => JsonKind::String,
+        serde_json::Value::Bool(_) => JsonKind::Boolean,
+        serde_json::Value::Array(_) => JsonKind::Array,
+        serde_json::Value::Object(_) => JsonKind::Object,
+    }
+}
+
 fn evaluate_assertions(
     collection: &Collection,
     chain: &[&crate::model::RequestDefaults],
@@ -1710,27 +1778,18 @@ fn evaluate_assertions(
         .into_iter()
         .filter(|row| row.enabled && !row.key.is_empty())
         .map(|row| {
-            let name = row.key.clone();
-            let expected = vars::interpolate(&row.value, vars);
+            // The official engine evaluates the left side as an expression, so
+            // `{{userId}}` inside the path resolves against the variable scope.
+            let name = vars::interpolate(&row.key, vars);
+            let (operator, operand) = Operator::parse(&vars::interpolate(&row.value, vars));
             let actual = resolve_response_value(&name, response, json);
-            match actual {
-                Some(actual) => {
-                    let (passed, error) = compare(&actual, &expected);
-                    CheckResult {
-                        name,
-                        expected,
-                        actual,
-                        passed,
-                        error,
-                    }
-                }
-                None => CheckResult {
-                    name,
-                    expected,
-                    actual: "<not found>".to_string(),
-                    passed: false,
-                    error: Some("response value not found".to_string()),
-                },
+            let (passed, error) = evaluate_check(&actual, operator, operand);
+            CheckResult {
+                name,
+                expected: operator.join(operand),
+                actual: actual.text(),
+                passed,
+                error,
             }
         })
         .collect()
@@ -1740,92 +1799,330 @@ fn resolve_response_value(
     raw: &str,
     response: &HttpResponse,
     json: Option<&serde_json::Value>,
-) -> Option<String> {
+) -> Actual {
     let key = raw.trim().trim_start_matches('$');
-    let key = key
+    let Some(key) = key
         .strip_prefix("res.")
-        .or_else(|| key.strip_prefix("response."))?;
-    if key == "status" {
-        return Some(response.status.to_string());
+        .or_else(|| key.strip_prefix("response."))
+    else {
+        return Actual::Missing;
+    };
+    match key {
+        "status" => Actual::value(response.status.to_string(), JsonKind::Number),
+        "statusText" | "status_text" => {
+            Actual::value(response.status_text.clone(), JsonKind::String)
+        }
+        "responseTime" | "response_time" => {
+            Actual::value(response.duration_ms.to_string(), JsonKind::Number)
+        }
+        // Extension over the official parser: the decoded body byte count.
+        "size" => Actual::value(response.body.len().to_string(), JsonKind::Number),
+        "url" => Actual::value(response.final_url.clone(), JsonKind::String),
+        "body" => Actual::value(response.text.clone(), JsonKind::String),
+        _ => {
+            if let Some(path) = key.strip_prefix("body.") {
+                let Some(value) = json else {
+                    return Actual::Missing;
+                };
+                let parts = vars::split_json_path(path);
+                let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+                return match vars::json_path(value, &parts) {
+                    Some(serde_json::Value::Null) => Actual::Null,
+                    Some(value) => Actual::value(vars::value_to_string(value), json_kind(value)),
+                    None => Actual::Missing,
+                };
+            }
+            if let Some(header) = key.strip_prefix("headers.") {
+                return match response.header(header) {
+                    Some(value) => Actual::value(value, JsonKind::String),
+                    None => Actual::Missing,
+                };
+            }
+            Actual::Missing
+        }
     }
-    if key == "statusText" || key == "status_text" {
-        return Some(response.status_text.clone());
-    }
-    if key == "responseTime" || key == "response_time" {
-        return Some(response.duration_ms.to_string());
-    }
-    if key == "size" {
-        return Some(response.body.len().to_string());
-    }
-    if key == "body" {
-        return Some(response.text.clone());
-    }
-    if let Some(path) = key.strip_prefix("body.") {
-        let value = json?;
-        let parts: Vec<&str> = path.split('.').filter(|p| !p.is_empty()).collect();
-        return vars::json_path(value, &parts).map(vars::value_to_string);
-    }
-    if let Some(header) = key.strip_prefix("headers.") {
-        return response.header(header).map(ToString::to_string);
-    }
-    None
 }
 
-fn compare(actual: &str, expected: &str) -> (bool, Option<String>) {
-    let expected = expected.trim();
-    let (operator, operand) = if let Some(rest) = expected.strip_prefix("eq ") {
-        ("eq", rest.trim())
-    } else if let Some(rest) = expected.strip_prefix("neq ") {
-        ("neq", rest.trim())
-    } else if let Some(rest) = expected.strip_prefix("not contains ") {
-        ("not_contains", rest.trim())
-    } else if let Some(rest) = expected.strip_prefix("contains ") {
-        ("contains", rest.trim())
-    } else if let Some(rest) = expected.strip_prefix("gt ") {
-        ("gt", rest.trim())
-    } else if let Some(rest) = expected.strip_prefix("lt ") {
-        ("lt", rest.trim())
-    } else if let Some(rest) = expected.strip_prefix("gte ") {
-        ("gte", rest.trim())
-    } else if let Some(rest) = expected.strip_prefix("lte ") {
-        ("lte", rest.trim())
-    } else {
-        ("eq", expected)
+/// The right-hand operand parsed like the official template evaluation:
+/// literals become typed values, numbers become numbers, anything else stays
+/// text.
+#[derive(Debug, Clone, PartialEq)]
+enum Rhs {
+    Number(f64),
+    Bool(bool),
+    Null,
+    Text(String),
+}
+
+fn parse_rhs(operand: &str) -> Rhs {
+    match operand.trim() {
+        "true" => Rhs::Bool(true),
+        "false" => Rhs::Bool(false),
+        "null" => Rhs::Null,
+        trimmed => trimmed
+            .parse::<f64>()
+            .map(Rhs::Number)
+            .unwrap_or_else(|_| Rhs::Text(operand.to_string())),
+    }
+}
+
+/// Strict equality in the sense of the official `eq` (chai `equal` on typed
+/// values): number vs number by value, everything else by exact match of the
+/// resolved types. Arrays and objects compare as JSON.
+fn strictly_equal(actual: &Actual, rhs: &Rhs) -> bool {
+    match (actual, rhs) {
+        (Actual::Null, Rhs::Null) => true,
+        (
+            Actual::Value {
+                text,
+                kind: JsonKind::Number,
+            },
+            Rhs::Number(number),
+        ) => text
+            .parse::<f64>()
+            .map(|value| value == *number)
+            .unwrap_or(false),
+        (
+            Actual::Value {
+                text,
+                kind: JsonKind::Boolean,
+            },
+            Rhs::Bool(value),
+        ) => *text == if *value { "true" } else { "false" },
+        (
+            Actual::Value {
+                text,
+                kind: JsonKind::String,
+            },
+            Rhs::Text(expected),
+        ) => text == expected,
+        (
+            Actual::Value {
+                text,
+                kind: JsonKind::Array | JsonKind::Object,
+            },
+            Rhs::Text(expected),
+        ) => match (
+            serde_json::from_str::<serde_json::Value>(text),
+            serde_json::from_str::<serde_json::Value>(expected),
+        ) {
+            (Ok(actual_json), Ok(expected_json)) => actual_json == expected_json,
+            _ => text == expected,
+        },
+        _ => false,
+    }
+}
+
+/// The numeric value of the left side; only JSON numbers compare numerically,
+/// as in the official engine where strings fail the chai numeric assertions.
+fn numeric_value(actual: &Actual) -> Option<f64> {
+    match actual {
+        Actual::Value {
+            text,
+            kind: JsonKind::Number,
+        } => text.parse::<f64>().ok(),
+        _ => None,
+    }
+}
+
+fn evaluate_check(actual: &Actual, operator: Operator, operand: &str) -> (bool, Option<String>) {
+    let failure = |message: String| (false, Some(message));
+    let mismatch = |expected: &str, actual: &Actual| {
+        (false, Some(format!("expected {expected:?}, got {}", actual.text())))
     };
+    let rhs = parse_rhs(operand);
     let pass = match operator {
-        "contains" => actual.contains(operand),
-        "not_contains" => !actual.contains(operand),
-        "gt" | "lt" | "gte" | "lte" => match (actual.parse::<f64>(), operand.parse::<f64>()) {
-            (Ok(a), Ok(b)) => match operator {
-                "gt" => a > b,
-                "lt" => a < b,
-                "gte" => a >= b,
-                _ => a <= b,
+        Operator::Eq => strictly_equal(actual, &rhs),
+        Operator::Neq => !strictly_equal(actual, &rhs),
+        Operator::Gt | Operator::Gte | Operator::Lt | Operator::Lte => {
+            let Some(value) = numeric_value(actual) else {
+                return failure(format!(
+                    "cannot compare {} with {operand:?}: the value is not a number",
+                    operator.as_str()
+                ));
+            };
+            let Some(expected) = operand.trim().parse::<f64>().ok() else {
+                return failure(format!("operand {operand:?} is not a number"));
+            };
+            match operator {
+                Operator::Gt => value > expected,
+                Operator::Gte => value >= expected,
+                Operator::Lt => value < expected,
+                _ => value <= expected,
+            }
+        }
+        Operator::In | Operator::NotIn => {
+            // Gracefully allow both `1, 2` and `[1, 2]`, as in the official
+            // operand evaluation.
+            let list = operand.trim();
+            let list = list
+                .strip_prefix('[')
+                .and_then(|list| list.strip_suffix(']'))
+                .unwrap_or(list);
+            let found = list
+                .split(',')
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+                .any(|item| strictly_equal(actual, &parse_rhs(item)));
+            found == (operator == Operator::In)
+        }
+        Operator::Contains | Operator::NotContains => {
+            // chai's `include`: a substring on strings, a strict member check
+            // on arrays.
+            let found = match actual {
+                Actual::Value {
+                    text,
+                    kind: JsonKind::String,
+                } => text.contains(operand),
+                Actual::Value {
+                    text,
+                    kind: JsonKind::Array,
+                } => serde_json::from_str::<serde_json::Value>(text)
+                    .ok()
+                    .and_then(|value| value.as_array().cloned())
+                    .map(|items| {
+                        items
+                            .iter()
+                            .any(|item| strictly_equal(&json_actual(item), &rhs))
+                    })
+                    .unwrap_or(false),
+                _ => false,
+            };
+            found == (operator == Operator::Contains)
+        }
+        Operator::Length => {
+            let Some(expected) = operand.trim().parse::<f64>().ok() else {
+                return failure(format!("operand {operand:?} is not a number"));
+            };
+            let Some(length) = container_length(actual) else {
+                return failure(format!(
+                    "cannot take the length of {}; the value is not a string, array or object",
+                    actual.text()
+                ));
+            };
+            length as f64 == expected
+        }
+        Operator::Matches | Operator::NotMatches => {
+            // Gracefully allow both `^abc` and `/^abc/`, as in the official
+            // operand evaluation.
+            let pattern = operand.trim();
+            let pattern = pattern
+                .strip_prefix('/')
+                .and_then(|pattern| pattern.strip_suffix('/'))
+                .unwrap_or(pattern);
+            let text = match actual {
+                Actual::Value { text, .. } => text.clone(),
+                _ => {
+                    return mismatch(operand, actual);
+                }
+            };
+            match regex_lite::Regex::new(pattern) {
+                Ok(regex) => regex.is_match(&text) == (operator == Operator::Matches),
+                Err(error) => {
+                    return failure(format!("invalid pattern {pattern:?}: {error}"));
+                }
+            }
+        }
+        Operator::StartsWith | Operator::EndsWith => {
+            let text = match actual {
+                Actual::Value { text, .. } => text.clone(),
+                _ => return mismatch(operand, actual),
+            };
+            if operator == Operator::StartsWith {
+                text.starts_with(operand)
+            } else {
+                text.ends_with(operand)
+            }
+        }
+        Operator::Between => {
+            let Some(value) = numeric_value(actual) else {
+                return failure(format!(
+                    "cannot compare {operand:?} with a non-numeric value"
+                ));
+            };
+            let (min, max) = match operand.split(',') {
+                [min, max] => match (min.trim().parse::<f64>(), max.trim().parse::<f64>()) {
+                    (Ok(min), Ok(max)) => (min, max),
+                    _ => return failure(format!("operand {operand:?} is not `min, max`")),
+                },
+                _ => return failure(format!("operand {operand:?} is not `min, max`")),
+            };
+            value >= min && value <= max
+        }
+        Operator::IsEmpty => is_empty(actual),
+        Operator::IsNotEmpty => !is_empty(actual),
+        Operator::IsNull => matches!(actual, Actual::Null),
+        Operator::IsUndefined => matches!(actual, Actual::Missing),
+        Operator::IsDefined => !matches!(actual, Actual::Missing),
+        Operator::IsTruthy => actual.is_boolean_literal(true),
+        Operator::IsFalsy => actual.is_boolean_literal(false),
+        Operator::IsJson => match actual {
+            Actual::Value { text, kind } => match kind {
+                JsonKind::Array | JsonKind::Object => true,
+                JsonKind::String => serde_json::from_str::<serde_json::Value>(text).is_ok(),
+                _ => false,
             },
             _ => false,
         },
-        "neq" => !equal_values(actual, operand),
-        _ => equal_values(actual, operand),
+        Operator::IsNumber => matches!(actual, Actual::Value { kind: JsonKind::Number, .. }),
+        Operator::IsString => matches!(actual, Actual::Value { kind: JsonKind::String, .. }),
+        Operator::IsBoolean => matches!(actual, Actual::Value { kind: JsonKind::Boolean, .. }),
+        Operator::IsArray => matches!(actual, Actual::Value { kind: JsonKind::Array, .. }),
     };
-    let error = if pass {
-        None
+    if pass {
+        (true, None)
     } else {
-        Some(format!("expected {operand:?}, got {actual:?}"))
-    };
-    (pass, error)
+        mismatch(operand, actual)
+    }
 }
 
-fn equal_values(actual: &str, expected: &str) -> bool {
-    if actual == expected {
-        return true;
+/// Wraps a JSON value as an `Actual`, so array members compare through the
+/// same strict rules as the whole value.
+fn json_actual(value: &serde_json::Value) -> Actual {
+    match value {
+        serde_json::Value::Null => Actual::Null,
+        other => Actual::value(vars::value_to_string(other), json_kind(other)),
     }
-    if let (Ok(a), Ok(b)) = (actual.trim().parse::<f64>(), expected.trim().parse::<f64>()) {
-        return (a - b).abs() < f64::EPSILON;
+}
+
+fn container_length(actual: &Actual) -> Option<usize> {
+    match actual {
+        Actual::Value {
+            text,
+            kind: JsonKind::String,
+        } => Some(text.chars().count()),
+        Actual::Value { text, .. } => {
+            serde_json::from_str::<serde_json::Value>(text)
+                .ok()
+                .and_then(|value| match value {
+                    serde_json::Value::Array(items) => Some(items.len()),
+                    serde_json::Value::Object(map) => Some(map.len()),
+                    _ => None,
+                })
+        }
+        _ => None,
     }
-    matches!(
-        (actual.trim(), expected.trim()),
-        ("true", "true") | ("false", "false")
-    )
+}
+
+fn is_empty(actual: &Actual) -> bool {
+    match actual {
+        // chai's `.empty` treats null and undefined as empty.
+        Actual::Null | Actual::Missing => true,
+        Actual::Value {
+            text,
+            kind: JsonKind::String,
+        } => text.is_empty(),
+        Actual::Value { text, .. } => {
+            serde_json::from_str::<serde_json::Value>(text)
+                .ok()
+                .and_then(|value| match value {
+                    serde_json::Value::Array(items) => Some(items.is_empty()),
+                    serde_json::Value::Object(map) => Some(map.is_empty()),
+                    _ => None,
+                })
+                .unwrap_or(false)
+        }
+    }
 }
 
 fn resolve_value_expression(
@@ -1846,6 +2143,134 @@ fn resolve_value_expression(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn actual_number(text: &str) -> Actual {
+        Actual::value(text.to_string(), JsonKind::Number)
+    }
+
+    fn actual_string(text: &str) -> Actual {
+        Actual::value(text.to_string(), JsonKind::String)
+    }
+
+    #[test]
+    fn evaluates_the_official_operator_table() {
+        // (stored value, actual, expected pass) — one row per operator family.
+        let cases: Vec<(&str, Actual, bool)> = vec![
+            ("eq 200", actual_number("200"), true),
+            ("eq 0.3", actual_number("0.30000000000000004"), false),
+            ("eq hello", actual_string("hello"), true),
+            ("eq null", Actual::Null, true),
+            ("eq null", actual_string("null"), false),
+            ("neq 200", actual_number("404"), true),
+            ("neq 200", actual_number("200"), false),
+            ("gt 100", actual_number("101"), true),
+            ("gt 100", actual_string("101"), false),
+            ("gte 200", actual_number("200"), true),
+            ("lt 500", actual_number("404"), true),
+            ("lte 500", actual_number("500"), true),
+            ("in 200, 404", actual_number("404"), true),
+            ("in [200, 404]", actual_number("500"), false),
+            ("notIn 200, 404", actual_number("500"), true),
+            ("contains ell", actual_string("hello"), true),
+            ("contains 5", actual_number("12345"), false),
+            ("notContains xyz", actual_string("hello"), true),
+            ("length 5", actual_string("hello"), true),
+            ("length 2", Actual::value(r#"[1,2]"#.to_string(), JsonKind::Array), true),
+            ("matches ^hel+o$", actual_string("hello"), true),
+            ("matches /^wor.d$/", actual_string("world"), true),
+            ("notMatches ^x", actual_string("hello"), true),
+            ("startsWith hel", actual_string("hello"), true),
+            ("endsWith lo", actual_string("hello"), true),
+            ("between 200, 299", actual_number("204"), true),
+            ("between 200, 299", actual_number("500"), false),
+            ("isEmpty", actual_string(""), true),
+            ("isEmpty", Actual::value(r#"[]"#.to_string(), JsonKind::Array), true),
+            ("isEmpty", Actual::Null, true),
+            ("isEmpty", actual_string("x"), false),
+            ("isEmpty", actual_number("0"), false),
+            ("isNotEmpty", actual_string("x"), true),
+            ("isNull", Actual::Null, true),
+            ("isNull", Actual::Missing, false),
+            ("isUndefined", Actual::Missing, true),
+            ("isDefined", Actual::Null, true),
+            ("isDefined", Actual::Missing, false),
+            ("isTruthy", Actual::value("true".to_string(), JsonKind::Boolean), true),
+            ("isTruthy", actual_string("yes"), false),
+            ("isFalsy", Actual::value("false".to_string(), JsonKind::Boolean), true),
+            ("isJson", Actual::value(r#"{"a":1}"#.to_string(), JsonKind::Object), true),
+            (
+                "isJson",
+                Actual::value(r#"{"a":1}"#.to_string(), JsonKind::String),
+                true,
+            ),
+            ("isNumber", actual_number("1.5"), true),
+            ("isString", actual_string("1.5"), true),
+            ("isBoolean", Actual::value("true".to_string(), JsonKind::Boolean), true),
+            ("isArray", Actual::value("[]".to_string(), JsonKind::Array), true),
+        ];
+        for (value, actual, expected) in cases {
+            let (operator, operand) = Operator::parse(value);
+            let (passed, _error) = evaluate_check(&actual, operator, operand);
+            assert_eq!(passed, expected, "case {value:?} on {:?}", actual.text());
+        }
+    }
+
+    #[test]
+    fn unknown_operators_fall_back_to_eq_like_the_official_engine() {
+        let (operator, operand) = Operator::parse("foo bar");
+        assert_eq!(operator, Operator::Eq);
+        assert_eq!(operand, "foo bar");
+        let (passed, _) = evaluate_check(&actual_string("foo bar"), operator, operand);
+        assert!(passed);
+    }
+
+    #[test]
+    fn numeric_comparison_failures_explain_themselves() {
+        let (passed, error) = evaluate_check(&actual_string("ok"), Operator::Gt, "100");
+        assert!(!passed);
+        let error = error.expect("error explains the failure");
+        assert!(error.contains("not a number"), "{error}");
+    }
+
+    #[test]
+    fn bracket_paths_and_negative_indices_resolve() {
+        let value: serde_json::Value =
+            serde_json::from_str(r#"{"items":[{"id":7},{"id":8}], "tag": "x"}"#).unwrap();
+        let segments = vars::split_json_path("items[0].id");
+        let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
+        assert_eq!(
+            vars::json_path(&value, &segments).map(vars::value_to_string),
+            Some("7".to_string())
+        );
+        let segments = vars::split_json_path(r#"items[-1]["id"]"#);
+        let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
+        assert_eq!(
+            vars::json_path(&value, &segments).map(vars::value_to_string),
+            Some("8".to_string())
+        );
+    }
+
+    #[test]
+    fn missing_paths_drive_the_undefined_operators() {
+        let response = HttpResponse {
+            status: 200,
+            status_text: "OK".to_string(),
+            headers: Vec::new(),
+            body: Vec::new(),
+            text: String::new(),
+            duration_ms: 0,
+            final_url: String::new(),
+            events: Vec::new(),
+            truncated: false,
+        };
+        let actual = resolve_response_value("res.body.missing.deep", &response, None);
+        let (passed, _) = evaluate_check(&actual, Operator::IsUndefined, "");
+        assert!(passed);
+        let (passed, _) = evaluate_check(&actual, Operator::IsDefined, "");
+        assert!(!passed);
+        let (passed, _) = evaluate_check(&actual, Operator::Eq, "anything");
+        assert!(!passed);
+    }
 
     #[test]
     fn parses_csv_escapes_and_quoted_newlines() {
