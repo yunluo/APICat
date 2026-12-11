@@ -1092,7 +1092,7 @@ pub fn read_request(path: &Path) -> Result<Request> {
     let text = fs::read_to_string(path)?;
     if is_yaml_path(path) {
         opencollection::parse_request(&text)
-            .with_context(|| format!("{} is not an HTTP or GraphQL request", path.display()))
+            .with_context(|| format!("{} is not an HTTP request", path.display()))
     } else {
         Ok(bru::parse_request(&text))
     }

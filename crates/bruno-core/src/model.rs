@@ -38,7 +38,7 @@ impl KeyValue {
 /// The content of an inactive body block kept verbatim from the .bru file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum BodyContent {
-    /// A text block (json, text, xml, sparql, graphql, graphql vars).
+    /// A text block (json, text, xml, sparql).
     Text(String),
     /// A key/value block (form-urlencoded, multipart-form, file).
     Form(Vec<KeyValue>),
@@ -55,12 +55,11 @@ pub enum BodyKind {
     Sparql,
     FormUrlEncoded,
     MultipartForm,
-    Graphql,
     File,
 }
 
 impl BodyKind {
-    pub const ALL: [BodyKind; 9] = [
+    pub const ALL: [BodyKind; 8] = [
         BodyKind::None,
         BodyKind::Json,
         BodyKind::Text,
@@ -68,7 +67,6 @@ impl BodyKind {
         BodyKind::Sparql,
         BodyKind::FormUrlEncoded,
         BodyKind::MultipartForm,
-        BodyKind::Graphql,
         BodyKind::File,
     ];
 
@@ -82,7 +80,6 @@ impl BodyKind {
             BodyKind::Sparql => "sparql",
             BodyKind::FormUrlEncoded => "form-urlencoded",
             BodyKind::MultipartForm => "multipart-form",
-            BodyKind::Graphql => "graphql",
             BodyKind::File => "file",
         }
     }
@@ -97,7 +94,6 @@ impl BodyKind {
             BodyKind::Sparql => "SPARQL",
             BodyKind::FormUrlEncoded => "Form URL Encoded",
             BodyKind::MultipartForm => "Multipart Form",
-            BodyKind::Graphql => "GraphQL",
             BodyKind::File => "File / Binary",
         }
     }
@@ -110,7 +106,9 @@ impl BodyKind {
             "sparql" => BodyKind::Sparql,
             "form-urlencoded" => BodyKind::FormUrlEncoded,
             "multipart-form" => BodyKind::MultipartForm,
-            "graphql" => BodyKind::Graphql,
+            // GraphQL requests are no longer supported; their bodies open as
+            // empty rather than failing the whole file.
+            "graphql" => BodyKind::None,
             "file" => BodyKind::File,
             _ => BodyKind::None,
         }
@@ -126,7 +124,7 @@ impl BodyKind {
     pub fn has_text(self) -> bool {
         matches!(
             self,
-            BodyKind::Json | BodyKind::Text | BodyKind::Xml | BodyKind::Sparql | BodyKind::Graphql
+            BodyKind::Json | BodyKind::Text | BodyKind::Xml | BodyKind::Sparql
         )
     }
 }
@@ -235,8 +233,6 @@ pub struct Request {
     pub body_text: String,
     #[serde(default)]
     pub body_form: Vec<KeyValue>,
-    #[serde(default)]
-    pub graphql_vars: String,
     #[serde(default)]
     pub auth_mode: AuthMode,
     #[serde(default)]

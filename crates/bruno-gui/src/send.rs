@@ -75,23 +75,11 @@ impl BrunoApp {
                 &[],
                 &options,
             );
-            let mut schema = None;
-            let mut schema_error = None;
-            if run.success && request.body_kind == BodyKind::Graphql {
-                let http_options =
-                    bruno_core::runner::http_options_for(&collection, &request, &options);
-                match bruno_core::graphql::introspect(&run.url, &run.sent_headers, &http_options) {
-                    Ok(parsed) => schema = Some(parsed),
-                    Err(error) => schema_error = Some(error.to_string()),
-                }
-            }
             let _ = sender.send(SendMessage::Done {
                 path,
                 collection_root,
                 collection_name,
                 environment,
-                schema,
-                schema_error,
                 run: Box::new(run),
             });
             waker.wake();
@@ -119,8 +107,6 @@ impl BrunoApp {
                 collection_root,
                 collection_name,
                 environment,
-                schema,
-                schema_error,
                 run,
             }) => {
                 self.rx = None;
@@ -129,8 +115,6 @@ impl BrunoApp {
                 self.cancel_flag = None;
                 if let Some(editor) = self.editors.iter_mut().find(|editor| editor.path == path) {
                     editor.response = Some((*run).clone());
-                    editor.gql_schema = schema;
-                    editor.gql_schema_error = schema_error;
                     // The sidebar shows the run's runtime variables until the
                     // next send; scripts may also have written the global
                     // environment store.

@@ -671,20 +671,6 @@ fn apply_request_body(root: &Value, operation: &Value, request: &mut Request) {
     } else if base == "multipart/form-data" {
         request.body_kind = BodyKind::MultipartForm;
         request.body_form = form_body_rows(root, schema, true);
-    } else if base == "application/graphql" {
-        request.body_kind = BodyKind::Graphql;
-        if let Some(example) = spec.get("example") {
-            if let Some(query) = example.get("query").and_then(Value::as_str) {
-                request.body_text = query.to_string();
-            }
-            if let Some(variables) = example.get("variables") {
-                request.graphql_vars =
-                    serde_json::to_string_pretty(variables).unwrap_or_default();
-            }
-        }
-        if request.body_text.is_empty() {
-            request.body_text = example_text(spec, schema).unwrap_or_default();
-        }
     } else if base == "application/octet-stream" {
         request.body_kind = BodyKind::File;
         let path = example_text(spec, schema).unwrap_or_default();
@@ -1120,21 +1106,6 @@ fn export_request_body(request: &Request) -> Option<Value> {
         }
         BodyKind::Xml => string_body("application/xml"),
         BodyKind::Text | BodyKind::Sparql => string_body("text/plain"),
-        BodyKind::Graphql => {
-            let variables = serde_json::from_str::<Value>(&request.graphql_vars)
-                .unwrap_or_else(|_| Value::String(request.graphql_vars.clone()));
-            Some(json!({
-                "content": {
-                    "application/graphql": {
-                        "schema": { "type": "object" },
-                        "example": {
-                            "query": request.body_text,
-                            "variables": variables
-                        }
-                    }
-                }
-            }))
-        }
         BodyKind::FormUrlEncoded => Some(json!({
             "content": {
                 "application/x-www-form-urlencoded": {
@@ -1848,14 +1819,6 @@ components:
         file.body_form = vec![file_row];
         save_request(&root.join("File.yml"), &file).expect("save");
 
-        let mut graphql =
-            read_request(&create_request(&root, "Gql").expect("create")).expect("read");
-        graphql.url = "https://example.com/gql".to_string();
-        graphql.body_kind = BodyKind::Graphql;
-        graphql.body_text = "query { ping }".to_string();
-        graphql.graphql_vars = "{\"id\":1}".to_string();
-        save_request(&root.join("Gql.yml"), &graphql).expect("save");
-
         let collection = crate::collection::load_collection(&root).expect("load");
         let document = export_openapi(&collection);
         let output = env::temp_dir().join(format!("bruno-openapi-bodies-out-{}", std::process::id()));
@@ -1903,10 +1866,6 @@ components:
         let file = find("File");
         assert_eq!(file.body_kind, BodyKind::File);
         assert!(file.body_form[0].value.contains("@file(/tmp/data.bin)"));
-        let graphql = find("Gql");
-        assert_eq!(graphql.body_kind, BodyKind::Graphql);
-        assert!(graphql.body_text.contains("query"));
-        assert!(graphql.graphql_vars.contains("id"));
 
         fs::remove_dir_all(&root).ok();
         fs::remove_dir_all(&output).ok();

@@ -15,8 +15,7 @@ APICat is a Rust API client compatible with [Bruno](https://www.usebruno.com/)'s
 - **官方风格的桌面界面**：无边框标题栏、集合侧栏、多请求标签页、请求在左/响应在右的布局、状态栏，以及亮/暗/跟随系统主题与自定义主题。
 - **`.bru` 与 OpenCollection YAML**：读取和写回请求、文件夹、集合、环境变量与集合配置；打开目录时自动识别 `bruno.json` 或 `opencollection.yml`，新建集合可选择 YAML 格式。
 - **HTTP 请求**：GET / POST / PUT / PATCH / DELETE / HEAD / OPTIONS 等，支持查询参数、路径参数、请求头和多种请求体。
-- **请求体**：JSON、文本、XML、SPARQL、GraphQL（含 variables）、`x-www-form-urlencoded`、`multipart/form-data`、单文件上传。
-- **GraphQL Schema 内省**：发送成功后自动向同一端点发送内省查询，响应区 **Schema** 标签页可按类型/字段过滤浏览 Query/Mutation/Subscription 及全部类型。
+- **请求体**：JSON、文本、XML、SPARQL、`x-www-form-urlencoded`、`multipart/form-data`、单文件上传。
 - **鉴权**：Basic、Bearer Token、API Key（Header 或查询参数），以及从文件夹/集合继承的鉴权配置。
 - **变量**：递归解析 `{{变量}}`，支持全局环境、集合、文件夹、环境、请求和运行时变量，以及 `process.env` 和常用内置函数；集合根目录的 `.env*` 文件在打开集合时自动读入 `{{process.env.NAME}}` 与脚本的 `process.env`。
 - **Prompt 变量 `{{?名称}}`**：发送时弹窗逐项询问值（取消则本次不发送），值不落盘、每次发送重新询问；优先级最高，集合运行器中含 prompt 变量的请求按官方做法跳过并标注。
@@ -36,7 +35,7 @@ APICat is a Rust API client compatible with [Bruno](https://www.usebruno.com/)'s
 - **偏好设置**：外观与主题、正文字号、默认布局、历史管理等，保存在可执行文件旁的 `settings.toml`（旧版 `%APPDATA%` 中的 JSON 设置会在首次启动时自动迁移）。
 - **集合运行器**：运行集合或文件夹前先在对话框中选择环境、迭代次数、请求间延迟和可选的 CSV/JSON 数据文件（每行注入一组变量，总轮数为迭代次数 × 数据行数）；Runner 标签页汇总通过/失败/跳过与耗时，数据驱动时按迭代编号显示，运行中可随时取消，"Run again" 重复原配置。
 - **右下角 Toast 通知**：保存、复制、导入等操作的反馈同时以右下角浮动通知显示（成功绿色、错误红色），几秒后自动消失。
-- **全局搜索**：`Ctrl+Shift+F` 或侧栏搜索按钮，跨请求搜索名称、URL、查询参数、请求头、请求体、GraphQL 变量和文档，点击结果直接打开对应请求。
+- **全局搜索**：`Ctrl+Shift+F` 或侧栏搜索按钮，跨请求搜索名称、URL、查询参数、请求头、请求体和文档，点击结果直接打开对应请求。
 - **响应高亮与格式切换**：JSON/XML/HTML/JavaScript 响应语法高亮，JSON/XML/HTML/JavaScript/Raw/Hex/Base64 格式可切换；按需求只保留源码视图，不再提供渲染预览。
 - **环境管理**：环境对话框中新建、重命名、删除环境并直接编辑其变量。
 - **导入与导出**：Postman v2.1 集合、Postman 环境、Insomnia v4/v5 与 OpenAPI 3 / Swagger 2（本地文件或 URL）导入为 YAML 集合；集合可导出为 Postman v2.1、OpenAPI 3 YAML 或单文件 HTML 文档。
@@ -160,7 +159,7 @@ cargo run -p bruno-gui -- examples\demo-collection
 - `meta`（`name`、`type`、`seq`、`tags`）
 - `get` / `post` / `put` / `patch` / `delete` / `head` / `options`（`url`、`body`、`auth`）
 - `params:query`、`params:path`、`headers`
-- `body:json`、`body:text`、`body:xml`、`body:sparql`、`body:graphql`、`body:graphql:vars`
+- `body:json`、`body:text`、`body:xml`、`body:sparql`（`body:graphql` 系列仅旧文件兼容读取，GraphQL 请求已不再支持）
 - `body:form-urlencoded`、`body:multipart-form`、`body:file`
 - `auth:basic`、`auth:bearer`、`auth:apikey`、`auth:digest`、`auth:oauth1`、`auth:oauth2`、`auth:ntlm`、`auth:awsv4`、`auth:wsse`、`auth:akamai-edgegrid`、`auth:none`、`auth:inherit`
 - `vars:pre-request`、`vars:post-response`
@@ -179,8 +178,8 @@ cargo run -p bruno-gui -- examples\demo-collection
 以 `opencollection.yml`（或 `opencollection.yaml`）为集合根的目录按 YAML 格式加载，保存时也写回 YAML（新建请求/文件夹/环境同样使用 `.yml`）：
 
 - `info`（`name`、`type`、`seq`、`tags`）
-- `http` / `graphql` 块：`method`、`url`、`headers`、`params`（`query` / `path`）、`body`、`auth`
-- 请求体：`json`、`text`、`xml`、`sparql`、`form-urlencoded`、`multipart-form`、`file`；GraphQL 的 `query` 与 `variables`
+- `http` 块：`method`、`url`、`headers`、`params`（`query` / `path`）、`body`、`auth`
+- 请求体：`json`、`text`、`xml`、`sparql`、`form-urlencoded`、`multipart-form`、`file`
 - `runtime`：`variables`（含 `number` / `boolean` / `object` 类型值）、`scripts`（`before-request` / `after-response` / `tests`）、`assertions`、`actions`
 - `settings`、`docs`、`info.description` 等字段
 - `info.tags`（请求/文件夹标签，文件夹级联到请求）
@@ -290,7 +289,7 @@ MIT，见 [LICENSE](LICENSE)。
 - **Official-style desktop UI**: frameless title bar, collection sidebar, multi-tab requests, request-beside-response layout, status bar, and light/dark/system themes with custom theme support.
 - **`.bru` and OpenCollection YAML**: reads and writes requests, folders, collections, environments and collection config; a directory is recognized by `bruno.json` or `opencollection.yml`, and new collections can be created in YAML.
 - **HTTP**: GET / POST / PUT / PATCH / DELETE / HEAD / OPTIONS with query params, path params, headers and many body types.
-- **Bodies**: JSON, text, XML, SPARQL, GraphQL (with variables), `x-www-form-urlencoded`, `multipart/form-data` and raw file upload.
+- **Bodies**: JSON, text, XML, SPARQL, `x-www-form-urlencoded`, `multipart/form-data` and raw file upload.
 - **GraphQL schema introspection**: after a successful send, the introspection query goes to the same endpoint, and the **Schema** tab in the response pane browses Query/Mutation/Subscription and every type with a filter.
 - **Auth**: Basic, Bearer, API Key (header or query), Digest (401 challenge), OAuth 1.0 (HMAC-SHA1/SHA-256/PLAINTEXT), OAuth 2.0 (client credentials and password grants, cached tokens), NTLMv2, AWS Signature v4, WSSE and Akamai EdgeGrid, with inheritance from folders and the collection.
 - **Variables**: recursive `{{var}}` interpolation across global environments, collection, folders, environments, requests and runtime values, plus `process.env` and built-ins.
@@ -414,7 +413,7 @@ Supported sections:
 - `meta` (`name`, `type`, `seq`, `tags`)
 - `get` / `post` / `put` / `patch` / `delete` / `head` / `options` (`url`, `body`, `auth`)
 - `params:query`, `params:path`, `headers`
-- `body:json`, `body:text`, `body:xml`, `body:sparql`, `body:graphql`, `body:graphql:vars`
+- `body:json`, `body:text`, `body:xml`, `body:sparql` (`body:graphql` sections are still read for legacy files; GraphQL requests are no longer supported)
 - `body:form-urlencoded`, `body:multipart-form`, `body:file`
 - `auth:basic`, `auth:bearer`, `auth:apikey`, `auth:digest`, `auth:oauth1`, `auth:oauth2`, `auth:ntlm`, `auth:awsv4`, `auth:wsse`, `auth:akamai-edgegrid`, `auth:none`, `auth:inherit`
 - `vars:pre-request`, `vars:post-response`
@@ -433,8 +432,8 @@ List rows support `~` (disabled) and `@` (local) prefixes. Text blocks support B
 A directory rooted at `opencollection.yml` (or `.yaml`) loads as a YAML collection, and saves stay in YAML (new requests, folders and environments are created as `.yml`):
 
 - `info` (`name`, `type`, `seq`, `tags`)
-- `http` / `graphql` blocks: `method`, `url`, `headers`, `params` (`query` / `path`), `body`, `auth`
-- Bodies: `json`, `text`, `xml`, `sparql`, `form-urlencoded`, `multipart-form`, `file`; GraphQL `query` and `variables`
+- `http` blocks: `method`, `url`, `headers`, `params` (`query` / `path`), `body`, `auth`
+- Bodies: `json`, `text`, `xml`, `sparql`, `form-urlencoded`, `multipart-form`, `file`
 - `runtime`: `variables` (including typed `number` / `boolean` / `object` values), `scripts` (`before-request` / `after-response` / `tests`), `assertions`, `actions`
 - `settings`, `docs`, `info.description` and other item fields
 - `info.tags` on requests and folders (folder tags cascade into requests)

@@ -2005,11 +2005,7 @@ impl BrunoApp {
         let request = &editor.request;
         let body_content = if matches!(
             request.body_kind,
-            BodyKind::Json
-                | BodyKind::Text
-                | BodyKind::Xml
-                | BodyKind::Sparql
-                | BodyKind::Graphql
+            BodyKind::Json | BodyKind::Text | BodyKind::Xml | BodyKind::Sparql
         ) {
             Some(request.body_text.clone())
         } else {

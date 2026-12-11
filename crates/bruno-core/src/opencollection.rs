@@ -170,21 +170,23 @@ fn parse_bool_field(fields: &[KeyValue], key: &str) -> Option<bool> {
 // Requests
 // ---------------------------------------------------------------------------
 
-/// Parses an OpenCollection HTTP or GraphQL request item. Returns `None` for
-/// item types this app does not run (gRPC is out of scope; WebSocket, script
+/// Parses an OpenCollection HTTP request item. Returns `None` for item types
+/// this app does not run (gRPC is out of scope; GraphQL, WebSocket, script
 /// and app items are not run).
 pub fn parse_request(text: &str) -> Option<Request> {
     let doc = new_doc(text);
     let root = doc.as_mapping()?;
     let info = sub(root, "info");
     let declared = info.and_then(|info| str_at(info, "type")).unwrap_or_default();
-    let item_type = match declared {
-        "http" => "http",
-        "graphql" => "graphql",
-        "" if root.contains_key("graphql") && !root.contains_key("http") => "graphql",
-        "" if root.contains_key("http") => "http",
+    // Only http items run; GraphQL items are skipped rather than misread, and
+    // unknown types (grpc, websocket, ...) were never supported.
+    match declared {
+        "http" => {}
+        "graphql" => return None,
+        "" if root.contains_key("graphql") && !root.contains_key("http") => return None,
+        "" if root.contains_key("http") => {}
         _ => return None,
-    };
+    }
 
     let mut request = Request::default();
     request.name = info
@@ -201,11 +203,10 @@ pub fn parse_request(text: &str) -> Option<Request> {
     }
 
     let empty = Mapping::new();
-    let section = sub(root, if item_type == "graphql" { "graphql" } else { "http" })
-        .unwrap_or(&empty);
+    let section = sub(root, "http").unwrap_or(&empty);
     let method = string_at(section, "method");
     request.method = if method.trim().is_empty() {
-        if item_type == "graphql" { "POST" } else { "GET" }.to_string()
+        "GET".to_string()
     } else {
         method.trim().to_ascii_uppercase()
     };
@@ -214,15 +215,7 @@ pub fn parse_request(text: &str) -> Option<Request> {
     parse_params(section, &mut request.query, &mut request.path_params);
     parse_auth_value(section.get("auth"), &mut request.auth_mode, &mut request.auth_fields);
 
-    if item_type == "graphql" {
-        request.body_kind = BodyKind::Graphql;
-        if let Some(body) = sub(section, "body") {
-            request.body_text = string_at(body, "query");
-            request.graphql_vars = string_at(body, "variables");
-        }
-    } else {
-        parse_body(section, &mut request);
-    }
+    parse_body(section, &mut request);
 
     if let Some(runtime) = sub(root, "runtime") {
         parse_runtime(runtime, &mut request);
@@ -635,20 +628,15 @@ pub fn write_request(request: &Request) -> String {
         .clone()
         .filter(Value::is_mapping)
         .unwrap_or_else(|| Value::Mapping(Mapping::new()));
-    let graphql = request.body_kind == BodyKind::Graphql;
     let root = root_mut(&mut doc);
-    // A request item is either http or graphql; drop the other block so a
-    // switched body mode does not leave a stale section behind.
-    if graphql {
-        root.remove("http");
-    } else {
-        root.remove("graphql");
-    }
+    // Requests are always http items now; drop a stale graphql block so a
+    // collection written by another tool does not keep one around.
+    root.remove("graphql");
     {
         let info = ensure_sub(root, "info");
         let name = request.name.trim();
         set_str(info, "name", if name.is_empty() { "Untitled Request" } else { name });
-        set_str(info, "type", if graphql { "graphql" } else { "http" });
+        set_str(info, "type", "http");
         match request.seq {
             Some(seq) => {
                 info.insert("seq".into(), Value::from(seq));
@@ -660,27 +648,17 @@ pub fn write_request(request: &Request) -> String {
         set_seq(info, "tags", string_list(&request.tags));
     }
     {
-        let section = ensure_sub(root, if graphql { "graphql" } else { "http" });
+        let section = ensure_sub(root, "http");
         let method = request.method.trim();
         set_str(
             section,
             "method",
-            if method.is_empty() {
-                if graphql { "POST" } else { "GET" }
-            } else {
-                method
-            },
+            if method.is_empty() { "GET" } else { method },
         );
         set_str(section, "url", &request.url);
         write_headers(section, &request.headers);
         write_params(section, &request.query, &request.path_params);
-        if graphql {
-            let body = ensure_sub(section, "body");
-            set_str(body, "query", &request.body_text);
-            set_str(body, "variables", &request.graphql_vars);
-        } else {
-            write_body(section, request);
-        }
+        write_body(section, request);
         write_auth(section, request.auth_mode, &request.auth_fields);
     }
     {
@@ -881,10 +859,8 @@ fn write_body(section: &mut Mapping, request: &Request) {
             set_str(&mut body, "type", "file");
             body.insert("data".into(), Value::Sequence(items));
             section.insert("body".into(), Value::Mapping(body));
-        }
-        // GraphQL is written by the caller under the graphql block.
-        BodyKind::Graphql => {}
     }
+}
 }
 
 fn write_variables(m: &mut Mapping, variables: &[KeyValue]) {
@@ -2302,7 +2278,7 @@ examples:
     }
 
     #[test]
-    fn parses_and_writes_a_graphql_item() {
+    fn skips_graphql_items_instead_of_misreading_them() {
         let text = r#"info:
   name: launch
   type: graphql
@@ -2314,29 +2290,8 @@ graphql:
   body:
     query: |-
       query Launch { launch { id } }
-    variables: |-
-      { "id": 1 }
-  headers:
-    - name: x-token
-      value: abc
-
-runtime:
-  variables:
-    - name: id
-      value:
-        type: number
-        data: "7"
 "#;
-        let request = parse_request(text).expect("graphql");
-        assert_eq!(request.body_kind, BodyKind::Graphql);
-        assert!(request.body_text.contains("query Launch"));
-        assert!(request.graphql_vars.contains("\"id\""));
-        assert_eq!(request.vars_pre[0].kind.as_deref(), Some("number"));
-        let written = write_request(&request);
-        assert!(written.contains("type: graphql"));
-        let again = parse_request(&written).expect("reparsed");
-        assert_eq!(again.body_kind, BodyKind::Graphql);
-        assert_eq!(again.graphql_vars, request.graphql_vars);
+        assert!(parse_request(text).is_none());
     }
 
     #[test]

@@ -178,7 +178,6 @@ pub fn prompt_variables_of_request(request: &crate::model::Request) -> Vec<Strin
     let mut texts: Vec<&str> = vec![
         request.url.as_str(),
         request.body_text.as_str(),
-        request.graphql_vars.as_str(),
     ];
     for rows in [
         &request.query,

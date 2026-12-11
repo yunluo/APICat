@@ -295,21 +295,6 @@ fn build_body(request: &Request, vars: &Vars) -> (Body, Option<String>) {
             },
             Some("application/sparql-query".to_string()),
         ),
-        BodyKind::Graphql => {
-            let query = serde_json::to_string(&interp(&request.body_text))
-                .unwrap_or_else(|_| "\"\"".to_string());
-            let variables = if request.graphql_vars.trim().is_empty() {
-                "{}".to_string()
-            } else {
-                interp(&request.graphql_vars)
-            };
-            (
-                Body::Text {
-                    text: format!("{{\"query\":{query},\"variables\":{variables}}}"),
-                },
-                Some("application/json".to_string()),
-            )
-        }
         BodyKind::FormUrlEncoded => (
             Body::Form(
                 request

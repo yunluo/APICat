@@ -35,8 +35,8 @@
 |---|---|---|---|---|
 | HTTP/1.1 | ✅ | ✅ reqwest | ✅ | — |
 | HTTP/2 | ✅ | ✅ 集合设置可选 auto / HTTP/1.1 / HTTP/2，兼容官方 `http.version`；支持 h2c 与 TLS | ✅ | — |
-| GraphQL（查询 + 变量） | ✅ | ✅ 基础 | 🟡 | S |
-| GraphQL Schema 内省 / 文档浏览器 | ✅ | 🟡 自动内省 + 可搜索 Schema 标签页；无补全、无点击插入 | 🟡 | M |
+| GraphQL（查询 + 变量） | ✅ | ❌ 按需求移除；旧 `.bru` 文件兼容读取（body 打开为空），YAML graphql 条目跳过 | ❌ | — |
+| GraphQL Schema 内省 / 文档浏览器 | ✅ | ❌ 随 GraphQL 一并移除 | ❌ | — |
 | gRPC（unary + streaming + proto） | ✅ | 无（按需求明确不做） | ❌ | — |
 | WebSocket | ✅ | 无 | ❌ | L |
 | SSE / EventSource | ✅ | ✅ 自动识别 `text/event-stream`，Events 标签页实时流 | ✅ | — |
@@ -50,9 +50,8 @@
 | Query 参数表 | ✅ | ✅ | ✅ | — |
 | Path 参数表 | ✅ | ✅（`:name` 替换） | ✅ | — |
 | Headers 表 | ✅ | ✅ | ✅ | — |
-| Body 9 种模式 | ✅ | ✅ 全部 | ✅ | — |
+| Body 8 种模式（官方 9 种去掉 GraphQL） | ✅ | ✅ 全部 | ✅ | — |
 | 表格批量编辑（BulkEditor） | ✅ | ✅ Params/Headers 纯文本批量编辑模式 | ✅ | — |
-| GraphQL 变量 | ✅ | ✅ | ✅ | — |
 | 表单 / multipart / 文件体 | ✅ | 🟡 文件用 value 内 `@file(路径)` + `@contentType(...)` 注解发送，无文件选择器 chips | 🟡 | M |
 | Body 格式化/校验 | ✅ | 🟡 JSON Prettify | 🟡 | S |
 | Auth 标签 | ✅ | ✅ 12 种模式（含继承） | ✅ | — |
@@ -167,7 +166,7 @@
 
 | 功能 | 官方 | 当前 | 状态 | 复杂度 |
 |---|---|---|---|---|
-| 导入 Postman 集合 | ✅ | ✅ 文件导入为 YAML 集合（脚本/前置流程不转换）；请求示例、API Key 认证、GraphQL 体与禁用行一并导入 | 🟡 | S |
+| 导入 Postman 集合 | ✅ | ✅ 文件导入为 YAML 集合（脚本/前置流程不转换）；请求示例、API Key 认证与禁用行一并导入（GraphQL 体跳过） | 🟡 | S |
 | 导入 Postman 环境 | ✅ | ✅ 文件导入到当前集合的 `environments/`，`type: secret` 转为密钥变量 | ✅ | S |
 | 导入 OpenAPI / Swagger | ✅ | ✅ 本地文件或 HTTP/HTTPS URL（后台下载，HTTPS 忽略证书校验），OpenAPI 3 与 Swagger 2（`host`/`basePath`/`schemes`、`in: body`/`formData`）；本地 `#/components` `$ref` 自动解析；URL 导入在当前集合旁新建集合 | ✅ | S |
 | 导入 Insomnia | ✅ | ✅ v4 资源树与 v5 集合树，文件夹/请求/查询与路径参数/头/体/Basic/Bearer 认证；环境数据按点号扁平化并合并子环境；`+json`/`+xml` 与 multipart 文件字段同样导入（脚本不转换） | 🟡 | M |
@@ -201,7 +200,7 @@
 
 ## 建议实施批次
 
-已交付：UI 骨架（布局/多标签页/主题/状态栏/右键菜单/偏好/i18n）、集合管理（拖拽/克隆/重命名/设置/全局搜索）、认证全家桶、基础 Runner、Postman 与 OpenAPI 导入、Markdown 导出、Git 基础（状态/提交/拉取/推送）、SSE、GraphQL 内省。
+已交付：UI 骨架（布局/多标签页/主题/状态栏/右键菜单/偏好/i18n）、集合管理（拖拽/克隆/重命名/设置/全局搜索）、认证全家桶、基础 Runner、Postman 与 OpenAPI 导入、Markdown 导出、Git 基础（状态/提交/拉取/推送）、SSE。GraphQL 已按需求移除（0.1.31）。
 
 | 批次 | 内容 | 价值 | 估算 |
 |---|---|---|---|
@@ -212,5 +211,5 @@
 | ~~R5~~ | ✅ 大部分已交付（0.1.26）：Postman 环境、OpenAPI URL、Insomnia v4/v5、Postman/OpenAPI 导出、单文件 HTML 文档；剩分享集合、Bruno ZIP/工作区导入 | 生态与迁移 | — |
 | R6 | Git 增强：分支切换、diff、冲突、凭据 | 版本管理体验 | 1 周 |
 | R7 | 多集合/本地工作区 | 官方 2.x 组织方式 | 1 周 |
-| R8 | 协议扩展：WebSocket、GraphQL 补全/点击插入（gRPC 按需求不做） | 协议覆盖 | 1–3 周 |
+| R8 | 协议扩展：WebSocket（gRPC、GraphQL 按需求不做） | 协议覆盖 | 1 周 |
 | 长期 | Mock Server、AI、OpenAPI 同步、App 预览、Devtools | 高级能力 | 长期 |

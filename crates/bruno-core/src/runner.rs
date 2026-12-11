@@ -631,7 +631,7 @@ pub fn run_single(
 }
 
 /// The effective HTTP options for one request, shared by the runner and the
-/// desktop app's GraphQL schema introspection.
+/// desktop app.
 pub fn http_options_for(
     collection: &Collection,
     request: &Request,
@@ -1568,21 +1568,6 @@ fn build_body(
                 Some("application/sparql-query".to_string()),
             )
         }
-        BodyKind::Graphql => {
-            let query = vars::interpolate(&request.body_text, vars);
-            let variables = vars::interpolate(&request.graphql_vars, vars);
-            let variables: serde_json::Value = if variables.trim().is_empty() {
-                serde_json::json!({})
-            } else {
-                serde_json::from_str(&variables)
-                    .map_err(|error| anyhow::anyhow!("invalid GraphQL variables JSON: {error}"))?
-            };
-            let body = serde_json::json!({ "query": query, "variables": variables });
-            (
-                PreparedBody::Text(serde_json::to_vec(&body)?),
-                Some("application/json".to_string()),
-            )
-        }
         BodyKind::FormUrlEncoded => {
             let pairs: Vec<(String, String)> = request
                 .body_form
@@ -1763,6 +1748,9 @@ fn json_kind(value: &serde_json::Value) -> JsonKind {
         serde_json::Value::Bool(_) => JsonKind::Boolean,
         serde_json::Value::Array(_) => JsonKind::Array,
         serde_json::Value::Object(_) => JsonKind::Object,
+        // Nulls are routed to their own Actual variant earlier; keep the
+        // match exhaustive with the string form.
+        serde_json::Value::Null => JsonKind::String,
     }
 }
 
@@ -1781,7 +1769,8 @@ fn evaluate_assertions(
             // The official engine evaluates the left side as an expression, so
             // `{{userId}}` inside the path resolves against the variable scope.
             let name = vars::interpolate(&row.key, vars);
-            let (operator, operand) = Operator::parse(&vars::interpolate(&row.value, vars));
+            let value = vars::interpolate(&row.value, vars);
+            let (operator, operand) = Operator::parse(&value);
             let actual = resolve_response_value(&name, response, json);
             let (passed, error) = evaluate_check(&actual, operator, operand);
             CheckResult {
@@ -2040,7 +2029,8 @@ fn evaluate_check(actual: &Actual, operator: Operator, operand: &str) -> (bool, 
                     "cannot compare {operand:?} with a non-numeric value"
                 ));
             };
-            let (min, max) = match operand.split(',') {
+            let parts: Vec<&str> = operand.split(',').collect();
+            let (min, max) = match parts.as_slice() {
                 [min, max] => match (min.trim().parse::<f64>(), max.trim().parse::<f64>()) {
                     (Ok(min), Ok(max)) => (min, max),
                     _ => return failure(format!("operand {operand:?} is not `min, max`")),
@@ -2134,7 +2124,13 @@ fn resolve_value_expression(
     let expression = vars::interpolate(expression, vars);
     let trimmed = expression.trim();
     if trimmed.starts_with("$res.") || trimmed.starts_with("res.") {
-        resolve_response_value(trimmed, response, json)
+        match resolve_response_value(trimmed, response, json) {
+            Actual::Value { text, .. } => Some(text),
+            // A null keeps the rendered empty form; a missing path stays
+            // unresolved so the caller reports it.
+            Actual::Null => Some(String::new()),
+            Actual::Missing => None,
+        }
     } else {
         Some(expression)
     }

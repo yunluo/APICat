@@ -142,8 +142,8 @@ enum Indicator {
     Dot(bool),
 }
 /// Response tabs mirror the official pane: Response, Headers, Timeline, Tests.
-/// Streams add an Events tab and GraphQL requests a Schema tab.
-pub(crate) fn response_tabs(has_events: bool, has_schema: bool) -> Vec<(usize, String)> {
+/// Streams add an Events tab.
+pub(crate) fn response_tabs(has_events: bool) -> Vec<(usize, String)> {
     let mut tabs: Vec<(usize, String)> = [
         (0, tr("Response")),
         (1, tr("Headers")),
@@ -155,9 +155,6 @@ pub(crate) fn response_tabs(has_events: bool, has_schema: bool) -> Vec<(usize, S
     .collect();
     if has_events {
         tabs.push((4, tr("Events").to_string()));
-    }
-    if has_schema {
-        tabs.push((5, tr("Schema").to_string()));
     }
     tabs
 }

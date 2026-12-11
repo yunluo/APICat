@@ -2,7 +2,7 @@
 //!
 //! Mirrors the official global search: every term of the query must match
 //! somewhere in a request (AND semantics), across the name, URL, query
-//! parameters, headers, body, GraphQL variables and docs.
+//! parameters, headers, body and docs.
 
 use std::path::{Path, PathBuf};
 
@@ -50,8 +50,8 @@ pub struct SearchHit {
 /// Result cap so a huge collection cannot flood the UI.
 const MAX_HITS: usize = 100;
 
-/// All requests whose name, URL, query parameters, headers, body, GraphQL
-/// variables or docs contain every term of `query` (case-insensitive).
+/// All requests whose name, URL, query parameters, headers, body or docs
+/// contain every term of `query` (case-insensitive).
 pub fn search(collection: &Collection, query: &str) -> Vec<SearchHit> {
     let terms: Vec<String> = query
         .split_whitespace()
@@ -95,7 +95,6 @@ fn search_request(path: &Path, request: &Request, terms: &[String], hits: &mut V
     check(SearchField::Query, &entries_text(&request.query));
     check(SearchField::Header, &entries_text(&request.headers));
     check(SearchField::Body, &request.body_text);
-    check(SearchField::Vars, &request.graphql_vars);
     check(SearchField::Docs, &request.docs);
 }
 

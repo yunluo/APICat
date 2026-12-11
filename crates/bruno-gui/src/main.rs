@@ -26,7 +26,6 @@ use bruno_core::insomnia::import_insomnia;
 use crate::request::{request_panel, url_bar};
 use crate::response::{response_panel, ResponseFormat};
 use crate::theme::{build_theme, cpui_appearance};
-use bruno_core::graphql::{GqlField, GqlSchema};
 use bruno_core::highlight;
 use bruno_core::history::{History, HistoryEntry};
 use bruno_core::http::HttpResponse;
@@ -182,10 +181,6 @@ struct Editor {
     response_format: ResponseFormat,
     /// Server-sent events received while the request is streaming.
     events: Vec<SseEvent>,
-    /// GraphQL schema from introspection, after a successful send.
-    gql_schema: Option<GqlSchema>,
-    gql_schema_error: Option<String>,
-    gql_schema_search: String,
     /// Which half the Script tab shows: 0 = pre request, 1 = post response.
     script_tab: usize,
     /// Whether the Docs tab shows the rendered Markdown instead of the editor.
@@ -222,9 +217,6 @@ impl Editor {
             response: None,
             response_format: ResponseFormat::Json,
             events: Vec::new(),
-            gql_schema: None,
-            gql_schema_error: None,
-            gql_schema_search: String::new(),
             script_tab: 0,
             docs_preview: true,
             bulk_edit: 0,
@@ -255,9 +247,6 @@ enum SendMessage {
         collection_root: PathBuf,
         collection_name: String,
         environment: Option<String>,
-        /// The introspected GraphQL schema, when the request was GraphQL.
-        schema: Option<GqlSchema>,
-        schema_error: Option<String>,
         run: Box<RequestRun>,
     },
 }

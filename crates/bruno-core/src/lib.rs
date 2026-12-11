@@ -5,8 +5,7 @@
 
 pub mod auth;
 pub mod assertion;
-pub mod bru;
-pub mod bulk;
+pub mod bru;pub mod bulk;
 pub mod codegen;
 pub mod collection;
 pub mod cookies;
@@ -14,7 +13,6 @@ pub mod dotenv;
 pub mod docs;
 pub mod git;
 pub mod globals;
-pub mod graphql;
 pub mod highlight;
 pub mod history;
 pub mod http;

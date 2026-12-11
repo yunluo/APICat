@@ -297,7 +297,6 @@ impl BrunoApp {
                     "json" => BodyKind::Json,
                     "xml" => BodyKind::Xml,
                     "sparql" => BodyKind::Sparql,
-                    "graphql" => BodyKind::Graphql,
                     "text" => BodyKind::Text,
                     _ => BodyKind::Text,
                 };

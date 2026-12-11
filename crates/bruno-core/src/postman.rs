@@ -111,7 +111,6 @@ fn import_items(items: &[Value], dir: &Path) -> Result<()> {
         existing.body_kind = request.body_kind;
         existing.body_text = request.body_text;
         existing.body_form = request.body_form;
-        existing.graphql_vars = request.graphql_vars;
         existing.auth_mode = request.auth_mode;
         existing.auth_fields = request.auth_fields;
         existing.docs = request.docs;
@@ -238,21 +237,7 @@ fn import_request(name: &str, request: &Value) -> Result<Request> {
                 out.body_kind = BodyKind::MultipartForm;
                 out.body_form = params_list(body.get("formdata"));
             }
-            "graphql" => {
-                out.body_kind = BodyKind::Graphql;
-                if let Some(graphql) = body.get("graphql") {
-                    out.body_text = graphql
-                        .get("query")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string();
-                    out.graphql_vars = match graphql.get("variables") {
-                        Some(Value::String(text)) => text.clone(),
-                        Some(value) => serde_json::to_string_pretty(value).unwrap_or_default(),
-                        None => String::new(),
-                    };
-                }
-            }
+            // GraphQL bodies are skipped; the request imports with no body.
             "file" => {
                 out.body_kind = BodyKind::File;
                 let src = body
@@ -473,15 +458,6 @@ fn example_request_body(
             let mut row = KeyValue::new("file", file_annotation(source, ""));
             row.kind = Some("file".to_string());
             (Some("file".to_string()), None, vec![row])
-        }
-        Some("graphql") => {
-            let query = body
-                .get("graphql")
-                .and_then(|graphql| graphql.get("query"))
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            (Some("graphql".to_string()), Some(query), Vec::new())
         }
         _ => {
             let raw = body
@@ -855,13 +831,6 @@ fn postman_body(request: &Request) -> Option<Value> {
                 .filter(|row| !row.key.trim().is_empty())
                 .map(postman_multipart_row)
                 .collect::<Vec<_>>()
-        }),
-        BodyKind::Graphql => json!({
-            "mode": "graphql",
-            "graphql": {
-                "query": request.body_text,
-                "variables": request.graphql_vars
-            }
         }),
         BodyKind::File => {
             let (path, _) = request

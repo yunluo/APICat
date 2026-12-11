@@ -934,31 +934,6 @@ pub(crate) fn body_tab(
                 find_want,
             );
         }
-        BodyKind::Graphql => {
-            // The GraphQL pane shows the query editor and, below it, a
-            // smaller editor for the variables.
-            code_editor(
-                ui,
-                &mut editor.request.body_text,
-                code_rows.saturating_sub(8).max(6),
-                highlight::HighlightKind::Plain,
-                "graphql_query",
-                &mut editor.code_scroll,
-                &mut editor.find,
-                find_want,
-            );
-            ui.text(tr("Variables")).text_sm().muted();
-            code_editor(
-                ui,
-                &mut editor.request.graphql_vars,
-                (code_rows / 3).max(4),
-                highlight::HighlightKind::Json,
-                "graphql_vars",
-                &mut editor.code_scroll,
-                &mut editor.find,
-                find_want,
-            );
-        }
         BodyKind::FormUrlEncoded | BodyKind::MultipartForm => {
             // The same key/value table as the params and headers tabs, as in
             // the official form bodies.
@@ -1002,12 +977,11 @@ fn body_kind_dropdown(ui: &mut Ui<'_>, kind: &mut BodyKind) {
             BodyKind::Xml,
             BodyKind::Text,
             BodyKind::Sparql,
-            BodyKind::Graphql,
             BodyKind::File,
             BodyKind::None,
         ];
         for (index, candidate) in modes.into_iter().enumerate() {
-            if index == 2 || index == 7 {
+            if index == 2 || index == 6 {
                 ui.menu_separator();
             }
             let marker = if candidate == *kind { "✓  " } else { "" };

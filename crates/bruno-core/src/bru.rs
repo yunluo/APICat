@@ -356,11 +356,16 @@ fn entries_to_kv(entries: &[BruEntry]) -> Vec<KeyValue> {
 }
 
 /// The annotation's name: `@file(/tmp/x)` yields `file`.
-fn annotation_name(annotation: &str) -> &str {
+fn annotation_name(annotation: &str) -> Option<&str> {
     let rest = annotation.strip_prefix('@').unwrap_or(annotation);
-    match rest.find('(') {
+    let name = match rest.find('(') {
         Some(index) => &rest[..index],
         None => rest,
+    };
+    if name.is_empty() {
+        None
+    } else {
+        Some(name)
     }
 }
 
@@ -414,18 +419,14 @@ fn escape_double_quoted(value: &str) -> String {
 /// block, as in the official writer.
 fn escape_multiline_description(value: &str) -> String {
     value
-        .split("\\'")
-        .join("\\\\'")
-        .split("'''")
-        .join("\\'\\'\\'")
+        .replace("\\'", "\\\\'")
+        .replace("'''", "\\'\\'\\'")
 }
 
 fn unescape_multiline_description(value: &str) -> String {
     value
-        .split("\\'\\'\\'")
-        .join("'''")
-        .split("\\\\'")
-        .join("\\'")
+        .replace("\\'\\'\\'", "'''")
+        .replace("\\\\'", "\\'")
 }
 
 /// Reads a request from .bru text. Unknown or newer sections are ignored rather than rejected.
@@ -483,12 +484,6 @@ pub fn parse_request(text: &str) -> Request {
                     .filter(|v| *v <= 50);
                 req.verify_tls = parse_bool(&entry_value(&section.entries, "verifyTls"));
                 req.encode_url = parse_bool(&entry_value(&section.entries, "encodeUrl"));
-            }
-            "body:graphql:vars" => {
-                body_blocks.push((
-                    "graphql:vars".into(),
-                    BodyContent::Text(section.text.clone()),
-                ));
             }
             name if name.starts_with("body:") => {
                 let token = name[5..].to_string();
@@ -549,17 +544,12 @@ pub fn parse_request(text: &str) -> Request {
         body_token = token.clone();
         req.body_kind = BodyKind::from_token(&body_token);
     }
-    let graphql_vars_token = "graphql:vars".to_string();
     for (token, content) in body_blocks {
-        let is_active = token == body_token
-            || (token == "graphql" && req.body_kind == BodyKind::Graphql)
-            || token == graphql_vars_token && req.body_kind == BodyKind::Graphql;
+        let is_active = token == body_token;
         match content {
             BodyContent::Text(text) => {
-                if is_active && token != graphql_vars_token {
+                if is_active {
                     req.body_text = text;
-                } else if token == graphql_vars_token && req.body_kind == BodyKind::Graphql {
-                    req.graphql_vars = text;
                 } else {
                     req.extra_bodies.push((token, BodyContent::Text(text)));
                 }
@@ -725,12 +715,7 @@ pub fn write_request(req: &Request) -> String {
     };
     out.push_str("meta {\n");
     out.push_str(&format!("  name: {}\n", format_value(&req.name)));
-    let kind = if req.body_kind == BodyKind::Graphql {
-        "graphql"
-    } else {
-        "http"
-    };
-    out.push_str(&format!("  type: {}\n", kind));
+    out.push_str("  type: http\n");
     if let Some(seq) = req.seq {
         out.push_str(&format!("  seq: {}\n", seq));
     }
@@ -784,12 +769,6 @@ pub fn write_request(req: &Request) -> String {
         BodyKind::Text => write_text_section(&mut out, "body:text", &req.body_text),
         BodyKind::Xml => write_text_section(&mut out, "body:xml", &req.body_text),
         BodyKind::Sparql => write_text_section(&mut out, "body:sparql", &req.body_text),
-        BodyKind::Graphql => {
-            write_text_section(&mut out, "body:graphql", &req.body_text);
-            if !req.graphql_vars.trim().is_empty() {
-                write_text_section(&mut out, "body:graphql:vars", &req.graphql_vars);
-            }
-        }
         BodyKind::FormUrlEncoded => {
             write_kv_section(&mut out, "body:form-urlencoded", &req.body_form)
         }
@@ -802,11 +781,7 @@ pub fn write_request(req: &Request) -> String {
     for (token, content) in &req.extra_bodies {
         match content {
             BodyContent::Text(text) => {
-                if token == "graphql:vars" {
-                    write_text_section(&mut out, "body:graphql:vars", text);
-                } else {
-                    write_text_section(&mut out, &format!("body:{token}"), text);
-                }
+                write_text_section(&mut out, &format!("body:{token}"), text);
             }
             BodyContent::Form(rows) => {
                 write_kv_section(&mut out, &format!("body:{token}"), rows);

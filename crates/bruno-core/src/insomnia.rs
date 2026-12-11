@@ -275,7 +275,6 @@ fn save_resource_request(dir: &Path, resource: &Value) -> Result<()> {
     existing.body_kind = request.body_kind;
     existing.body_text = request.body_text;
     existing.body_form = request.body_form;
-    existing.graphql_vars = request.graphql_vars;
     existing.auth_mode = request.auth_mode;
     existing.auth_fields = request.auth_fields;
     existing.docs = request.docs;
@@ -418,18 +417,6 @@ fn apply_body(request: &mut Request, body: &Value) {
     } else if mime == "text/xml" || mime == "application/xml" || mime.ends_with("+xml") {
         request.body_kind = BodyKind::Xml;
         request.body_text = normalize_variables(text);
-    } else if mime == "application/graphql" {
-        request.body_kind = BodyKind::Graphql;
-        if let Ok(parsed) = serde_json::from_str::<Value>(text) {
-            if let Some(query) = parsed.get("query").and_then(Value::as_str) {
-                request.body_text = normalize_variables(query);
-            }
-            if let Some(variables) = parsed.get("variables") {
-                request.graphql_vars = serde_json::to_string_pretty(variables).unwrap_or_default();
-            }
-        } else {
-            request.body_text = normalize_variables(text);
-        }
     } else if mime == "application/octet-stream" {
         request.body_kind = BodyKind::File;
         let mut row = KeyValue::new(
