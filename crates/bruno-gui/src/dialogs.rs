@@ -143,6 +143,7 @@ impl BrunoApp {
     pub(crate) fn dialogs(&mut self, ui: &mut Ui<'_>) {
         self.new_item_dialog(ui);
         self.new_collection_dialog(ui);
+        self.import_url_dialog(ui);
         self.rename_env_dialog(ui);
         self.history_sheet(ui);
         self.global_search_dialog(ui);
@@ -897,6 +898,50 @@ impl BrunoApp {
         }
         if create && self.create_new_item() {
             ui.close_dialog("new-item");
+        }
+    }
+
+    /// The Import from URL dialog: one address field, then the download runs
+    /// in the background and the fetched document goes through the OpenAPI
+    /// importer like a local file.
+    pub(crate) fn import_url_dialog(&mut self, ui: &mut Ui<'_>) {
+        if !ui.is_dialog_open("import-openapi-url") {
+            return;
+        }
+        let mut cancel = false;
+        let mut start = false;
+        ui.dialog("import-openapi-url")
+            .title(tr("Import OpenAPI from URL"))
+            .children(|ui| {
+                ui.text(tr("Paste the URL of an OpenAPI or Swagger document."))
+                    .text_sm()
+                    .muted();
+                let response = ui
+                    .text_input(&mut self.import_url)
+                    .placeholder("https://example.com/openapi.yaml")
+                    .w_fill();
+                if response.submitted() {
+                    start = true;
+                }
+                let target = self.import_output_dir();
+                ui.text(format_args!("Will create a collection in {}", target.display()))
+                    .text_sm()
+                    .muted();
+                ui.row().justify_end().gap(8).children(|ui| {
+                    if ui.button(tr("Cancel")).outline().clicked() {
+                        cancel = true;
+                    }
+                    if ui.button(tr("Import")).primary().clicked() {
+                        start = true;
+                    }
+                });
+            });
+        if cancel {
+            ui.close_dialog("import-openapi-url");
+            self.import_url.clear();
+        }
+        if start {
+            self.start_import_url(ui);
         }
     }
 

@@ -402,6 +402,96 @@ impl BrunoApp {
         }
     }
 
+    /// Imports a Postman environment export into the open collection.
+    pub(crate) fn import_postman_env(&mut self, source: &Path) {
+        let Some(root) = self
+            .collection
+            .as_ref()
+            .map(|collection| collection.root.clone())
+        else {
+            self.set_status("Open a collection first", true);
+            return;
+        };
+        match import_postman_environment(source, &root) {
+            Ok(path) => {
+                let name = path
+                    .file_stem()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("Environment")
+                    .to_string();
+                self.reload_collection();
+                self.set_status(format!("Imported environment {name}"), false);
+            }
+            Err(error) => {
+                self.set_status(format!("Could not import the environment: {error}"), true)
+            }
+        }
+    }
+
+    /// Where an import with no source file (a URL) creates its collection:
+    /// next to the open collection, or in Documents.
+    pub(crate) fn import_output_dir(&self) -> PathBuf {
+        self.collection
+            .as_ref()
+            .and_then(|collection| collection.root.parent().map(Path::to_path_buf))
+            .or_else(dirs::document_dir)
+            .unwrap_or_else(|| PathBuf::from("."))
+    }
+
+    /// Validates the URL in the Import from URL dialog and starts the
+    /// background download.
+    pub(crate) fn start_import_url(&mut self, ui: &mut Ui<'_>) {
+        if self.import_url_rx.is_some() {
+            self.set_status("An import is already running", false);
+            return;
+        }
+        let url = self.import_url.trim().to_string();
+        if !(url.starts_with("http://") || url.starts_with("https://")) {
+            self.set_status("Enter an http:// or https:// URL", true);
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.import_url_rx = Some(rx);
+        self.import_url_source = url.clone();
+        self.import_url_output = self.import_output_dir();
+        ui.close_dialog("import-openapi-url");
+        self.set_status("Fetching the specification…", false);
+        let waker = ui.waker();
+        std::thread::spawn(move || {
+            let result =
+                bruno_core::openapi::fetch_document(&url).map_err(|error| format!("{error:#}"));
+            let _ = tx.send(result);
+            waker.wake();
+        });
+    }
+
+    /// Polls the URL import download; imports the fetched document on success.
+    pub(crate) fn poll_import_url(&mut self) {
+        let outcome = self.import_url_rx.as_ref().map(|rx| rx.try_recv());
+        match outcome {
+            Some(Ok(Ok(text))) => {
+                self.import_url_rx = None;
+                let output = self.import_url_output.clone();
+                let source = self.import_url_source.clone();
+                match bruno_core::openapi::import_openapi_text(&text, &source, &output) {
+                    Ok(root) => self.open_collection_path(&root),
+                    Err(error) => {
+                        self.set_status(format!("Could not import the specification: {error}"), true)
+                    }
+                }
+            }
+            Some(Ok(Err(error))) => {
+                self.import_url_rx = None;
+                self.set_status(format!("Could not fetch the specification: {error}"), true);
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.import_url_rx = None;
+                self.set_status("The specification download stopped unexpectedly", true);
+            }
+            _ => {}
+        }
+    }
+
 }
 
 impl BrunoApp {

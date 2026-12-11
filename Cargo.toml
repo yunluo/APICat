@@ -3,7 +3,7 @@ members = ["crates/bruno-core", "crates/bruno-gui"]
 resolver = "2"
 
 [workspace.package]
-version = "0.1.25"
+version = "0.1.27"
 edition = "2021"
 rust-version = "1.89"
 license = "MIT"
@@ -29,6 +29,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 serde_yaml = "0.9"
 thiserror = "2"
+toml = "1"
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 

@@ -33,13 +33,13 @@ A Rust reimplementation of the [Bruno](https://www.usebruno.com/) API client: a 
 - **断言**：在 `.bru` 中用简洁语法做状态码、响应体字段、响应头等校验。
 - **Markdown 文档预览**：请求 Docs 标签默认渲染 Markdown（标题、列表、任务框、引用、代码高亮、表格、链接），右上角的 **编辑/预览** 按钮在原版相同的位置切换源码；集合/文件夹设置中的文档也支持预览。集合菜单可把整棵树的文档导出为 Markdown 文件。
 - **侧栏拖拽与右键菜单**：请求和文件夹可以拖入任意文件夹或拖回集合根节点，同层拖动可调整顺序；右键菜单与官方对齐，提供打开、运行、克隆、复制/粘贴、重命名、复制 URL、在文件夹中显示、设置与删除。侧栏宽度可拖拽调整，行尾的 `⋮` 操作按钮在鼠标悬浮该行时出现。
-- **偏好设置**：外观与主题、正文字号、默认布局、历史管理等，持久化到本机用户目录。
+- **偏好设置**：外观与主题、正文字号、默认布局、历史管理等，保存在可执行文件旁的 `settings.toml`（旧版 `%APPDATA%` 中的 JSON 设置会在首次启动时自动迁移）。
 - **集合运行器**：运行集合或文件夹前先在对话框中选择环境、迭代次数、请求间延迟和可选的 CSV/JSON 数据文件（每行注入一组变量，总轮数为迭代次数 × 数据行数）；Runner 标签页汇总通过/失败/跳过与耗时，数据驱动时按迭代编号显示，运行中可随时取消，"Run again" 重复原配置。
 - **右下角 Toast 通知**：保存、复制、导入等操作的反馈同时以右下角浮动通知显示（成功绿色、错误红色），几秒后自动消失。
 - **全局搜索**：`Ctrl+Shift+F` 或侧栏搜索按钮，跨请求搜索名称、URL、查询参数、请求头、请求体、GraphQL 变量和文档，点击结果直接打开对应请求。
 - **响应高亮与格式切换**：JSON/XML/HTML/JavaScript 响应语法高亮，JSON/XML/HTML/JavaScript/Raw/Hex/Base64 格式可切换；按需求只保留源码视图，不再提供渲染预览。
 - **环境管理**：环境对话框中新建、重命名、删除环境并直接编辑其变量。
-- **导入**：Postman v2.1 与 OpenAPI 3（JSON/YAML）一键导入为 `.bru` 集合。
+- **导入与导出**：Postman v2.1 集合、Postman 环境、Insomnia v4/v5 与 OpenAPI 3 / Swagger 2（本地文件或 URL）导入为 YAML 集合；集合可导出为 Postman v2.1、OpenAPI 3 YAML 或单文件 HTML 文档。
 - **Git**：查看分支与变更文件、暂存、提交、拉取、推送（调用系统 git 客户端）。
 - **三语界面**：简体中文 / 繁體中文 / English（默认跟随系统，偏好设置可切换）。
 - **本地优先**：无需账号、无需云端；历史和最近集合仅保存在本机用户目录。
@@ -107,7 +107,7 @@ cargo run -p bruno-gui -- examples\demo-collection
 - 响应为 `text/event-stream` 时自动按 SSE 流式解析：事件实时出现在 **Events** 标签页，长连接可在请求设置里把超时设为 0（不超时）。
 - 发送在后台线程执行，发送期间界面仍可操作；结果返回后自动写入响应区与本地历史。
 - 标题栏：工作区菜单、偏好设置（`Ctrl+,`）、主题切换、历史。
-- 文档导出：集合菜单或侧栏更多菜单中的 **导出文档…** 按“集合 → 文件夹 → 请求”生成包含请求方法、URL 与 Markdown 文档的 `.md` 文件。
+- 文档导出：集合菜单或侧栏更多菜单中的 **导出文档…** 按“集合 → 文件夹 → 请求”生成包含请求方法、URL 与 Markdown 文档的 `.md` 文件；**导出 HTML 文档…** 生成无需外部资源的单文件文档站（左侧可筛选请求索引）。
 - 偏好设置：外观（跟随系统/浅色/深色）、浅色与深色主题选择、新建主题文件、导入 VS Code 配色、正文字号、默认布局、清空历史、快捷键一览，以右侧面板打开，分区沿左侧竖向排列。
 - 状态栏：请求状态、环境、请求数、布局切换（左右/上下）、版本号。
 - 快捷键：`Ctrl+S` 保存、`Ctrl+N` 新建请求、`Ctrl+Enter` 发送、`Ctrl+W` 关闭标签、`Ctrl+Tab` / `Ctrl+Shift+Tab` 切换标签、`Ctrl+,` 偏好设置。
@@ -134,14 +134,23 @@ cargo run -p bruno-gui -- examples\demo-collection
 - 在偏好设置中可以一键新建主题文件（写出全部颜色，改哪行改哪个色），或直接导入 VS Code 配色主题（`.json`，自动跟随 `include` 链并合成透明色）。
 - 保存后通过偏好设置重新选择即可生效；文件位置可用「Copy folder path」复制。
 
-历史、最近集合、设置与全局环境位于：
+历史与主题位于：
 
 ```text
 %APPDATA%\bruno-rust\history.json
-%APPDATA%\bruno-rust\settings.json
-%APPDATA%\bruno-rust\global-environments.json
 %APPDATA%\bruno-rust\themes\
 ```
+
+应用设置与全局环境跟可执行文件放在一起，使用 TOML：
+
+```text
+<Bruno.exe 所在目录>\settings.toml
+<Bruno.exe 所在目录>\global-environments.toml
+```
+
+旧版本的 `%APPDATA%\bruno-rust\settings.json` 与 `global-environments.json` 会在首次启动时读取并迁移为 TOML。
+
+> 程序目录需要可写；如果放在只读位置（例如 Program Files），设置与全局环境会自动改存到 `%APPDATA%\bruno-rust\settings.toml` 与 `global-environments.toml`。
 
 ### `.bru` 支持范围
 
@@ -179,7 +188,7 @@ cargo run -p bruno-gui -- examples\demo-collection
 - `environments/*.yml` 中的变量、类型值与 `secret` 变量
 - 集合 `config`：代理、客户端证书与 `extensions.bruno.http.version`
 
-保存采用“在原文档上合并”的方式：本应用没有建模的字段（例如 `app`、`extensions`、未知的 `settings` 项）会原样保留。官方的 gRPC / WebSocket / script / app 请求项暂不执行，也不会出现在树中。
+保存采用“在原文档上合并”的方式：本应用没有建模的字段（例如 `app`、`extensions`、未知的 `settings` 项）会原样保留。gRPC 按需求明确不做；官方的 WebSocket / script / app 请求项暂不执行，也不会出现在树中。
 
 ### 变量优先级
 
@@ -285,12 +294,12 @@ MIT，见 [LICENSE](LICENSE)。
 - **Assertions**: concise checks for status, response body fields, headers and more.
 - **Markdown docs preview**: the request Docs tab renders Markdown by default (headings, lists, task boxes, quotes, highlighted code, tables, links); the **Edit/Preview** toggle sits at the top right, where the official app puts it. Collection and folder docs in settings preview the same way, and the collection menu exports the whole tree's docs as one Markdown file.
 - **Sidebar drag and drop**: requests and folders drag into any folder or back to the collection root, and drag within a level to reorder. The context menu matches official Bruno: open, run, clone, copy/paste, rename, copy URL, show in folder, settings and delete. The sidebar width drags on a divider, and a row's `⋮` button appears while the pointer rests on it.
-- **Preferences**: appearance and themes, text size, default layout and history management, persisted locally.
+- **Preferences**: appearance and themes, text size, default layout and history management, persisted in `settings.toml` next to the executable (older JSON preferences in `%APPDATA%` migrate on first start).
 - **Collection runner**: run the collection or a folder in a Runner tab with per-request results; a running batch can be cancelled, and the requests that never started are listed as skipped.
 - **Global search**: `Ctrl+Shift+F` or the sidebar search button searches every request's name, URL, query parameters, headers, body, GraphQL variables and docs; click a result to open the request.
 - **Response highlighting and formats**: JSON/XML/HTML/JavaScript responses are syntax highlighted, with JSON/XML/HTML/JavaScript/Raw/Hex/Base64 formats. Only the source view remains; rendered previews were intentionally removed.
 - **Environment management**: create, rename and delete environments and edit their variables in the environments dialog.
-- **Import**: Postman v2.1 and OpenAPI 3 (JSON/YAML) become `.bru` collections in one click.
+- **Import and export**: Postman v2.1 collections, Postman environments, Insomnia v4/v5 and OpenAPI 3 / Swagger 2 (local file or URL) import as YAML collections; a collection exports to Postman v2.1, OpenAPI 3 YAML or a single-file HTML documentation page.
 - **Git**: branch, changed files, stage, commit, pull and push via the system git client.
 - **Three languages**: 简体中文 / 繁體中文 / English (follows the system by default; switch in Preferences).
 - **Local-first**: no account or cloud; history lives only on your machine.
@@ -340,7 +349,7 @@ Starting without an argument shows a welcome page with an open button and recent
 - Response tabs: Response (copy / download / line filter), Headers, Timeline, Tests.
 - Collection settings include a **Network** tab: HTTP/HTTPS/SOCKS4/SOCKS5 proxies (Basic auth and bypass list), client certificates (PEM certificate + key or PFX/PKCS#12), cookie inspection and clearing, and an HTTP version picker (auto / HTTP/1.1 / HTTP/2, matching the official `bruno.json` `http.version` field).
 - Responses with `text/event-stream` are parsed as an SSE stream: events show up live in an **Events** tab, and long-lived streams can set the request timeout to 0 (no timeout).
-- Docs export: **Export documentation…** in the collection menu or sidebar More menu writes a `.md` file with the collection, folder headings and each request's method, URL and Markdown docs.
+- Docs export: **Export documentation…** in the collection menu or sidebar More menu writes a `.md` file with the collection, folder headings and each request's method, URL and Markdown docs; **Export HTML documentation…** writes a self-contained documentation page with a filterable request index.
 - Title bar: workspace menu, preferences (`Ctrl+,`), theme toggle, history.
 - Preferences: appearance (system/light/dark), light and dark theme pickers, new theme file, VS Code theme import, text size, default layout, clear history, key bindings list, in a side panel with the sections listed down the left.
 - Status bar: request status, environment, request count, layout toggle (side-by-side / stacked), version.
@@ -368,14 +377,23 @@ Theme files are JSON in `%APPDATA%\bruno-rust\themes\`:
 - Preferences can create a theme file for you (every color written out, edit one line to change one color) or import a VS Code color theme (`.json`, following `include` chains and compositing alpha).
 - Pick the theme in Preferences to apply it; use "Copy folder path" to locate the folder.
 
-History, recent collections, settings and global environments:
+History and themes:
 
 ```text
 %APPDATA%\bruno-rust\history.json
-%APPDATA%\bruno-rust\settings.json
-%APPDATA%\bruno-rust\global-environments.json
 %APPDATA%\bruno-rust\themes\
 ```
+
+App preferences and global environments sit next to the executable, in TOML:
+
+```text
+<folder containing Bruno.exe>\settings.toml
+<folder containing Bruno.exe>\global-environments.toml
+```
+
+Older `%APPDATA%\bruno-rust\settings.json` and `global-environments.json` files are read and migrated to TOML on first start.
+
+> The program folder must be writable; from a read-only location such as Program Files, settings and global environments fall back to `%APPDATA%\bruno-rust\settings.toml` and `global-environments.toml`.
 
 ### `.bru` coverage
 
@@ -413,7 +431,7 @@ A directory rooted at `opencollection.yml` (or `.yaml`) loads as a YAML collecti
 - `environments/*.yml`: variables, typed values and `secret` variables
 - Collection `config`: proxy, client certificates and `extensions.bruno.http.version`
 
-Saving merges into the original document, so fields this app does not model (`app`, `extensions`, unknown `settings` entries) survive a round trip. Official gRPC / WebSocket / script / app items are not executed and do not appear in the tree.
+Saving merges into the original document, so fields this app does not model (`app`, `extensions`, unknown `settings` entries) survive a round trip. gRPC is explicitly out of scope; official WebSocket / script / app items are not executed and do not appear in the tree.
 
 New collections are created as OpenCollection YAML by default; `.bru` collections still open, run and save in their own format.
 

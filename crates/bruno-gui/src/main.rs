@@ -20,8 +20,9 @@ use bruno_core::collection::{
     save_collection_config, save_defaults, save_environment, save_request, InsertPosition,
 };
 use bruno_core::cookies;
-use bruno_core::docs::collection_markdown;
+use bruno_core::docs::{collection_html, collection_markdown};
 use bruno_core::git;
+use bruno_core::insomnia::import_insomnia;
 use crate::request::{request_panel, url_bar};
 use crate::response::{response_panel, ResponseFormat};
 use crate::theme::{build_theme, cpui_appearance};
@@ -33,8 +34,8 @@ use bruno_core::model::{
     AuthMode, BodyKind, ClientCertificate, ClientCertificateSettings, Collection, Item, ItemKind,
     KeyValue, ProxyConfig, Request, RequestDefaults, SecretVar,
 };
-use bruno_core::openapi::import_openapi;
-use bruno_core::postman::import_postman;
+use bruno_core::openapi::{export_openapi, import_openapi};
+use bruno_core::postman::{export_postman, import_postman, import_postman_environment};
 use bruno_core::runner::{run_path, run_single, RequestRun, RunOptions, RunSummary};
 use bruno_core::search::search;
 use bruno_core::settings::{AppearanceMode, Settings, UiLanguage};
@@ -483,6 +484,13 @@ struct BrunoApp {
     /// A transient request created from an example that should send as soon
     /// as its tab is active.
     auto_send_path: Option<PathBuf>,
+    /// Import from URL: the dialog draft, the URL being fetched and the
+    /// background download result.
+    import_url: String,
+    import_url_source: String,
+    /// Where the URL import creates its collection, frozen when it starts.
+    import_url_output: PathBuf,
+    import_url_rx: Option<Receiver<Result<String, String>>>,
 }
 
 impl BrunoApp {
@@ -612,6 +620,10 @@ impl BrunoApp {
             example_name: String::new(),
             example_description: String::new(),
             auto_send_path: None,
+            import_url: String::new(),
+            import_url_source: String::new(),
+            import_url_output: PathBuf::from("."),
+            import_url_rx: None,
         };
         if let Some(path) = initial.or(reopen) {
             app.open_collection_path(&path);
@@ -791,6 +803,57 @@ impl App for BrunoApp {
                 }
             }
         }
+        if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("export-docs-html") {
+            if let Some(path) = paths.first() {
+                if let Some(collection) = &self.collection {
+                    let html = collection_html(collection);
+                    match std::fs::write(path, html) {
+                        Ok(()) => self.set_status(
+                            format!("HTML documentation exported to {}", path.display()),
+                            false,
+                        ),
+                        Err(error) => self.set_status(
+                            format!("Could not export the HTML documentation: {error}"),
+                            true,
+                        ),
+                    }
+                }
+            }
+        }
+        if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("export-postman") {
+            if let Some(path) = paths.first() {
+                if let Some(collection) = &self.collection {
+                    let text = export_postman(collection);
+                    match std::fs::write(path, text) {
+                        Ok(()) => self.set_status(
+                            format!("Postman collection exported to {}", path.display()),
+                            false,
+                        ),
+                        Err(error) => self.set_status(
+                            format!("Could not export the Postman collection: {error}"),
+                            true,
+                        ),
+                    }
+                }
+            }
+        }
+        if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("export-openapi") {
+            if let Some(path) = paths.first() {
+                if let Some(collection) = &self.collection {
+                    let text = export_openapi(collection);
+                    match std::fs::write(path, text) {
+                        Ok(()) => self.set_status(
+                            format!("OpenAPI document exported to {}", path.display()),
+                            false,
+                        ),
+                        Err(error) => self.set_status(
+                            format!("Could not export the OpenAPI document: {error}"),
+                            true,
+                        ),
+                    }
+                }
+            }
+        }
         if let Some(outcome) = ui.file_dialog_outcome("open-collection") {
             match outcome {
                 FileDialogOutcome::Chosen(paths) => {
@@ -813,6 +876,17 @@ impl App for BrunoApp {
         if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("import-openapi") {
             if let Some(source) = paths.first() {
                 self.run_import(source, import_openapi, "OpenAPI document");
+            }
+        }
+        if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("import-insomnia") {
+            if let Some(source) = paths.first() {
+                self.run_import(source, import_insomnia, "Insomnia collection");
+            }
+        }
+        if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("import-postman-env")
+        {
+            if let Some(source) = paths.first() {
+                self.import_postman_env(source);
             }
         }
         if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("save-response") {
@@ -992,6 +1066,7 @@ impl App for BrunoApp {
         self.poll_send();
         self.poll_runner();
         self.poll_git();
+        self.poll_import_url();
         if app.windows().is_empty() {
             app.quit();
         }

@@ -1,7 +1,8 @@
-//! App preferences, persisted as JSON next to the history file.
+//! App preferences, persisted as TOML next to the executable.
 //!
-//! The desktop app reads these at startup and rewrites them whenever a
-//! preference changes in the UI.
+//! Keeping `settings.toml` beside the binary makes the build portable: moving
+//! the folder carries the preferences along. Preferences written by older
+//! versions to `%APPDATA%\bruno-rust\settings.json` are migrated on first run.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -107,16 +108,57 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// `<exe dir>/settings.toml`, portable with the binary.
     pub fn path() -> PathBuf {
+        crate::paths::config_file("settings.toml")
+    }
+
+    /// The pre-portable location, read once so existing preferences survive
+    /// the move.
+    fn legacy_path() -> PathBuf {
         dirs::data_dir()
             .unwrap_or_else(|| PathBuf::from("."))
             .join("bruno-rust")
             .join("settings.json")
     }
 
+    /// Per-user fallback when the program folder is read-only.
+    fn fallback_path() -> PathBuf {
+        dirs::data_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("bruno-rust")
+            .join("settings.toml")
+    }
+
     pub fn load() -> Self {
+        // The fallback only exists when the program folder was not writable,
+        // so it holds the newest preferences.
+        let fallback = Self::fallback_path();
+        if fallback.is_file() {
+            if let Ok(settings) = Self::load_from(&fallback) {
+                return settings;
+            }
+        }
         let path = Self::path();
-        Self::load_from(&path).unwrap_or_default()
+        if path.is_file() {
+            if let Ok(settings) = Self::load_from(&path) {
+                return settings;
+            }
+            // A corrupt portable file falls through to the legacy store; the
+            // next save rewrites the portable file.
+        }
+        let legacy = Self::legacy_path();
+        if legacy.is_file() {
+            if let Ok(settings) = Self::load_from(&legacy) {
+                if settings.persist(&path, &fallback).is_ok() {
+                    // Prevent a stale JSON file from overriding the TOML file
+                    // if the portable one is ever removed.
+                    let _ = fs::rename(&legacy, legacy.with_extension("json.migrated"));
+                }
+                return settings;
+            }
+        }
+        Self::default()
     }
 
     pub fn load_from(path: &Path) -> Result<Self> {
@@ -125,8 +167,13 @@ impl Settings {
         }
         let text =
             fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-        let mut settings: Self =
-            serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+        // Old versions wrote JSON; keep reading it for the migration path.
+        let mut settings: Self = if is_json_path(path) {
+            serde_json::from_str(&text)
+                .with_context(|| format!("parsing {}", path.display()))?
+        } else {
+            toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?
+        };
         // 13 was the default until v0.1.17; files saved with it follow the
         // new default instead of pinning the old one.
         if settings.font_size == 13.0 {
@@ -136,16 +183,39 @@ impl Settings {
     }
 
     pub fn save(&self) -> Result<()> {
-        self.save_to(&Self::path())
+        self.persist(&Self::path(), &Self::fallback_path())
+    }
+
+    /// Writes beside the executable, then falls back to the user profile when
+    /// that folder is read-only.
+    fn persist(&self, primary: &Path, fallback: &Path) -> Result<()> {
+        match self.save_to(primary) {
+            Ok(()) => {
+                // The portable file is authoritative again.
+                let _ = fs::remove_file(fallback);
+                Ok(())
+            }
+            Err(primary_error) => self.save_to(fallback).with_context(|| {
+                format!(
+                    "writing {} (the program folder is not writable: {primary_error:#})",
+                    fallback.display()
+                )
+            }),
+        }
     }
 
     pub fn save_to(&self, path: &Path) -> Result<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let text = serde_json::to_string_pretty(self)?;
+        let text = toml::to_string_pretty(self).context("serializing settings")?;
         fs::write(path, text).with_context(|| format!("writing {}", path.display()))
     }
+}
+
+/// Old versions saved JSON; the extension picks the parser.
+fn is_json_path(path: &Path) -> bool {
+    path.extension().and_then(|extension| extension.to_str()) == Some("json")
 }
 
 #[cfg(test)]
@@ -154,7 +224,7 @@ mod tests {
 
     #[test]
     fn round_trips_settings() {
-        let path = std::env::temp_dir().join("bruno-settings-test.json");
+        let path = std::env::temp_dir().join("bruno-settings-test.toml");
         let _ = fs::remove_file(&path);
         let settings = Settings {
             appearance: AppearanceMode::Dark,
@@ -165,13 +235,16 @@ mod tests {
             ..Settings::default()
         };
         settings.save_to(&path).expect("save");
+        let text = fs::read_to_string(&path).expect("read");
+        assert!(text.contains("appearance = \"dark\""));
+        assert!(text.contains("horizontal_layout = false"));
         let loaded = Settings::load_from(&path).expect("load");
         assert_eq!(loaded, settings);
         let _ = fs::remove_file(&path);
     }
 
     #[test]
-    fn old_files_with_unknown_keys_still_load() {
+    fn legacy_json_settings_still_load() {
         let path = std::env::temp_dir().join("bruno-settings-old.json");
         fs::write(
             &path,
@@ -186,17 +259,60 @@ mod tests {
     }
 
     #[test]
+    fn legacy_json_migrates_to_toml() {
+        let json_path = std::env::temp_dir().join("bruno-settings-migrate.json");
+        let toml_path = std::env::temp_dir().join("bruno-settings-migrate.toml");
+        let _ = fs::remove_file(&toml_path);
+        fs::write(&json_path, r#"{"appearance":"light","language":"en"}"#).expect("write");
+        let settings = Settings::load_from(&json_path).expect("load");
+        settings.save_to(&toml_path).expect("save");
+        let text = fs::read_to_string(&toml_path).expect("read");
+        assert!(text.contains("appearance = \"light\""));
+        assert!(text.contains("language = \"en\""));
+        assert_eq!(Settings::load_from(&toml_path).expect("reload"), settings);
+        let _ = fs::remove_file(&json_path);
+        let _ = fs::remove_file(&toml_path);
+    }
+
+    #[test]
     fn old_default_font_size_moves_to_the_new_one() {
-        let path = std::env::temp_dir().join("bruno-settings-font.json");
-        fs::write(&path, r#"{"font_size":13.0}"#).expect("write");
+        let path = std::env::temp_dir().join("bruno-settings-font.toml");
+        fs::write(&path, "font_size = 13.0\n").expect("write");
         let loaded = Settings::load_from(&path).expect("load");
         assert_eq!(loaded.font_size, 14.0);
         let _ = fs::remove_file(&path);
     }
 
     #[test]
+    fn config_files_live_next_to_the_executable() {
+        let exe = std::env::current_exe().expect("current exe");
+        let dir = exe.parent().expect("executable directory");
+        assert_eq!(Settings::path(), dir.join("settings.toml"));
+        assert_eq!(
+            crate::globals::GlobalEnvironments::path(),
+            dir.join("global-environments.toml")
+        );
+    }
+
+    #[test]
+    fn falls_back_to_the_user_profile_when_the_program_folder_is_read_only() {
+        let dir = std::env::temp_dir().join(format!("bruno-settings-ro-{}", std::process::id()));
+        fs::remove_dir_all(&dir).ok();
+        fs::create_dir_all(&dir).expect("dir");
+        let blocker = dir.join("blocker");
+        fs::write(&blocker, "not a folder").expect("blocker");
+        let primary = blocker.join("settings.toml");
+        let fallback = dir.join("fallback.toml");
+        let settings = Settings::default();
+        settings.persist(&primary, &fallback).expect("fallback");
+        assert!(fallback.is_file());
+        assert_eq!(Settings::load_from(&fallback).expect("load"), settings);
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn missing_file_gives_defaults() {
-        let path = std::env::temp_dir().join("bruno-settings-missing.json");
+        let path = std::env::temp_dir().join("bruno-settings-missing.toml");
         let _ = fs::remove_file(&path);
         let settings = Settings::load_from(&path).expect("load");
         assert_eq!(settings, Settings::default());

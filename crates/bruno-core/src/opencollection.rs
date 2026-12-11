@@ -171,7 +171,8 @@ fn parse_bool_field(fields: &[KeyValue], key: &str) -> Option<bool> {
 // ---------------------------------------------------------------------------
 
 /// Parses an OpenCollection HTTP or GraphQL request item. Returns `None` for
-/// item types this app does not run (gRPC, WebSocket, script and app items).
+/// item types this app does not run (gRPC is out of scope; WebSocket, script
+/// and app items are not run).
 pub fn parse_request(text: &str) -> Option<Request> {
     let doc = new_doc(text);
     let root = doc.as_mapping()?;
@@ -494,7 +495,7 @@ fn parse_multipart(body: &Mapping) -> Vec<KeyValue> {
     out
 }
 
-fn file_annotation(path: &str, content_type: &str) -> String {
+pub(crate) fn file_annotation(path: &str, content_type: &str) -> String {
     if path.is_empty() {
         return String::new();
     }
@@ -505,7 +506,7 @@ fn file_annotation(path: &str, content_type: &str) -> String {
     }
 }
 
-fn split_file_annotation(value: &str) -> (String, String) {
+pub(crate) fn split_file_annotation(value: &str) -> (String, String) {
     let Some(start) = value.find("@file(") else {
         return (value.to_string(), String::new());
     };
@@ -1982,12 +1983,13 @@ pub fn parse_environment(fallback_name: &str, text: &str) -> Environment {
         }
         for entry in rows(list_at(root, "variables")) {
             let name = string_at(entry, "name");
+            // Secret rows keep their value in `vars` (the value is masked in
+            // the UI); `secrets` only marks which names are secret.
             if bool_at(entry, "secret") == Some(true) {
                 env.secrets.push(crate::model::SecretVar {
-                    name,
+                    name: name.clone(),
                     enabled: bool_at(entry, "disabled") != Some(true),
                 });
-                continue;
             }
             let mut row = key_value(
                 name,
@@ -2047,7 +2049,17 @@ pub fn write_environment(environment: &Environment) -> String {
         let mut entry = raw_by_name(&variable.key).unwrap_or_default();
         used.insert(variable.key.clone());
         set_str(&mut entry, "name", &variable.key);
-        entry.remove("secret");
+        // A variable listed in `secrets` keeps its `secret: true` marker, so
+        // the value stays masked after a round trip.
+        let secret = environment
+            .secrets
+            .iter()
+            .find(|secret| secret.name == variable.key);
+        if secret.is_some() {
+            entry.insert("secret".into(), Value::Bool(true));
+        } else {
+            entry.remove("secret");
+        }
         match &variable.kind {
             Some(kind) if kind != "string" && !kind.is_empty() => {
                 let mut typed = Mapping::new();
@@ -2067,7 +2079,9 @@ pub fn write_environment(environment: &Environment) -> String {
                 entry.remove("description");
             }
         }
-        if variable.enabled {
+        // A disabled secret stays disabled even when its value row is enabled.
+        let enabled = variable.enabled && secret.is_none_or(|secret| secret.enabled);
+        if enabled {
             entry.remove("disabled");
         } else {
             entry.insert("disabled".into(), Value::Bool(true));
@@ -2430,8 +2444,12 @@ variables:
 "#;
         let environment = parse_environment("Local", text);
         assert_eq!(environment.name, "Local");
-        assert_eq!(environment.vars.len(), 2);
+        assert_eq!(environment.vars.len(), 3);
         assert_eq!(environment.vars[1].kind.as_deref(), Some("number"));
+        assert!(environment
+            .vars
+            .iter()
+            .any(|row| row.key == "token" && row.value.is_empty()));
         assert_eq!(
             environment.secrets,
             vec![crate::model::SecretVar {
@@ -2442,12 +2460,36 @@ variables:
         let written = write_environment(&environment);
         assert!(written.contains("secret: true"));
         let again = parse_environment("Local", &written);
-        assert_eq!(again.vars.len(), 2);
+        assert_eq!(again.vars.len(), 3);
         assert_eq!(
             again.secrets,
             vec![crate::model::SecretVar {
                 name: "token".to_string(),
                 enabled: true
+            }]
+        );
+    }
+
+    #[test]
+    fn keeps_a_disabled_secret_whose_value_row_is_enabled() {
+        let environment = Environment {
+            name: "Local".to_string(),
+            vars: vec![KeyValue::new("token", "value")],
+            secrets: vec![crate::model::SecretVar {
+                name: "token".to_string(),
+                enabled: false,
+            }],
+            ..Environment::default()
+        };
+        let written = write_environment(&environment);
+        assert!(written.contains("secret: true"));
+        assert!(written.contains("disabled: true"));
+        let again = parse_environment("Local", &written);
+        assert_eq!(
+            again.secrets,
+            vec![crate::model::SecretVar {
+                name: "token".to_string(),
+                enabled: false
             }]
         );
     }

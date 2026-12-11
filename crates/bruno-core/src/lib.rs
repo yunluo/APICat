@@ -17,9 +17,11 @@ pub mod graphql;
 pub mod highlight;
 pub mod history;
 pub mod http;
+pub mod insomnia;
 pub mod model;
 pub mod openapi;
 pub mod opencollection;
+pub mod paths;
 pub mod postman;
 pub mod report;
 pub mod runner;
@@ -37,7 +39,7 @@ pub use collection::{
     save_collection_config, save_defaults, save_environment, save_request, yaml_collection_file,
     InsertPosition,
 };
-pub use docs::collection_markdown;
+pub use docs::{collection_html, collection_markdown};
 pub use globals::GlobalEnvironments;
 pub use history::{History, HistoryEntry};
 pub use http::{HttpOptions, HttpResponse, PreparedBody, PreparedRequest};

@@ -9,6 +9,7 @@ use anyhow::{bail, ensure, Context, Result};
 use crate::bru;
 use crate::model::{
     Collection, CollectionConfig, Environment, Item, ItemKind, KeyValue, Request, RequestDefaults,
+    SecretVar,
 };
 use crate::opencollection;
 
@@ -372,6 +373,50 @@ pub fn create_environment(root: &Path, name: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// Writes an environment imported from another tool into
+/// `<root>/environments`, renaming it when that name is already taken.
+pub fn save_imported_environment(
+    root: &Path,
+    name: &str,
+    vars: Vec<KeyValue>,
+    secrets: Vec<SecretVar>,
+) -> Result<PathBuf> {
+    let dir = root.join("environments");
+    fs::create_dir_all(&dir)?;
+    let extension = if is_yaml_collection(root) { "yml" } else { "bru" };
+    let display = if name.trim().is_empty() {
+        "Environment".to_string()
+    } else {
+        name.trim().to_string()
+    };
+    let stem = {
+        let sanitized = sanitize_file_name(&display);
+        if sanitized.trim().is_empty() {
+            "Environment".to_string()
+        } else {
+            sanitized
+        }
+    };
+    let mut unique_stem = stem.clone();
+    let mut unique_display = display.clone();
+    let mut index = 2;
+    while dir.join(format!("{unique_stem}.{extension}")).exists() {
+        unique_stem = format!("{stem} {index}");
+        unique_display = format!("{display} {index}");
+        index += 1;
+    }
+    let path = dir.join(format!("{unique_stem}.{extension}"));
+    let env = Environment {
+        name: unique_display,
+        path: path.clone(),
+        vars,
+        secrets,
+        extra_yml: None,
+    };
+    save_environment(&env)?;
+    Ok(path)
+}
+
 /// Renames an environment: the name inside the file and the file itself.
 pub fn rename_environment(path: &Path, new_name: &str) -> Result<PathBuf> {
     let new_name = new_name.trim();
@@ -506,11 +551,26 @@ pub fn sanitize_file_name(name: &str) -> String {
     while cleaned.ends_with(' ') {
         cleaned.pop();
     }
+    // Windows reserves these basenames (with or without an extension) for
+    // devices; prefixing keeps them usable as file names.
+    if is_windows_reserved_name(&cleaned) {
+        cleaned.insert(0, '_');
+    }
     if cleaned.is_empty() {
         "request".to_string()
     } else {
         cleaned
     }
+}
+
+fn is_windows_reserved_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
+    if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
+        return true;
+    }
+    stem.len() == 4
+        && (stem.starts_with("COM") || stem.starts_with("LPT"))
+        && matches!(stem.as_bytes()[3], b'1'..=b'9')
 }
 
 fn unique_path(dir: &Path, stem: &str, extension: &str) -> PathBuf {
@@ -558,6 +618,18 @@ pub fn create_folder(dir: &Path, name: &str) -> Result<PathBuf> {
 /// Creates a collection folder with bruno.json, collection.bru, an environment and a sample.
 pub fn create_collection(root: &Path, name: &str) -> Result<()> {
     create_collection_with_format(root, name, false)
+}
+
+/// Creates a collection for an importer: OpenCollection YAML (the primary
+/// format), without the sample request or the template environment a
+/// hand-made collection starts with. The template `Local` environment would
+/// shadow imported collection variables, because an environment outranks the
+/// collection in the interpolation order.
+pub fn create_imported_collection(root: &Path, name: &str) -> Result<()> {
+    create_collection_with_format(root, name, true)?;
+    let _ = fs::remove_file(root.join("Get todo.yml"));
+    let _ = fs::remove_file(root.join("environments").join("Local.yml"));
+    Ok(())
 }
 
 /// Creates a collection in the `.bru` format or in the OpenCollection YAML
@@ -1047,6 +1119,14 @@ mod manage_tests {
         let names: Vec<&str> = collection.items.iter().map(|item| item.name.as_str()).collect();
         assert_eq!(names, vec![".bruno", "Group", "Get todo", "First"]);
         fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn sanitizes_windows_reserved_file_names() {
+        assert_eq!(sanitize_file_name("CON"), "_CON");
+        assert_eq!(sanitize_file_name("con.json"), "_con.json");
+        assert_eq!(sanitize_file_name("COM1.request"), "_COM1.request");
+        assert_eq!(sanitize_file_name("console"), "console");
     }
 
     #[test]

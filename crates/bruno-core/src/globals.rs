@@ -1,10 +1,11 @@
 //! App-wide global environments, the official app's "Global Environment".
 //!
 //! The official app keeps several named global environments with one active
-//! entry in an app-level store (`global-environments.json`); their variables
-//! sit at the bottom of the interpolation precedence, below the collection's
-//! own variables. Scripts can read and write them through
-//! `bru.getGlobalEnvVar` and friends, and a write is saved back to this store.
+//! entry in an app-level store (`global-environments.toml`, next to the
+//! executable); their variables sit at the bottom of the interpolation
+//! precedence, below the collection's own variables. Scripts can read and
+//! write them through `bru.getGlobalEnvVar` and friends, and a write is saved
+//! back to this store.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -21,21 +22,59 @@ pub struct GlobalEnvironments {
     #[serde(default)]
     pub environments: Vec<Environment>,
     /// The name of the active global environment, when one is selected.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active: Option<String>,
 }
 
 impl GlobalEnvironments {
+    /// `<exe dir>/global-environments.toml`, portable with the binary.
     pub fn path() -> PathBuf {
+        crate::paths::config_file("global-environments.toml")
+    }
+
+    /// The pre-portable JSON store, read once for migration.
+    fn legacy_path() -> PathBuf {
         dirs::data_dir()
             .unwrap_or_else(|| PathBuf::from("."))
             .join("bruno-rust")
             .join("global-environments.json")
     }
 
+    /// Per-user fallback when the program folder is read-only.
+    fn fallback_path() -> PathBuf {
+        dirs::data_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("bruno-rust")
+            .join("global-environments.toml")
+    }
+
     pub fn load() -> Self {
+        // The fallback only exists when the program folder was not writable,
+        // so it holds the newest store.
+        let fallback = Self::fallback_path();
+        if fallback.is_file() {
+            if let Ok(store) = Self::load_from(&fallback) {
+                return store;
+            }
+        }
         let path = Self::path();
-        Self::load_from(&path).unwrap_or_default()
+        if path.is_file() {
+            if let Ok(store) = Self::load_from(&path) {
+                return store;
+            }
+            // A corrupt portable file falls through to the legacy store; a
+            // later save rewrites the portable file.
+        }
+        let legacy = Self::legacy_path();
+        if legacy.is_file() {
+            if let Ok(store) = Self::load_from(&legacy) {
+                if store.persist(&path, &fallback).is_ok() {
+                    let _ = fs::rename(&legacy, legacy.with_extension("json.migrated"));
+                }
+                return store;
+            }
+        }
+        Self::default()
     }
 
     pub fn load_from(path: &Path) -> Result<Self> {
@@ -44,18 +83,40 @@ impl GlobalEnvironments {
         }
         let text =
             fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-        serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))
+        if path.extension().and_then(|extension| extension.to_str()) == Some("json") {
+            serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))
+        } else {
+            toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))
+        }
     }
 
     pub fn save(&self) -> Result<()> {
-        self.save_to(&Self::path())
+        self.persist(&Self::path(), &Self::fallback_path())
+    }
+
+    /// Writes beside the executable, then falls back to the user profile when
+    /// that folder is read-only.
+    fn persist(&self, primary: &Path, fallback: &Path) -> Result<()> {
+        match self.save_to(primary) {
+            Ok(()) => {
+                // The portable file is authoritative again.
+                let _ = fs::remove_file(fallback);
+                Ok(())
+            }
+            Err(primary_error) => self.save_to(fallback).with_context(|| {
+                format!(
+                    "writing {} (the program folder is not writable: {primary_error:#})",
+                    fallback.display()
+                )
+            }),
+        }
     }
 
     pub fn save_to(&self, path: &Path) -> Result<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let text = serde_json::to_string_pretty(self)?;
+        let text = toml::to_string_pretty(self).context("serializing global environments")?;
         fs::write(path, text).with_context(|| format!("writing {}", path.display()))
     }
 
@@ -169,7 +230,7 @@ mod tests {
 
     #[test]
     fn round_trips_the_store() {
-        let path = std::env::temp_dir().join("bruno-globals-test.json");
+        let path = std::env::temp_dir().join("bruno-globals-test.toml");
         let _ = fs::remove_file(&path);
         let mut store = GlobalEnvironments::default();
         store.environments.push(Environment {
@@ -186,6 +247,34 @@ mod tests {
             "staging.example.com".to_string()
         )]);
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn an_empty_store_round_trips() {
+        let path = std::env::temp_dir().join("bruno-globals-empty.toml");
+        let _ = fs::remove_file(&path);
+        GlobalEnvironments::default().save_to(&path).expect("save");
+        let loaded = GlobalEnvironments::load_from(&path).expect("load");
+        assert!(loaded.environments.is_empty());
+        assert_eq!(loaded.active, None);
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn falls_back_to_the_user_profile_when_the_program_folder_is_read_only() {
+        let dir = std::env::temp_dir().join(format!("bruno-globals-ro-{}", std::process::id()));
+        fs::remove_dir_all(&dir).ok();
+        fs::create_dir_all(&dir).expect("dir");
+        let blocker = dir.join("blocker");
+        fs::write(&blocker, "not a folder").expect("blocker");
+        let primary = blocker.join("global-environments.toml");
+        let fallback = dir.join("fallback.toml");
+        let store = GlobalEnvironments::default();
+        store.persist(&primary, &fallback).expect("fallback");
+        assert!(fallback.is_file());
+        let loaded = GlobalEnvironments::load_from(&fallback).expect("load");
+        assert!(loaded.environments.is_empty());
+        fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

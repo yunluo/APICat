@@ -231,6 +231,26 @@ impl BrunoApp {
                                 .filter("OpenAPI document", &["json", "yaml", "yml"]),
                         );
                     }
+                    if ui.menu_item(tr("Import OpenAPI from URL...")).clicked() {
+                        self.import_url.clear();
+                        ui.open_dialog("import-openapi-url");
+                    }
+                    if ui.menu_item(tr("Import Insomnia collection...")).clicked() {
+                        ui.show_file_dialog(
+                            "import-insomnia",
+                            FileDialog::open_file()
+                                .title("Import Insomnia collection")
+                                .filter("Insomnia collection", &["json", "yaml", "yml"]),
+                        );
+                    }
+                    if ui.menu_item(tr("Import Postman environment...")).clicked() {
+                        ui.show_file_dialog(
+                            "import-postman-env",
+                            FileDialog::open_file()
+                                .title("Import Postman environment")
+                                .filter("Postman environment", &["json"]),
+                        );
+                    }
                     ui.menu_separator();
                     if ui.menu_item(tr("Run collection")).clicked() {
                         let target = self
@@ -248,6 +268,15 @@ impl BrunoApp {
                     }
                     if ui.menu_item(tr("Export documentation...")).clicked() {
                         self.export_docs(ui);
+                    }
+                    if ui.menu_item(tr("Export HTML documentation...")).clicked() {
+                        self.export_docs_html(ui);
+                    }
+                    if ui.menu_item(tr("Export Postman collection...")).clicked() {
+                        self.export_postman(ui);
+                    }
+                    if ui.menu_item(tr("Export OpenAPI spec...")).clicked() {
+                        self.export_openapi(ui);
                     }
                     if ui.menu_item(tr("History")).clicked() {
                         ui.open_dialog("history");

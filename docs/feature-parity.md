@@ -1,7 +1,7 @@
 # Bruno Rust 版功能对照清单
 
 > 对照基准：官方 Bruno 2.x（`D:\DOWNLOAD\Compressed\bruno-main`，2026-12 快照，`packages/bruno-app`）
-> 当前实现：Rust 工作区 0.1.25（2026-12-11 更新：YAML 为主力格式，示例与 tags 的 YAML 读写、新建集合默认 YAML）
+> 当前实现：Rust 工作区 0.1.27（2026-12-11 更新：设置与全局环境改为可执行文件旁的 TOML；Postman 环境 / Insomnia / OpenAPI URL 导入，Postman 与 OpenAPI 导出，单文件 HTML 文档）
 > 图例：✅ 已对齐　🟡 可用但与官方有差距　❌ 未实现　⚪ 商业/暂不考虑
 > 复杂度：S ≈ 1 天内　M ≈ 1–3 天　L ≈ 1 周以上（单人估算，含测试）
 
@@ -37,7 +37,7 @@
 | HTTP/2 | ✅ | ✅ 集合设置可选 auto / HTTP/1.1 / HTTP/2，兼容官方 `http.version` | ✅ | — |
 | GraphQL（查询 + 变量） | ✅ | ✅ 基础 | 🟡 | S |
 | GraphQL Schema 内省 / 文档浏览器 | ✅ | 🟡 自动内省 + 可搜索 Schema 标签页；无补全、无点击插入 | 🟡 | M |
-| gRPC（unary + streaming + proto） | ✅ | 无 | ❌ | L |
+| gRPC（unary + streaming + proto） | ✅ | 无（按需求明确不做） | ❌ | — |
 | WebSocket | ✅ | 无 | ❌ | L |
 | SSE / EventSource | ✅ | ✅ 自动识别 `text/event-stream`，Events 标签页实时流 | ✅ | — |
 | SOAP / WSDL | ✅ 导入并请求 | 无 | ❌ | L |
@@ -64,7 +64,7 @@
 | 响应示例（ResponseExample） | ✅ 2.x | ✅ 响应区书签把请求/响应对存为示例，按官方格式写入（`.bru` 的 `example {}` 块 / YAML 的 `examples:` 数组）；Examples 标签列出、Try（临时请求发送）、删除。官方另有独立示例编辑标签与侧栏子行，此处为请求内标签列表 | 🟡 | — |
 | 临时请求（不落盘先发再存） | ✅ 2.x Transient | ✅ 标签栏 `+` 新建（临时目录 `Untitled N`），Ctrl+S 选文件夹落盘，关闭即删临时文件；示例 Try 复用该通道 | ✅ | — |
 | App 标签（2.0 应用预览） | ✅ | 无 | ❌ | L |
-| Settings 标签 | ✅ | ✅ 超时/重定向/TLS/URL 编码 + tags 文本框 | ✅ | — |
+| Settings 标签 | ✅ | ✅ 超时/重定向/TLS/URL 编码 + tags chips | ✅ | — |
 | 请求标签/标签过滤 | ✅ | ✅ Settings 页 chips 编辑（回车添加/X 移除/逗号批量），集合与文件夹 tags 级联（`.bru` `meta.tags` / YAML `info.tags`）；Runner 对话框 Include/Exclude 筛选（官方语义）；侧栏按标签筛选官方也未做 | ✅ | — |
 | 请求级代理 / 客户端证书 | ✅ | 🟡 集合级 ✅（Network 标签页），请求级无字段 | 🟡 | M |
 | 代码编辑器（补全/折叠/查找） | ✅ CodeMirror | 🟡 语法高亮 + 行号 + Ctrl+F 查找条（匹配计数/上下导航/当前行高亮）；无补全/折叠 | 🟡 | S |
@@ -119,7 +119,7 @@
 | `require` 本地模块 / npm 包 | ✅ | ❌ 显式抛错不支持 | ❌ | L |
 | Prompt 变量 `{{?name}}` | ✅ | ✅ 发送前弹窗询问（取消则不发送、未填置空、不持久化）、优先级最高、脚本经插值可解析；集合运行器跳过并标注（与官方一致）。官方取消会 reject 且 CLI 直接跳过，语义一致 | ✅ | — |
 | `.env` 文件加载 | ✅ | ✅ 集合根 `.env*` 打开时读入 `{{process.env.X}}` 与脚本 `process.env`；环境编辑器列出/创建文件；变量侧栏只读展示 | ✅ | S |
-| 全局环境（global environment） | ✅ | ✅ 应用级多命名环境 + 激活项（`global-environments.json`），环境选择器切换、管理对话框增删改名与编辑变量/密钥；插值优先级最低（官方顺序），Runner 与单发均生效；脚本 `getGlobalEnvVar/setGlobalEnvVar/deleteGlobalEnvVar/getAllGlobalEnvVars/hasGlobalEnvVar/getGlobalEnvName` 读写并自动落盘（官方 `extends` 继承与颜色标记未做） | 🟡 | — |
+| 全局环境（global environment） | ✅ | ✅ 应用级多命名环境 + 激活项（可执行文件旁的 `global-environments.toml`），环境选择器切换、管理对话框增删改名与编辑变量/密钥；插值优先级最低（官方顺序），Runner 与单发均生效；脚本 `getGlobalEnvVar/setGlobalEnvVar/deleteGlobalEnvVar/getAllGlobalEnvVars/hasGlobalEnvVar/getGlobalEnvName` 读写并自动落盘（官方 `extends` 继承与颜色标记未做） | 🟡 | — |
 | 脚本沙箱/超时/权限 | ✅ | 🟡 独立线程与栈限制，无超时、无沙箱模式选项 | 🟡 | M |
 | JS 沙箱模式设置（safe/standard/developer） | ✅ 2.x SecuritySettings | 无 | ❌ | S |
 | Cookie Jar | ✅ | ✅ 按集合持久化（`.bruno/cookies.json`） | ✅ | — |
@@ -139,7 +139,7 @@
 | 集合搜索/过滤 | ✅ | ✅ 侧栏即时过滤 + 全局搜索模态框（跨请求搜名称/URL/头/体，点击打开） | ✅ | — |
 | 环境选择/编辑 | ✅ | ✅ | ✅ | — |
 | 在终端中打开 | ✅ | 无（内置终端已按需求移除） | ❌ | — |
-| 全局环境 | ✅ | 无 | ❌ | S |
+| 全局环境 | ✅ | ✅ 见「变量、脚本与测试」的全局环境条目（应用级多环境、环境选择器与管理对话框） | ✅ | — |
 | 环境密钥/加密存储 | ✅ | 无 | ❌ | M |
 | 多集合/本地工作区（ManageWorkspace 重命名/删除） | ✅ 2.x | 单集合；最近集合可从欢迎页重开 | ❌ | M |
 | OpenCollection YAML 格式 | ✅ | ✅ 读写保留未建模字段 | ✅ | — |
@@ -167,15 +167,15 @@
 
 | 功能 | 官方 | 当前 | 状态 | 复杂度 |
 |---|---|---|---|---|
-| 导入 Postman 集合 | ✅ | ✅ 文件导入（脚本/前置流程不转换） | 🟡 | S |
-| 导入 Postman 环境 | ✅ | 无 | ❌ | S |
-| 导入 OpenAPI / Swagger | ✅ | 🟡 本地文件导入；无 URL 拉取 | 🟡 | S |
-| 导入 Insomnia | ✅ | 无 | ❌ | M |
+| 导入 Postman 集合 | ✅ | ✅ 文件导入为 YAML 集合（脚本/前置流程不转换）；请求示例、API Key 认证、GraphQL 体与禁用行一并导入 | 🟡 | S |
+| 导入 Postman 环境 | ✅ | ✅ 文件导入到当前集合的 `environments/`，`type: secret` 转为密钥变量 | ✅ | S |
+| 导入 OpenAPI / Swagger | ✅ | ✅ 本地文件或 URL（后台下载），OpenAPI 3 与 Swagger 2（`host`/`basePath`/`schemes`、`in: body`/`formData`）；本地 `#/components` `$ref` 自动解析；URL 导入在当前集合旁新建集合 | ✅ | S |
+| 导入 Insomnia | ✅ | ✅ v4 资源树与 v5 集合树，文件夹/请求/查询与路径参数/头/体/Basic/Bearer 认证；环境数据按点号扁平化并合并子环境；`+json`/`+xml` 与 multipart 文件字段同样导入（脚本不转换） | 🟡 | M |
 | 导入 WSDL | ✅ | 无 | ❌ | L |
 | 导入 Bruno 集合 ZIP / 工作区 | ✅ | 无 | ❌ | M |
-| 导出集合（Postman/OpenAPI 格式） | ✅ | 无 | ❌ | M |
+| 导出集合（Postman/OpenAPI 格式） | ✅ | ✅ Postman v2.1（请求/文件夹/变量/Basic、Bearer、API Key/体/多部分文件/示例含示例请求体）与 OpenAPI 3 YAML（服务器、参数、各体类型、认证、示例响应；禁用行用 `x-bruno-disabled`、多主机用 operation `servers`、重复方法/路径用 `x-bruno-variants` 保留） | 🟡 | M |
 | 分享集合（ShareCollection） | ✅ 2.x | 无 | ❌ | S |
-| 生成 HTML 文档站 | ✅ | 无（仅 Markdown 导出） | ❌ | M |
+| 生成 HTML 文档站 | ✅ | ✅ 单文件 HTML（内嵌样式与筛选脚本，无外部资源；筛选时按文件夹隐藏空标题）；官方为 CDN 驱动的交互式 playground | 🟡 | M |
 
 ## 十一、Git 集成
 
@@ -209,8 +209,8 @@
 | ~~R2~~ | ✅ 大部分已交付（0.1.23）：全局环境（含脚本 API 与官方优先级）、变量侧栏、Set as Variable、Prompt 变量；剩 JS 沙箱设置（安全模式选项） | 与官方 2.x 变量体验对齐 | — |
 | ~~R3~~ | ✅ 大部分已交付（0.1.22）：运行配置对话框、CSV/JSON 数据驱动；剩结果筛选与单请求重跑 | 测试工作流闭环 | — |
 | ~~R4~~ | ✅ 已交付（0.1.24）：响应示例（`.bru` example 块 + 浏览/Try/删除）、临时请求、tags chips、Runner 标签筛选；剩官方示例独立编辑标签与侧栏子行 | 对齐官方 2.x 新交互 | — |
-| R5 | 导入导出补全：Postman 环境、OpenAPI URL、Insomnia、导出 OpenAPI/Postman、HTML 文档站、分享集合 | 生态与迁移 | 1–2 周 |
+| ~~R5~~ | ✅ 大部分已交付（0.1.26）：Postman 环境、OpenAPI URL、Insomnia v4/v5、Postman/OpenAPI 导出、单文件 HTML 文档；剩分享集合、Bruno ZIP/工作区导入 | 生态与迁移 | — |
 | R6 | Git 增强：分支切换、diff、冲突、凭据 | 版本管理体验 | 1 周 |
 | R7 | 多集合/本地工作区 | 官方 2.x 组织方式 | 1 周 |
-| R8 | 协议扩展：WebSocket、gRPC、GraphQL 补全/点击插入 | 协议覆盖 | 2–4 周 |
+| R8 | 协议扩展：WebSocket、GraphQL 补全/点击插入（gRPC 按需求不做） | 协议覆盖 | 1–3 周 |
 | 长期 | Mock Server、AI、OpenAPI 同步、App 预览、Devtools | 高级能力 | 长期 |

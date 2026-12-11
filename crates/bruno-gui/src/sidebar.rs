@@ -183,6 +183,28 @@ impl BrunoApp {
                                             .filter("OpenAPI document", &["json", "yaml", "yml"]),
                                     );
                                 }
+                                if ui.menu_item(tr("Import OpenAPI from URL...")).clicked() {
+                                    self.import_url.clear();
+                                    ui.open_dialog("import-openapi-url");
+                                }
+                                if ui.menu_item(tr("Import Insomnia collection...")).clicked() {
+                                    ui.show_file_dialog(
+                                        "import-insomnia",
+                                        FileDialog::open_file()
+                                            .title("Import Insomnia collection")
+                                            .filter("Insomnia collection", &["json", "yaml", "yml"]),
+                                    );
+                                }
+                                if self.collection.is_some()
+                                    && ui.menu_item(tr("Import Postman environment...")).clicked()
+                                {
+                                    ui.show_file_dialog(
+                                        "import-postman-env",
+                                        FileDialog::open_file()
+                                            .title("Import Postman environment")
+                                            .filter("Postman environment", &["json"]),
+                                    );
+                                }
                                 if ui.menu_item(tr("Run collection")).clicked() {
                                     let target = self
                                         .collection
@@ -199,6 +221,15 @@ impl BrunoApp {
                                 }
                                 if ui.menu_item(tr("Export documentation...")).clicked() {
                                     self.export_docs(ui);
+                                }
+                                if ui.menu_item(tr("Export HTML documentation...")).clicked() {
+                                    self.export_docs_html(ui);
+                                }
+                                if ui.menu_item(tr("Export Postman collection...")).clicked() {
+                                    self.export_postman(ui);
+                                }
+                                if ui.menu_item(tr("Export OpenAPI spec...")).clicked() {
+                                    self.export_openapi(ui);
                                 }
                                 if ui.menu_item(tr("History")).clicked() {
                                     ui.open_dialog("history");
@@ -276,6 +307,15 @@ impl BrunoApp {
                                 }
                                 if ui.menu_item(tr("Export documentation...")).clicked() {
                                     self.export_docs(ui);
+                                }
+                                if ui.menu_item(tr("Export HTML documentation...")).clicked() {
+                                    self.export_docs_html(ui);
+                                }
+                                if ui.menu_item(tr("Export Postman collection...")).clicked() {
+                                    self.export_postman(ui);
+                                }
+                                if ui.menu_item(tr("Export OpenAPI spec...")).clicked() {
+                                    self.export_openapi(ui);
                                 }
                                 if ui.menu_item(tr("Paste")).clicked() {
                                     action = Some(SidebarAction::Paste(collection_root.clone()));
@@ -513,6 +553,54 @@ impl BrunoApp {
                 .filter("Markdown", &["md"])
                 .directory(collection.root.clone())
                 .file_name(format!("{name}.md")),
+        );
+    }
+
+    /// Opens the save dialog for a standalone HTML documentation page.
+    pub(crate) fn export_docs_html(&mut self, ui: &mut Ui<'_>) {
+        let Some(collection) = &self.collection else {
+            return;
+        };
+        let name = sanitize_file_name(collection.name());
+        ui.show_file_dialog(
+            "export-docs-html",
+            FileDialog::save_file()
+                .title("Export HTML documentation")
+                .filter("HTML", &["html"])
+                .directory(collection.root.clone())
+                .file_name(format!("{name}.html")),
+        );
+    }
+
+    /// Opens the save dialog for a Postman v2.1 export.
+    pub(crate) fn export_postman(&mut self, ui: &mut Ui<'_>) {
+        let Some(collection) = &self.collection else {
+            return;
+        };
+        let name = sanitize_file_name(collection.name());
+        ui.show_file_dialog(
+            "export-postman",
+            FileDialog::save_file()
+                .title("Export Postman collection")
+                .filter("Postman collection", &["json"])
+                .directory(collection.root.clone())
+                .file_name(format!("{name}.postman_collection.json")),
+        );
+    }
+
+    /// Opens the save dialog for an OpenAPI 3 YAML export.
+    pub(crate) fn export_openapi(&mut self, ui: &mut Ui<'_>) {
+        let Some(collection) = &self.collection else {
+            return;
+        };
+        let name = sanitize_file_name(collection.name());
+        ui.show_file_dialog(
+            "export-openapi",
+            FileDialog::save_file()
+                .title("Export OpenAPI document")
+                .filter("OpenAPI document", &["yaml", "yml"])
+                .directory(collection.root.clone())
+                .file_name(format!("{name}.openapi.yaml")),
         );
     }
 }
