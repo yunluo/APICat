@@ -416,6 +416,54 @@ impl BrunoApp {
         self.sidebar_menu_open = open_menu;
     }
 
+    /// Copies the selected item to the clipboard, so it can be pasted.
+    pub(crate) fn copy_selected_item(&mut self, path: PathBuf, is_folder: bool) {
+        self.item_clipboard = Some((path, is_folder));
+        self.set_status("Copied", false);
+    }
+
+    /// Pastes the copied item into a folder.
+    pub(crate) fn paste_item_into(&mut self, target_dir: PathBuf) {
+        let Some((source, _)) = self.item_clipboard.clone() else {
+            self.set_status("Nothing to paste; copy an item first", true);
+            return;
+        };
+        match paste_item(&source, &target_dir) {
+            Ok(new_path) => {
+                self.reload_collection();
+                self.collapsed.remove(&target_dir);
+                if new_path.is_file() {
+                    self.open_request(new_path);
+                }
+                self.set_status("Pasted", false);
+            }
+            Err(error) => self.set_status(format!("Could not paste: {error}"), true),
+        }
+    }
+
+    /// Clones an item next to itself.
+    pub(crate) fn clone_item(&mut self, path: PathBuf) {
+        match duplicate_item(&path) {
+            Ok(new_path) => {
+                self.reload_collection();
+                self.collapsed.clear();
+                if new_path.is_file() {
+                    self.open_request(new_path);
+                }
+                self.set_status("Item cloned", false);
+            }
+            Err(error) => self.set_status(format!("Could not clone: {error}"), true),
+        }
+    }
+
+    /// Asks for a new name for an item.
+    pub(crate) fn rename_item(&mut self, ui: &mut Ui<'_>, path: PathBuf, is_folder: bool) {
+        let name = self.display_name(&path);
+        self.pending_rename = Some((path, is_folder));
+        self.rename_name = name;
+        ui.open_dialog("rename-item");
+    }
+
     fn apply_sidebar_action(&mut self, ui: &mut Ui<'_>, action: SidebarAction) {
         match action {
             SidebarAction::NewRequest(parent) => {
@@ -436,22 +484,11 @@ impl BrunoApp {
                 }
             }
             SidebarAction::Rename(path, is_folder) => {
-                let name = self.display_name(&path);
-                self.pending_rename = Some((path, is_folder));
-                self.rename_name = name;
-                ui.open_dialog("rename-item");
+                self.rename_item(ui, path, is_folder);
             }
-            SidebarAction::Duplicate(path) => match duplicate_item(&path) {
-                Ok(new_path) => {
-                    self.reload_collection();
-                    self.collapsed.clear();
-                    if new_path.is_file() {
-                        self.open_request(new_path);
-                    }
-                    self.set_status("Item cloned", false);
-                }
-                Err(error) => self.set_status(format!("Could not clone: {error}"), true),
-            },
+            SidebarAction::Duplicate(path) => {
+                self.clone_item(path);
+            }
             SidebarAction::Delete(path, is_folder) => {
                 self.pending_delete = Some((path, is_folder));
                 ui.open_dialog("delete-item");
@@ -499,25 +536,10 @@ impl BrunoApp {
                 Err(error) => self.set_status(format!("Could not move: {error}"), true),
             },
             SidebarAction::Copy(path, is_folder) => {
-                self.item_clipboard = Some((path, is_folder));
-                self.set_status("Copied", false);
+                self.copy_selected_item(path, is_folder);
             }
             SidebarAction::Paste(target_dir) => {
-                let Some((source, _)) = self.item_clipboard.clone() else {
-                    self.set_status("Nothing to paste; copy an item first", true);
-                    return;
-                };
-                match paste_item(&source, &target_dir) {
-                    Ok(new_path) => {
-                        self.reload_collection();
-                        self.collapsed.remove(&target_dir);
-                        if new_path.is_file() {
-                            self.open_request(new_path);
-                        }
-                        self.set_status("Pasted", false);
-                    }
-                    Err(error) => self.set_status(format!("Could not paste: {error}"), true),
-                }
+                self.paste_item_into(target_dir);
             }
             SidebarAction::CopyUrl(path) => {
                 if let Some(request) = self

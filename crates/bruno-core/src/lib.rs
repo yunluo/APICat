@@ -5,18 +5,21 @@
 
 pub mod auth;
 pub mod assertion;
+pub mod body;
 pub mod bru;pub mod bulk;
 pub mod codegen;
 pub mod collection;
 pub mod cookies;
 pub mod dotenv;
 pub mod docs;
+pub mod fold;
 pub mod git;
 pub mod globals;
 pub mod highlight;
 pub mod history;
 pub mod http;
 pub mod insomnia;
+pub mod keybindings;
 pub mod model;
 pub mod openapi;
 pub mod opencollection;
@@ -43,6 +46,7 @@ pub use docs::{collection_html, collection_markdown};
 pub use globals::GlobalEnvironments;
 pub use history::{History, HistoryEntry};
 pub use http::{HttpOptions, HttpResponse, PreparedBody, PreparedRequest};
+pub use keybindings::{Action as KeybindingAction, KeyBindings};
 pub use model::{
     AuthMode, BodyKind, Collection, CollectionConfig, Environment, ExampleRequest, ExampleResponse,
     Item, ItemKind, KeyValue, Request, RequestDefaults, RequestExample, SecretVar,

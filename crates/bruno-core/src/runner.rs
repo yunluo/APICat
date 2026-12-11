@@ -2224,7 +2224,9 @@ mod tests {
         let collection = auth_collection();
         let request_path = std::path::PathBuf::from("C:/demo/Api/Get.bru");
         let chain = collection.defaults_for(&request_path);
-        let request = Request::new("Get", "GET");
+        // A request that inherits says so; the default mode is "none".
+        let mut request = Request::new("Get", "GET");
+        request.auth_mode = AuthMode::Inherit;
 
         // The folder defines Basic, so it wins over the collection's Bearer.
         let (mode, fields) = resolve_auth(&collection, &chain, &request);

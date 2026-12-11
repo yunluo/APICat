@@ -133,7 +133,11 @@ impl BrunoApp {
         crate::request::strip_blank_rows(&mut request);
         match save_request(&editor.path, &request) {
             Ok(()) => {
-                editor.original = request;
+                editor.original = request.clone();
+                // The snapshot follows the saved state, so the automatic
+                // save does not see the save itself as an edit.
+                editor.snapshot = request;
+                editor.edited_at = None;
                 let name = editor.request.name.clone();
                 self.reload_collection();
                 self.set_status(format!("Saved {name}"), false);

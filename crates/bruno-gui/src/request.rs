@@ -965,6 +965,9 @@ pub(crate) fn body_tab(
                 BodyKind::Xml => (highlight::HighlightKind::Markup, "body_xml"),
                 _ => (highlight::HighlightKind::Plain, "body_text"),
             };
+            // The syntax error of a structured body, shown under the editor.
+            let error = bruno_core::body::validate(editor.request.body_kind, &editor.request.body_text)
+                .err();
             code_editor(
                 ui,
                 &mut editor.request.body_text,
@@ -975,6 +978,15 @@ pub(crate) fn body_tab(
                 &mut editor.find,
                 find_want,
             );
+            if let Some(error) = error {
+                let t = ui.theme();
+                ui.row().w_fill().gap(6).items_center().children(|ui| {
+                    ui.icon(IconName::Warning)
+                        .size(13)
+                        .text_color(t.danger);
+                    ui.text(format_args!("{error}")).text_sm().text_color(t.danger);
+                });
+            }
         }
         BodyKind::FormUrlEncoded | BodyKind::MultipartForm => {
             // The same key/value table as the params and headers tabs, as in
@@ -1054,6 +1066,14 @@ fn prettify_body(kind: BodyKind, text: &mut String) {
         }
         _ => {}
     }
+}
+
+/// Formats the request body of the open request, as the Prettify button
+/// in the body tab does.
+pub(crate) fn prettify_editor_body(editor: &mut Editor) {
+    let kind = editor.request.body_kind;
+    let text = &mut editor.request.body_text;
+    prettify_body(kind, text);
 }
 
 /// A small XML indenter: every tag starts a line and nesting adds two spaces.

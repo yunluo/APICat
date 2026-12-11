@@ -250,7 +250,14 @@ pub(crate) fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool
                 }
                 match *response_tab {
                     0 => {
-                        response_body(ui, run, &formatted, format, &editor.response_search);
+                        response_body(
+                            ui,
+                            run,
+                            &formatted,
+                            format,
+                            &editor.response_search,
+                            &mut editor.folded,
+                        );
                     }
                     1 => response_headers(ui, run),
                     2 => response_timeline(ui, run),
@@ -327,7 +334,7 @@ pub(crate) fn response_events(ui: &mut Ui<'_>, events: &[SseEvent]) {
 
 /// The gutter width for a body with `lines` lines, close to CodeMirror's
 /// line-number column.
-fn gutter_width(size: f32, lines: usize) -> f32 {
+pub(crate) fn gutter_width(size: f32, lines: usize) -> f32 {
     let digits = lines.max(1).to_string().len() as f32;
     (digits * size * 0.62 + 10.0).max(30.0)
 }
@@ -363,6 +370,8 @@ pub(crate) fn numbered_line(
         })
         .line_height(line_height)
         .text_size(t.font_size)
+        // Long lines wrap under themselves, as CodeMirror does; the number
+        // stays on the first visual row of its logical line.
         .w_fill()
         .selectable();
     });
@@ -397,6 +406,7 @@ pub(crate) fn response_body(
     body: &str,
     format: ResponseFormat,
     search: &str,
+    folded: &mut crate::code_editor::FoldedBlocks,
 ) {
     let t = ui.theme();
     let kind = format.highlight_kind();
@@ -434,10 +444,8 @@ pub(crate) fn response_body(
                     // One row per line keeps the gutter aligned; a very large
                     // body falls back to the single colored paragraph.
                     if lines.len() <= 5_000 {
-                        let gutter = gutter_width(t.font_size, lines.len());
-                        for (index, spans) in lines.iter().enumerate() {
-                            numbered_line(ui, index + 1, spans, &t, gutter, line_height);
-                        }
+                        // The blocks of a structured body can be folded away.
+                        crate::code_editor::foldable_code(ui, body, kind, "response_body", folded);
                     } else {
                         let spans = highlight::highlight(kind, body);
                         ui.rich_text::<()>(|rt| {

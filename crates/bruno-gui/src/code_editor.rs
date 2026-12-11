@@ -1,15 +1,20 @@
 //! A code area with a line-number gutter and syntax highlighting.
 //!
 //! The official app edits scripts, tests, docs and bodies in CodeMirror, which
-//! colors the source as it is typed. A CPUI text input paints its text in one
-//! color, so the colored copy is drawn underneath an unframed input whose own
-//! text is transparent. Both use the same monospace face, line height and
-//! scroll offsets, so the caret, selection and pointer land on the colored
-//! glyphs.
+//! paints its own text, caret and selection. CPUI's text input keeps its
+//! wrapping private, so a colored copy underneath it can never agree with it
+//! once a line wraps: the two break the line at different characters and the
+//! caret drifts off the glyphs.
+//!
+//! This editor therefore paints itself, the way Winc (the CPUI code editor)
+//! does: one layout table of display rows serves the text, the numbers, the
+//! caret, the selection and the pointer. CPUI still provides the input — the
+//! canvas takes typed, pasted and composed text through [`Ui::ime_on`], and the
+//! keys through the input state — so no platform behavior is reimplemented.
 
 use super::*;
 use bruno_core::highlight::{self, HighlightKind, HighlightSpan, HighlightToken};
-use cpui::Font;
+use cpui::{Font, Rect};
 
 /// The find bar state of one request's code editors. The bar attaches to the
 /// editor whose text area had focus when Ctrl+F opened it.
@@ -21,9 +26,116 @@ pub(crate) struct FindState {
     pub matches: Vec<usize>,
     /// Where the navigation is, an index into `matches`.
     pub current: usize,
-    /// Set by the navigation buttons; the text area scrolls to the current
-    /// match once it has rendered.
+    /// Set by the navigation buttons; the editor scrolls to the current match
+    /// once it has painted.
     pub jump: bool,
+}
+
+/// The editing state of one code area, kept between frames.
+#[derive(Default)]
+pub(crate) struct EditState {
+    /// The caret's byte offset in the text.
+    pub caret: usize,
+    /// The other end of the selection; equal to the caret when nothing is
+    /// selected.
+    pub anchor: usize,
+    /// How far the text is scrolled down, in logical pixels.
+    pub scroll: f32,
+    /// The column the caret keeps while moving up and down, in columns.
+    preferred: Option<usize>,
+    /// Set while a drag that began on the canvas is extending the selection,
+    /// which keeps working past the canvas edge.
+    dragging: bool,
+    /// The states an undo steps back to, newest last.
+    undo: Vec<UndoStep>,
+    /// The states a redo steps forward to, newest last.
+    redo: Vec<UndoStep>,
+}
+
+impl EditState {
+    /// Whether the caret and the anchor mark a selection.
+    pub fn selection(&self) -> Option<std::ops::Range<usize>> {
+        (self.caret != self.anchor)
+            .then(|| self.caret.min(self.anchor)..self.caret.max(self.anchor))
+    }
+
+    fn clamp(&mut self, len: usize) {
+        self.caret = self.caret.min(len);
+        self.anchor = self.anchor.min(len);
+    }
+
+    /// Records the state an undo returns to, keeping the history short.
+    fn snapshot(&mut self, text: &str) {
+        self.undo.push(UndoStep {
+            text: text.to_string(),
+            caret: self.caret,
+            anchor: self.anchor,
+        });
+        if self.undo.len() > UNDO_STEPS {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+    }
+
+    /// Steps back one edit, if there is one.
+    fn undo(&mut self, text: &mut String) -> bool {
+        let Some(step) = self.undo.pop() else {
+            return false;
+        };
+        self.redo.push(UndoStep {
+            text: text.clone(),
+            caret: self.caret,
+            anchor: self.anchor,
+        });
+        *text = step.text;
+        self.caret = step.caret.min(text.len());
+        self.anchor = step.anchor.min(text.len());
+        true
+    }
+
+    /// Steps forward one undone edit, if there is one.
+    fn redo(&mut self, text: &mut String) -> bool {
+        let Some(step) = self.redo.pop() else {
+            return false;
+        };
+        self.undo.push(UndoStep {
+            text: text.clone(),
+            caret: self.caret,
+            anchor: self.anchor,
+        });
+        *text = step.text;
+        self.caret = step.caret.min(text.len());
+        self.anchor = step.anchor.min(text.len());
+        true
+    }
+}
+
+/// How many undos one editor keeps.
+const UNDO_STEPS: usize = 100;
+
+/// One state an undo returns to: the whole text, which keeps the history
+/// simple at the size a request body or a script reaches.
+struct UndoStep {
+    text: String,
+    caret: usize,
+    anchor: usize,
+}
+
+/// One display row: a segment of a logical line, which is what a wrapped line
+/// takes on screen.
+#[derive(Clone, Copy)]
+struct Row {
+    /// The logical line's index.
+    line: usize,
+    /// The line's byte offset in the document.
+    base: usize,
+    /// The segment's byte range within the line.
+    start: usize,
+    end: usize,
+    /// How many columns the segment is indented by, after a wrap.
+    indent: usize,
+    /// Whether the row starts the logical line.
+    first: bool,
 }
 
 /// The gutter color the official editor uses, sampled from the app.
@@ -95,24 +207,113 @@ fn split_spans(spans: Vec<HighlightSpan>) -> Vec<Vec<HighlightSpan>> {
     lines
 }
 
-/// The gutter of the code area, listing the line numbers. Each number is as
-/// tall as a code line, with the same gap to the next, so the numbers line up
-/// with the lines beside them.
-fn gutter(ui: &mut Ui<'_>, lines: usize, color: Color, line: f32, advance: f32) {
-    ui.column()
-        .w(26.0)
-        .items_end()
-        .gap((advance - line).max(0.0))
-        .children(|ui| {
-            for number in 1..=lines {
-                ui.text(number.to_string())
+/// The folded state of the read-only code areas, keyed by the area's name.
+pub(crate) type FoldedBlocks = std::collections::HashMap<&'static str, std::collections::BTreeSet<usize>>;
+
+/// Draws a read-only code area with folding: the blocks of the text can be
+/// collapsed, and the gutter shows a marker on every line that opens one.
+///
+/// The marker, the number and the source all sit in one row, so the gutter
+/// can never drift away from the lines it numbers.
+pub(crate) fn foldable_code(
+    ui: &mut Ui<'_>,
+    code: &str,
+    kind: HighlightKind,
+    key: &'static str,
+    folded: &mut FoldedBlocks,
+) {
+    let t = ui.theme();
+    let line_height = (t.font_size * 1.4).round();
+    let lines = highlighted_lines(kind, code);
+    let folds = bruno_core::fold::folds(code);
+    if folds.is_empty() {
+        // Without a block there is nothing to fold, so the plain listing
+        // serves.
+        let gutter = crate::response::gutter_width(t.font_size, lines.len());
+        for (index, spans) in lines.iter().enumerate() {
+            crate::response::numbered_line(ui, index + 1, spans, &t, gutter, line_height);
+        }
+        return;
+    }
+    let collapsed = folded.entry(key).or_default();
+    let collapsed_list: Vec<usize> = collapsed.iter().copied().collect();
+    let hidden = bruno_core::fold::hidden_lines(&folds, &collapsed_list);
+    let gutter = crate::response::gutter_width(t.font_size, lines.len());
+    let mut toggled = None;
+    for (index, spans) in lines.iter().enumerate() {
+        let number = index + 1;
+        if hidden.contains(&number) {
+            continue;
+        }
+        let fold = folds
+            .iter()
+            .find(|fold| fold.start == number && collapsed.contains(&fold.start));
+        if let Some(fold) = fold {
+            // A folded block shows one line with the number of lines it
+            // hides.
+            let count = fold.end - fold.start;
+            ui.row().w_fill().items_start().gap(8).children(|ui| {
+                ui.text(format_args!("{number}"))
                     .mono()
-                    .text_color(color)
-                    .line_height(line)
-                    .w(26.0)
-                    .text_align(Align::End);
+                    .text_color(t.muted_foreground)
+                    .line_height(line_height)
+                    .w(gutter);
+                ui.text(tr("{count} lines folded").replace("{count}", &count.to_string()))
+                    .text_sm()
+                    .muted();
+            });
+            continue;
+        }
+        // The line with the source, plus the folding marker when the line
+        // opens a block.
+        let marker = folds.iter().find(|fold| fold.start == number);
+        let is_collapsed = marker.is_some_and(|fold| collapsed.contains(&fold.start));
+        ui.row().w_fill().items_start().gap(8).children(|ui| {
+            if let Some(fold) = marker {
+                if ui
+                    .text(if is_collapsed { "\u{25b8}" } else { "\u{25be}" })
+                    .mono()
+                    .text_color(t.muted_foreground)
+                    .line_height(line_height)
+                    .w(12)
+                    .text_align(Align::Center)
+                    .clicked()
+                {
+                    toggled = Some(fold.start);
+                }
+            } else {
+                ui.text(" ").line_height(line_height).w(12);
             }
+            ui.text(format_args!("{number}"))
+                .mono()
+                .text_color(t.muted_foreground)
+                .line_height(line_height)
+                .w(gutter);
+            ui.rich_text::<()>(|rt| {
+                if spans.is_empty() {
+                    // Keeps an empty line one line tall.
+                    rt.text(" ");
+                } else {
+                    for span in spans {
+                        rt.text(&span.text)
+                            .mono()
+                            .text_color(token_color(&t, span.token));
+                    }
+                }
+            })
+            .line_height(line_height)
+            .text_size(t.font_size)
+            .w_fill()
+            .selectable();
         });
+    }
+    if let Some(start) = toggled {
+        if collapsed.contains(&start) {
+            collapsed.remove(&start);
+        } else {
+            collapsed.insert(start);
+        }
+    }
 }
 
 /// A read-only code area, used by the Generate Code dialog. The snippet is
@@ -129,8 +330,7 @@ pub(crate) fn code_preview(ui: &mut Ui<'_>, code: &str, kind: HighlightKind) {
     });
 }
 
-/// The line metrics of the editor: the glyph line and the pitch between lines,
-/// the same values the text area uses.
+/// The line metrics of the editor: the glyph line and the pitch between lines.
 fn line_metrics(ui: &Ui<'_>) -> (f32, f32) {
     let size = ui.theme().font_size;
     let metrics = ui.font_system().metrics(Font::mono(size));
@@ -139,155 +339,658 @@ fn line_metrics(ui: &Ui<'_>) -> (f32, f32) {
     (line, advance)
 }
 
-/// The code of a request, editable with syntax highlighting: a line-number
-/// gutter beside colored text. `rows` sizes the viewport so it fills the
-/// request pane, as the official CodeEditor does. The vertical scroll offset
-/// of each editor is kept in `scroll` under `key`, so the colored copy follows
-/// the invisible input's own scrolling. Ctrl+F opens a find bar on the editor
-/// whose text area has focus; its state rides in `find`.
+/// How many columns a character takes: a tab reaches the next stop, a wide
+/// (CJK) character takes two, everything else one.
+fn char_cols(ch: char, col: usize, tab: usize) -> usize {
+    match ch {
+        '\t' => tab - col % tab,
+        _ if is_wide(ch) => 2,
+        _ => 1,
+    }
+}
+
+/// Whether a character is drawn two columns wide, as the CJK block and its
+/// neighbours are in a monospace face.
+fn is_wide(ch: char) -> bool {
+    matches!(ch as u32,
+        0x1100..=0x115F
+        | 0x2E80..=0x303E
+        | 0x3041..=0x33FF
+        | 0x3400..=0x4DBF
+        | 0x4E00..=0x9FFF
+        | 0xA000..=0xA4CF
+        | 0xAC00..=0xD7A3
+        | 0xF900..=0xFAFF
+        | 0xFE30..=0xFE6F
+        | 0xFF00..=0xFF60
+        | 0xFFE0..=0xFFE6
+        | 0x1F300..=0x1F64F
+        | 0x1F900..=0x1F9FF
+        | 0x20000..=0x3FFFD)
+}
+
+/// Breaks the lines of `text` into display rows of at most `max_cols` columns.
+///
+/// A break falls after the last blank of the row when there is one, so words
+/// stay whole; a unit longer than the row is cut at the edge, which is what a
+/// long URL or identifier needs. Continuation rows are indented like the
+/// line's own leading spaces, up to half the width.
+fn layout_rows(text: &str, max_cols: usize) -> Vec<Row> {
+    let max_cols = max_cols.max(1);
+    let tab = 4;
+    let mut rows = Vec::new();
+    let mut base = 0usize;
+    for (index, line) in text.split('\n').enumerate() {
+        let lead_cols: usize = line
+            .chars()
+            .take_while(|c| *c == ' ' || *c == '\t')
+            .fold(0, |col, c| col + char_cols(c, col, tab));
+        let indent = if lead_cols * 2 <= max_cols { lead_cols } else { 0 };
+        let chars: Vec<(usize, char)> = line.char_indices().collect();
+        let mut seg_start = 0usize;
+        let mut seg_col = 0usize;
+        let mut line_col = 0usize;
+        let mut last_blank: Option<usize> = None;
+        let mut first = true;
+        let mut i = 0usize;
+        while i < chars.len() {
+            let (at, ch) = chars[i];
+            let width = char_cols(ch, line_col, tab);
+            let limit = if first {
+                max_cols
+            } else {
+                max_cols.saturating_sub(indent).max(1)
+            };
+            if seg_col + width > limit && seg_col > 0 {
+                // Break here, or after the last blank when that keeps a word
+                // whole.
+                let cut = last_blank.filter(|&blank| blank > seg_start).unwrap_or(at);
+                rows.push(Row {
+                    line: index,
+                    base,
+                    start: seg_start,
+                    end: cut,
+                    indent: if first { 0 } else { indent },
+                    first,
+                });
+                first = false;
+                seg_start = cut;
+                seg_col = 0;
+                line_col = line[..cut]
+                    .chars()
+                    .fold(0, |col, c| col + char_cols(c, col, tab));
+                last_blank = None;
+                i = chars.partition_point(|(byte, _)| *byte < cut);
+                continue;
+            }
+            seg_col += width;
+            line_col += width;
+            if ch == ' ' {
+                last_blank = Some(at + ch.len_utf8());
+            }
+            i += 1;
+        }
+        rows.push(Row {
+            line: index,
+            base,
+            start: seg_start,
+            end: line.len(),
+            indent: if first { 0 } else { indent },
+            first,
+        });
+        base += line.len() + 1;
+    }
+    rows
+}
+
+/// The byte offset in `line` of the character at column `target`, clamped to
+/// the line's end.
+fn byte_at_col(line: &str, target: usize, tab: usize) -> usize {
+    let mut col = 0usize;
+    for (at, ch) in line.char_indices() {
+        let width = char_cols(ch, col, tab);
+        if col + width / 2 >= target {
+            return at;
+        }
+        col += width;
+    }
+    line.len()
+}
+
+/// The column of the byte `at` within `line`.
+fn col_of_byte(line: &str, at: usize, tab: usize) -> usize {
+    line
+        .char_indices()
+        .take_while(|(index, _)| *index < at)
+        .fold(0, |col, (_, ch)| col + char_cols(ch, col, tab))
+}
+
+/// Places the caret at the pointer, given the row it is over and the column
+/// within the code area.
+fn caret_at(rows: &[Row], lines: &[String], y: f32, x: f32, advance: f32, char_w: f32, tab: usize) -> usize {
+    if rows.is_empty() {
+        return 0;
+    }
+    let index = ((y / advance).floor().max(0.0) as usize).min(rows.len() - 1);
+    let row = rows[index];
+    let line = lines.get(row.line).map(String::as_str).unwrap_or("");
+    let col = ((x / char_w).floor().max(0.0) as usize)
+        .saturating_sub(row.indent)
+        .min(usize::MAX / 2);
+    let offset = byte_at_col(&line[row.start..row.end], col, tab);
+    row.base + row.start + offset
+}
+
+/// The code of a request, editable with syntax highlighting and a line-number
+/// gutter. `rows` sizes the viewport so it fills the request pane, as the
+/// official CodeEditor does.
+///
+/// The editor paints itself — text, numbers, caret and selection — from one
+/// layout table, so a wrapped line keeps its number on the first row and the
+/// caret always sits on its glyph. Input comes from CPUI: typed, pasted and
+/// composed text through [`Ui::ime_on`], keys through the input state, and the
+/// clipboard through [`Ui::copy_text`] and [`Ui::clipboard_text`].
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn code_editor(
     ui: &mut Ui<'_>,
     code: &mut String,
     rows: u32,
     kind: HighlightKind,
     key: &'static str,
-    scroll: &mut std::collections::HashMap<&'static str, f32>,
+    states: &mut std::collections::HashMap<&'static str, EditState>,
     find: &mut Option<FindState>,
     find_want: bool,
 ) {
     let t = ui.theme();
     let (line, advance) = line_metrics(ui);
-    let gutter_width = 26.0;
-    let gap = 10.0;
-    let rows = rows.max(1);
-    let viewport = line + advance * (rows - 1) as f32;
-    let code_width = (ui.available_width() - gutter_width - gap).max(120.0);
-    // The find bar lives on the editor whose text area had focus when
-    // Ctrl+F was pressed; it is attached after the text area renders.
+    let font = Font::mono(t.font_size);
+    let char_w = ui.font_system().measure(font, "M").max(1.0);
+    let tab = 4;
+    let visible_rows = rows.max(1);
+    let viewport = line + advance * (visible_rows - 1) as f32;
+    let total_w = ui.available_width();
+    let total_lines = code.split('\n').count();
+    let digits = total_lines.max(1).to_string().len() as f32;
+    let gutter_width = (digits * char_w + 12.0).max(26.0);
+    let gap = 8.0;
+    let code_x0 = gutter_width + gap;
+    let code_w = (total_w - code_x0).max(40.0);
+    let max_cols = (code_w / char_w).floor().max(1.0) as usize;
+    // The find bar lives on the editor whose canvas had focus when Ctrl+F was
+    // pressed.
     let find_here = find.as_ref().is_some_and(|state| state.key == key);
     if find_here {
         find_bar(ui, find);
     }
-    let offset_y = scroll.get(key).copied().unwrap_or(0.0);
-    // A huge body is not worth coloring every frame; it keeps the plain editor.
-    if code.chars().count() > 200_000 {
-        if find_here {
-            refresh_matches_text(find, code);
-        }
-        let mut response = None;
-        ui.row().w_fill().gap(gap).items_start().children(|ui| {
-            gutter(ui, code.lines().count().max(1), gutter_color(&t), line, advance);
-            response = Some(
-                ui.textarea(code)
-                    .placeholder("...")
-                    .mono()
-                    .multiline(rows)
-                    // Soft wrap would push the lines off their numbers.
-                    .no_wrap()
-                    .w_fill()
-                    .response(),
-            );
-        });
-        if let Some(response) = response {
-            settle_find(ui, find, key, find_want, response, advance, viewport);
-            scroll.insert(key, ui.scroll_offset(&response));
-        }
-        return;
-    }
-    let lines = highlighted_lines(kind, code);
-    // While an input method composes, the input's own text must show: the
-    // colored copy is hidden and the preedit appears in the normal color.
-    let composing = !ui.input().preedit.is_empty();
+    let lines: Vec<String> = code.split('\n').map(str::to_string).collect();
+    let spans = highlighted_lines(kind, code);
+    let layout = layout_rows(code, max_cols);
+    let content_h = layout.len() as f32 * advance;
+
+    // The caret and the scroll the canvas paints with; the input below
+    // updates them for the next frame.
+    let state = states.entry(key).or_default();
+    state.clamp(code.len());
     if find_here {
-        refresh_matches(find, &lines);
+        refresh_matches_text(find, code);
     }
-    let mut response = None;
-    ui.row().w_fill().items_start().gap(gap).children(|ui| {
-        ui.column()
-            .w(gutter_width)
-            .h(viewport)
-            .overflow_hidden()
-            .children(|ui| {
-                ui.column()
-                    .w(gutter_width)
-                    .items_end()
-                    .gap((advance - line).max(0.0))
-                    .offset(0.0, -offset_y)
-                    .children(|ui| {
-                        for number in 1..=lines.len() {
-                            ui.text(number.to_string())
-                                .mono()
-                                .text_color(gutter_color(&t))
-                                .line_height(line)
-                                .w(gutter_width)
-                                .text_align(Align::End);
-                        }
-                    });
-            });
-        ui.stack()
-            .w(code_width)
-            .h(viewport)
-            .overflow_hidden()
-            .children(|ui| {
-                if !composing {
-                    ui.column()
-                        .w(code_width)
-                        .gap((advance - line).max(0.0))
-                        .offset(0.0, -offset_y)
-                        .children(|ui| {
-                            for (index, spans) in lines.iter().enumerate() {
-                                // The matched row tints behind its glyphs. The
-                                // tint rides on a wrapper: rich_text itself
-                                // paints no background.
-                                let highlight = find
-                                    .as_ref()
-                                    .filter(|state| state.key == key)
-                                    .and_then(|state| state.matches.get(state.current))
-                                    .is_some_and(|&found| found == index + 1);
-                                ui.column()
-                                    .w(code_width)
-                                    .when(highlight, |row| row.bg(t.accent.alpha(0.22)))
-                                    .children(|ui| {
-                                        ui.rich_text::<()>(|rt| {
-                                            if spans.is_empty() {
-                                                // Keeps an empty line one line tall.
-                                                rt.text(" ");
-                                            } else {
-                                                for span in spans {
-                                                    rt.text(&span.text)
-                                                        .mono()
-                                                        .text_color(token_color(&t, span.token));
-                                                }
-                                            }
-                                        })
-                                        .line_height(line)
-                                        .text_size(t.font_size)
-                                        .w(code_width);
-                                    });
+    // A find jump scrolls its line into view.
+    if let Some(find) = find.as_mut().filter(|find| find.key == key && find.jump) {
+        find.jump = false;
+        if let Some(&target) = find.matches.get(find.current) {
+            let row = layout
+                .iter()
+                .position(|row| row.line + 1 == target)
+                .unwrap_or(0);
+            state.scroll = ((row as f32 * advance) - viewport / 3.0).max(0.0);
+        }
+    }
+    state.scroll = state.scroll.clamp(0.0, (content_h - viewport).max(0.0));
+
+    let caret = state.caret;
+    let selection = state.selection();
+    let scroll = state.scroll;
+    let theme = t;
+    let search_line = find
+        .as_ref()
+        .filter(|state| state.key == key)
+        .and_then(|state| state.matches.get(state.current))
+        .map(|line| line - 1);
+
+    let response = ui
+        .canvas(total_w, viewport)
+        .ime()
+        .focusable()
+        .keys(&[
+            Key::Backspace,
+            Key::Delete,
+            Key::Left,
+            Key::Right,
+            Key::Up,
+            Key::Down,
+            Key::Home,
+            Key::End,
+            Key::Enter,
+            Key::Tab,
+            Key::SelectAll,
+            Key::Copy,
+            Key::Cut,
+            Key::Undo,
+            Key::Redo,
+        ])
+        .paint(|p| {
+            let dy = advance - line;
+            for (index, row) in layout.iter().enumerate() {
+                let y = index as f32 * advance - scroll;
+                if y + advance < 0.0 || y > viewport {
+                    continue;
+                }
+                let text = lines.get(row.line).map(String::as_str).unwrap_or("");
+                let x0 = code_x0 + row.indent as f32 * char_w;
+                if let Some(search) = search_line {
+                    if search == row.line {
+                        p.rect(
+                            Rect::new(0.0, y, total_w, advance),
+                            theme.accent.alpha(0.18),
+                        );
+                    }
+                }
+                // The selection behind this row's glyphs. Columns are counted
+                // from the segment's own start, so a continuation row shows
+                // its selection under the indent, where its glyphs are.
+                if let Some(range) = selection.as_ref() {
+                    let from = row.base + row.start;
+                    let to = row.base + row.end;
+                    let (a, b) = (range.start.max(from), range.end.min(to));
+                    if a < b {
+                        let seg = &text[row.start..row.end];
+                        let start_col = col_of_byte(seg, a - from, tab);
+                        let end_col = col_of_byte(seg, b - from, tab);
+                        p.rect(
+                            Rect::new(
+                                code_x0 + (row.indent + start_col) as f32 * char_w,
+                                y,
+                                (end_col - start_col) as f32 * char_w,
+                                advance,
+                            ),
+                            theme.accent.alpha(0.28),
+                        );
+                    }
+                }
+                if row.first {
+                    let number = (row.line + 1).to_string();
+                    let number_w = p.measure(font, &number);
+                    p.text(
+                        font,
+                        (gutter_width - 6.0 - number_w, y + dy / 2.0),
+                        number,
+                        gutter_color(&theme),
+                    );
+                }
+                // The glyphs, token by token within the segment. A column is
+                // counted from the segment's start, the indent included after
+                // a wrap.
+                let seg = &text[row.start..row.end];
+                match spans.get(row.line) {
+                    Some(spans) if !seg.is_empty() => {
+                        // Walk the line's spans and paint the part of each
+                        // that falls inside this segment.
+                        let mut span_start = 0usize;
+                        for span in spans {
+                            let span_end = span_start + span.text.len();
+                            let a = span_start.max(row.start);
+                            let b = span_end.min(row.end);
+                            if a < b {
+                                let lead = col_of_byte(seg, a - row.start, tab);
+                                let inner = &text[a..b];
+                                p.text(
+                                    font,
+                                    (
+                                        code_x0 + (row.indent + lead) as f32 * char_w,
+                                        y + dy / 2.0,
+                                    ),
+                                    inner,
+                                    token_color(&theme, span.token),
+                                );
                             }
-                        });
+                            span_start = span_end;
+                        }
+                    }
+                    _ => {
+                        if !seg.is_empty() {
+                            p.text(font, (x0, y + dy / 2.0), seg, theme.foreground);
+                        }
+                    }
                 }
-                let mut theme = t;
-                if !composing {
-                    theme.foreground = theme.foreground.alpha(0.0);
+            }
+            // The caret, drawn last so the glyphs never cover it.
+            if let Some((row_index, row)) = layout
+                .iter()
+                .enumerate()
+                .find(|(_, row)| caret >= row.base + row.start && caret < row.base + row.end)
+                .or_else(|| {
+                    // The end of a line, or an empty one: its last row.
+                    layout
+                        .iter()
+                        .enumerate()
+                        .rev()
+                        .find(|(_, row)| caret >= row.base + row.start)
+                })
+            {
+                let text = lines.get(row.line).map(String::as_str).unwrap_or("");
+                let within = (caret - row.base).clamp(row.start, row.end);
+                let seg = &text[row.start..row.end];
+                let col = col_of_byte(seg, within - row.start, tab);
+                let x = code_x0 + (row.indent + col) as f32 * char_w;
+                let y = row_index as f32 * advance - scroll;
+                // The composition shows where the text will land.
+                if let Some(ime) = p.ime() {
+                    let preedit = ime.preedit();
+                    if !preedit.is_empty() {
+                        p.text(font, (x, y + (advance - line) / 2.0), preedit, theme.foreground);
+                        p.ime_caret(Rect::new(x, y, 1.0, advance));
+                        return;
+                    }
                 }
-                response = Some(ui.with_theme(theme, |ui| {
-                    ui.textarea(code)
-                        .placeholder("...")
-                        .mono()
-                        .unframed()
-                        .multiline(rows)
-                        // Soft wrap would push the lines off their numbers.
-                        .no_wrap()
-                        .w_fill()
-                        .response()
-                }));
-            });
-    });
-    if let Some(response) = response {
-        settle_find(ui, find, key, find_want, response, advance, viewport);
-        scroll.insert(key, ui.scroll_offset(&response));
+                p.rect(Rect::new(x, y, 1.0, advance), theme.foreground);
+                p.ime_caret(Rect::new(x, y, 1.0, advance));
+            }
+        });
+
+    // The canvas needs the focus to receive text; a press takes it.
+    if response.pressed() {
+        ui.focus(&response);
     }
+    // Ctrl+F on the focused editor opens its find bar.
+    if find_want
+        && response.focused()
+        && find.as_ref().map(|state| state.key) != Some(key)
+    {
+        *find = Some(FindState {
+            key,
+            query: String::new(),
+            matches: Vec::new(),
+            current: 0,
+            jump: false,
+        });
+    }
+    let rect = response.rect();
+    let local = ui.input().pointer.map(|(x, y)| (x - rect.x, y - rect.y));
+    let inside = local.is_some_and(|(x, y)| x >= 0.0 && y >= 0.0 && x <= rect.w && y <= rect.h);
+
+    // Input arrives after the paint, so the next frame shows it; the input
+    // event already requested that frame.
+    let state = states.entry(key).or_default();
+    let mut edited = false;
+    // The scroll as it was painted with; a drag does not scroll.
+    let scroll_now = state.scroll;
+    let hit = |x: f32, y: f32| {
+        caret_at(
+            &layout,
+            &lines,
+            y + scroll_now,
+            x - code_x0,
+            advance,
+            char_w,
+            tab,
+        )
+    };
+    if let Some((x, y)) = local {
+        // `input.pressed` is the moment of the press; the canvas's own
+        // `pressed` stays set while the button is held, which would move the
+        // anchor every frame and leave no selection.
+        let press_now = ui.input().pressed && inside;
+        if press_now {
+            let at = hit(x, y);
+            state.caret = at;
+            state.anchor = at;
+            state.preferred = None;
+            state.dragging = true;
+        } else if ui.input().down && state.dragging {
+            // Past the edge the pointer still aims at the nearest character,
+            // so a drag over a long line selects to its end.
+            let at = hit(
+                x.clamp(0.0, rect.w - 1.0),
+                y.clamp(0.0, rect.h - 1.0),
+            );
+            if at != state.caret {
+                state.caret = at;
+            }
+        }
+    }
+    if ui.input().released {
+        state.dragging = false;
+    }
+    if inside {
+        let wheel = ui.input().scroll;
+        if wheel != 0.0 {
+            state.scroll = (state.scroll - wheel).clamp(0.0, (content_h - viewport).max(0.0));
+        }
+    }
+
+    let shift = ui.input().shift;
+    let command = ui.input().command;
+    let typed = ui
+        .ime_on(&response)
+        .map(|ime| ime.text().to_string())
+        .unwrap_or_default();
+    if !typed.is_empty() {
+        state.snapshot(code);
+        let range = state.selection().unwrap_or(state.caret..state.caret);
+        code.replace_range(range.clone(), &typed);
+        state.caret = range.start + typed.len();
+        state.anchor = state.caret;
+        state.preferred = None;
+        edited = true;
+    }
+    // CPUI turns the editing shortcuts into keys of their own before the app
+    // sees them, so they are read here rather than from `shortcuts`.
+    for key_pressed in ui.input().keys.clone() {
+        match key_pressed {
+            Key::SelectAll => {
+                state.anchor = 0;
+                state.caret = code.len();
+            }
+            Key::Copy | Key::Cut => {
+                if let Some(range) = state.selection() {
+                    let text = code[range.clone()].to_string();
+                    ui.copy_text(text);
+                    if key_pressed == Key::Cut {
+                        state.snapshot(code);
+                        code.replace_range(range.clone(), "");
+                        state.caret = range.start;
+                        state.anchor = range.start;
+                        edited = true;
+                    }
+                }
+            }
+            Key::Undo => {
+                if state.undo(code) {
+                    edited = true;
+                }
+            }
+            Key::Redo => {
+                if state.redo(code) {
+                    edited = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    for key_pressed in ui.input().keys.clone() {
+        match key_pressed {
+            Key::Backspace => {
+                if let Some(range) = state.selection() {
+                    state.snapshot(code);
+                    code.replace_range(range.clone(), "");
+                    state.caret = range.start;
+                    state.anchor = range.start;
+                    edited = true;
+                } else if state.caret > 0 {
+                    state.snapshot(code);
+                    let from = prev_boundary(code, state.caret);
+                    code.replace_range(from..state.caret, "");
+                    state.caret = from;
+                    state.anchor = from;
+                    edited = true;
+                }
+            }
+            Key::Delete => {
+                if let Some(range) = state.selection() {
+                    state.snapshot(code);
+                    code.replace_range(range.clone(), "");
+                    state.caret = range.start;
+                    state.anchor = range.start;
+                    edited = true;
+                } else if state.caret < code.len() {
+                    state.snapshot(code);
+                    let to = next_boundary(code, state.caret);
+                    code.replace_range(state.caret..to, "");
+                    edited = true;
+                }
+            }
+            Key::Enter => {
+                state.snapshot(code);
+                let range = state.selection().unwrap_or(state.caret..state.caret);
+                code.replace_range(range.clone(), "\n");
+                state.caret = range.start + 1;
+                state.anchor = state.caret;
+                edited = true;
+            }
+            Key::Tab => {
+                state.snapshot(code);
+                let range = state.selection().unwrap_or(state.caret..state.caret);
+                code.replace_range(range.clone(), "    ");
+                state.caret = range.start + 4;
+                state.anchor = state.caret;
+                edited = true;
+            }
+            Key::Left => {
+                state.caret = if shift {
+                    prev_boundary(code, state.caret)
+                } else {
+                    let at = prev_boundary(code, state.caret);
+                    state.anchor = at;
+                    at
+                };
+                state.preferred = None;
+            }
+            Key::Right => {
+                state.caret = if shift {
+                    next_boundary(code, state.caret)
+                } else {
+                    let at = next_boundary(code, state.caret);
+                    state.anchor = at;
+                    at
+                };
+                state.preferred = None;
+            }
+            Key::Up | Key::Down => {
+                let current = layout
+                    .iter()
+                    .enumerate()
+                    .find(|(_, row)| {
+                        state.caret >= row.base + row.start && state.caret < row.base + row.end
+                    })
+                    .or_else(|| {
+                        layout
+                            .iter()
+                            .enumerate()
+                            .rev()
+                            .find(|(_, row)| state.caret >= row.base + row.start)
+                    })
+                    .unwrap_or((0, &layout[0]));
+                let (row_index, row) = current;
+                let text = lines.get(row.line).map(String::as_str).unwrap_or("");
+                let seg = &text[row.start..row.end];
+                // The column within the segment, kept while moving up and
+                // down so a run of short rows does not pull the caret left.
+                let col = state.preferred.unwrap_or_else(|| {
+                    let within = (state.caret.saturating_sub(row.base))
+                        .clamp(row.start, row.end);
+                    col_of_byte(seg, within - row.start, tab)
+                });
+                state.preferred = Some(col);
+                let target = if key_pressed == Key::Up {
+                    row_index.saturating_sub(1)
+                } else {
+                    (row_index + 1).min(layout.len().saturating_sub(1))
+                };
+                if target < layout.len() {
+                    let row = layout[target];
+                    let line_text = lines.get(row.line).map(String::as_str).unwrap_or("");
+                    let seg = &line_text[row.start..row.end];
+                    let offset = byte_at_col(seg, col, tab);
+                    state.caret = row.base + row.start + offset;
+                    if !shift {
+                        state.anchor = state.caret;
+                    }
+                }
+            }
+            Key::Home => {
+                state.caret = if command { 0 } else { line_start(code, state.caret) };
+                if !shift {
+                    state.anchor = state.caret;
+                }
+            }
+            Key::End => {
+                state.caret = if command { code.len() } else { line_end(code, state.caret) };
+                if !shift {
+                    state.anchor = state.caret;
+                }
+            }
+            _ => {}
+        }
+    }
+    let _ = edited;
+    // Keep the caret in view after it moved.
+    state.clamp(code.len());
+    if let Some((row_index, _)) = layout.iter().enumerate().find(|(_, row)| {
+        let from = row.base + row.start;
+        let to = row.base + row.end;
+        state.caret >= from && state.caret <= to
+    }) {
+        let y = row_index as f32 * advance;
+        if y < state.scroll {
+            state.scroll = y;
+        } else if y + advance > state.scroll + viewport {
+            state.scroll = y + advance - viewport;
+        }
+        state.scroll = state.scroll.clamp(0.0, (content_h - viewport).max(0.0));
+    }
+    if response.pressed() || state.caret != caret {
+        ui.request_repaint();
+    }
+}
+
+/// The byte offset just before `at`, walking one character back.
+fn prev_boundary(text: &str, at: usize) -> usize {
+    text[..at]
+        .char_indices()
+        .next_back()
+        .map(|(index, _)| index)
+        .unwrap_or(0)
+}
+
+/// The byte offset just after the character at `at`.
+fn next_boundary(text: &str, at: usize) -> usize {
+    text[at..]
+        .chars()
+        .next()
+        .map(|ch| at + ch.len_utf8())
+        .unwrap_or(text.len())
+}
+
+/// The byte offset where the line holding `at` starts.
+fn line_start(text: &str, at: usize) -> usize {
+    text[..at].rfind('\n').map_or(0, |index| index + 1)
+}
+
+/// The byte offset where the line holding `at` ends, before its newline.
+fn line_end(text: &str, at: usize) -> usize {
+    text[at..]
+        .find('\n')
+        .map_or(text.len(), |index| at + index)
 }
 
 /// The find bar above the code area: the query, the match counter and the
@@ -303,48 +1006,41 @@ fn find_bar(ui: &mut Ui<'_>, find: &mut Option<FindState>) {
         };
         ui.text_input(&mut state.query)
             .placeholder(tr("Find"))
-            .w(220.0);
-        let count = if state.query.is_empty() {
-            String::new()
+            .small()
+            .w(220);
+        let total = state.matches.len();
+        let shown = if total == 0 {
+            "0/0".to_string()
         } else {
-            format!(
-                "{}/{}",
-                if state.matches.is_empty() {
-                    0
-                } else {
-                    state.current + 1
-                },
-                state.matches.len()
-            )
+            format!("{}/{}", state.current + 1, total)
         };
-        ui.text(count).text_sm().muted();
-        if !state.matches.is_empty() {
-            if ui
-                .button("")
-                .icon(IconName::ChevronUp)
-                .icon_only()
-                .ghost()
-                .small()
-                .tooltip(tr("Previous match"))
-                .clicked()
-            {
-                state.current = (state.current + state.matches.len() - 1) % state.matches.len();
-                state.jump = true;
-            }
-            if ui
-                .button("")
-                .icon(IconName::ChevronDown)
-                .icon_only()
-                .ghost()
-                .small()
-                .tooltip(tr("Next match"))
-                .clicked()
-            {
-                state.current = (state.current + 1) % state.matches.len();
-                state.jump = true;
-            }
+        ui.text(shown).text_sm().muted().w(52);
+        if ui
+            .button("")
+            .icon(IconName::ChevronUp)
+            .icon_only()
+            .ghost()
+            .small()
+            .tooltip(tr("Previous match"))
+            .disabled(total == 0)
+            .clicked()
+        {
+            state.current = (state.current + total - 1) % total;
+            state.jump = true;
         }
-        ui.spacer();
+        if ui
+            .button("")
+            .icon(IconName::ChevronDown)
+            .icon_only()
+            .ghost()
+            .small()
+            .tooltip(tr("Next match"))
+            .disabled(total == 0)
+            .clicked()
+        {
+            state.current = (state.current + 1) % total;
+            state.jump = true;
+        }
         if ui
             .button("")
             .icon(IconName::Close)
@@ -359,33 +1055,7 @@ fn find_bar(ui: &mut Ui<'_>, find: &mut Option<FindState>) {
     });
 }
 
-/// Recomputes the matched lines for the find bar from the colored lines.
-fn refresh_matches(find: &mut Option<FindState>, lines: &[Vec<HighlightSpan>]) {
-    let Some(state) = find else {
-        return;
-    };
-    let query = state.query.to_lowercase();
-    if query.is_empty() {
-        state.matches.clear();
-        state.current = 0;
-        return;
-    }
-    let matches: Vec<usize> = lines
-        .iter()
-        .enumerate()
-        .filter(|(_, spans)| {
-            let joined: String = spans.iter().map(|span| span.text.as_str()).collect();
-            joined.to_lowercase().contains(&query)
-        })
-        .map(|(index, _)| index + 1)
-        .collect();
-    if matches != state.matches {
-        state.current = 0;
-    }
-    state.matches = matches;
-}
-
-/// The same match search over plain text, for the big-body plain editor.
+/// The same match search over plain text, for the editor.
 fn refresh_matches_text(find: &mut Option<FindState>, code: &str) {
     let Some(state) = find else {
         return;
@@ -406,40 +1076,4 @@ fn refresh_matches_text(find: &mut Option<FindState>, code: &str) {
         state.current = 0;
     }
     state.matches = matches;
-}
-
-/// Opens the find bar when Ctrl+F hit the focused text area, and scrolls to
-/// the current match after a jump. Shared with the plain big-body editor.
-fn settle_find(
-    ui: &mut Ui<'_>,
-    find: &mut Option<FindState>,
-    key: &'static str,
-    find_want: bool,
-    response: cpui::Response,
-    advance: f32,
-    viewport: f32,
-) {
-    let focused = response.focused();
-    if focused && find_want && find.as_ref().map(|state| state.key) != Some(key) {
-        *find = Some(FindState {
-            key,
-            query: String::new(),
-            matches: Vec::new(),
-            current: 0,
-            jump: false,
-        });
-    }
-    let Some(state) = find else {
-        return;
-    };
-    if state.key != key {
-        return;
-    }
-    if state.jump {
-        state.jump = false;
-        if let Some(&line) = state.matches.get(state.current) {
-            let target = ((line - 1) as f32 * advance - viewport / 3.0).max(0.0);
-            ui.set_scroll_offset(&response, target);
-        }
-    }
 }

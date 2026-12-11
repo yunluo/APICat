@@ -47,6 +47,7 @@ mod collection;
 mod dialogs;
 mod env_editor;
 mod git_panel;
+mod keybindings;
 mod markdown;
 mod request;
 mod response;
@@ -192,9 +193,9 @@ struct Editor {
     bulk_edit: usize,
     /// The text of the bulk editor.
     bulk_text: String,
-    /// Scroll offsets of the code editors, so the colored copy under the
-    /// transparent input follows it. Keyed by editor name.
-    code_scroll: HashMap<&'static str, f32>,
+    /// The editing state of the code editors: caret, selection and scroll,
+    /// kept by editor name.
+    code_scroll: HashMap<&'static str, crate::code_editor::EditState>,
     /// The find bar of the focused code editor, opened with Ctrl+F.
     find: Option<crate::code_editor::FindState>,
     /// Auth fields whose value the eye button reveals. Keyed by field name.
@@ -204,11 +205,19 @@ struct Editor {
     transient: bool,
     /// The Settings tab's tag input: Enter adds the tag as a chip.
     tag_input: String,
+    /// When the request last changed, for the automatic save.
+    edited_at: Option<std::time::Instant>,
+    /// The request as of the last frame, so a change can be spotted.
+    snapshot: Request,
+    /// The code blocks the reader folded away in the response body.
+    folded: crate::code_editor::FoldedBlocks,
 }
 
 impl Editor {
     fn new(path: PathBuf, request: Request) -> Self {
         let tab = crate::tabs::default_request_tab(&request);
+        let mut snapshot = request.clone();
+        crate::request::strip_blank_rows(&mut snapshot);
         Self {
             path,
             original: request.clone(),
@@ -228,6 +237,9 @@ impl Editor {
             auth_visible: HashMap::new(),
             transient: false,
             tag_input: String::new(),
+            edited_at: None,
+            snapshot,
+            folded: crate::code_editor::FoldedBlocks::new(),
         }
     }
 
@@ -255,8 +267,21 @@ enum SendMessage {
 
 /// A finished background git job.
 enum GitJob {
-    /// Status and recent log; `None` status means the folder is not a repo.
-    Refreshed(Result<(Option<git::GitStatus>, Vec<String>), String>),
+    /// Status, recent log, branches and conflicts; `None` status means the
+    /// folder is not a repo.
+    Refreshed(
+        Result<
+            (
+                Option<git::GitStatus>,
+                Vec<String>,
+                Vec<String>,
+                Vec<String>,
+            ),
+            String,
+        >,
+    ),
+    /// The diff of one file.
+    Diff(Result<String, String>),
     /// A mutating operation such as stage, commit, pull or push.
     Action {
         kind: &'static str,
@@ -349,6 +374,10 @@ struct BrunoApp {
     theme_dirty: bool,
     repaint_frames: u32,
     prefs_tab: usize,
+    /// The action whose shortcut is being recorded in the preferences page.
+    keybinding_edit: Option<bruno_core::keybindings::Action>,
+    /// The action that already uses the shortcut the user just pressed.
+    keybinding_conflict: Option<bruno_core::keybindings::Action>,
     save_response_body: Option<String>,
     pending_rename: Option<(PathBuf, bool)>,
     rename_name: String,
@@ -369,6 +398,18 @@ struct BrunoApp {
     git_busy: bool,
     git_loaded: bool,
     git_rx: Option<Receiver<GitJob>>,
+    /// The local branches of the repository, for the branch picker.
+    git_branches: Vec<String>,
+    /// The file whose changes the git panel shows.
+    git_diff_file: Option<String>,
+    /// The diff of that file.
+    git_diff: String,
+    /// The name of a new branch, typed in the git panel.
+    git_new_branch: String,
+    /// The file whose changes the user is about to throw away.
+    pending_discard: Option<String>,
+    /// The files with an unresolved merge conflict.
+    git_conflicts: Vec<String>,
     settings_target: Option<SettingsTarget>,
     settings_tab: usize,
     /// Whether the settings Docs tab shows the rendered Markdown.
@@ -391,6 +432,9 @@ struct BrunoApp {
     status: String,
     status_error: bool,
     pending_close: Option<usize>,
+    /// Set while the "close all tabs" shortcut is closing the tabs one by
+    /// one, so the answer to the unsaved-changes prompt continues the run.
+    close_all_pending: bool,
     new_item_kind: usize,
     new_item_name: String,
     new_item_parent: PathBuf,
@@ -517,6 +561,8 @@ impl BrunoApp {
             theme_dirty: true,
             repaint_frames: 0,
             prefs_tab: 0,
+            keybinding_edit: None,
+            keybinding_conflict: None,
             save_response_body: None,
             sending: false,
             sending_path: None,
@@ -525,6 +571,7 @@ impl BrunoApp {
             status: "Ready".to_string(),
             status_error: false,
             pending_close: None,
+            close_all_pending: false,
             pending_rename: None,
             rename_name: String::new(),
             pending_delete: None,
@@ -539,6 +586,12 @@ impl BrunoApp {
             git_busy: false,
             git_loaded: false,
             git_rx: None,
+            git_branches: Vec::new(),
+            git_diff_file: None,
+            git_diff: String::new(),
+            git_new_branch: String::new(),
+            pending_discard: None,
+            git_conflicts: Vec::new(),
             settings_target: None,
             settings_tab: 0,
             settings_docs_preview: true,
@@ -666,6 +719,215 @@ impl BrunoApp {
         // Sidebar state is a cache; a failed write (read-only profile folder)
         // is not surfaced and simply retries on the next real change.
         let _ = self.ui_state.save();
+    }
+
+    /// Runs the actions whose shortcut the user just pressed. The bindings
+    /// come from the preferences, so a customized combination works like the
+    /// default one.
+    fn handle_shortcuts(&mut self, ui: &mut Ui<'_>) {
+        use bruno_core::keybindings::Action;
+        // The pressed actions are collected first: the actions themselves
+        // need the window mutably, and only one action runs per press.
+        let bindings = self.settings.keybindings.clone();
+        let pressed: Vec<Action> = Action::ALL
+            .into_iter()
+            .filter(|action| {
+                Shortcut::parse(bindings.binding(*action))
+                    .is_some_and(|shortcut| ui.shortcut_pressed(shortcut))
+            })
+            .collect();
+        let Some(action) = pressed.first().copied() else {
+            return;
+        };
+        match action {
+            Action::Save => {
+                self.save_editor(ui);
+            }
+            Action::NewRequest if self.collection.is_some() => {
+                self.begin_new_item(false);
+                ui.open_dialog("new-item");
+            }
+            Action::SendRequest if self.active_tab.is_some() => {
+                self.send_current(ui);
+            }
+            Action::CloseTab => {
+                if let Some(index) = self.active_tab {
+                    self.close_tab(index, ui);
+                }
+            }
+            Action::CloseAllTabs => {
+                self.close_all_tabs(ui);
+            }
+            Action::SwitchToPreviousTab => self.cycle_tab(-1),
+            Action::SwitchToNextTab => self.cycle_tab(1),
+            Action::OpenPreferences => {
+                ui.open_dialog("preferences");
+            }
+            Action::GlobalSearch if self.collection.is_some() => {
+                self.global_search_open = true;
+                ui.open_dialog("global-search");
+            }
+            Action::ChangeLayout => self.toggle_layout(),
+            Action::EditEnvironment => self.begin_env_edit(),
+            Action::ImportCollection if self.collection.is_some() => {
+                ui.show_file_dialog(
+                    "import-postman",
+                    FileDialog::open_file()
+                        .title("Import Postman collection")
+                        .filter("Postman collection", &["json"]),
+                );
+            }
+            Action::OpenCollection => {
+                ui.show_file_dialog(
+                    "open-collection",
+                    FileDialog::open_folder().title("Open collection"),
+                );
+            }
+            Action::Prettify => self.prettify_body(),
+            Action::CopyItem | Action::PasteItem | Action::CloneItem | Action::RenameItem => {
+                self.sidebar_shortcut(action, ui);
+            }
+            _ => {}
+        }
+    }
+
+    /// The sidebar actions work on the selected item.
+    fn sidebar_shortcut(&mut self, action: bruno_core::keybindings::Action, ui: &mut Ui<'_>) {
+        use bruno_core::keybindings::Action;
+        let Some(path) = self.selected.clone() else {
+            return;
+        };
+        let is_folder = self
+            .collection
+            .as_ref()
+            .and_then(|collection| collection.find(&path))
+            .map(|item| item.is_folder())
+            .unwrap_or(false);
+        match action {
+            Action::CopyItem => self.copy_selected_item(path, is_folder),
+            Action::PasteItem => {
+                let target = if is_folder {
+                    path.clone()
+                } else {
+                    path.parent()
+                        .map(|parent| parent.to_path_buf())
+                        .unwrap_or(path)
+                };
+                self.paste_item_into(target);
+            }
+            Action::CloneItem => self.clone_item(path),
+            Action::RenameItem => self.rename_item(ui, path, is_folder),
+            _ => {}
+        }
+    }
+
+    /// Closes every open tab, asking about the unsaved ones one by one.
+    fn close_all_tabs(&mut self, ui: &mut Ui<'_>) {
+        self.close_all_pending = true;
+        self.close_all_tabs_step(ui);
+    }
+
+    /// Closes the tabs one by one; the unsaved ones ask first, and the
+    /// rest wait for the answer.
+    pub(crate) fn close_all_tabs_step(&mut self, ui: &mut Ui<'_>) {
+        while let Some(index) = self.editors.iter().position(|editor| editor.dirty()) {
+            let Some(editor) = self.editors.get(index) else {
+                break;
+            };
+            if editor.transient {
+                self.close_tab_now(index);
+                continue;
+            }
+            self.pending_close = Some(index);
+            ui.open_dialog("close-tab");
+            return;
+        }
+        while !self.editors.is_empty() {
+            self.close_tab_now(0);
+        }
+        self.close_all_pending = false;
+    }
+
+    /// Swaps the request and response panes.
+    fn toggle_layout(&mut self) {
+        self.layout_horizontal = !self.layout_horizontal;
+        self.settings.horizontal_layout = self.layout_horizontal;
+        let _ = self.settings.save();
+    }
+
+    /// Formats the request body of the open request.
+    fn prettify_body(&mut self) {
+        let Some(index) = self.active_tab else {
+            return;
+        };
+        let Some(editor) = self.editors.get_mut(index) else {
+            return;
+        };
+        crate::request::prettify_editor_body(editor);
+    }
+
+    /// Notes when the open request changed, so the automatic save knows
+    /// how long it has been quiet.
+    fn track_edits(&mut self) {
+        let Some(index) = self.active_tab else {
+            return;
+        };
+        let Some(editor) = self.editors.get_mut(index) else {
+            return;
+        };
+        // The tables keep a blank row at their bottom; it is not a change,
+        // so the comparison ignores it just like `dirty` does.
+        let mut current = editor.request.clone();
+        crate::request::strip_blank_rows(&mut current);
+        if current != editor.snapshot {
+            editor.snapshot = current;
+            editor.edited_at = Some(std::time::Instant::now());
+        }
+    }
+
+    /// Whether an automatic save is waiting for its delay to pass.
+    fn auto_save_pending(&self) -> bool {
+        let Some(index) = self.active_tab else {
+            return false;
+        };
+        let Some(editor) = self.editors.get(index) else {
+            return false;
+        };
+        if editor.transient || !editor.dirty() {
+            return false;
+        }
+        editor.edited_at.is_some()
+    }
+
+    /// Saves the open request automatically once it has been unchanged for
+    /// a moment. Only the active tab is saved, and a transient request
+    /// waits for the user to say where it belongs.
+    fn auto_save(&mut self) {
+        if !self.settings.auto_save {
+            return;
+        }
+        let Some(index) = self.active_tab else {
+            return;
+        };
+        let Some(editor) = self.editors.get(index) else {
+            return;
+        };
+        if editor.transient || !editor.dirty() {
+            if let Some(editor) = self.editors.get_mut(index) {
+                editor.edited_at = None;
+            }
+            return;
+        }
+        let Some(edited_at) = editor.edited_at else {
+            return;
+        };
+        let delay = std::time::Duration::from_millis(self.settings.auto_save_delay_ms.max(200));
+        if edited_at.elapsed() < delay {
+            return;
+        }
+        if self.save_editor_at(index) {
+            self.set_status("Saved automatically", false);
+        }
     }
 
     /// The auth a request set to "inherit" actually resolves to:
@@ -993,28 +1255,10 @@ impl App for BrunoApp {
                 }
             }
         }
-        // Shortcuts.
-        if ui.shortcut_pressed(Shortcut::command('s')) {
-            self.save_editor(ui);
-        }
-        if ui.shortcut_pressed(Shortcut::command('n')) && self.collection.is_some() {
-            self.begin_new_item(false);
-            ui.open_dialog("new-item");
-        }
-        if ui.shortcut_pressed(Shortcut::command(Key::Enter)) && self.active_tab.is_some() {
-            self.send_current(ui);
-        }
-        if ui.shortcut_pressed(Shortcut::command('w')) {
-            if let Some(index) = self.active_tab {
-                self.close_tab(index, ui);
-            }
-        }
-        if ui.shortcut_pressed(Shortcut::command(',')) {
-            ui.open_dialog("preferences");
-        }
-        if ui.shortcut_pressed(Shortcut::command('f').shift()) && self.collection.is_some() {
-            self.global_search_open = true;
-            ui.open_dialog("global-search");
+        // Shortcuts. The bindings come from the user's preferences and fall
+        // back to the official defaults.
+        if self.keybinding_edit.is_none() {
+            self.handle_shortcuts(ui);
         }
         // Ctrl+F: the code editor whose text area has focus opens its find
         // bar later in this frame.
@@ -1026,6 +1270,10 @@ impl App for BrunoApp {
         } else if ui.shortcut_pressed(Shortcut::command(Key::Tab)) {
             self.cycle_tab(1);
         }
+        // The automatic save runs after the panels have rendered, so the
+        // edit it sees is the one the user just made.
+        self.track_edits();
+        self.auto_save();
         // Language: resolve once per frame, then feed the framework locale.
         {
             let tag = cpui::preferred_languages()
@@ -1064,6 +1312,11 @@ impl App for BrunoApp {
         if self.repaint_frames > 0 {
             ui.request_repaint_after(std::time::Duration::from_millis(16));
             self.repaint_frames -= 1;
+        }
+        // The automatic save waits for the request to stay quiet, so the
+        // window keeps painting until the delay has passed.
+        if self.settings.auto_save && self.auto_save_pending() {
+            ui.request_repaint_after(std::time::Duration::from_millis(100));
         }
         let t = ui.theme();
         ui.column()

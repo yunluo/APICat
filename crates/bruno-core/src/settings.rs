@@ -91,6 +91,14 @@ pub struct Settings {
     pub horizontal_layout: bool,
     /// Open the collection's first request when it loads.
     pub open_first_request: bool,
+    /// Save the open request automatically after it stays unchanged for a
+    /// moment.
+    pub auto_save: bool,
+    /// How long the request must stay unchanged before it is saved, in
+    /// milliseconds.
+    pub auto_save_delay_ms: u64,
+    /// The user's keyboard shortcut overrides.
+    pub keybindings: crate::keybindings::KeyBindings,
 }
 
 impl Default for Settings {
@@ -103,6 +111,9 @@ impl Default for Settings {
             font_size: 14.0,
             horizontal_layout: true,
             open_first_request: true,
+            auto_save: false,
+            auto_save_delay_ms: 1500,
+            keybindings: crate::keybindings::KeyBindings::default(),
         }
     }
 }

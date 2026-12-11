@@ -172,23 +172,6 @@ pub(crate) fn prefs_tabs() -> Vec<(usize, String)> {
     .collect()
 }
 
-/// (shortcut, description) shown in the preferences key bindings tab.
-pub(crate) fn keybindings() -> Vec<(&'static str, String)> {
-    [
-        ("Ctrl+S", tr("Save the current request")),
-        ("Ctrl+N", tr("New request")),
-        ("Ctrl+Enter", tr("Send the current request")),
-        ("Ctrl+W", tr("Close the current tab")),
-        ("Ctrl+Tab", tr("Next tab")),
-        ("Ctrl+Shift+Tab", tr("Previous tab")),
-        ("Ctrl+,", tr("Open preferences")),
-        ("Ctrl+Shift+F", tr("Global search")),
-    ]
-    .into_iter()
-    .map(|(key, text)| (key, text.to_string()))
-    .collect()
-}
-
 /// The original Bruno dog logo, embedded for the title bar and window icon.
 pub(crate) fn settings_tabs(is_collection: bool) -> Vec<(usize, String)> {
     let mut tabs: Vec<(usize, String)> = [

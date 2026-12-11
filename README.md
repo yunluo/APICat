@@ -28,14 +28,16 @@ APICat is a Rust API client compatible with [Bruno](https://www.usebruno.com/)'s
 - **YAML 为主力格式**：新建集合默认使用 OpenCollection YAML；请求/文件夹的 tags、响应示例、环境、默认请求配置等均按官方 filestore 的 YAML 语义读写，已知命令与字段原样保留。
 - **环境密钥变量**：环境编辑器的 Secrets 页可增删改密钥变量，值默认以圆点掩码显示、表头眼睛按钮切换明文；保存为官方的 `vars:secret` 格式（`~` 前缀表示禁用）。
 - **代码编辑器查找**：`Ctrl+F` 在获得焦点的代码编辑器（Body/Script/Tests/Docs）上方打开查找条：匹配计数、上一个/下一个导航，当前匹配行高亮并自动滚动到视野。
+- **代码编辑器**：自绘编辑区（同 Winc 的做法）——语法高亮、行号、长行软折行，光标/选区/点击与字形精确对齐；支持 Ctrl+Z / Ctrl+Y 撤销重做、Ctrl+A/C/X/V、上下键跨折行段移动。
 - **脚本与测试**：使用纯 Rust 的 [Boa](https://crates.io/crates/boa_engine) 引擎运行 Bruno 预请求脚本、后置脚本和测试；提供 `bru`、`req`、`res`、`expect`、`test`、`console`。
 - **断言**：在 `.bru` 中用简洁语法做状态码、响应体字段、响应头等校验。
 - **Markdown 文档预览**：请求 Docs 标签默认渲染 Markdown（标题、列表、任务框、引用、代码高亮、表格、链接），右上角的 **编辑/预览** 按钮在原版相同的位置切换源码；集合/文件夹设置中的文档也支持预览。集合菜单可把整棵树的文档导出为 Markdown 文件。
 - **侧栏拖拽与右键菜单**：请求和文件夹可以拖入任意文件夹或拖回集合根节点，同层拖动可调整顺序；右键菜单与官方对齐，提供打开、运行、克隆、复制/粘贴、重命名、复制 URL、在文件夹中显示、设置与删除。侧栏宽度可拖拽调整，行尾的 `⋮` 操作按钮在鼠标悬浮该行时出现。
-- **偏好设置**：外观与主题、正文字号、默认布局、历史管理等，保存在可执行文件旁的 `settings.toml`（旧版 `%APPDATA%` 中的 JSON 设置会在首次启动时自动迁移）。
+- **偏好设置**：外观与主题、正文字号、默认布局、自动保存（可选开关与延时）、历史管理等，保存在可执行文件旁的 `settings.toml`（旧版 `%APPDATA%` 中的 JSON 设置会在首次启动时自动迁移）。
 - **集合运行器**：运行集合或文件夹前先在对话框中选择环境、迭代次数、请求间延迟和可选的 CSV/JSON 数据文件（每行注入一组变量，总轮数为迭代次数 × 数据行数）；Runner 标签页汇总通过/失败/跳过与耗时，数据驱动时按迭代编号显示，运行中可随时取消，"Run again" 重复原配置。
 - **右下角 Toast 通知**：保存、复制、导入等操作的反馈同时以右下角浮动通知显示（成功绿色、错误红色），几秒后自动消失。
-- **全局搜索**：`Ctrl+Shift+F` 或侧栏搜索按钮，跨请求搜索名称、URL、查询参数、请求头、请求体和文档，点击结果直接打开对应请求。
+- **全局搜索**：`Ctrl+K` 或侧栏搜索按钮，跨请求搜索名称、URL、查询参数、请求头、请求体和文档，点击结果直接打开对应请求。
+- **快捷键**：18 个可自定义动作（标签、侧栏、请求、集合与环境、搜索、其它六个分区），默认键与官方 Windows 版一致；偏好设置的“快捷键”页可点击录入新组合，冲突时提示占用方，支持行级与全部重置，改键保存在 `settings.toml`。
 - **响应高亮与格式切换**：JSON/XML/HTML/JavaScript 响应语法高亮，JSON/XML/HTML/JavaScript/Raw/Hex/Base64 格式可切换；按需求只保留源码视图，不再提供渲染预览。
 - **环境管理**：环境对话框中新建、重命名、删除环境并直接编辑其变量。
 - **导入与导出**：Postman v2.1 集合、Postman 环境、Insomnia v4/v5 与 OpenAPI 3 / Swagger 2（本地文件或 URL）导入为 YAML 集合；集合可导出为 Postman v2.1、OpenAPI 3 YAML 或单文件 HTML 文档。
@@ -108,9 +110,10 @@ cargo run -p bruno-gui -- examples\demo-collection
 - 发送在后台线程执行，发送期间界面仍可操作；结果返回后自动写入响应区与本地历史。
 - 标题栏：工作区菜单、偏好设置（`Ctrl+,`）、主题切换、历史。
 - 文档导出：集合菜单或侧栏更多菜单中的 **导出文档…** 按“集合 → 文件夹 → 请求”生成包含请求方法、URL 与 Markdown 文档的 `.md` 文件；**导出 HTML 文档…** 生成无需外部资源的单文件文档站（左侧可筛选请求索引）。
-- 偏好设置：外观（跟随系统/浅色/深色）、浅色与深色主题选择、新建主题文件、导入 VS Code 配色、正文字号、默认布局、清空历史、快捷键一览，以右侧面板打开，分区沿左侧竖向排列。
+- 偏好设置：外观（跟随系统/浅色/深色）、浅色与深色主题选择、新建主题文件、导入 VS Code 配色、正文字号、默认布局、自动保存、清空历史、快捷键编辑，以右侧面板打开，分区沿左侧竖向排列。
 - 状态栏：请求状态、环境、请求数、布局切换（左右/上下）、版本号。
-- 快捷键：`Ctrl+S` 保存、`Ctrl+N` 新建请求、`Ctrl+Enter` 发送、`Ctrl+W` 关闭标签、`Ctrl+Tab` / `Ctrl+Shift+Tab` 切换标签、`Ctrl+,` 偏好设置。
+- 快捷键：`Ctrl+S` 保存、`Ctrl+N` 新建请求、`Ctrl+Enter` 发送、`Ctrl+W` 关闭标签、`Ctrl+Tab` / `Ctrl+Shift+Tab` 切换标签、`Ctrl+K` 全局搜索、`Ctrl+,` 偏好设置；完整清单与改键见偏好设置的「快捷键」页。
+- Git 面板：分支下拉切换与新建分支、变更文件逐个暂存/撤销暂存/丢弃（丢弃需确认）、点击文件查看该文件的 diff（增删行着色），冲突文件会在顶部提示。
 - 发送请求在后台线程执行，UI 不会卡住；结果会写入本地历史。
 
 ### 自定义主题
@@ -304,9 +307,11 @@ MIT，见 [LICENSE](LICENSE)。
 - **Assertions**: concise checks for status, response body fields, headers and more.
 - **Markdown docs preview**: the request Docs tab renders Markdown by default (headings, lists, task boxes, quotes, highlighted code, tables, links); the **Edit/Preview** toggle sits at the top right, where the official app puts it. Collection and folder docs in settings preview the same way, and the collection menu exports the whole tree's docs as one Markdown file.
 - **Sidebar drag and drop**: requests and folders drag into any folder or back to the collection root, and drag within a level to reorder. The context menu matches official Bruno: open, run, clone, copy/paste, rename, copy URL, show in folder, settings and delete. The sidebar width drags on a divider, and a row's `⋮` button appears while the pointer rests on it.
-- **Preferences**: appearance and themes, text size, default layout and history management, persisted in `settings.toml` next to the executable (older JSON preferences in `%APPDATA%` migrate on first start).
+- **Preferences**: appearance and themes, text size, default layout, automatic saving (an optional switch with a delay) and history management, persisted in `settings.toml` next to the executable (older JSON preferences in `%APPDATA%` migrate on first start).
 - **Collection runner**: run the collection or a folder in a Runner tab with per-request results; a running batch can be cancelled, and the requests that never started are listed as skipped.
-- **Global search**: `Ctrl+Shift+F` or the sidebar search button searches every request's name, URL, query parameters, headers, body, GraphQL variables and docs; click a result to open the request.
+- **Global search**: `Ctrl+K` or the sidebar search button searches every request's name, URL, query parameters, headers, body and docs; click a result to open the request.
+- **Keyboard shortcuts**: 18 customizable actions in six sections (tabs, sidebar, requests, collections and environments, search, others), defaulting to the official Windows bindings. The preferences page records a new combination when you click one, refuses a combination another action already uses, and restores defaults per action or all at once.
+- **Code editor**: the code areas paint themselves, the way Winc does — syntax highlighting, line numbers and soft wrapping, with the caret, the selection and clicks sitting on the glyphs. Ctrl+Z / Ctrl+Y undo and redo, Ctrl+A/C/X/V, and the up/down keys move across wrapped rows.
 - **Response highlighting and formats**: JSON/XML/HTML/JavaScript responses are syntax highlighted, with JSON/XML/HTML/JavaScript/Raw/Hex/Base64 formats. Only the source view remains; rendered previews were intentionally removed.
 - **Environment management**: create, rename and delete environments and edit their variables in the environments dialog.
 - **Import and export**: Postman v2.1 collections, Postman environments, Insomnia v4/v5 and OpenAPI 3 / Swagger 2 (local file or URL) import as YAML collections; a collection exports to Postman v2.1, OpenAPI 3 YAML or a single-file HTML documentation page.
@@ -362,9 +367,10 @@ Starting without an argument shows a welcome page with an open button and recent
 - Responses with `text/event-stream` are parsed as an SSE stream: events show up live in an **Events** tab, and long-lived streams can set the request timeout to 0 (no timeout).
 - Docs export: **Export documentation…** in the collection menu or sidebar More menu writes a `.md` file with the collection, folder headings and each request's method, URL and Markdown docs; **Export HTML documentation…** writes a self-contained documentation page with a filterable request index.
 - Title bar: workspace menu, preferences (`Ctrl+,`), theme toggle, history.
-- Preferences: appearance (system/light/dark), light and dark theme pickers, new theme file, VS Code theme import, text size, default layout, clear history, key bindings list, in a side panel with the sections listed down the left.
+- Preferences: appearance (system/light/dark), light and dark theme pickers, new theme file, VS Code theme import, text size, default layout, automatic saving, clear history, key bindings editor, in a side panel with the sections listed down the left.
 - Status bar: request status, environment, request count, layout toggle (side-by-side / stacked), version.
-- Shortcuts: `Ctrl+S` save, `Ctrl+N` new request, `Ctrl+Enter` send, `Ctrl+W` close tab, `Ctrl+Tab` / `Ctrl+Shift+Tab` switch tabs, `Ctrl+,` preferences.
+- Shortcuts: `Ctrl+S` save, `Ctrl+N` new request, `Ctrl+Enter` send, `Ctrl+W` close tab, `Ctrl+Tab` / `Ctrl+Shift+Tab` switch tabs, `Ctrl+K` global search, `Ctrl+,` preferences. The preferences page lists them all and lets you rebind them.
+- Git panel: a branch picker that switches or creates branches, per-file stage / unstage / discard (discard asks first), a diff of the clicked file with the added and removed lines in colour, and a warning listing the files with unresolved conflicts.
 - Sends run on a background thread and repaint when finished; results are recorded in local history.
 
 ### Custom themes

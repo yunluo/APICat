@@ -284,7 +284,7 @@ mod tests {
         let mut fields = vec![
             KeyValue::new("username", "u"),
             KeyValue::new("password", "p"),
-            KeyValue::new("token", ""),
+            KeyValue::new("token", "t"),
             KeyValue::new("consumer_key", "ck"),
         ];
         AuthMode::Bearer.prune_fields(&mut fields);
@@ -292,11 +292,15 @@ mod tests {
         assert_eq!(fields[0].key, "token");
 
         // Empty values are placeholders from the editor, never data.
-        let mut filled = vec![KeyValue::new("token", "t")];
-        AuthMode::Bearer.prune_fields(&mut filled);
-        assert_eq!(filled.len(), 1);
+        let mut blank = vec![
+            KeyValue::new("token", ""),
+            KeyValue::new("username", "u"),
+        ];
+        AuthMode::Bearer.prune_fields(&mut blank);
+        assert!(blank.is_empty());
 
         // None and Inherit have no fields of their own.
+        let mut filled = vec![KeyValue::new("token", "t")];
         AuthMode::None.prune_fields(&mut filled);
         assert!(filled.is_empty());
     }
@@ -791,7 +795,12 @@ impl Collection {
         self.environments.iter().find(|e| e.name == name)
     }
 
-    /// The defaults inherited by a request, from the collection root down to its parent folder.
+    /// The defaults a request or folder inherits: those of the folders above
+    /// it, from the collection root down to its parent folder.
+    ///
+    /// The item's own defaults are not in the chain — an item never inherits
+    /// from itself, and a request's own (usually empty) defaults would
+    /// otherwise shadow the folder's auth.
     pub fn defaults_for(&self, path: &std::path::Path) -> Vec<&RequestDefaults> {
         fn walk<'a>(
             items: &'a [Item],
@@ -800,7 +809,6 @@ impl Collection {
         ) -> bool {
             for item in items {
                 if item.path == path {
-                    chain.push(&item.defaults);
                     return true;
                 }
                 if item.is_folder() {

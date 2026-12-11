@@ -4,7 +4,7 @@ use super::*;
 use crate::env_editor::split_secret_vars;
 use crate::markdown::{docs_preview, docs_toggle};
 use crate::request::{auth_editor, kv_editor, method_color};
-use crate::tabs::{keybindings, prefs_tabs};
+use crate::tabs::prefs_tabs;
 use crate::sidebar::count_folders;
 use crate::tabs::{scrollable_tabs, settings_tabs};
 
@@ -156,6 +156,7 @@ impl BrunoApp {
         self.delete_item_dialog(ui);
         self.settings_dialog(ui);
         self.git_dialog(ui);
+        self.discard_changes_dialog(ui);
         self.preferences_dialog(ui);
         self.generate_code_dialog(ui);
         self.run_config_dialog(ui);
@@ -534,6 +535,8 @@ impl BrunoApp {
 
     pub(crate) fn preferences_dialog(&mut self, ui: &mut Ui<'_>) {
         if !ui.is_dialog_open("preferences") {
+            self.keybinding_edit = None;
+            self.keybinding_conflict = None;
             return;
         }
         let mut close = false;
@@ -554,9 +557,47 @@ impl BrunoApp {
                 }
             });
         });
+        self.record_keybinding(ui);
         if close {
+            self.keybinding_edit = None;
+            self.keybinding_conflict = None;
             ui.close_dialog("preferences");
         }
+    }
+
+    /// Reads the shortcut the user pressed while a binding is being
+    /// recorded. Esc cancels, Backspace restores the default, and a
+    /// combination another action already uses is refused.
+    fn record_keybinding(&mut self, ui: &mut Ui<'_>) {
+        let Some(action) = self.keybinding_edit else {
+            return;
+        };
+        let Some(shortcut) = crate::keybindings::shortcut_from_input(ui.input()) else {
+            return;
+        };
+        if shortcut.key == cpui::KeyCode::Named(cpui::Key::Escape) {
+            self.keybinding_edit = None;
+            self.keybinding_conflict = None;
+            return;
+        }
+        if shortcut.key == cpui::KeyCode::Named(cpui::Key::Backspace) {
+            self.settings.keybindings.reset(action);
+            self.keybinding_edit = None;
+            self.keybinding_conflict = None;
+            let _ = self.settings.save();
+            return;
+        }
+        let Some(text) = crate::keybindings::text(shortcut) else {
+            return;
+        };
+        if let Some(other) = self.settings.keybindings.conflict(action, &text) {
+            self.keybinding_conflict = Some(other);
+            return;
+        }
+        self.settings.keybindings.set(action, &text);
+        self.keybinding_edit = None;
+        self.keybinding_conflict = None;
+        let _ = self.settings.save();
     }
 
     pub(crate) fn prefs_general(&mut self, ui: &mut Ui<'_>) {
@@ -594,6 +635,37 @@ impl BrunoApp {
         {
             self.settings.open_first_request = open_first;
             let _ = self.settings.save();
+        }
+        ui.separator();
+        ui.text(tr("Saving")).text_sm().muted().font_bold();
+        let mut auto_save = self.settings.auto_save;
+        if ui
+            .checkbox(&mut auto_save, tr("Save the open request automatically"))
+            .changed()
+        {
+            self.settings.auto_save = auto_save;
+            let _ = self.settings.save();
+        }
+        if self.settings.auto_save {
+            let mut delay = self.settings.auto_save_delay_ms.to_string();
+            ui.row().gap(10).items_center().children(|ui| {
+                ui.text(tr("After")).text_sm().muted();
+                if ui
+                    .text_input(&mut delay)
+                    .placeholder("1500")
+                    .w(100)
+                    .changed()
+                {
+                    if let Ok(value) = delay.trim().parse::<u64>() {
+                        self.settings.auto_save_delay_ms = value.clamp(200, 60_000);
+                        let _ = self.settings.save();
+                    }
+                }
+                ui.text(tr("milliseconds without changes")).text_sm().muted();
+            });
+            ui.text(tr("The request is saved quietly; Ctrl+S still saves at once."))
+                .text_sm()
+                .muted();
         }
         ui.separator();
         ui.text(tr("History")).text_sm().muted().font_bold();
@@ -750,6 +822,8 @@ impl BrunoApp {
             self.settings.font_size = defaults.font_size;
             self.settings.horizontal_layout = defaults.horizontal_layout;
             self.settings.open_first_request = defaults.open_first_request;
+            self.settings.auto_save = defaults.auto_save;
+            self.settings.auto_save_delay_ms = defaults.auto_save_delay_ms;
             self.layout_horizontal = defaults.horizontal_layout;
             self.theme_dirty = true;
             let _ = self.settings.save();
@@ -758,11 +832,95 @@ impl BrunoApp {
     }
 
     pub(crate) fn prefs_keybindings(&mut self, ui: &mut Ui<'_>) {
-        for (shortcut, description) in keybindings() {
-            ui.row().w_fill().gap(16).items_center().children(|ui| {
-                ui.text(shortcut).mono().text_sm().font_bold().w(140);
-                ui.text(description).text_sm().muted();
+        let t = ui.theme();
+        ui.text(tr(
+            "Click a shortcut to record a new combination. Esc cancels, Backspace restores the default.",
+        ))
+        .text_sm()
+        .muted();
+        ui.separator();
+        // The actions in the order of the official preferences page, grouped
+        // by their section.
+        let mut section = "";
+        for action in bruno_core::keybindings::Action::ALL {
+            if action.section() != section {
+                section = action.section();
+                ui.text(tr(section)).text_sm().muted().font_bold();
+            }
+            let binding = self.settings.keybindings.binding(action).to_string();
+            let editing = self.keybinding_edit == Some(action);
+            let label = tr(action.label()).to_string();
+            ui.row().w_fill().gap(12).items_center().children(|ui| {
+                ui.text(label).text_sm().w(200);
+                if editing {
+                    ui.text(tr("Press the new shortcut..."))
+                        .text_sm()
+                        .text_color(t.accent)
+                        .w(160);
+                } else {
+                    let shown = crate::keybindings::binding_text(&binding);
+                    ui.text(if shown.is_empty() {
+                        tr("Not set").to_string()
+                    } else {
+                        shown
+                    })
+                    .mono()
+                    .text_sm()
+                    .font_bold()
+                    .w(160);
+                }
+                if editing {
+                    if ui
+                        .button(tr("Cancel"))
+                        .small()
+                        .outline()
+                        .clicked()
+                    {
+                        self.keybinding_edit = None;
+                        self.keybinding_conflict = None;
+                    }
+                } else {
+                    if ui
+                        .button(tr("Change"))
+                        .small()
+                        .outline()
+                        .clicked()
+                    {
+                        self.keybinding_edit = Some(action);
+                        self.keybinding_conflict = None;
+                    }
+                    if self.settings.keybindings.is_customized(action)
+                        && ui
+                            .button(tr("Reset"))
+                            .small()
+                            .ghost()
+                            .clicked()
+                    {
+                        self.settings.keybindings.reset(action);
+                        let _ = self.settings.save();
+                    }
+                }
             });
+            if editing {
+                if let Some(other) = self.keybinding_conflict {
+                    ui.row().w_fill().gap(6).items_center().children(|ui| {
+                        ui.text(format_args!(
+                            "{} {}",
+                            tr("Already used by:"),
+                            tr(other.label())
+                        ))
+                        .text_sm()
+                        .text_color(t.danger);
+                    });
+                }
+            }
+        }
+        ui.separator();
+        if ui.button(tr("Reset all shortcuts")).outline().clicked() {
+            self.settings.keybindings.reset_all();
+            self.keybinding_edit = None;
+            self.keybinding_conflict = None;
+            let _ = self.settings.save();
         }
     }
 
@@ -871,18 +1029,29 @@ impl BrunoApp {
                     self.close_tab_now(index);
                     self.pending_close = None;
                     ui.close_dialog("close-tab");
+                    self.continue_close_all(ui);
                 }
             }
             2 => {
                 self.close_tab_now(index);
                 self.pending_close = None;
                 ui.close_dialog("close-tab");
+                self.continue_close_all(ui);
             }
             3 => {
                 self.pending_close = None;
+                self.close_all_pending = false;
                 ui.close_dialog("close-tab");
             }
             _ => {}
+        }
+    }
+
+    /// Continues closing every tab after the user answered the unsaved
+    /// changes prompt.
+    fn continue_close_all(&mut self, ui: &mut Ui<'_>) {
+        if self.close_all_pending {
+            self.close_all_tabs_step(ui);
         }
     }
 

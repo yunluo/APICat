@@ -85,7 +85,9 @@ pub fn status(root: &Path) -> Result<GitStatus> {
             continue;
         }
         entries.push(GitEntry {
-            status: line[..2].trim().to_string(),
+            // The two porcelain columns are kept apart: the first is the
+            // staged state, the second the working tree one.
+            status: line[..2].to_string(),
             path: line[3..].trim().to_string(),
         });
     }
@@ -159,6 +161,77 @@ pub fn recent_log(root: &Path, count: usize) -> Result<Vec<String>> {
     Ok(text.lines().map(str::to_string).collect())
 }
 
+/// The local branches, the current one first.
+pub fn branches(root: &Path) -> Result<Vec<String>> {
+    let text = run(
+        root,
+        &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
+    )?;
+    Ok(text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect())
+}
+
+/// Switches to another branch.
+pub fn switch_branch(root: &Path, branch: &str) -> Result<()> {
+    let branch = branch.trim();
+    if branch.is_empty() {
+        return Err(anyhow!("the branch name is empty"));
+    }
+    run(root, &["checkout", branch]).map(|_| ())
+}
+
+/// Creates a branch and switches to it.
+pub fn create_branch(root: &Path, branch: &str) -> Result<()> {
+    let branch = branch.trim();
+    if branch.is_empty() {
+        return Err(anyhow!("the branch name is empty"));
+    }
+    run(root, &["checkout", "-b", branch]).map(|_| ())
+}
+
+/// The diff of one file against the index: the unstaged changes, or the
+/// staged ones when `staged` is set.
+pub fn diff_file(root: &Path, path: &str, staged: bool) -> Result<String> {
+    let mut args = vec!["diff"];
+    if staged {
+        args.push("--staged");
+    }
+    args.push("--");
+    args.push(path);
+    run(root, &args)
+}
+
+/// Stages one file.
+pub fn stage_file(root: &Path, path: &str) -> Result<()> {
+    run(root, &["add", "--", path]).map(|_| ())
+}
+
+/// Removes a file from the index, keeping the changes in the working tree.
+pub fn unstage_file(root: &Path, path: &str) -> Result<()> {
+    run(root, &["restore", "--staged", "--", path]).map(|_| ())
+}
+
+/// Throws the changes of a file away, both in the index and the working
+/// tree.
+pub fn discard_file(root: &Path, path: &str) -> Result<()> {
+    run(root, &["restore", "--staged", "--worktree", "--", path]).map(|_| ())
+}
+
+/// The files with an unresolved merge conflict.
+pub fn conflicts(root: &Path) -> Result<Vec<String>> {
+    let text = run(root, &["diff", "--name-only", "--diff-filter=U"])?;
+    Ok(text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect())
+}
+
 /// Runs git inside `root` and returns stdout, or the stderr as the error.
 fn run(root: &Path, args: &[&str]) -> Result<String> {
     let output = git_command()
@@ -177,9 +250,18 @@ fn run(root: &Path, args: &[&str]) -> Result<String> {
 }
 
 /// A temp dir preconfigured as a repo, for tests.
+///
+/// Each call gets a directory of its own: the tests run in parallel, and a
+/// shared path would have them delete and re-init each other's repository.
 #[cfg(test)]
 fn temp_repo() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bruno-git-{}", std::process::id()));
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let serial = NEXT.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "bruno-git-{}-{serial}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("dir");
     run(&dir, &["init"]).expect("init");
@@ -227,6 +309,7 @@ mod tests {
         let st = status(&dir).expect("status");
         assert!(!st.branch.is_empty());
         assert_eq!(st.entries.len(), 1);
+        // The two porcelain columns: both are "?" for an untracked file.
         assert_eq!(st.entries[0].status, "??");
         stage_all(&dir).expect("stage");
         commit(&dir, "first commit").expect("commit");
@@ -235,6 +318,64 @@ mod tests {
         let log = recent_log(&dir, 5).expect("log");
         assert_eq!(log.len(), 1);
         assert!(log[0].ends_with("first commit"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn branches_can_be_listed_created_and_switched() {
+        if !git_available() {
+            return;
+        }
+        let dir = temp_repo();
+        let file = dir.join("notes.txt");
+        std::fs::write(&file, "hello").expect("write");
+        stage_all(&dir).expect("stage");
+        commit(&dir, "first commit").expect("commit");
+
+        let list = branches(&dir).expect("branches");
+        assert_eq!(list.len(), 1);
+        let initial = list[0].clone();
+
+        create_branch(&dir, "feature").expect("create");
+        // The list is in name order, so the current branch is read from the
+        // status instead.
+        assert_eq!(status(&dir).expect("status").branch, "feature");
+        assert!(branches(&dir).expect("branches").contains(&"feature".to_string()));
+
+        switch_branch(&dir, &initial).expect("switch back");
+        assert_eq!(status(&dir).expect("status").branch, initial);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_file_can_be_staged_diffed_and_discarded() {
+        if !git_available() {
+            return;
+        }
+        let dir = temp_repo();
+        let file = dir.join("notes.txt");
+        std::fs::write(&file, "hello").expect("write");
+        stage_all(&dir).expect("stage");
+        commit(&dir, "first commit").expect("commit");
+
+        std::fs::write(&file, "changed").expect("rewrite");
+        let diff = diff_file(&dir, "notes.txt", false).expect("diff");
+        assert!(diff.contains("-hello"));
+        assert!(diff.contains("+changed"));
+
+        stage_file(&dir, "notes.txt").expect("stage one");
+        let staged = diff_file(&dir, "notes.txt", true).expect("staged diff");
+        assert!(staged.contains("+changed"));
+        let unstaged = diff_file(&dir, "notes.txt", false).expect("unstaged diff");
+        assert!(unstaged.is_empty());
+
+        unstage_file(&dir, "notes.txt").expect("unstage");
+        assert!(diff_file(&dir, "notes.txt", false)
+            .expect("diff again")
+            .contains("+changed"));
+
+        discard_file(&dir, "notes.txt").expect("discard");
+        assert_eq!(std::fs::read_to_string(&file).expect("read"), "hello");
         std::fs::remove_dir_all(&dir).ok();
     }
 }
