@@ -49,6 +49,9 @@ impl BrunoApp {
         if let Some(editor) = self.editors.get_mut(index) {
             editor.response = None;
             editor.events.clear();
+            // Folds are kept by line number, which says nothing about the
+            // response that is about to replace this one.
+            editor.folded.clear();
         }
         self.set_status("Sending request...", false);
         std::thread::spawn(move || {

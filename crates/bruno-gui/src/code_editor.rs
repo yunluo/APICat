@@ -214,10 +214,44 @@ fn split_spans(spans: Vec<HighlightSpan>) -> Vec<Vec<HighlightSpan>> {
 /// The folded state of the read-only code areas, keyed by the area's name.
 pub(crate) type FoldedBlocks = std::collections::HashMap<&'static str, std::collections::BTreeSet<usize>>;
 
+/// The spans of one line cut at a byte offset of the line's text: the part
+/// before the cut and the part from it on. A span the cut falls inside is
+/// split, and keeps its token on both sides.
+fn cut_spans(spans: &[HighlightSpan], cut: usize) -> (Vec<HighlightSpan>, Vec<HighlightSpan>) {
+    let mut before = Vec::new();
+    let mut after = Vec::new();
+    let mut at = 0;
+    for span in spans {
+        let end = at + span.text.len();
+        if end <= cut {
+            before.push(span.clone());
+        } else if at >= cut {
+            after.push(span.clone());
+        } else {
+            match span.text.split_at_checked(cut - at) {
+                Some((head, tail)) => {
+                    before.push(HighlightSpan {
+                        text: head.to_string(),
+                        token: span.token,
+                    });
+                    after.push(HighlightSpan {
+                        text: tail.to_string(),
+                        token: span.token,
+                    });
+                }
+                None => before.push(span.clone()),
+            }
+        }
+        at = end;
+    }
+    (before, after)
+}
+
 /// Draws a read-only code area with folding: the blocks of the text can be
-/// collapsed, and the gutter shows a marker on every line that opens one.
+/// collapsed, and a marker sits between the line numbers and the source on
+/// every line that opens one, as in the official response pane.
 ///
-/// The marker, the number and the source all sit in one row, so the gutter
+/// The number, the marker and the source all sit in one row, so the gutter
 /// can never drift away from the lines it numbers.
 pub(crate) fn foldable_code(
     ui: &mut Ui<'_>,
@@ -230,85 +264,94 @@ pub(crate) fn foldable_code(
     let line_height = (t.font_size * 1.4).round();
     let lines = highlighted_lines(kind, code);
     let folds = bruno_core::fold::folds(code);
-    if folds.is_empty() {
-        // Without a block there is nothing to fold, so the plain listing
-        // serves.
-        let gutter = crate::response::gutter_width(t.font_size, lines.len());
-        for (index, spans) in lines.iter().enumerate() {
-            crate::response::numbered_line(ui, index + 1, spans, &t, gutter, line_height);
-        }
-        return;
-    }
     let collapsed = folded.entry(key).or_default();
     let collapsed_list: Vec<usize> = collapsed.iter().copied().collect();
     let hidden = bruno_core::fold::hidden_lines(&folds, &collapsed_list);
     let gutter = crate::response::gutter_width(t.font_size, lines.len());
+    // Where each line starts in the text, so a folded line can be cut at its
+    // brackets.
+    let mut starts = Vec::with_capacity(lines.len());
+    let mut at = 0;
+    for line in code.split('\n') {
+        starts.push(at);
+        at += line.len() + 1;
+    }
+    let start_of = |line: usize| starts.get(line).copied().unwrap_or(0);
     let mut toggled = None;
     for (index, spans) in lines.iter().enumerate() {
         let number = index + 1;
         if hidden.contains(&number) {
             continue;
         }
-        let fold = folds
-            .iter()
-            .find(|fold| fold.start == number && collapsed.contains(&fold.start));
-        if let Some(fold) = fold {
-            // A folded block shows one line with the number of lines it
-            // hides.
-            let count = fold.end - fold.start;
-            ui.row().w_fill().items_start().gap(8).children(|ui| {
-                ui.text(format_args!("{number}"))
-                    .mono()
-                    .text_color(t.muted_foreground)
-                    .line_height(line_height)
-                    .w(gutter);
-                ui.text(tr("{count} lines folded").replace("{count}", &count.to_string()))
-                    .text_sm()
-                    .muted();
-            });
-            continue;
-        }
-        // The line with the source, plus the folding marker when the line
-        // opens a block.
-        let marker = folds.iter().find(|fold| fold.start == number);
-        let is_collapsed = marker.is_some_and(|fold| collapsed.contains(&fold.start));
+        let fold = folds.iter().find(|fold| fold.start == number);
+        let is_collapsed = fold.is_some_and(|fold| collapsed.contains(&fold.start));
+        // A folded block keeps its line: the source up to the opening
+        // bracket, a link that stands for what is folded away, and the
+        // closing bracket with what follows it on its line.
+        let folded_line = fold.filter(|_| is_collapsed).map(|fold| {
+            let closing = lines.get(fold.end - 1).map(Vec::as_slice).unwrap_or(&[]);
+            let (before, _) = cut_spans(spans, fold.open_at.saturating_sub(start_of(index)));
+            let (_, after) =
+                cut_spans(closing, fold.close_at.saturating_sub(start_of(fold.end - 1)));
+            (
+                before,
+                bruno_core::fold::placeholder(code, fold, kind == HighlightKind::Json),
+                after,
+            )
+        });
         ui.row().w_fill().items_start().gap(8).children(|ui| {
-            if let Some(fold) = marker {
+            ui.text(format_args!("{number}"))
+                .mono()
+                .text_color(t.muted_foreground)
+                .line_height(line_height)
+                .w(gutter);
+            if let Some(fold) = fold {
                 if ui
                     .text(if is_collapsed { "\u{25b8}" } else { "\u{25be}" })
                     .mono()
                     .text_color(t.muted_foreground)
                     .line_height(line_height)
-                    .w(12)
+                    .w(14)
                     .text_align(Align::Center)
                     .clicked()
                 {
                     toggled = Some(fold.start);
                 }
             } else {
-                ui.text(" ").line_height(line_height).w(12);
+                ui.text(" ").line_height(line_height).w(14);
             }
-            ui.text(format_args!("{number}"))
-                .mono()
-                .text_color(t.muted_foreground)
-                .line_height(line_height)
-                .w(gutter);
-            ui.rich_text::<()>(|rt| {
-                if spans.is_empty() {
-                    // Keeps an empty line one line tall.
-                    rt.text(" ");
-                } else {
-                    for span in spans {
-                        rt.text(&span.text)
-                            .mono()
-                            .text_color(token_color(&t, span.token));
+            let source = ui
+                .rich_text::<usize>(|rt| {
+                    if let Some((before, placeholder, after)) = &folded_line {
+                        for span in before {
+                            rt.text(&span.text)
+                                .mono()
+                                .text_color(token_color(&t, span.token));
+                        }
+                        rt.link(placeholder, number).mono();
+                        for span in after {
+                            rt.text(&span.text)
+                                .mono()
+                                .text_color(token_color(&t, span.token));
+                        }
+                    } else if spans.is_empty() {
+                        // Keeps an empty line one line tall.
+                        rt.text(" ");
+                    } else {
+                        for span in spans {
+                            rt.text(&span.text)
+                                .mono()
+                                .text_color(token_color(&t, span.token));
+                        }
                     }
-                }
-            })
-            .line_height(line_height)
-            .text_size(t.font_size)
-            .w_fill()
-            .selectable();
+                })
+                .line_height(line_height)
+                .text_size(t.font_size)
+                .w_fill()
+                .selectable();
+            if source.clicked_key().is_some() {
+                toggled = Some(number);
+            }
         });
     }
     if let Some(start) = toggled {
