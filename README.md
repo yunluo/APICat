@@ -23,9 +23,10 @@ A Rust reimplementation of the [Bruno](https://www.usebruno.com/) API client: a 
 - **全局环境**：应用级多套命名全局环境，环境选择器下方切换激活项，「管理全局环境」对话框可新建/重命名/删除并编辑变量与密钥；脚本提供 `bru.getGlobalEnvVar` 系列读写并自动落盘。
 - **变量侧栏**：工具栏 `{{}}` 按钮在请求区右侧停靠「变量」面板，按优先级从高到低分组展示运行时/请求/文件夹/环境/集合/全局/进程环境变量，值可直接编辑并写回对应文件；「请求中使用的变量」视图把每个 `{{引用}}` 归入它实际解析到的分组，未定义的引用可一键「设为变量」。
 - **设为变量**：Params/Headers 表格每行的 `{{}}` 按钮把单元格值保存为变量，目标范围（请求/各文件夹/集合/环境/全局环境）下拉选择，可选密钥存储，并自动把原值替换为 `{{变量名}}` 引用。
-- **响应示例**：响应区书签按钮把当前请求/响应对保存为示例，写入请求 `.bru` 文件的官方 `example {}` 块（含 URL、方法、参数、请求头、请求体与状态码/响应头/响应体）；请求面板新增 Examples 标签列出示例，可 Try（以临时请求发送）或删除。
+- **响应示例**：响应区书签按钮把当前请求/响应对保存为示例，写入请求的官方格式（`.bru` 为 `example {}` 块，OpenCollection YAML 为 `examples:` 数组，含 URL、方法、查询/路径参数、请求头、请求体与状态码/响应头/响应体）；请求面板新增 Examples 标签列出示例，可 Try（以临时请求发送）或删除。
 - **临时请求**：标签栏 `+` 新建不落盘的临时请求（`Untitled N`，存于应用临时目录）；`Ctrl+S` 时选择目标文件夹保存到集合，关闭标签即丢弃临时文件；示例的 Try 也走这条通道。
-- **请求标签（tags）**：Settings 页的标签编辑为胶囊 chips（回车添加、X 移除，支持逗号分隔批量粘贴），集合/文件夹的 meta tags 会级联到请求；Runner 运行对话框新增 Include/Exclude 标签筛选（包含需命中至少一个、排除命中即剔除，与官方一致）。
+- **请求标签（tags）**：Settings 页的标签编辑为胶囊 chips（回车添加、X 移除，支持逗号分隔批量粘贴），集合/文件夹的 tags（`.bru` 的 `meta.tags`、YAML 的 `info.tags`）会级联到请求；Runner 运行对话框新增 Include/Exclude 标签筛选（包含需命中至少一个、排除命中即剔除，与官方一致）。
+- **YAML 为主力格式**：新建集合默认使用 OpenCollection YAML；请求/文件夹的 tags、响应示例、环境、默认请求配置等均按官方 filestore 的 YAML 语义读写，已知命令与字段原样保留。
 - **环境密钥变量**：环境编辑器的 Secrets 页可增删改密钥变量，值默认以圆点掩码显示、表头眼睛按钮切换明文；保存为官方的 `vars:secret` 格式（`~` 前缀表示禁用）。
 - **代码编辑器查找**：`Ctrl+F` 在获得焦点的代码编辑器（Body/Script/Tests/Docs）上方打开查找条：匹配计数、上一个/下一个导航，当前匹配行高亮并自动滚动到视野。
 - **脚本与测试**：使用纯 Rust 的 [Boa](https://crates.io/crates/boa_engine) 引擎运行 Bruno 预请求脚本、后置脚本和测试；提供 `bru`、`req`、`res`、`expect`、`test`、`console`。
@@ -89,7 +90,7 @@ cargo run -p bruno-gui -- examples\demo-collection
 
 ### 桌面应用
 
-不带参数启动会显示欢迎页，可以打开一个集合文件夹，或从最近集合列表中选择。文件夹必须包含 `bruno.json` 或 `opencollection.yml`（两种格式会自动识别）；新建集合时可在对话框中勾选 YAML（OpenCollection）格式。
+不带参数启动会显示欢迎页，可以打开一个集合文件夹，或从最近集合列表中选择。文件夹必须包含 `bruno.json` 或 `opencollection.yml`（两种格式会自动识别）；新建集合默认使用 YAML（OpenCollection）格式，取消勾选则创建 `.bru` 集合。
 
 主要操作：
 
@@ -172,11 +173,13 @@ cargo run -p bruno-gui -- examples\demo-collection
 - 请求体：`json`、`text`、`xml`、`sparql`、`form-urlencoded`、`multipart-form`、`file`；GraphQL 的 `query` 与 `variables`
 - `runtime`：`variables`（含 `number` / `boolean` / `object` 类型值）、`scripts`（`before-request` / `after-response` / `tests`）、`assertions`、`actions`
 - `settings`、`docs`、`info.description` 等字段
+- `info.tags`（请求/文件夹标签，文件夹级联到请求）
+- `examples`：请求/响应对示例数组（`request` 的 url/method/params/headers/body 与 `response` 的 status/statusText/headers/body{type,data}）
 - `folder.yml` 中的文件夹默认请求头/认证/变量/脚本/测试与文档
 - `environments/*.yml` 中的变量、类型值与 `secret` 变量
 - 集合 `config`：代理、客户端证书与 `extensions.bruno.http.version`
 
-保存采用“在原文档上合并”的方式：本应用没有建模的字段（例如 `examples`、`app`、`extensions`、未知的 `settings` 项）会原样保留。官方的 gRPC / WebSocket / script / app 请求项暂不执行，也不会出现在树中。
+保存采用“在原文档上合并”的方式：本应用没有建模的字段（例如 `app`、`extensions`、未知的 `settings` 项）会原样保留。官方的 gRPC / WebSocket / script / app 请求项暂不执行，也不会出现在树中。
 
 ### 变量优先级
 
@@ -328,7 +331,7 @@ cargo run -p bruno-gui -- examples\demo-collection
 
 ### Desktop app
 
-Starting without an argument shows a welcome page with an open button and recent collections. A collection folder must contain `bruno.json` or `opencollection.yml` (the format is detected automatically); the new-collection dialog can create either format.
+Starting without an argument shows a welcome page with an open button and recent collections. A collection folder must contain `bruno.json` or `opencollection.yml` (the format is detected automatically); new collections default to OpenCollection YAML, and clearing the checkbox creates a `.bru` collection instead.
 
 - Pick a request in the left tree (right-click for new request/folder, collapse and expand).
 - Multi-tab: one tab per request, dirty markers, close / close others / close all.
@@ -404,11 +407,15 @@ A directory rooted at `opencollection.yml` (or `.yaml`) loads as a YAML collecti
 - Bodies: `json`, `text`, `xml`, `sparql`, `form-urlencoded`, `multipart-form`, `file`; GraphQL `query` and `variables`
 - `runtime`: `variables` (including typed `number` / `boolean` / `object` values), `scripts` (`before-request` / `after-response` / `tests`), `assertions`, `actions`
 - `settings`, `docs`, `info.description` and other item fields
+- `info.tags` on requests and folders (folder tags cascade into requests)
+- `examples`: request/response example arrays (`request` url/method/params/headers/body and `response` status/statusText/headers/body{type,data})
 - Folder defaults in `folder.yml`: headers, auth, variables, scripts, tests and docs
 - `environments/*.yml`: variables, typed values and `secret` variables
 - Collection `config`: proxy, client certificates and `extensions.bruno.http.version`
 
-Saving merges into the original document, so fields this app does not model (`examples`, `app`, `extensions`, unknown `settings` entries) survive a round trip. Official gRPC / WebSocket / script / app items are not executed and do not appear in the tree.
+Saving merges into the original document, so fields this app does not model (`app`, `extensions`, unknown `settings` entries) survive a round trip. Official gRPC / WebSocket / script / app items are not executed and do not appear in the tree.
+
+New collections are created as OpenCollection YAML by default; `.bru` collections still open, run and save in their own format.
 
 ### Variable precedence
 

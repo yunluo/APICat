@@ -564,7 +564,9 @@ impl BrunoApp {
                 .unwrap_or_default()
                 .display()
                 .to_string(),
-            new_collection_yaml: false,
+            // OpenCollection YAML is the primary format going forward, so new
+            // collections start in YAML unless the box is cleared.
+            new_collection_yaml: true,
             env_index: 0,
             environment: None,
             env_edit_index: 0,

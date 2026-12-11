@@ -266,6 +266,7 @@ impl BrunoApp {
         let mut request = Request::new(name, method);
         request.url = example.request.url.clone();
         request.query = example.request.query.clone();
+        request.path_params = example.request.path.clone();
         request.headers = example.request.headers.clone();
         match example.request.mode.as_deref() {
             Some("form-urlencoded") => {

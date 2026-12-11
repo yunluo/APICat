@@ -1023,6 +1023,7 @@ fn parse_example_request(lines: &[&str]) -> crate::model::ExampleRequest {
                 let entries = parse_entries(&body);
                 match name.as_str() {
                     "params:query" => out.query = entries_to_kv(&entries),
+                    "params:path" => out.path = entries_to_kv(&entries),
                     "headers" => out.headers = entries_to_kv(&entries),
                     token if token.starts_with("body:") => {
                         let token = token.trim_start_matches("body:").to_string();
@@ -1113,6 +1114,7 @@ fn write_examples(out: &mut String, examples: &[crate::model::RequestExample]) {
             out.push_str(&format!("    mode: {mode}\n"));
         }
         nested_kv(out, "params:query", &request.query);
+        nested_kv(out, "params:path", &request.path);
         nested_kv(out, "headers", &request.headers);
         match request.mode.as_deref() {
             Some("form-urlencoded") | Some("multipart-form") | Some("file") => {

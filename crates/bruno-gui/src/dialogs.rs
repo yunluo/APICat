@@ -2007,6 +2007,7 @@ impl BrunoApp {
                     Some(request.body_kind.token().to_string())
                 },
                 query: request.query.clone(),
+                path: request.path_params.clone(),
                 headers: request.headers.clone(),
                 body_text: body_content,
                 body_form,

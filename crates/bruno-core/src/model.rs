@@ -322,6 +322,8 @@ pub struct ExampleRequest {
     #[serde(default)]
     pub query: Vec<KeyValue>,
     #[serde(default)]
+    pub path: Vec<KeyValue>,
+    #[serde(default)]
     pub headers: Vec<KeyValue>,
     /// The body of a text mode (`body:json: { ... }`), verbatim.
     #[serde(default, skip_serializing_if = "Option::is_none")]

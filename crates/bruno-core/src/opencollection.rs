@@ -3,8 +3,9 @@
 //! Bruno 2.0 stores collections as `opencollection.yml` with one `.yml` file
 //! per request, folder or environment. This module maps that format onto the
 //! same model the `.bru` reader produces. When saving, the original YAML tree
-//! is kept as the base so fields this app does not model (examples, app
-//! blocks, extensions) survive an edit round trip.
+//! is kept as the base so fields this app does not model (app blocks,
+//! extensions) survive an edit round trip. Response examples (`examples:`)
+//! and tags (`info.tags`) are modeled and written like the official filestore.
 
 use std::collections::HashSet;
 
@@ -12,7 +13,7 @@ use serde_yaml::{Mapping, Value};
 
 use crate::model::{
     AuthMode, BodyKind, ClientCertificate, ClientCertificateSettings, CollectionConfig, Environment,
-    HttpSettings, KeyValue, ProxyAuth, ProxyConfig, Request, RequestDefaults,
+    HttpSettings, KeyValue, ProxyAuth, ProxyConfig, Request, RequestDefaults, RequestExample,
 };
 
 // ---------------------------------------------------------------------------
@@ -229,8 +230,152 @@ pub fn parse_request(text: &str) -> Option<Request> {
         request.docs = text_of(docs);
     }
     parse_settings(root, &mut request);
+    request.examples = parse_examples(root);
     request.extra_yml = Some(doc);
     Some(request)
+}
+
+/// Reads the request's `examples:` array, the OpenCollection form of the
+/// official response examples.
+fn parse_examples(root: &Mapping) -> Vec<RequestExample> {
+    rows(list_at(root, "examples"))
+        .map(|example| {
+            let mut out = RequestExample::default();
+            out.name = string_at(example, "name");
+            out.description = description_at(example);
+            if let Some(req) = sub(example, "request") {
+                out.request.url = string_at(req, "url");
+                out.request.method = string_at(req, "method");
+                parse_headers(req, &mut out.request.headers);
+                let mut path = Vec::new();
+                parse_params(req, &mut out.request.query, &mut path);
+                out.request.path = path;
+                if let Some(body) = sub(req, "body") {
+                    let kind = string_at(body, "type");
+                    if !kind.is_empty() {
+                        out.request.mode = Some(kind.clone());
+                    }
+                    match kind.as_str() {
+                        "form-urlencoded" | "multipart-form" | "file" => {
+                            out.request.body_form = rows(list_at(body, "data"))
+                                .map(|entry| {
+                                    key_value(
+                                        string_at(entry, "name"),
+                                        string_at(entry, "value"),
+                                        bool_at(entry, "disabled") != Some(true),
+                                        description_at(entry),
+                                    )
+                                })
+                                .collect();
+                        }
+                        _ => out.request.body_text = Some(string_at(body, "data")),
+                    }
+                }
+            }
+            if let Some(res) = sub(example, "response") {
+                out.response.status = i64_at(res, "status")
+                    .unwrap_or(0)
+                    .clamp(0, u16::MAX as i64) as u16;
+                out.response.status_text = string_at(res, "statusText");
+                parse_headers(res, &mut out.response.headers);
+                if let Some(body) = sub(res, "body") {
+                    out.response.body_type = string_at(body, "type");
+                    out.response.body = string_at(body, "data");
+                }
+            }
+            out
+        })
+        .collect()
+}
+
+/// Writes the request's examples into its `examples:` array.
+fn write_examples(root: &mut Mapping, examples: &[RequestExample]) {
+    let items: Vec<Value> = examples
+        .iter()
+        .map(|example| {
+            let mut m = Mapping::new();
+            set_str(&mut m, "name", &example.name);
+            if let Some(description) = example
+                .description
+                .as_deref()
+                .filter(|description| !description.trim().is_empty())
+            {
+                set_str(&mut m, "description", description);
+            }
+            let mut req = Mapping::new();
+            set_str(&mut req, "url", &example.request.url);
+            let method = if example.request.method.trim().is_empty() {
+                "GET"
+            } else {
+                example.request.method.trim()
+            };
+            set_str(&mut req, "method", method);
+            write_headers(&mut req, &example.request.headers);
+            write_params(&mut req, &example.request.query, &example.request.path);
+            if let Some(mode) = example
+                .request
+                .mode
+                .as_deref()
+                .filter(|mode| !mode.trim().is_empty())
+            {
+                let mut body = Mapping::new();
+                set_str(&mut body, "type", mode);
+                match mode {
+                    "form-urlencoded" | "multipart-form" | "file" => {
+                        let entries: Vec<Value> = example
+                            .request
+                            .body_form
+                            .iter()
+                            .map(|row| {
+                                let mut entry = Mapping::new();
+                                set_str(&mut entry, "name", &row.key);
+                                set_str(&mut entry, "value", &row.value);
+                                if let Some(description) = &row.description {
+                                    set_str(&mut entry, "description", description);
+                                }
+                                if !row.enabled {
+                                    entry.insert("disabled".into(), Value::Bool(true));
+                                }
+                                Value::Mapping(entry)
+                            })
+                            .collect();
+                        set_seq(&mut body, "data", entries);
+                    }
+                    _ => set_str(
+                        &mut body,
+                        "data",
+                        example.request.body_text.as_deref().unwrap_or(""),
+                    ),
+                }
+                req.insert("body".into(), Value::Mapping(body));
+            }
+            m.insert("request".into(), Value::Mapping(req));
+            let mut res = Mapping::new();
+            if example.response.status > 0 {
+                res.insert("status".into(), Value::from(example.response.status));
+            }
+            if !example.response.status_text.trim().is_empty() {
+                set_str(&mut res, "statusText", example.response.status_text.trim());
+            }
+            write_headers(&mut res, &example.response.headers);
+            if !example.response.body_type.trim().is_empty()
+                || !example.response.body.trim().is_empty()
+            {
+                let mut body = Mapping::new();
+                let kind = if example.response.body_type.trim().is_empty() {
+                    "text"
+                } else {
+                    example.response.body_type.trim()
+                };
+                set_str(&mut body, "type", kind);
+                set_str(&mut body, "data", &example.response.body);
+                res.insert("body".into(), Value::Mapping(body));
+            }
+            m.insert("response".into(), Value::Mapping(res));
+            Value::Mapping(m)
+        })
+        .collect();
+    set_seq(root, "examples", items);
 }
 
 fn parse_headers(section: &Mapping, out: &mut Vec<KeyValue>) {
@@ -589,6 +734,7 @@ pub fn write_request(request: &Request) -> String {
     } else {
         set_str(root, "docs", &request.docs);
     }
+    write_examples(root, &request.examples);
     to_yaml(&doc)
 }
 
@@ -1584,6 +1730,11 @@ pub fn parse_folder(text: &str) -> RequestDefaults {
         if let Some(info) = sub(root, "info") {
             defaults.name = string_at(info, "name");
             defaults.seq = i64_at(info, "seq");
+            defaults.tags = list_at(info, "tags")
+                .iter()
+                .map(scalar)
+                .filter(|tag| !tag.is_empty())
+                .collect();
         }
         if let Some(request) = sub(root, "request") {
             parse_default_request(request, &mut defaults);
@@ -1632,6 +1783,8 @@ pub fn write_defaults(existing: &str, defaults: &RequestDefaults, is_collection:
                 info.remove("seq");
             }
         }
+        // Folder tags cascade into the requests below them.
+        set_seq(info, "tags", string_list(&defaults.tags));
     }
     {
         let empty = {
@@ -2004,6 +2157,120 @@ settings:
         assert_eq!(again.query.len(), 1);
         assert_eq!(again.tests.trim(), request.tests.trim());
         assert_eq!(again.asserts[0].value, "eq 200");
+    }
+
+    /// The `examples:` array shape the official filestore reads and writes.
+    const EXAMPLES: &str = r#"info:
+  name: with examples
+  type: http
+  seq: 1
+  tags:
+    - smoke
+
+http:
+  url: https://api.example.com/json
+  method: POST
+  params:
+    - name: limit
+      value: "10"
+      type: query
+    - name: id
+      value: "7"
+      type: path
+  headers:
+    - name: accept
+      value: application/json
+  body:
+    type: json
+    data: '{"format":"json"}'
+
+examples:
+  - name: JSON API Example
+    description: An example using JSON format
+    request:
+      url: https://api.example.com/json
+      method: POST
+      params:
+        - name: limit
+          value: "5"
+          type: query
+      headers:
+        - name: accept
+          value: application/json
+      body:
+        type: json
+        data: '{"a":1}'
+    response:
+      status: 201
+      statusText: Created
+      headers:
+        - name: content-type
+          value: application/json
+      body:
+        type: json
+        data: '{"id":1}'
+  - name: Form Example
+    request:
+      url: https://api.example.com/form
+      method: POST
+      body:
+        type: form-urlencoded
+        data:
+          - name: key
+            value: value
+    response:
+      status: 200
+      body:
+        type: text
+        data: done
+"#;
+
+    #[test]
+    fn parses_and_writes_yaml_examples() {
+        let request = parse_request(EXAMPLES).expect("request");
+        assert_eq!(request.tags, vec!["smoke".to_string()]);
+        assert_eq!(request.examples.len(), 2, "both examples");
+
+        let first = &request.examples[0];
+        assert_eq!(first.name, "JSON API Example");
+        assert_eq!(
+            first.description.as_deref(),
+            Some("An example using JSON format")
+        );
+        assert_eq!(first.request.method, "POST");
+        assert_eq!(first.request.query[0].key, "limit");
+        assert_eq!(first.request.mode.as_deref(), Some("json"));
+        assert!(first
+            .request
+            .body_text
+            .as_deref()
+            .is_some_and(|body| body.contains("\"a\":1")));
+        assert_eq!(first.response.status, 201);
+        assert_eq!(first.response.status_text, "Created");
+        assert_eq!(first.response.body_type, "json");
+        assert!(first.response.body.contains("\"id\":1"));
+
+        let second = &request.examples[1];
+        assert_eq!(second.request.mode.as_deref(), Some("form-urlencoded"));
+        assert_eq!(second.request.body_form[0].key, "key");
+        assert_eq!(second.response.body, "done");
+
+        let written = write_request(&request);
+        assert!(written.contains("examples:"));
+        assert!(written.contains("statusText: Created"));
+        let again = parse_request(&written).expect("reparsed");
+        assert_eq!(again.examples, request.examples);
+    }
+
+    #[test]
+    fn round_trips_folder_tags() {
+        let defaults = parse_folder("info:\n  name: api\n  type: folder\n  tags:\n    - smoke\n    - regression\n");
+        assert_eq!(defaults.tags, vec!["smoke".to_string(), "regression".to_string()]);
+        let written = write_defaults("", &defaults, false);
+        assert!(written.contains("tags:"));
+        assert!(written.contains("- smoke"));
+        let again = parse_folder(&written);
+        assert_eq!(again.tags, defaults.tags);
     }
 
     #[test]
