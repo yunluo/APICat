@@ -4,10 +4,10 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Bruno desktop app built with CPUI"
+description = "APICat desktop app built with CPUI"
 
 [[bin]]
-name = "bruno"
+name = "apicat"
 path = "src/main.rs"
 
 [build-dependencies]

@@ -145,7 +145,7 @@ impl BrunoApp {
                                 if ui.menu_item(tr("Open collection...")).clicked() {
                                     ui.show_file_dialog(
                                         "open-collection",
-                                        FileDialog::open_folder().title("Open Bruno collection"),
+                                        FileDialog::open_folder().title("Open collection"),
                                     );
                                 }
                                 if ui.menu_item(tr("New folder")).clicked() {

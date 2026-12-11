@@ -1,10 +1,10 @@
-# 界面一致性对照（官方 v4.4.0 vs Rust 版）
+# 界面一致性对照（官方 v4.4.0 vs APICat）
 
-对照方式：并排启动官方可执行版（`D:\GreenSoftware\bruno\Bruno.exe`，Electron）与 `dist\Bruno.exe`（打开 `examples/demo-collection`），PrintWindow 截图比对；组件清单取自官方源码 `packages/bruno-app/src/components`。截图存于 `%TEMP%\opencode\ui-compare\`。
+对照方式：并排启动官方可执行版（`D:\GreenSoftware\bruno\Bruno.exe`，Electron）与 `dist\APICat.exe`（打开 `examples/demo-collection`），PrintWindow 截图比对；组件清单取自官方源码 `packages/bruno-app/src/components`。截图存于 `%TEMP%\opencode\ui-compare\`。
 
 ## 总体架构差异（最大差距）
 
-| | 官方 | Rust 版 |
+| | 官方 | APICat |
 |---|---|---|
 | 顶层模型 | **工作区优先**：My Workspace → Overview / Environments 工作区标签，集合挂在工作区下 | **集合优先**：直接打开集合文件夹，无工作区概念 |
 | 侧栏分区 | Collections 树 + **API Specs** + **Mock Servers**，底部 设置/帮助/通知/Ultimate 图标 | 集合 新建/打开/导入 + 搜索 + 请求树 + 底部环境选择器 |
@@ -13,7 +13,7 @@
 
 ## 逐页面差距清单
 
-| # | 页面/区域 | 官方 | Rust 版 | 差距 | 优先级 |
+| # | 页面/区域 | 官方 | APICat | 差距 | 优先级 |
 |---|---|---|---|---|---|
 | 1 | 请求标签条 | 标签适配宽度，无截断 | ✅ 已修复：标签条装入横向滚动容器（`scrollable_tabs`），窄窗口可滚动查看，请求/响应/集合设置标签均适用 | 已解决 | 高 |
 | 2 | 全局搜索 | GlobalSearchModal：跨集合搜内容（URL/头/体） | ✅ 已实现：`Ctrl+Shift+F` / 侧栏搜索按钮打开弹窗，跨请求搜名称/URL/查询参数/头/体/变量/文档，点击结果打开请求 | 已解决（集合名/路径匹配未做） | 高 |
@@ -34,7 +34,7 @@
 | 17 | App 预览标签 | AppWebviewPane（webview 渲染) | 「应用」标签占位 | P9/大 |
 | 18 | 编辑器 | CodeMirror：高亮/补全/折叠/查找 | 多行文本框 | 已知核心差距，分批补 |
 
-## Rust 版已有而官方没有/不同的点
+## APICat 已有而官方没有/不同的点
 
 - 响应区 **Events**（SSE 流）与 **Schema**（GraphQL 内省）标签：官方在独立面板，我们收进响应区，功能对应。
 - 主题系统（JSON 主题文件、VS Code 配色导入）、三语界面：官方为英文 + 少量 i18n。

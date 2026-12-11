@@ -116,18 +116,12 @@ impl Settings {
     /// The pre-portable location, read once so existing preferences survive
     /// the move.
     fn legacy_path() -> PathBuf {
-        dirs::data_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("bruno-rust")
-            .join("settings.json")
+        crate::paths::app_data_dir().join("settings.json")
     }
 
     /// Per-user fallback when the program folder is read-only.
     fn fallback_path() -> PathBuf {
-        dirs::data_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("bruno-rust")
-            .join("settings.toml")
+        crate::paths::app_data_dir().join("settings.toml")
     }
 
     pub fn load() -> Self {

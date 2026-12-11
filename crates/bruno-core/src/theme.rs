@@ -20,8 +20,6 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::settings::Settings;
-
 /// The built-in light theme id.
 pub const BRUNO_LIGHT: &str = "bruno-light";
 /// The built-in dark theme id.
@@ -356,10 +354,7 @@ pub fn default_id(dark: bool) -> &'static str {
 
 /// The themes folder next to the settings file.
 pub fn themes_dir() -> PathBuf {
-    Settings::path()
-        .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .join("themes")
+    crate::paths::app_data_dir().join("themes")
 }
 
 /// All selectable themes for an appearance: built-ins first, then user files.

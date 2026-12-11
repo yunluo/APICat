@@ -27,7 +27,7 @@ impl BrunoApp {
                         if ui.menu_item(tr("Open collection...")).clicked() {
                             ui.show_file_dialog(
                                 "open-collection",
-                                FileDialog::open_folder().title("Open Bruno collection"),
+                                FileDialog::open_folder().title("Open collection"),
                             );
                         }
                         if ui.menu_item(tr("New collection...")).clicked() {
@@ -58,7 +58,7 @@ impl BrunoApp {
                             self.prefs_tab = 0;
                             ui.open_dialog("preferences");
                         }
-                        if ui.menu_item(tr("About Bruno")).clicked() {
+                        if ui.menu_item(tr("About APICat")).clicked() {
                             self.prefs_tab = 4;
                             ui.open_dialog("preferences");
                         }
@@ -423,7 +423,7 @@ impl BrunoApp {
                     .children(|ui| {
                         ui.row().gap(10).items_center().children(|ui| {
                             ui.image(&self.logo).w(56).h(56);
-                            ui.title("Bruno");
+                            ui.title("APICat");
                         });
                         ui.text(
                             "A fast, offline-first API client. Your collection stays plain text.",
@@ -438,7 +438,7 @@ impl BrunoApp {
                             {
                                 ui.show_file_dialog(
                                     "open-collection",
-                                    FileDialog::open_folder().title("Open Bruno collection"),
+                                    FileDialog::open_folder().title("Open collection"),
                                 );
                             }
                             if ui

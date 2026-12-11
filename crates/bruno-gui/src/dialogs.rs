@@ -748,7 +748,7 @@ impl BrunoApp {
         ui.row().gap(14).items_center().children(|ui| {
             ui.image(&self.logo).w(56.0).h(56.0);
             ui.column().gap(2).children(|ui| {
-                ui.text("Bruno for Rust").font_bold().text_size(t.font_size + 4.0);
+                ui.text("APICat").font_bold().text_size(t.font_size + 4.0);
                 ui.text(format_args!("Version {}", env!("CARGO_PKG_VERSION")))
                     .text_sm()
                     .muted();
@@ -756,7 +756,7 @@ impl BrunoApp {
         });
         ui.separator();
         ui.text(tr(
-            "An API client for the desktop: requests, folders, environments, scripts, tests and the runner, compatible with the official Bruno .bru format and OpenCollection YAML.",
+            "APICat is a desktop API client: requests, folders, environments, scripts, tests and the runner, compatible with the official Bruno .bru format and OpenCollection YAML.",
         ))
         .text_sm()
         .muted();

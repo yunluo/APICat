@@ -1,4 +1,4 @@
-//! Bruno desktop app, built with the CPUI immediate-mode toolkit.
+//! APICat desktop app, built with the CPUI immediate-mode toolkit.
 //!
 //! Layout follows the official Bruno app: a frameless title bar, a collection
 //! sidebar, request tabs, a request/response split pane and a status bar.
@@ -86,10 +86,7 @@ const STATUS_BAR_HEIGHT: f32 = 26.0;
 /// process id like the official app. Directories of earlier sessions are
 /// dead drafts and are removed on startup.
 fn transient_dir() -> PathBuf {
-    let root = dirs::data_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("bruno-rust")
-        .join("tmp");
+    let root = bruno_core::paths::app_data_dir().join("tmp");
     let _ = std::fs::create_dir_all(&root);
     let current = format!("transient-{}", std::process::id());
     if let Ok(entries) = std::fs::read_dir(&root) {
@@ -1084,7 +1081,7 @@ fn truncate_chars(text: &str, max: usize) -> String {
 fn main() -> Result<(), cpui::Error> {
     let initial = std::env::args().nth(1).map(PathBuf::from);
     let icon = cpui::Bitmap::from_png(LOGO_PNG).ok();
-    let mut options = Options::new("Bruno")
+    let mut options = Options::new("APICat")
         .size(1360, 860)
         .min_size(960, 600)
         .decorations(false);

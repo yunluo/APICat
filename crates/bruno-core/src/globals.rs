@@ -34,18 +34,12 @@ impl GlobalEnvironments {
 
     /// The pre-portable JSON store, read once for migration.
     fn legacy_path() -> PathBuf {
-        dirs::data_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("bruno-rust")
-            .join("global-environments.json")
+        crate::paths::app_data_dir().join("global-environments.json")
     }
 
     /// Per-user fallback when the program folder is read-only.
     fn fallback_path() -> PathBuf {
-        dirs::data_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("bruno-rust")
-            .join("global-environments.toml")
+        crate::paths::app_data_dir().join("global-environments.toml")
     }
 
     pub fn load() -> Self {

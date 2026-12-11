@@ -73,10 +73,7 @@ const MAX_RECENT: usize = 12;
 
 impl History {
     pub fn path() -> PathBuf {
-        dirs::data_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("bruno-rust")
-            .join("history.json")
+        crate::paths::app_data_dir().join("history.json")
     }
 
     pub fn load() -> Self {

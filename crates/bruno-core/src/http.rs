@@ -138,7 +138,7 @@ impl Default for HttpOptions {
             follow_redirects: true,
             verify_tls: true,
             insecure: false,
-            user_agent: format!("bruno-rust/{}", env!("CARGO_PKG_VERSION")),
+            user_agent: format!("APICat/{}", env!("CARGO_PKG_VERSION")),
             proxy: None,
             client_certificates: None,
             collection_root: None,

@@ -1,6 +1,6 @@
 param(
     # Optional target triple. The default builds for the host triple
-    # directly, and the artifact is copied to dist\Bruno.exe.
+    # directly, and the artifact is copied to dist\APICat.exe.
     [string]$Target = ""
 )
 
@@ -29,15 +29,15 @@ if ($Target -eq "") {
 $DistDir = Join-Path $Root "dist"
 New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
 
-$Source = Join-Path $OutDir "bruno.exe"
+$Source = Join-Path $OutDir "apicat.exe"
 if (-not (Test-Path $Source)) {
     throw "Missing build artifact: $Source"
 }
 # The filesystem keeps the old lowercase name on a plain copy, so delete first.
-Remove-Item (Join-Path $DistDir "Bruno.exe") -Force -ErrorAction SilentlyContinue
-Copy-Item $Source (Join-Path $DistDir "Bruno.exe") -Force
+Remove-Item (Join-Path $DistDir "APICat.exe") -Force -ErrorAction SilentlyContinue
+Copy-Item $Source (Join-Path $DistDir "APICat.exe") -Force
 
 Write-Host "---------------------------------------------------------------"
-Write-Host "[2/3] Packaging: copy bruno.exe into dist\ as Bruno.exe"
+Write-Host "[2/3] Packaging: copy apicat.exe into dist\ as APICat.exe"
 Write-Host "[3/3] Artifacts written to $DistDir"
 Get-ChildItem $DistDir -Filter *.exe | Select-Object Name, Length, LastWriteTime | Format-Table -AutoSize

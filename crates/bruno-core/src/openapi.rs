@@ -371,7 +371,7 @@ pub fn fetch_document(url: &str) -> Result<String> {
         )
         .header(
             reqwest::header::USER_AGENT,
-            concat!("Bruno/", env!("CARGO_PKG_VERSION")),
+            concat!("APICat/", env!("CARGO_PKG_VERSION")),
         )
         .send()
         .with_context(|| format!("fetching {url}"))?;

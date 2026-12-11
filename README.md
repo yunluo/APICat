@@ -1,10 +1,10 @@
-# Bruno for Rust
+# APICat
 
 **中文** | [English](#english)
 
-一个用 Rust 重写的 [Bruno](https://www.usebruno.com/) API 客户端：一个兼容 `.bru` 与 OpenCollection YAML 文件的核心引擎，以及一个基于 [CPUI](https://crates.io/crates/cpui) 的即时模式桌面应用 `bruno`。集合仍然只是磁盘上的纯文本文件，可以像代码一样用 Git 管理。
+APICat 是一个用 Rust 编写的 API 客户端，兼容 [Bruno](https://www.usebruno.com/) 的 `.bru` 与 OpenCollection YAML 文件：包含一个核心引擎，以及一个基于 [CPUI](https://crates.io/crates/cpui) 的即时模式桌面应用 `APICat`。集合仍然只是磁盘上的纯文本文件，可以像代码一样用 Git 管理。
 
-A Rust reimplementation of the [Bruno](https://www.usebruno.com/) API client: a core engine compatible with `.bru` and OpenCollection YAML files, and an immediate-mode desktop app named `bruno` built with [CPUI](https://crates.io/crates/cpui). Collections stay plain text on disk and version cleanly with Git.
+APICat is a Rust API client compatible with [Bruno](https://www.usebruno.com/)'s `.bru` and OpenCollection YAML files: a core engine plus an immediate-mode desktop app named `APICat` built with [CPUI](https://crates.io/crates/cpui). Collections stay plain text on disk and version cleanly with Git.
 
 ---
 
@@ -50,7 +50,7 @@ A Rust reimplementation of the [Bruno](https://www.usebruno.com/) API client: a 
 | 路径 | 说明 |
 | --- | --- |
 | `crates/bruno-core` | 核心库：`.bru` / OpenCollection YAML 解析与写入、集合加载、变量、HTTP、脚本、运行器、主题、历史 |
-| `crates/bruno-gui` | CPUI 桌面应用，二进制名 `bruno` |
+| `crates/bruno-gui` | CPUI 桌面应用，二进制名 `apicat`（发布为 `APICat.exe`） |
 | `examples/demo-collection` | 可直接打开的示例集合（使用 JSONPlaceholder，需要联网） |
 
 ### 环境要求
@@ -72,16 +72,16 @@ A Rust reimplementation of the [Bruno](https://www.usebruno.com/) API client: a 
 .\build-windows.bat -v       :: 额外显示每条 rustc 命令
 ```
 
-两个脚本默认按宿主三元组直接构建（本机即 `x86_64-pc-windows-msvc`），也可以传一个目标三元组显式指定。产物统一复制到 `dist\Bruno.exe`，不再保留 `target\x86_64-pc-windows-msvc` 目录。
+两个脚本默认按宿主三元组直接构建（本机即 `x86_64-pc-windows-msvc`），也可以传一个目标三元组显式指定。产物统一复制到 `dist\APICat.exe`，不再保留 `target\x86_64-pc-windows-msvc` 目录。
 
 或手动构建：
 
 ```powershell
 cargo build --release -p bruno-gui
-Copy-Item target\release\bruno.exe dist\Bruno.exe -Force
+Copy-Item target\release\apicat.exe dist\APICat.exe -Force
 ```
 
-产物：`dist\Bruno.exe`（桌面应用，Windows x64）。
+产物：`dist\APICat.exe`（桌面应用，Windows x64）。
 
 开发时也可以直接：
 
@@ -116,7 +116,7 @@ cargo run -p bruno-gui -- examples\demo-collection
 
 ### 自定义主题
 
-主题文件是 JSON，放在 `%APPDATA%\bruno-rust\themes\`：
+主题文件是 JSON，放在 `%APPDATA%\APICat\themes\`：
 
 ```json
 {
@@ -138,20 +138,20 @@ cargo run -p bruno-gui -- examples\demo-collection
 历史与主题位于：
 
 ```text
-%APPDATA%\bruno-rust\history.json
-%APPDATA%\bruno-rust\themes\
+%APPDATA%\APICat\history.json
+%APPDATA%\APICat\themes\
 ```
 
 应用设置与全局环境跟可执行文件放在一起，使用 TOML：
 
 ```text
-<Bruno.exe 所在目录>\settings.toml
-<Bruno.exe 所在目录>\global-environments.toml
+<APICat.exe 所在目录>\settings.toml
+<APICat.exe 所在目录>\global-environments.toml
 ```
 
-旧版本的 `%APPDATA%\bruno-rust\settings.json` 与 `global-environments.json` 会在首次启动时读取并迁移为 TOML。
+旧版本的 `%APPDATA%\bruno-rust` 目录会在首次启动时整体迁移为 `%APPDATA%\APICat`；其中的 `settings.json` 与 `global-environments.json` 随后迁移为 TOML。
 
-> 程序目录需要可写；如果放在只读位置（例如 Program Files），设置与全局环境会自动改存到 `%APPDATA%\bruno-rust\settings.toml` 与 `global-environments.toml`。
+> 程序目录需要可写；如果放在只读位置（例如 Program Files），设置与全局环境会自动改存到 `%APPDATA%\APICat\settings.toml` 与 `global-environments.toml`。
 
 ### `.bru` 支持范围
 
@@ -311,7 +311,7 @@ MIT，见 [LICENSE](LICENSE)。
 | Path | Purpose |
 | --- | --- |
 | `crates/bruno-core` | Core library: `.bru` / OpenCollection YAML parser and writer, collection loading, variables, HTTP, scripts, runner, themes, history |
-| `crates/bruno-gui` | CPUI desktop app, binary `bruno` |
+| `crates/bruno-gui` | CPUI desktop app, binary `apicat` (released as `APICat.exe`) |
 | `examples/demo-collection` | Ready-to-open demo collection (uses JSONPlaceholder; needs internet) |
 
 ### Requirements
@@ -332,7 +332,7 @@ or manually:
 cargo build --release -p bruno-gui
 ```
 
-Output: `dist\Bruno.exe` (desktop app, Windows x64).
+Output: `dist\APICat.exe` (desktop app, Windows x64).
 
 During development:
 
@@ -360,7 +360,7 @@ Starting without an argument shows a welcome page with an open button and recent
 
 ### Custom themes
 
-Theme files are JSON in `%APPDATA%\bruno-rust\themes\`:
+Theme files are JSON in `%APPDATA%\APICat\themes\`:
 
 ```json
 {
@@ -382,20 +382,20 @@ Theme files are JSON in `%APPDATA%\bruno-rust\themes\`:
 History and themes:
 
 ```text
-%APPDATA%\bruno-rust\history.json
-%APPDATA%\bruno-rust\themes\
+%APPDATA%\APICat\history.json
+%APPDATA%\APICat\themes\
 ```
 
 App preferences and global environments sit next to the executable, in TOML:
 
 ```text
-<folder containing Bruno.exe>\settings.toml
-<folder containing Bruno.exe>\global-environments.toml
+<folder containing APICat.exe>\settings.toml
+<folder containing APICat.exe>\global-environments.toml
 ```
 
-Older `%APPDATA%\bruno-rust\settings.json` and `global-environments.json` files are read and migrated to TOML on first start.
+Older `%APPDATA%\bruno-rust` folders are moved to `%APPDATA%\APICat` on first start; their `settings.json` and `global-environments.json` are then migrated to TOML.
 
-> The program folder must be writable; from a read-only location such as Program Files, settings and global environments fall back to `%APPDATA%\bruno-rust\settings.toml` and `global-environments.toml`.
+> The program folder must be writable; from a read-only location such as Program Files, settings and global environments fall back to `%APPDATA%\APICat\settings.toml` and `global-environments.toml`.
 
 ### `.bru` coverage
 
