@@ -9,6 +9,7 @@ pub mod bulk;
 pub mod codegen;
 pub mod collection;
 pub mod cookies;
+pub mod dotenv;
 pub mod docs;
 pub mod git;
 pub mod graphql;
@@ -40,7 +41,7 @@ pub use history::{History, HistoryEntry};
 pub use http::{HttpOptions, HttpResponse, PreparedBody, PreparedRequest};
 pub use model::{
     AuthMode, BodyKind, Collection, CollectionConfig, Environment, Item, ItemKind, KeyValue,
-    Request, RequestDefaults,
+    Request, RequestDefaults, SecretVar,
 };
 pub use runner::{run_path, run_single, CheckResult, RequestRun, RunError, RunOptions, RunSummary};
 pub use settings::{AppearanceMode, Settings};

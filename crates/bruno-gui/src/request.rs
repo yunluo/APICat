@@ -490,6 +490,7 @@ pub(crate) fn request_panel(
     editor: &mut Editor,
     history: &History,
     code_rows: u32,
+    find_want: bool,
 ) -> EditorAction {
     // Tab content has no actions of its own yet; sends and saves come from
     // the URL bar above the panes.
@@ -595,7 +596,7 @@ pub(crate) fn request_panel(
                     );
                 }
             }
-            1 => body_tab(ui, editor, code_rows),
+            1 => body_tab(ui, editor, code_rows, find_want),
             2 => {
                 // The official Headers tab is a plain table with the bulk
                 // editor link below it.
@@ -668,6 +669,8 @@ pub(crate) fn request_panel(
                         highlight::HighlightKind::JavaScript,
                         "script_pre",
                         &mut editor.code_scroll,
+                        &mut editor.find,
+                        find_want,
                     ),
                     _ => code_editor(
                         ui,
@@ -676,6 +679,8 @@ pub(crate) fn request_panel(
                         highlight::HighlightKind::JavaScript,
                         "script_post",
                         &mut editor.code_scroll,
+                        &mut editor.find,
+                        find_want,
                     ),
                 }
             }
@@ -693,6 +698,8 @@ pub(crate) fn request_panel(
                     highlight::HighlightKind::JavaScript,
                     "tests",
                     &mut editor.code_scroll,
+                    &mut editor.find,
+                    find_want,
                 );
             }
             8 => {
@@ -708,6 +715,8 @@ pub(crate) fn request_panel(
                         highlight::HighlightKind::Markdown,
                         "docs",
                         &mut editor.code_scroll,
+                        &mut editor.find,
+                        find_want,
                     );
                 }
             }
@@ -774,7 +783,12 @@ fn history_tab(ui: &mut Ui<'_>, editor: &Editor, history: &History) {
     });
 }
 
-pub(crate) fn body_tab(ui: &mut Ui<'_>, editor: &mut Editor, code_rows: u32) {
+pub(crate) fn body_tab(
+    ui: &mut Ui<'_>,
+    editor: &mut Editor,
+    code_rows: u32,
+    find_want: bool,
+) {
     match editor.request.body_kind {
         BodyKind::None => {
             // The official tab shows a plain muted "No Body" note; the type
@@ -796,6 +810,8 @@ pub(crate) fn body_tab(ui: &mut Ui<'_>, editor: &mut Editor, code_rows: u32) {
                 kind,
                 key,
                 &mut editor.code_scroll,
+                &mut editor.find,
+                find_want,
             );
         }
         BodyKind::Graphql => {
@@ -808,6 +824,8 @@ pub(crate) fn body_tab(ui: &mut Ui<'_>, editor: &mut Editor, code_rows: u32) {
                 highlight::HighlightKind::Plain,
                 "graphql_query",
                 &mut editor.code_scroll,
+                &mut editor.find,
+                find_want,
             );
             ui.text(tr("Variables")).text_sm().muted();
             code_editor(
@@ -817,6 +835,8 @@ pub(crate) fn body_tab(ui: &mut Ui<'_>, editor: &mut Editor, code_rows: u32) {
                 highlight::HighlightKind::Json,
                 "graphql_vars",
                 &mut editor.code_scroll,
+                &mut editor.find,
+                find_want,
             );
         }
         BodyKind::FormUrlEncoded | BodyKind::MultipartForm => {

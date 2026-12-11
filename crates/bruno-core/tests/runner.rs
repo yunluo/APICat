@@ -869,3 +869,116 @@ fn introspects_a_graphql_schema() {
         Some("\"world\"")
     );
 }
+
+#[test]
+fn iterates_a_csv_data_file_row_by_row() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let dir = temp_collection();
+    std::fs::write(
+        dir.join("bruno.json"),
+        r#"{ "version": "1", "name": "Test Collection", "type": "collection" }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("environments").join("Local.bru"),
+        format!("vars {{\n  base: http://127.0.0.1:{port}\n}}\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Hello.bru"),
+        "meta {\n  name: Hello\n  type: http\n  seq: 1\n}\n\nget {\n  url: {{base}}/hello?name={{name}}\n  body: none\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("data.csv"),
+        "name,age\nalice,30\nbob,40\n\"comma, name\",50\n",
+    )
+    .unwrap();
+
+    thread::spawn(move || {
+        for expected in ["name=alice", "name=bob", "name=comma,%20name"] {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buffer = [0u8; 8192];
+            let read = stream.read(&mut buffer).unwrap();
+            let text = String::from_utf8_lossy(&buffer[..read]).to_lowercase();
+            assert!(
+                text.starts_with("get /hello?") && text.contains(expected),
+                "expected query {expected} in: {text}"
+            );
+            let body = r#"{"ok":true}"#;
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            )
+            .unwrap();
+        }
+    });
+
+    let summary = run_path(
+        &dir,
+        &RunOptions {
+            environment: Some("Local".to_string()),
+            data_file: Some(dir.join("data.csv")),
+            ..RunOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(summary.runs.len(), 3, "one run per CSV row");
+    assert_eq!(summary.runs[0].iteration, 1);
+    assert_eq!(summary.runs[2].iteration, 3);
+    assert!(summary.runs.iter().all(|run| run.success));
+    drop(summary);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn runs_the_collection_once_per_iteration() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let dir = temp_collection();
+    std::fs::write(
+        dir.join("bruno.json"),
+        r#"{ "version": "1", "name": "Test Collection", "type": "collection" }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Hello.bru"),
+        format!(
+            "meta {{\n  name: Hello\n  type: http\n  seq: 1\n}}\n\nget {{\n  url: http://127.0.0.1:{port}/hi\n  body: none\n}}\n"
+        ),
+    )
+    .unwrap();
+
+    thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buffer = [0u8; 2048];
+            let _ = stream.read(&mut buffer);
+            let body = "ok";
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+
+    let summary = run_path(
+        &dir,
+        &RunOptions {
+            iterations: 2,
+            ..RunOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(summary.runs.len(), 2, "one run per iteration");
+    assert_eq!(summary.runs[0].iteration, 1);
+    assert_eq!(summary.runs[1].iteration, 2);
+    assert!(summary.runs.iter().all(|run| run.success));
+    drop(summary);
+    let _ = std::fs::remove_dir_all(&dir);
+}

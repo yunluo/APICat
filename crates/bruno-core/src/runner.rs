@@ -42,6 +42,11 @@ pub struct RunOptions {
     pub follow_redirects: Option<bool>,
     /// Walk into subfolders. The CLI sets this for -r and for runs without an explicit path.
     pub recursive: bool,
+    /// How many times the whole target list runs. The runner's iteration count.
+    pub iterations: u32,
+    /// A CSV or JSON file of data rows; each row becomes variables for one
+    /// iteration, so a data file of N rows runs the target N times.
+    pub data_file: Option<PathBuf>,
     /// Receives server-sent events while a streaming response is consumed.
     pub on_event: Option<crate::sse::EventSink>,
     /// Set to true to ask the running request to abort itself.
@@ -70,6 +75,8 @@ impl Default for RunOptions {
             timeout_ms: None,
             follow_redirects: None,
             recursive: true,
+            iterations: 1,
+            data_file: None,
             on_event: None,
             cancel: None,
         }
@@ -106,6 +113,9 @@ pub struct RequestRun {
     pub sent_body: String,
     /// Server-sent events received while the response was streamed.
     pub events: Vec<SseEvent>,
+    /// The 1-based run number: which pass over the target this result is
+    /// from, when the batch iterates or a data file drives the run.
+    pub iteration: u32,
 }
 
 impl RequestRun {
@@ -161,7 +171,7 @@ fn batch_cancelled(options: &RunOptions) -> bool {
 
 /// A placeholder for a request that was never started because the batch was
 /// cancelled before it got a turn.
-fn cancelled_run(item: &Item, request: &Request) -> RequestRun {
+fn cancelled_run(item: &Item, request: &Request, iteration: u32) -> RequestRun {
     RequestRun {
         name: request.name.clone(),
         path: item.path.clone(),
@@ -181,7 +191,137 @@ fn cancelled_run(item: &Item, request: &Request) -> RequestRun {
         sent_headers: Vec::new(),
         sent_body: String::new(),
         events: Vec::new(),
+        iteration,
     }
+}
+
+/// One data row of a data-driven run: variable name and value pairs.
+pub type DataRow = Vec<(String, String)>;
+
+/// Reads the rows of a data-driven run file. A `.json` file holds an array of
+/// objects; any other file is parsed as CSV with a header row. Returns an
+/// empty list when the file has no rows.
+pub fn load_data_rows(path: &Path) -> Result<Vec<DataRow>, RunError> {
+    let text =
+        std::fs::read_to_string(path).map_err(|error| RunError::Other(error.into()))?;
+    // Excel's "CSV UTF-8" starts with a BOM; strip it so the first column
+    // name survives.
+    let text = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
+    if path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+    {
+        let value: serde_json::Value =
+            serde_json::from_str(&text).map_err(|error| RunError::Other(error.into()))?;
+        let rows = value
+            .as_array()
+            .ok_or_else(|| RunError::Other(anyhow::anyhow!("the data file must hold an array of objects")))?;
+        Ok(rows
+            .iter()
+            .map(|row| {
+                row.as_object()
+                    .map(|object| {
+                        object
+                            .iter()
+                            .map(|(key, value)| {
+                                let value = match value {
+                                    serde_json::Value::String(text) => text.clone(),
+                                    other => other.to_string(),
+                                };
+                                (key.clone(), value)
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            })
+            .collect())
+    } else {
+        Ok(parse_csv_rows(&text)
+            .map_err(|error| RunError::Other(anyhow::anyhow!("{error}")))?
+            .into_iter()
+            .map(|row| {
+                row.into_iter()
+                    .map(|(key, value)| (key.to_string(), value.to_string()))
+                    .collect()
+            })
+            .collect())
+    }
+}
+
+/// Splits CSV text into rows of field values: the first row is the header.
+/// Quoted fields may hold commas, escaped quotes (`""`, peeked ahead like
+/// RFC 4180) and newlines; blank lines are skipped.
+fn parse_csv_rows(text: &str) -> Result<Vec<Vec<(String, String)>>, String> {
+    // A BOM would otherwise ride into the first column name.
+    let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
+    let mut fields: Vec<Vec<String>> = Vec::new();
+    let mut field = String::new();
+    let mut row: Vec<String> = Vec::new();
+    let mut quoted = false;
+    let mut at_field_start = true;
+    let mut chars = text.chars().peekable();
+    while let Some(character) = chars.next() {
+        if quoted {
+            if character == '"' {
+                // Peek: a doubled quote is a literal quote inside the field;
+                // a lone one closes it.
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                    field.push('"');
+                } else {
+                    quoted = false;
+                }
+            } else {
+                field.push(character);
+            }
+        } else {
+            match character {
+                '"' if at_field_start => quoted = true,
+                ',' => {
+                    row.push(std::mem::take(&mut field));
+                    at_field_start = true;
+                }
+                '\r' => {}
+                '\n' => {
+                    // A row of all-empty values is a blank line; the row
+                    // buffer is drained either way so the next line starts
+                    // clean.
+                    row.push(std::mem::take(&mut field));
+                    let finished = std::mem::take(&mut row);
+                    if finished.iter().any(|value| !value.is_empty()) {
+                        fields.push(finished);
+                    }
+                    at_field_start = true;
+                }
+                other => {
+                    field.push(other);
+                    at_field_start = false;
+                }
+            }
+        }
+    }
+    if quoted {
+        return Err("unterminated quoted field in the CSV data file".to_string());
+    }
+    if !field.is_empty() || !row.is_empty() {
+        row.push(std::mem::take(&mut field));
+        fields.push(std::mem::take(&mut row));
+    }
+    let mut rows = fields.into_iter();
+    let Some(header) = rows.next() else {
+        return Ok(Vec::new());
+    };
+    Ok(rows
+        .map(|values| {
+            header
+                .iter()
+                .enumerate()
+                .filter(|(index, name)| !name.trim().is_empty() && *index < values.len())
+                .map(|(index, name)| (name.trim().to_string(), values[index].clone()))
+                .collect()
+        })
+        .collect())
 }
 
 pub fn run_path(path: &Path, options: &RunOptions) -> Result<RunSummary, RunError> {
@@ -249,57 +389,98 @@ pub fn run_path(path: &Path, options: &RunOptions) -> Result<RunSummary, RunErro
         // A single .bru outside a collection still runs.
         let text = std::fs::read_to_string(path).map_err(|error| RunError::Other(error.into()))?;
         let request = crate::bru::parse_request(&text);
+        let data_rows = match &options.data_file {
+            Some(file) => load_data_rows(file)?,
+            None => Vec::new(),
+        };
+        let iterations = options.iterations.max(1) as usize;
+        let row_count = data_rows.len().max(1);
         let mut runtime = Vars::new();
-        let run = execute_request(
-            &collection,
-            path,
-            &request,
-            options.environment.as_deref(),
-            &options.env_overrides,
-            options,
-            &mut runtime,
-        );
+        let mut runs = Vec::new();
+        for pass in 0..iterations {
+            for row_index in 0..row_count {
+                if batch_cancelled(options) {
+                    break;
+                }
+                let data = data_rows
+                    .get(row_index)
+                    .cloned()
+                    .unwrap_or_default();
+                let run = execute_request(
+                    &collection,
+                    path,
+                    &request,
+                    options.environment.as_deref(),
+                    &options.env_overrides,
+                    options,
+                    &mut runtime,
+                    &data,
+                    (pass * row_count + row_index + 1) as u32,
+                );
+                runs.push(run);
+            }
+        }
         return Ok(RunSummary {
             collection: collection.name().to_string(),
             environment: options.environment.clone(),
-            runs: vec![run],
+            runs,
             duration_ms: 0,
             cancelled: false,
         });
     }
 
+    let data_rows = match &options.data_file {
+        Some(file) => load_data_rows(file)?,
+        None => Vec::new(),
+    };
+    let iterations = options.iterations.max(1) as usize;
+    let row_count = data_rows.len().max(1);
     let started = Instant::now();
     let mut runtime = Vars::new();
     let mut runs = Vec::new();
     let mut first = true;
-    for item in targets {
-        let Some(request) = &item.request else {
-            continue;
-        };
-        if batch_cancelled(options) {
-            runs.push(cancelled_run(item, request));
-            continue;
-        }
-        if options.tests_only && !has_executable_tests(&collection, item, request) {
-            continue;
-        }
-        if !first && options.delay_ms > 0 {
-            std::thread::sleep(std::time::Duration::from_millis(options.delay_ms));
-        }
-        first = false;
-        let run = execute_request(
-            &collection,
-            &item.path,
-            request,
-            options.environment.as_deref(),
-            &options.env_overrides,
-            options,
-            &mut runtime,
-        );
-        let stop = options.bail && !run.success;
-        runs.push(run);
-        if stop {
-            break;
+    let mut passed_runs = 0u32;
+    'passes: for _pass in 0..iterations {
+        for row_index in 0..row_count {
+            let data = data_rows
+                .get(row_index)
+                .cloned()
+                .unwrap_or_default();
+            passed_runs += 1;
+            for item in &targets {
+                let Some(request) = &item.request else {
+                    continue;
+                };
+                // A cancel ends the whole batch: the remaining iterations and
+                // data rows are not listed as placeholders.
+                if batch_cancelled(options) {
+                    runs.push(cancelled_run(item, request, passed_runs));
+                    break 'passes;
+                }
+                if options.tests_only && !has_executable_tests(&collection, item, request) {
+                    continue;
+                }
+                if !first && options.delay_ms > 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(options.delay_ms));
+                }
+                first = false;
+                let run = execute_request(
+                    &collection,
+                    &item.path,
+                    request,
+                    options.environment.as_deref(),
+                    &options.env_overrides,
+                    options,
+                    &mut runtime,
+                    &data,
+                    passed_runs,
+                );
+                let stop = options.bail && !run.success;
+                runs.push(run);
+                if stop {
+                    break 'passes;
+                }
+            }
         }
     }
     Ok(RunSummary {
@@ -329,6 +510,8 @@ pub fn run_single(
         overrides,
         options,
         &mut runtime,
+        &[],
+        0,
     )
 }
 
@@ -368,6 +551,8 @@ fn execute_request(
     overrides: &[(String, String)],
     options: &RunOptions,
     runtime: &mut Vars,
+    data: &[(String, String)],
+    iteration: u32,
 ) -> RequestRun {
     let mut run = RequestRun {
         name: request.name.clone(),
@@ -388,10 +573,11 @@ fn execute_request(
         sent_headers: Vec::new(),
         sent_body: String::new(),
         events: Vec::new(),
+        iteration,
     };
     let env = environment.and_then(|name| collection.environment(name));
     let chain = collection.defaults_for(path);
-    let mut vars = build_vars(collection, &chain, request, env, overrides, runtime);
+    let mut vars = build_vars(collection, &chain, request, env, overrides, data, runtime);
 
     // Pre-request scripts run against an interpolated view of the request, and can change it.
     let mut script_req = ScriptRequest {
@@ -629,6 +815,7 @@ pub(crate) fn build_vars(
     request: &Request,
     env: Option<&crate::model::Environment>,
     overrides: &[(String, String)],
+    data: &[(String, String)],
     runtime: &Vars,
 ) -> Vars {
     let mut vars = Vars::new();
@@ -638,6 +825,11 @@ pub(crate) fn build_vars(
     }
     if let Some(env) = env {
         vars.merge_kv(&env.vars);
+    }
+    // A data-driven run's row beats the environment but loses to the
+    // request's own vars and the run overrides.
+    for (key, value) in data {
+        vars.insert(key.clone(), value.clone());
     }
     vars.merge_kv(&request.vars_pre);
     for (key, value) in overrides {
@@ -1448,5 +1640,36 @@ fn resolve_value_expression(
         resolve_response_value(trimmed, response, json)
     } else {
         Some(expression)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_csv_escapes_and_quoted_newlines() {
+        let rows = parse_csv_rows("name,note\nalice,\"line1\nline2\"\nbob,\"say \"\"hi\"\"\"\r\n").unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0][0], ("name".to_string(), "alice".to_string()));
+        assert_eq!(rows[0][1], ("note".to_string(), "line1\nline2".to_string()));
+        assert_eq!(rows[1][1], ("note".to_string(), "say \"hi\"".to_string()));
+    }
+
+    #[test]
+    fn parses_csv_without_trailing_newline_and_skips_blank_rows() {
+        let rows = parse_csv_rows("a,b\n\n1,2").unwrap();
+        assert_eq!(rows, vec![vec![("a".to_string(), "1".to_string()), ("b".to_string(), "2".to_string())]]);
+    }
+
+    #[test]
+    fn strips_the_bom_from_the_first_column() {
+        let rows = parse_csv_rows("\u{FEFF}id,val\n7,x\n").unwrap();
+        assert_eq!(rows[0][0].0, "id");
+    }
+
+    #[test]
+    fn rejects_unterminated_quotes() {
+        assert!(parse_csv_rows("a,b\n\"oops\n1,2\n").is_err());
     }
 }

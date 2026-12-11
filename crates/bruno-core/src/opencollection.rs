@@ -1830,7 +1830,10 @@ pub fn parse_environment(fallback_name: &str, text: &str) -> Environment {
         for entry in rows(list_at(root, "variables")) {
             let name = string_at(entry, "name");
             if bool_at(entry, "secret") == Some(true) {
-                env.secrets.push(name);
+                env.secrets.push(crate::model::SecretVar {
+                    name,
+                    enabled: bool_at(entry, "disabled") != Some(true),
+                });
                 continue;
             }
             let mut row = key_value(
@@ -1919,12 +1922,17 @@ pub fn write_environment(environment: &Environment) -> String {
         items.push(Value::Mapping(entry));
     }
     for secret in &environment.secrets {
-        if used.contains(secret) {
+        if used.contains(&secret.name) {
             continue;
         }
-        let mut entry = raw_by_name(secret).unwrap_or_default();
-        set_str(&mut entry, "name", secret);
+        let mut entry = raw_by_name(&secret.name).unwrap_or_default();
+        set_str(&mut entry, "name", &secret.name);
         entry.insert("secret".into(), Value::Bool(true));
+        if secret.enabled {
+            entry.remove("disabled");
+        } else {
+            entry.insert("disabled".into(), Value::Bool(true));
+        }
         entry.remove("value");
         items.push(Value::Mapping(entry));
     }
@@ -2157,12 +2165,24 @@ variables:
         assert_eq!(environment.name, "Local");
         assert_eq!(environment.vars.len(), 2);
         assert_eq!(environment.vars[1].kind.as_deref(), Some("number"));
-        assert_eq!(environment.secrets, vec!["token"]);
+        assert_eq!(
+            environment.secrets,
+            vec![crate::model::SecretVar {
+                name: "token".to_string(),
+                enabled: true
+            }]
+        );
         let written = write_environment(&environment);
         assert!(written.contains("secret: true"));
         let again = parse_environment("Local", &written);
         assert_eq!(again.vars.len(), 2);
-        assert_eq!(again.secrets, vec!["token"]);
+        assert_eq!(
+            again.secrets,
+            vec![crate::model::SecretVar {
+                name: "token".to_string(),
+                enabled: true
+            }]
+        );
     }
 
     #[test]

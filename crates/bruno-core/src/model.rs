@@ -523,6 +523,16 @@ impl Default for CollectionConfig {
     }
 }
 
+/// One entry of an environment's `vars:secret` list: a variable whose value
+/// the official app masks. The value itself lives in the `vars` section like
+/// any other variable; the list only marks which names are secret.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecretVar {
+    pub name: String,
+    #[serde(default)]
+    pub enabled: bool,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Environment {
     pub name: String,
@@ -531,7 +541,7 @@ pub struct Environment {
     #[serde(default)]
     pub vars: Vec<KeyValue>,
     #[serde(default)]
-    pub secrets: Vec<String>,
+    pub secrets: Vec<SecretVar>,
     /// The original environment `.yml` document, as in [Request::extra_yml].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra_yml: Option<serde_yaml::Value>,

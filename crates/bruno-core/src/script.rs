@@ -62,6 +62,7 @@ struct Input<'a> {
     req: &'a ScriptRequest,
     res: Option<&'a ScriptResponse>,
     vars: HashMap<String, String>,
+    process_env: HashMap<String, String>,
     cwd: String,
 }
 
@@ -98,10 +99,17 @@ pub fn run(
     if script.trim().is_empty() {
         return Ok(ScriptOutcome::default());
     }
+    // The script's `process.env`: the real environment with the collection's
+    // `.env` pairs winning — the same snapshot interpolation uses.
+    let mut process_env: HashMap<String, String> = std::env::vars().collect();
+    for (key, value) in crate::vars::dotenv_snapshot() {
+        process_env.insert(key, value);
+    }
     let input = Input {
         req: request,
         res: response,
         vars: vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+        process_env,
         cwd: cwd.to_string(),
     };
     let input_json = serde_json::to_string(&input)?;
@@ -171,6 +179,7 @@ globalThis.__bruno_out = {
     for (const [k, v] of rows) o[k] = v;
     return o;
   };
+  globalThis.process = { env: Object.assign({}, input.process_env) };
   const findHeader = (rows, name) => {
     const lower = name.toLowerCase();
     for (const [k, v] of rows) if (k.toLowerCase() === lower) return v;

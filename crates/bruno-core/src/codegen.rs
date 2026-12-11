@@ -159,7 +159,7 @@ impl Snippet {
         let chain = collection.defaults_for(path);
         let env = environment.and_then(|name| collection.environment(name));
         let runtime = Vars::new();
-        let vars = build_vars(collection, &chain, request, env, &[], &runtime);
+        let vars = build_vars(collection, &chain, request, env, &[], &[], &runtime);
         // With interpolation off, an empty variable set leaves every `{{var}}`
         // placeholder as typed.
         let empty = Vars::new();

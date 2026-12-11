@@ -41,6 +41,8 @@ impl BrunoApp {
             Ok(collection) => {
                 let root = collection.root.clone();
                 let name = collection.name().to_string();
+                // The collection's `.env*` files feed `{{process.env.NAME}}`.
+                bruno_core::vars::set_dotenv(bruno_core::dotenv::load_dotenv_files(&root));
                 let first = all_requests(&collection)
                     .first()
                     .map(|item| item.path.clone());
@@ -89,6 +91,7 @@ impl BrunoApp {
         };
         match load_collection(&root) {
             Ok(collection) => {
+                bruno_core::vars::set_dotenv(bruno_core::dotenv::load_dotenv_files(&root));
                 self.collection = Some(collection);
                 self.env_index = self.env_index.min(
                     self.collection

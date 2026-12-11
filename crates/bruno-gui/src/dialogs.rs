@@ -152,6 +152,7 @@ impl BrunoApp {
         self.git_dialog(ui);
         self.preferences_dialog(ui);
         self.generate_code_dialog(ui);
+        self.run_config_dialog(ui);
     }
 
     /// Opens the Generate Code dialog for `path`, using the editor's unsaved

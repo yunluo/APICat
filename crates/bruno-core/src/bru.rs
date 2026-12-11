@@ -589,7 +589,22 @@ pub fn parse_environment(name: &str, text: &str) -> Environment {
         env.vars = entries_to_kv(&vars.entries);
     }
     if let Some(secrets) = doc.section("vars:secret") {
-        env.secrets = secrets.list.clone();
+        // A `~name` entry in the list marks a disabled secret, as in the
+        // official format.
+        env.secrets = secrets
+            .list
+            .iter()
+            .map(|name| {
+                let (enabled, name) = match name.strip_prefix('~') {
+                    Some(rest) => (false, rest),
+                    None => (true, name.as_str()),
+                };
+                crate::model::SecretVar {
+                    name: name.trim().to_string(),
+                    enabled,
+                }
+            })
+            .collect();
     }
     env
 }
@@ -803,11 +818,17 @@ pub fn write_environment(env: &Environment) -> String {
     }
     out.push_str("}\n");
     if !env.secrets.is_empty() {
-        out.push_str("\nvars:secret [\n");
-        for secret in &env.secrets {
-            out.push_str(&format!("  {}\n", secret));
-        }
-        out.push_str("]\n");
+        // The official serializer joins the names with commas and no trailing
+        // one, so match it byte for byte.
+        let entries: Vec<String> = env
+            .secrets
+            .iter()
+            .map(|secret| {
+                let prefix = if secret.enabled { "" } else { "~" };
+                format!("  {}{}", prefix, secret.name)
+            })
+            .collect();
+        out.push_str(&format!("\nvars:secret [\n{}\n]\n", entries.join(",\n")));
     }
     out
 }
@@ -1116,6 +1137,44 @@ auth:oauth2 {
         assert_eq!(env.name, "Local");
         assert_eq!(env.vars[0].value, "http://localhost");
         assert_eq!(env.vars[1].kind.as_deref(), Some("number"));
-        assert_eq!(env.secrets, vec!["token", "password"]);
+        assert_eq!(
+            env.secrets,
+            vec![
+                crate::model::SecretVar {
+                    name: "token".to_string(),
+                    enabled: true
+                },
+                crate::model::SecretVar {
+                    name: "password".to_string(),
+                    enabled: true
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn keeps_disabled_secrets_and_their_values() {
+        let env = parse_environment(
+            "Local",
+            "vars {\n  token: abc\n  ~old: xyz\n}\nvars:secret [\n  token,\n  ~old\n]\n",
+        );
+        assert_eq!(
+            env.secrets,
+            vec![
+                crate::model::SecretVar {
+                    name: "token".to_string(),
+                    enabled: true
+                },
+                crate::model::SecretVar {
+                    name: "old".to_string(),
+                    enabled: false
+                },
+            ]
+        );
+        assert!(env.vars.iter().any(|row| row.key == "token" && row.enabled));
+        assert!(!env.vars.iter().any(|row| row.key == "old" && row.enabled));
+        let written = write_environment(&env);
+        assert!(written.contains("vars:secret [\n  token,\n  ~old\n]"));
+        assert!(written.contains("~old: xyz"));
     }
 }

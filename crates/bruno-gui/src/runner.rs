@@ -4,12 +4,39 @@ use super::*;
 use crate::request::method_color;
 
 impl BrunoApp {
-    pub(crate) fn start_runner(&mut self, target: PathBuf, label: String, waker: Waker) {
+    /// Opens the run dialog for a target, as the official runner does before
+    /// it starts.
+    pub(crate) fn open_run_config(&mut self, ui: &mut Ui<'_>, target: PathBuf, label: String) {
         if self.runner.as_ref().is_some_and(|runner| runner.running) {
             self.set_status("A run is already in progress", true);
             return;
         }
-        let environment = self.environment.clone();
+        self.run_config = Some(RunConfigState {
+            target,
+            label,
+            env_index: self.env_index,
+            iterations: "1".to_string(),
+            delay_ms: "0".to_string(),
+            data_file: None,
+        });
+        ui.open_dialog("run-config");
+    }
+
+    pub(crate) fn start_runner(
+        &mut self,
+        target: PathBuf,
+        label: String,
+        config: RunConfig,
+        waker: Waker,
+    ) {
+        if self.runner.as_ref().is_some_and(|runner| runner.running) {
+            self.set_status("A run is already in progress", true);
+            return;
+        }
+        let environment = config.environment.clone();
+        let iterations = config.iterations;
+        let delay_ms = config.delay_ms;
+        let data_file = config.data_file.clone();
         let cancel_flag = Arc::new(AtomicBool::new(false));
         self.runner = Some(RunnerState {
             target: target.clone(),
@@ -19,6 +46,7 @@ impl BrunoApp {
             cancel_flag: Some(Arc::clone(&cancel_flag)),
             summary: None,
             error: None,
+            config,
         });
         self.runner_active = true;
         self.env_editor_active = false;
@@ -29,6 +57,9 @@ impl BrunoApp {
             let options = RunOptions {
                 environment: environment.clone(),
                 cancel: Some(cancel_flag),
+                iterations,
+                delay_ms,
+                data_file,
                 ..RunOptions::default()
             };
             let result = run_path(&target, &options).map_err(|error| error.to_string());
@@ -72,6 +103,167 @@ impl BrunoApp {
 }
 
 impl BrunoApp {
+    /// The dialog behind the Run actions: environment, iterations, the delay
+    /// between requests and an optional CSV or JSON data file.
+    pub(crate) fn run_config_dialog(&mut self, ui: &mut Ui<'_>) {
+        if !ui.is_dialog_open("run-config") {
+            return;
+        }
+        // Esc or a click on the scrim discards the draft as well.
+        if ui.dialog_dismissed("run-config") {
+            self.run_config = None;
+            return;
+        }
+        let environments: Vec<String> = self
+            .collection
+            .as_ref()
+            .map(|collection| {
+                collection
+                    .environments
+                    .iter()
+                    .map(|env| env.name.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut start = false;
+        let mut cancel = false;
+        let Some(state) = self.run_config.as_mut() else {
+            return;
+        };
+        ui.dialog("run-config")
+            .title(tr("Run collection"))
+            .children(|ui| {
+                ui.text(state.label.clone()).muted().text_sm();
+                // The environment, a dropdown like the toolbar's.
+                let label = state
+                    .env_index
+                    .checked_sub(1)
+                    .and_then(|index| environments.get(index))
+                    .cloned()
+                    .unwrap_or_else(|| tr("No environment").to_string());
+                ui.text(tr("Environment")).text_sm().muted();
+                let env_trigger = ui.button(label).outline().small().response();
+                ui.dropdown_menu(&env_trigger).children(|ui| {
+                    if ui.menu_item(tr("No environment")).clicked() {
+                        state.env_index = 0;
+                    }
+                    for (index, name) in environments.iter().enumerate() {
+                        if ui.menu_item(name.clone()).clicked() {
+                            state.env_index = index + 1;
+                        }
+                    }
+                });
+                ui.row().gap(8).children(|ui| {
+                    ui.column().gap(4).children(|ui| {
+                        ui.text(tr("Iterations")).text_sm().muted();
+                        ui.text_input(&mut state.iterations).w(120.0);
+                    });
+                    ui.column().gap(4).children(|ui| {
+                        ui.text(tr("Delay between requests (ms)")).text_sm().muted();
+                        ui.text_input(&mut state.delay_ms).w(160.0);
+                    });
+                });
+                ui.text(tr("Data file")).text_sm().muted();
+                ui.row().gap(8).items_center().children(|ui| {
+                    if ui
+                        .button(tr("Choose file..."))
+                        .small()
+                        .outline()
+                        .clicked()
+                    {
+                        ui.show_file_dialog(
+                            "run-data-file",
+                            FileDialog::open_file()
+                                .title("Choose a data file")
+                                .filter("Data file", &["csv", "json"]),
+                        );
+                    }
+                    if let Some(file) = &state.data_file {
+                        let name = file
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .unwrap_or("");
+                        ui.text(name).text_sm().truncate();
+                        if ui
+                            .button("")
+                            .icon(IconName::Close)
+                            .icon_only()
+                            .ghost()
+                            .small()
+                            .tooltip(tr("Remove"))
+                            .clicked()
+                        {
+                            state.data_file = None;
+                        }
+                    }
+                });
+                ui.row().justify_end().gap(8).children(|ui| {
+                    if ui.button(tr("Cancel")).outline().clicked() {
+                        cancel = true;
+                    }
+                    if ui.button(tr("Run")).primary().icon(IconName::Play).clicked() {
+                        start = true;
+                    }
+                });
+            });
+        if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("run-data-file") {
+            if let Some(state) = self.run_config.as_mut() {
+                state.data_file = paths.first().cloned();
+            }
+        }
+        if cancel {
+            self.run_config = None;
+            ui.close_dialog("run-config");
+        }
+        if start {
+            self.launch_run(ui);
+            ui.close_dialog("run-config");
+        }
+    }
+
+    /// Validates the dialog's draft and starts the run.
+    fn launch_run(&mut self, ui: &mut Ui<'_>) {
+        let Some(state) = self.run_config.take() else {
+            return;
+        };
+        let iterations = match state.iterations.trim().parse::<u32>() {
+            Ok(count) if count > 0 => count,
+            _ => {
+                if !state.iterations.trim().is_empty() {
+                    self.set_status("Invalid iteration count; running once", true);
+                }
+                1
+            }
+        };
+        let delay_ms = match state.delay_ms.trim().parse::<u64>() {
+            Ok(delay) => delay,
+            _ => {
+                if !state.delay_ms.trim().is_empty() {
+                    self.set_status("Invalid delay; running without pauses", true);
+                }
+                0
+            }
+        };
+        let environment = state
+            .env_index
+            .checked_sub(1)
+            .and_then(|index| {
+                self.collection
+                    .as_ref()?
+                    .environments
+                    .get(index)
+                    .map(|env| env.name.clone())
+            });
+        let config = RunConfig {
+            environment,
+            iterations,
+            delay_ms,
+            data_file: state.data_file.clone(),
+        };
+        let waker = ui.waker();
+        self.start_runner(state.target, state.label, config, waker);
+    }
+
     /// The Runner tab: summary and per-request results of a run.
     pub(crate) fn runner_panel(&mut self, ui: &mut Ui<'_>) {
         let t = ui.theme();
@@ -107,6 +299,7 @@ impl BrunoApp {
                 });
             }
             if let Some(summary) = &runner.summary {
+                let iterated = summary.runs.iter().any(|run| run.iteration > 1);
                 ui.row()
                     .w_fill()
                     .px(10)
@@ -157,6 +350,13 @@ impl BrunoApp {
                             .rounded(t.radius_sm)
                             .hover(|style| style.bg(t.muted))
                             .children(|ui| {
+                                if iterated {
+                                    ui.text(format_args!("#{}", run.iteration))
+                                        .text_sm()
+                                        .mono()
+                                        .text_color(t.muted_foreground)
+                                        .w(34.0);
+                                }
                                 ui.text(run.method.clone())
                                     .text_sm()
                                     .mono()
@@ -229,8 +429,9 @@ impl BrunoApp {
             if let Some(runner) = self.runner.as_ref() {
                 let target = runner.target.clone();
                 let label = runner.label.clone();
+                let config = runner.config.clone();
                 let waker = ui.waker();
-                self.start_runner(target, label, waker);
+                self.start_runner(target, label, config, waker);
             }
         }
         let _ = running;

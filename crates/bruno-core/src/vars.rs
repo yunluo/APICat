@@ -1,11 +1,40 @@
 //! Variable scopes and {{variable}} interpolation.
 
 use std::collections::HashMap;
+use std::sync::{OnceLock, RwLock};
 
 use chrono::Utc;
 use uuid::Uuid;
 
 use crate::model::KeyValue;
+
+/// The pairs of the collection's `.env*` files, consulted before the real
+/// process environment when `{{process.env.NAME}}` is resolved. The desktop
+/// app fills this when a collection opens.
+static DOTENV: OnceLock<RwLock<HashMap<String, String>>> = OnceLock::new();
+
+/// Replaces the `.env` pairs behind `{{process.env.NAME}}`.
+pub fn set_dotenv(values: HashMap<String, String>) {
+    let cell = DOTENV.get_or_init(|| RwLock::new(HashMap::new()));
+    if let Ok(mut slot) = cell.write() {
+        *slot = values;
+    }
+}
+
+fn dotenv_value(key: &str) -> Option<String> {
+    let cell = DOTENV.get_or_init(|| RwLock::new(HashMap::new()));
+    cell.read().ok().and_then(|slot| slot.get(key).cloned())
+}
+
+/// A copy of the `.env` pairs, for consumers that need the whole set — the
+/// script runtime's `process.env`, so scripts and interpolation share one
+/// source instead of re-reading the files per script.
+pub fn dotenv_snapshot() -> HashMap<String, String> {
+    let cell = DOTENV.get_or_init(|| RwLock::new(HashMap::new()));
+    cell.read()
+        .map(|slot| slot.clone())
+        .unwrap_or_default()
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct Vars {
@@ -52,7 +81,7 @@ impl Vars {
     fn resolve_one(&self, name: &str) -> Option<String> {
         let name = name.trim();
         if let Some(env_name) = name.strip_prefix("process.env.") {
-            return std::env::var(env_name).ok();
+            return dotenv_value(env_name).or_else(|| std::env::var(env_name).ok());
         }
         if let Some(value) = self.values.get(name) {
             return Some(value.clone());
@@ -172,5 +201,19 @@ mod tests {
         let vars = Vars::new();
         let value = interpolate("{{process.env.PATH}}", &vars);
         assert!(!value.starts_with("{{"));
+    }
+
+    #[test]
+    fn dotenv_pairs_feed_process_env_before_the_system() {
+        let mut values = HashMap::new();
+        values.insert("BRUNO_DOTENV_TEST".to_string(), "from .env".to_string());
+        set_dotenv(values);
+        let vars = Vars::new();
+        assert_eq!(
+            interpolate("{{process.env.BRUNO_DOTENV_TEST}}", &vars),
+            "from .env"
+        );
+        // Leave the global table empty for the other tests.
+        set_dotenv(HashMap::new());
     }
 }

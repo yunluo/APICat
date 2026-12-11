@@ -1,7 +1,7 @@
 # Bruno Rust 版功能对照清单
 
-> 对照基准：官方 Bruno 2.0.0（`packages/bruno-app`、`packages/bruno-cli`）
-> 当前实现：Rust 工作区 0.1.15
+> 对照基准：官方 Bruno 2.x（`D:\DOWNLOAD\Compressed\bruno-main`，2026-12 快照，`packages/bruno-app`）
+> 当前实现：Rust 工作区 0.1.22（2026-12-11 更新：secret 变量编辑、.env 加载、编辑器查找、Toast、Runner 配置与数据驱动）
 > 图例：✅ 已对齐　🟡 可用但与官方有差距　❌ 未实现　⚪ 商业/暂不考虑
 > 复杂度：S ≈ 1 天内　M ≈ 1–3 天　L ≈ 1 周以上（单人估算，含测试）
 
@@ -10,35 +10,36 @@
 | 功能 | 官方 | 当前 | 状态 | 复杂度 |
 |---|---|---|---|---|
 | 无边框窗口 + 自定义标题栏 | ✅ | 原生窗口装饰 + 应用内菜单栏 | 🟡 | M |
-| 多请求标签页（打开/关闭/固定/脏标记/右键菜单） | ✅ | 单编辑器，无标签页 | ❌ | M |
-| 请求/响应布局（默认左右，可切上下，可折叠） | ✅ | 仅上下可调分栏 | 🟡 | S |
-| 左侧集合栏（树、搜索、折叠、最近集合） | ✅ | 基础树 + 搜索 + 折叠，最近集合在欢迎页 | 🟡 | S |
-| 集合/请求拖拽排序与移动 | ✅ | ✅ 请求/文件夹拖入文件夹或拖回根节点，同层拖动排序 | ✅ | M |
+| 多请求标签页 | ✅ | ✅ 多开、脏标记关闭确认、右键 Close/Close others/Close all、Ctrl+Tab 切换、"···"溢出菜单；无固定（pin） | 🟡 | S |
+| 请求/响应布局（左右/上下、可折叠） | ✅ | ✅ 左右可切换（偏好设置 + 状态栏按钮），分栏宽度可调 | ✅ | S |
+| 左侧集合栏（树、搜索、折叠） | ✅ | ✅ | ✅ | — |
+| 集合/请求拖拽排序与移动 | ✅ | ✅ 拖入文件夹/拖回根节点/同层排序/插到请求前后 | ✅ | — |
 | 多选与批量操作 | ✅ | 无 | ❌ | M |
-| 右键菜单（集合/文件夹/请求/标签） | ✅ | ✅ 打开/运行/克隆/复制/粘贴/重命名/复制 URL/在文件夹中显示/设置/删除；行尾 `⋮` 悬浮该行时显示 | ✅ | S |
-| 状态栏（环境、布局、缩放、通知） | ✅ | 简单状态文本 | 🟡 | S |
+| 右键菜单（集合/文件夹/请求/标签） | ✅ | ✅ 完整（打开/运行/克隆/复制/粘贴/重命名/复制 URL/在文件夹中显示/设置/删除）+ 行尾 `⋮` 菜单（打开后保持，不随鼠标移开消失） | ✅ | — |
+| 状态栏（环境、缩放、通知） | ✅ | 🟡 状态文本 + 请求计数/布局切换/版本号 | 🟡 | S |
 | 命令面板（Ctrl+K） | ✅ | 无 | ❌ | M |
-| 快捷键体系 | ✅ | 仅 Ctrl+S、Ctrl+N | 🟡 | S |
-| 主题（亮/暗/跟随系统 + 强调色） | ✅ | ✅ 22 套内置主题（Light/Dark、Catppuccin、Gruvbox、Nord、Dracula、VS Code、Cyberdream、Monochrome、Pastel）+ 自定义与 VS Code 主题导入 | ✅ | — |
-| 字体、字号、行高、界面缩放 | ✅ | 默认值 | ❌ | S |
-| Toast 通知 | ✅ | 用状态栏代替 | 🟡 | S |
+| 快捷键体系 | ✅ | 🟡 8 个：保存/新建/发送/关标签/偏好/全局搜索/Ctrl+Tab±（偏好内只读清单）；不可自定义 | 🟡 | M |
+| 主题（亮/暗/系统 + 强调色） | ✅ | ✅ 22 套内置 + 自定义主题文件 + VS Code 主题导入 + 切换淡入 | ✅ | — |
+| 字体、字号、界面缩放 | ✅ | 🟡 字号滑条 12–16px；无字体族选择、无界面缩放 | 🟡 | S |
+| Toast 通知 | ✅ | ✅ 右下角通知（成功绿/错误红，自动消失），与状态栏并存 | ✅ | — |
 | 欢迎页 / 最近集合 | ✅ | ✅ | ✅ | — |
-| 偏好设置页面 | ✅ | 无 | ❌ | M |
-| 多语言 i18n | ✅ | 无 | ❌ | M |
+| 偏好设置页面 | ✅ | ✅ General（语言/启动行为/历史清空）、Themes、Display、Key bindings、About 五页 | ✅ | — |
+| 多语言 i18n | ✅ | ✅ English / 简体中文 / 繁體中文 / 跟随系统，切换实时生效 | ✅ | — |
 | 自动更新 | ✅ | 无 | ❌ | L |
-| 遥测/隐私开关 | ✅ | 无 | ❌ | S |
+| 遥测/隐私开关 | ✅ | 无遥测，也无开关界面 | 🟡 | S |
+| 开发者工具（Console/Network/Terminal/Performance） | ✅ Devtools | 无（脚本 console 日志在响应 Tests 面板显示） | ❌ | M |
 
 ## 二、协议与请求类型
 
 | 功能 | 官方 | 当前 | 状态 | 复杂度 |
 |---|---|---|---|---|
 | HTTP/1.1 | ✅ | ✅ reqwest | ✅ | — |
-| HTTP/2 | ✅ | ✅ 集合设置可选 auto / HTTP/1.1 / HTTP/2（h2 prior knowledge），兼容官方 `http.version` | ✅ | S |
+| HTTP/2 | ✅ | ✅ 集合设置可选 auto / HTTP/1.1 / HTTP/2，兼容官方 `http.version` | ✅ | — |
 | GraphQL（查询 + 变量） | ✅ | ✅ 基础 | 🟡 | S |
-| GraphQL Schema 内省 / 文档浏览器 | ✅ | 🟡 内省 + Schema 标签页浏览（标准精简内省查询；无点击插入/自动补全） | 🟡 | M |
+| GraphQL Schema 内省 / 文档浏览器 | ✅ | 🟡 自动内省 + 可搜索 Schema 标签页；无补全、无点击插入 | 🟡 | M |
 | gRPC（unary + streaming + proto） | ✅ | 无 | ❌ | L |
 | WebSocket | ✅ | 无 | ❌ | L |
-| SSE / EventSource | ✅ | ✅ 自动识别 `text/event-stream`，实时事件流 | ✅ | M |
+| SSE / EventSource | ✅ | ✅ 自动识别 `text/event-stream`，Events 标签页实时流 | ✅ | — |
 | SOAP / WSDL | ✅ 导入并请求 | 无 | ❌ | L |
 
 ## 三、请求编辑器
@@ -50,219 +51,166 @@
 | Path 参数表 | ✅ | ✅（`:name` 替换） | ✅ | — |
 | Headers 表 | ✅ | ✅ | ✅ | — |
 | Body 9 种模式 | ✅ | ✅ 全部 | ✅ | — |
+| 表格批量编辑（BulkEditor） | ✅ | ✅ Params/Headers 纯文本批量编辑模式 | ✅ | — |
 | GraphQL 变量 | ✅ | ✅ | ✅ | — |
-| 表单 / multipart / 文件体 | ✅ | 🟡 文本字段，无文件选择器与字段类型 | 🟡 | M |
-| Body 格式化/校验 | ✅ | 🟡 仅 JSON 格式化 | 🟡 | S |
+| 表单 / multipart / 文件体 | ✅ | 🟡 文件用 value 内 `@file(路径)` + `@contentType(...)` 注解发送，无文件选择器 chips | 🟡 | M |
+| Body 格式化/校验 | ✅ | 🟡 JSON Prettify | 🟡 | S |
 | Auth 标签 | ✅ | ✅ 12 种模式（含继承） | ✅ | — |
 | Vars 独立标签 | ✅ | 🟡 合并进 Scripts | 🟡 | S |
 | Script 标签（前置/后置） | ✅ | ✅ 合并显示 | 🟡 | S |
 | Assert 独立标签 | ✅ | 🟡 合并进 Tests | 🟡 | S |
 | Tests 标签 | ✅ | ✅ | ✅ | — |
-| Docs 标签 | ✅ Markdown + 预览 | ✅ Markdown 渲染预览（标题/列表/代码块/表格/引用/链接），右上角“编辑/预览”切换，与官方位置一致 | ✅ | — |
+| Docs 标签 | ✅ | ✅ Markdown 渲染/编辑切换 | ✅ | — |
+| 响应示例（ResponseExample） | ✅ 2.x | 无：每个请求可保存多个示例请求+响应对 | ❌ | M |
+| 临时请求（不落盘先发再存） | ✅ 2.x Transient | 无 | ❌ | M |
 | App 标签（2.0 应用预览） | ✅ | 无 | ❌ | L |
-| Settings 标签 | ✅ | ✅ 超时/重定向/TLS/URL 编码 | ✅ | — |
-| 请求标签/标签过滤 | ✅ | 🟡 模型有 `tags`，无 UI | 🟡 | S |
-| 请求级代理 / 客户端证书 | ✅ | 🟡 集合级已支持，请求级未实现 | 🟡 | M |
-| 代码编辑器（高亮/补全/折叠/查找） | ✅ CodeMirror | 🟡 语法高亮（请求体/脚本/测试/文档），无补全/折叠/查找 | 🟡 | M |
-| 请求克隆/重命名/删除 | ✅ | ✅ 请求与文件夹均可克隆、重命名、删除 | ✅ | M |
-| 发送/取消/超时 | ✅ | ✅ 发送、超时；单请求与 Runner 批量运行均可取消 | ✅ | S |
-| Cookie 管理 | ✅ | 🟡 集合级 Cookie 罐，可从设置查看/清除 | 🟡 | M |
+| Settings 标签 | ✅ | ✅ 超时/重定向/TLS/URL 编码 + tags 文本框 | ✅ | — |
+| 请求标签/标签过滤 | ✅ | 🟡 tags 逗号分隔文本框 + tab 圆点指示；无 chips/按标签筛选 | 🟡 | M |
+| 请求级代理 / 客户端证书 | ✅ | 🟡 集合级 ✅（Network 标签页），请求级无字段 | 🟡 | M |
+| 代码编辑器（补全/折叠/查找） | ✅ CodeMirror | 🟡 语法高亮 + 行号 + Ctrl+F 查找条（匹配计数/上下导航/当前行高亮）；无补全/折叠 | 🟡 | S |
+| 请求克隆/重命名/删除 | ✅ | ✅ 请求与文件夹均可 | ✅ | — |
+| 发送/取消/超时 | ✅ | ✅ 单请求与 Runner 均可取消 | ✅ | — |
+| Cookie 管理 | ✅ | 🟡 按集合持久化，集合设置 Network 页查看/清除 | 🟡 | S |
 
 ## 四、认证
 
 | 模式 | 官方 | 当前 | 状态 | 复杂度 |
 |---|---|---|---|---|
-| Inherit | ✅ | ✅ | ✅ | — |
-| None | ✅ | ✅ | ✅ | — |
-| Basic | ✅ | ✅ | ✅ | — |
-| Bearer | ✅ | ✅ | ✅ | — |
-| API Key（Header/Query） | ✅ | ✅ | ✅ | — |
-| Digest | ✅ | ✅ 401 质询重试 | ✅ | M |
-| NTLM | ✅ | ✅ NTLMv2 三次握手 | ✅ | M |
-| OAuth 1.0 | ✅ | ✅ HMAC-SHA1/SHA-256/PLAINTEXT（Header/Query/Body） | ✅ | M |
+| Inherit / None / Basic / Bearer / API Key | ✅ | ✅ | ✅ | — |
+| Digest | ✅ | ✅ 401 质询重试 | ✅ | — |
+| NTLM | ✅ | ✅ NTLMv2 三次握手 | ✅ | — |
+| OAuth 1.0 | ✅ | ✅ HMAC-SHA1/SHA-256/PLAINTEXT | ✅ | — |
 | OAuth 2.0（授权码/客户端凭证/隐式/密码） | ✅ | 🟡 客户端凭证 / 密码授权 | 🟡 | L |
-| AWS Signature v4 | ✅ | ✅ | ✅ | M |
-| WSSE | ✅ | ✅ | ✅ | S |
-| Akamai EdgeGrid | ✅ | ✅ 基础签名（nonce/时间戳可覆盖） | ✅ | S |
-| 集合/文件夹级认证 + 继承 | ✅ | ✅ 设置界面可编辑，内核解析继承 | ✅ | M |
-| OAuth2 令牌缓存/刷新 | ✅ | 🟡 进程内缓存（按 expires_in），无刷新令牌 | 🟡 | M |
-| 客户端证书 | ✅ | ✅ 集合级 PEM / PFX，按域名选择 | ✅ | M |
+| AWS Signature v4 / WSSE / Akamai EdgeGrid | ✅ | ✅ | ✅ | — |
+| 集合/文件夹级认证 + 继承 | ✅ | ✅ 设置界面可编辑，内核解析继承 | ✅ | — |
+| OAuth2 令牌缓存/刷新 | ✅ | 🟡 进程内缓存（expires_in），无刷新令牌 | 🟡 | M |
+| 客户端证书 | ✅ | ✅ 集合级 PEM / PFX 按域名选择 | ✅ | — |
 
 ## 五、响应查看
 
 | 功能 | 官方 | 当前 | 状态 | 复杂度 |
 |---|---|---|---|---|
 | 状态码 / 耗时 / 大小 | ✅ | ✅ | ✅ | — |
-| 响应体展示 | ✅ | ✅ 带边框面板 + 行号 + 语法高亮；JSON/HTML/XML/JavaScript/Raw/Hex/Base64 格式切换，源码/预览切换 | ✅ | — |
-| 语法高亮 / 折叠 | ✅ | 🟡 语法高亮（JSON/XML/JavaScript/Markdown），无折叠 | 🟡 | S |
-| 预览格式（JSON/HTML/XML/图片/PDF/Raw） | ✅ | 按需求取消响应体预览，只保留源码视图与格式切换 | ❌ | — |
-| 响应搜索/过滤 | ✅ | 无 | ❌ | S |
-| 复制 / 下载响应 | ✅ | 无 | ❌ | S |
+| 响应体展示（行号+高亮+格式切换） | ✅ | ✅ JSON/HTML/XML/JavaScript/Raw/Hex/Base64，源码视图 | ✅ | — |
+| 响应内搜索/过滤 | ✅ | ✅ 按行过滤 + 匹配计数 | ✅ | — |
+| 复制 / 下载响应 | ✅ | ✅ 复制 + 保存对话框下载 | ✅ | — |
+| JSON/XML 折叠 | ✅ | 无 | ❌ | M |
+| 预览格式（HTML/图片/PDF 渲染） | ✅ | 按需求取消，仅保留源码视图 | ❌ | — |
 | 响应 Headers 表 | ✅ | ✅ | ✅ | — |
-| Timeline（DNS/TCP/TLS/TTFB/下载） | ✅ | 无 | ❌ | M |
+| Timeline（DNS/TCP/TLS/TTFB 分解） | ✅ | 🟡 Timeline 标签页：方法/URL/状态/总耗时/大小 + 已发送 headers/body；无分阶段耗时 | 🟡 | M |
 | Tests / Assert 结果与日志 | ✅ | ✅ | ✅ | — |
 | 已发送请求预览 | ✅ | ✅ | ✅ | — |
-| Cookies 查看 | ✅ | 无 | ❌ | S |
-| 响应标签页结构 | ✅ Response/Headers/Timeline/Tests | Body/Headers/Tests/Request | 🟡 | S |
+| 响应 Cookies 查看 | ✅ | 无（集合设置里有 Cookie 罐管理） | ❌ | S |
+| 响应标签页结构 | ✅ | 🟡 Body/Headers/Timeline/Tests/Events/Schema vs 官方 Response/Headers/Timeline/Tests | 🟡 | S |
 
 ## 六、变量、脚本与测试
 
 | 功能 | 官方 | 当前 | 状态 | 复杂度 |
 |---|---|---|---|---|
-| 环境变量 | ✅ | ✅ 基础编辑 | 🟡 | S |
-| 密钥变量（secret） | ✅ | 🟡 模型有字段，无 UI | 🟡 | S |
-| 集合/文件夹变量 | ✅ | 🟡 内核支持，无界面 | 🟡 | M |
+| 环境变量 | ✅ | ✅ 编辑器（Variables 表格） | ✅ | — |
+| 密钥变量（secret） | ✅ | ✅ Secrets 页可增删改（值掩码 + 眼睛切换），内核解析/写出 `vars:secret`（`~` 为禁用，兼容官方格式） | ✅ | S |
+| 集合/文件夹变量 | ✅ | ✅ 设置对话框 Vars 页（pre/post） | ✅ | — |
+| 变量侧栏（跨 scope 查看/编辑） | ✅ 2.x VariablesSidebar | 无 | ❌ | M |
+| 单元格"设为变量"（Set as Variable） | ✅ 2.x | 无 | ❌ | S |
 | 运行时变量 `bru.setVar/getVar` | ✅ | ✅ | ✅ | — |
-| 前置脚本 | ✅ | ✅ | ✅ | — |
-| 后置脚本 | ✅ | ✅ | ✅ | — |
-| Tests（`test()`） | ✅ | ✅ | ✅ | — |
-| 断言（`.bru` asserts） | ✅ | ✅ | ✅ | — |
-| `expect` 断言 API | ✅ Chai 子集 | 🟡 基础子集 | 🟡 | S/M |
+| 前置/后置脚本、Tests、断言 | ✅ | ✅ | ✅ | — |
+| `expect` 断言 API | ✅ Chai 子集 | 🟡 基础子集 | 🟡 | S |
 | `console` 日志 | ✅ | ✅ | ✅ | — |
-| `require` 本地模块 / npm 包 | ✅ | 无 | ❌ | L |
+| `require` 本地模块 / npm 包 | ✅ | ❌ 显式抛错不支持 | ❌ | L |
 | Prompt 变量 `{{?name}}` | ✅ | 无 | ❌ | S |
-| `.env` / `process.env` | ✅ | 无 | ❌ | S |
-| 全局环境 | ✅ | 无 | ❌ | S |
-| 脚本沙箱/超时/权限 | ✅ | 🟡 独立线程与栈限制，无超时 | 🟡 | M |
-| Cookie Jar | ✅ | ✅ 按集合持久化（`.bruno/cookies.json`） | ✅ | M |
+| `.env` 文件加载 | ✅ | ✅ 集合根 `.env*` 打开时读入 `{{process.env.X}}` 与脚本 `process.env`；环境编辑器列出/创建文件 | ✅ | S |
+| 全局环境（global environment） | ✅ | 无 | ❌ | S |
+| 脚本沙箱/超时/权限 | ✅ | 🟡 独立线程与栈限制，无超时、无沙箱模式选项 | 🟡 | M |
+| JS 沙箱模式设置（safe/standard/developer） | ✅ 2.x SecuritySettings | 无 | ❌ | S |
+| Cookie Jar | ✅ | ✅ 按集合持久化（`.bruno/cookies.json`） | ✅ | — |
 
 ## 七、集合、文件夹与环境管理
 
 | 功能 | 官方 | 当前 | 状态 | 复杂度 |
 |---|---|---|---|---|
-| 打开/新建集合 | ✅ | ✅ | ✅ | — |
-| 集合树（集合/文件夹/请求） | ✅ | ✅ | ✅ | — |
+| 打开/新建集合 | ✅ | ✅ `.bru` 与 OpenCollection YAML 均可，新建可选格式 | ✅ | — |
+| 集合树 | ✅ | ✅ | ✅ | — |
 | 新建文件夹/请求 | ✅ | ✅ | ✅ | — |
-| 重命名/删除/克隆 | ✅ | 仅新建 | ❌ | M |
-| 拖拽排序/跨文件夹移动 | ✅ | 无 | ❌ | L |
-| 多选/批量删除/批量移动 | ✅ | 无 | ❌ | M |
-| 右键菜单 | ✅ | 无 | ❌ | S |
-| 集合设置（Overview/Auth/Headers/Vars/Script/Tests/Proxy/Client Cert/Protobuf/Docs/Settings） | ✅ | 🟡 Overview/Headers/Auth/Vars/Script/Tests/Docs/Network | 🟡 | L |
-| 文件夹设置（Auth/Headers/Vars/Script/Tests/Docs/Settings） | ✅ | 无 | ❌ | M |
-| 集合搜索/过滤 | ✅ | 🟡 侧栏简单过滤 | 🟡 | S |
-| 在终端中打开 | ✅ | 无（内置终端已移除） | ❌ | S |
-| 环境选择/编辑 | ✅ | ✅ 基础 | 🟡 | S |
+| 重命名/删除/克隆 | ✅ | ✅ 请求与文件夹均可，删除有确认对话框 | ✅ | — |
+| 拖拽排序/跨文件夹移动 | ✅ | ✅ | ✅ | — |
+| 右键菜单 | ✅ | ✅ | ✅ | — |
+| 集合设置（Overview/Auth/Headers/Vars/Script/Tests/Proxy/Cert/Protobuf/Docs） | ✅ | 🟡 Overview/Headers/Auth/Vars/Script/Tests/Docs/Network（代理/证书/Cookie/HTTP 版本合一）；无 Protobuf 段 | 🟡 | S |
+| 文件夹设置 | ✅ | ✅ 与集合共用（Overview/Headers/Auth/Vars/Script/Tests/Docs），Network 仅集合 | ✅ | — |
+| 集合搜索/过滤 | ✅ | ✅ 侧栏即时过滤 + 全局搜索模态框（跨请求搜名称/URL/头/体，点击打开） | ✅ | — |
+| 环境选择/编辑 | ✅ | ✅ | ✅ | — |
+| 在终端中打开 | ✅ | 无（内置终端已按需求移除） | ❌ | — |
 | 全局环境 | ✅ | 无 | ❌ | S |
 | 环境密钥/加密存储 | ✅ | 无 | ❌ | M |
-| 多集合/工作区 | ✅ | 单集合 | ❌ | M |
-| OpenCollection YAML 格式 | ✅ | ✅ 自动识别 `opencollection.yml`，请求/文件夹/集合配置/环境均可读写，保存保留未建模字段；新建集合可选 YAML | ✅ | L |
-| 集合格式迁移（.bru ↔ YAML） | ✅ | 无（打开哪种格式就按哪种保存） | ❌ | M |
+| 多集合/本地工作区（ManageWorkspace 重命名/删除） | ✅ 2.x | 单集合；最近集合可从欢迎页重开 | ❌ | M |
+| OpenCollection YAML 格式 | ✅ | ✅ 读写保留未建模字段 | ✅ | — |
+| 集合格式迁移（.bru ↔ YAML） | ✅ | 按需求不做 | ❌ | — |
 | `bruno.json` 元数据编辑 | ✅ | 🟡 保留但不可编辑 | 🟡 | S |
-| 集合级 headers/auth/scripts | ✅ | 🟡 内核支持，无界面 | 🟡 | M |
-| 集合迁移/版本升级 | ✅ | 无 | ❌ | M |
-| 生成集合文档 | ✅ | ✅ 从集合菜单导出 Markdown（集合/文件夹/请求方法、URL、文档） | ✅ | S |
+| 集合级 headers/auth/scripts | ✅ | ✅ 设置界面可编辑 | ✅ | — |
+| 生成集合文档 | ✅ | ✅ 导出 Markdown（集合/文件夹/请求） | ✅ | — |
 
 ## 八、GUI 运行器
 
 | 功能 | 官方 | 当前 | 状态 | 复杂度 |
 |---|---|---|---|---|
-| 运行集合/文件夹 | ✅ | 仅 CLI | ❌ | M |
-| 运行配置（环境/迭代/延迟/数据文件/标签） | ✅ | 无 | ❌ | M |
-| 结果树/筛选/重跑 | ✅ | 无 | ❌ | M |
-| Runner 时间线与历史交换 | ✅ | 无 | ❌ | M |
-| 停止/取消运行 | ✅ | 无 | ❌ | S |
-| 顺序/并行执行 | ✅ | 🟡 CLI 顺序 | 🟡 | M |
+| 运行集合/文件夹 | ✅ | ✅ 右键菜单直接运行，结果逐请求状态/失败数/耗时汇总 | ✅ | — |
+| 运行配置（环境/迭代/延迟/数据文件） | ✅ | ✅ 运行前对话框：环境下拉、迭代次数、请求间延迟、CSV/JSON 数据文件选择 | ✅ | M |
+| 结果树/筛选/单请求重跑 | ✅ | 🟡 平铺结果（数据驱动时按迭代编号）+ Run again（重复原配置）；无筛选、无单请求重跑 | 🟡 | M |
+| 停止/取消运行 | ✅ | ✅ Cancel 按钮 | ✅ | — |
+| CSV/JSON 数据驱动迭代 | ✅ | ✅ CSV（引号/转义/BOM）或 JSON 数组，每行注入变量跑一轮；总轮数 = 迭代次数 × 数据行数（官方选数据文件后以行数为准，此处为正交组合） | ✅ | M |
+| 顺序/并行执行 | ✅ | ✅ 顺序执行 | 🟡 | M |
 
 ## 九、CLI（`bru`）
 
-已实现：`run`、`list`、`init`、`info`、`history`；`run` 支持递归、环境、环境变量覆盖、JSON/JUnit 报告、insecure、tests-only、bail、delay、timeout。
+已按需求移除：不再提供独立 CLI 二进制（工作区仅 `bruno-core` + `bruno-gui`）。`bruno-core` 内保留 JSON/JUnit 报告生成与 RunOptions（delay/bail/insecure/timeout），供 Runner 与测试复用。
 
-| 官方能力 | 当前 | 状态 | 复杂度 |
-|---|---|---|---|
-| 目录/文件夹/单文件运行 | ✅ | ✅ | — |
-| `--env` / `--env-var` | ✅ | ✅ | — |
-| JSON / JUnit 报告 | ✅ | ✅ | — |
-| HTML 报告 | 无 | ❌ | M |
-| `--env-file` | 无 | ❌ | S |
-| `--global-env` / `--global-env-var` | 无 | ❌ | S |
-| `--tags` / `--exclude-tags` | 无 | ❌ | S |
-| 迭代次数 / CSV/JSON 数据驱动 | 无 | ❌ | M |
-| `--http-version` / `--http2` | 无 | ❌ | S |
-| 客户端证书 / CA / 信任库 | 无 | ❌ | M |
-| 代理 / `--noproxy` | 无 | ❌ | M |
-| `--disable-cookies` | 无 | ❌ | S |
-| 报告跳过 headers/body 选项 | 无 | ❌ | S |
-| `bru import`（OpenAPI/WSDL/Postman） | 无 | ❌ | L |
-| `bru docs generate` | 无 | ❌ | M |
-| `--workspace-path` | 无 | ❌ | S |
-| 沙箱 / 模块缓存 | 无 | ❌ | L |
-| `--verbose` | 无 | ❌ | S |
-| CI 退出码 | ✅ | ✅ | — |
-
-## 十、导入、导出与文档
+## 十、导入、导出与分享
 
 | 功能 | 官方 | 当前 | 状态 | 复杂度 |
 |---|---|---|---|---|
-| 导入 Postman（集合 + 环境） | ✅ | 无 | ❌ | L |
+| 导入 Postman 集合 | ✅ | ✅ 文件导入（脚本/前置流程不转换） | 🟡 | S |
+| 导入 Postman 环境 | ✅ | 无 | ❌ | S |
+| 导入 OpenAPI / Swagger | ✅ | 🟡 本地文件导入；无 URL 拉取 | 🟡 | S |
 | 导入 Insomnia | ✅ | 无 | ❌ | M |
-| 导入 OpenAPI / Swagger（文件/URL、分组、认证放置、命名） | ✅ | 无 | ❌ | L |
 | 导入 WSDL | ✅ | 无 | ❌ | L |
-| 导入 Bruno 集合 / OpenCollection | ✅ | 无 | ❌ | M |
-| 导入工作区 ZIP | ✅ | 无 | ❌ | M |
-| 导出集合（Bruno / OpenCollection） | ✅ | 无 | ❌ | M |
-| 生成 HTML 文档站 | ✅ | 无 | ❌ | M |
-| 请求 Docs 渲染 | ✅ | ✅ Markdown 预览/编辑切换，集合与文件夹设置中的文档同样支持 | ✅ | — |
+| 导入 Bruno 集合 ZIP / 工作区 | ✅ | 无 | ❌ | M |
+| 导出集合（Postman/OpenAPI 格式） | ✅ | 无 | ❌ | M |
+| 分享集合（ShareCollection） | ✅ 2.x | 无 | ❌ | S |
+| 生成 HTML 文档站 | ✅ | 无（仅 Markdown 导出） | ❌ | M |
 
 ## 十一、Git 集成
 
 | 功能 | 官方 | 当前 | 状态 | 复杂度 |
 |---|---|---|---|---|
-| 初始化仓库 / 状态 / 暂存 / 提交 | ✅ | ✅ 系统 git，全部在后台线程执行，无控制台窗口 | ✅ | — |
-| 拉取 / 推送 / 分支切换 | ✅ | ✅ 拉取/推送在后台执行；无分支切换 | 🟡 | S |
-| 可视化差异（Params/Headers/Body/Auth） | ✅ | 无 | ❌ | L |
+| 初始化/状态/暂存/提交 | ✅ | ✅ 系统 git，后台线程执行 | ✅ | — |
+| 拉取 / 推送 | ✅ | ✅ 后台执行，ahead/behind 展示 | ✅ | — |
+| 分支切换 | ✅ | 无（仅显示当前分支） | ❌ | S |
+| 可视化差异（diff） | ✅ | 无（仅每文件状态码） | ❌ | L |
 | 冲突解决 | ✅ | 无 | ❌ | L |
-| Git 凭据管理 | ✅ | 无 | ❌ | M |
+| Git 凭据管理 | ✅ | 无（依赖系统 git 凭据） | ❌ | M |
 | .gitignore 处理 | ✅ | 无 | ❌ | S |
 
-## 十二、偏好设置
-
-| 功能 | 官方 | 当前 | 状态 | 复杂度 |
-|---|---|---|---|---|
-| General | ✅ | 🟡 语言、启动行为、历史 | 🟡 | S |
-| Themes（亮/暗/系统/强调色） | ✅ | ✅ 亮/暗两个主题槽，内置 22 套可选，支持自定义主题文件 | ✅ | — |
-| Display（字体/字号/布局/缩放） | ✅ | 无 | ❌ | S |
-| Proxy | ✅ | 🟡 集合设置已支持（全局偏好未实现） | 🟡 | M |
-| Client Certificates | ✅ | 🟡 集合设置已支持（全局偏好未实现） | 🟡 | M |
-| Keybindings | ✅ | 无 | ❌ | M |
-| About / Changelog | ✅ | 🟡 About 对话框 | 🟡 | S |
-| 隐私 / 遥测 | ✅ | 无 | ❌ | S |
-
-## 十三、历史
-
-| 功能 | 官方 | 当前 | 状态 | 复杂度 |
-|---|---|---|---|---|
-| 自动记录请求历史 | ✅ | ✅ GUI + CLI | ✅ | — |
-| 历史列表 | ✅ | ✅ 侧栏 Sheet | ✅ | — |
-| 从历史重放 | ✅ | 无 | ❌ | S |
-| 搜索/过滤/清空 | ✅ | 无 | ❌ | S |
-| 按集合分组 | ✅ | 🟡 基础字段 | 🟡 | S |
-
-## 十四、Mock、AI 与商业功能
+## 十二、Mock、AI 与商业功能
 
 | 功能 | 官方 | 当前 | 状态 | 复杂度 |
 |---|---|---|---|---|
 | 本地 Mock Server（路由/CRUD/延迟） | ✅ | 无 | ❌ | L |
-| AI 助手（对话） | ✅ | 无 | ❌ | L |
-| AI 生成测试/文档/请求 | ✅ | 无 | ❌ | M |
-| OpenAPI 规范同步 | ✅ 2.0 | 无 | ❌ | L |
-| App 预览（请求转应用界面） | ✅ 2.0 | 无 | ❌ | L |
-| 工作区/团队/SSO/密钥管理/审计 | ⚪ 商业 | 无 | ⚪ | — |
+| AI 助手（对话侧栏）/ AI 生成测试文档 | ✅ 2.x | 无 | ❌ | L |
+| OpenAPI 规范同步（ApiSpec 面板） | ✅ 2.x | 无 | ❌ | L |
+| App 预览（请求转应用界面） | ✅ 2.x | 无 | ❌ | L |
+| 工作区/团队/SSO/密钥管理/审计 | ⚪ 商业 | — | ⚪ | — |
 
 ## 建议实施批次
 
+已交付：UI 骨架（布局/多标签页/主题/状态栏/右键菜单/偏好/i18n）、集合管理（拖拽/克隆/重命名/设置/全局搜索）、认证全家桶、基础 Runner、Postman 与 OpenAPI 导入、Markdown 导出、Git 基础（状态/提交/拉取/推送）、SSE、GraphQL 内省。
+
 | 批次 | 内容 | 价值 | 估算 |
 |---|---|---|---|
-| P0 | UI 骨架对齐：无边框标题栏、左右布局、多标签页、主题、状态栏、右键菜单、Toast、快捷键 | 第一印象与日常手感 | 3–4 天 |
-| P1 | 请求/响应补齐：Vars/Assert/App 标签、响应 Timeline/搜索/复制/下载、代码编辑器 | 核心编辑体验 | 1 周 |
-| P2 | 集合管理：重命名/删除/克隆、拖拽、多选、集合/文件夹设置、标签 | 从“能用”到“好用” | 1 周 |
-| P3 | 认证补全：Digest/NTLM/OAuth1/OAuth2/AWS/WSSE/EdgeGrid | 企业 API 覆盖 | 1 周 |
-| P4 | GUI Runner + 数据驱动迭代 | 测试工作流闭环 | 1 周 |
-| P5 | 导入/导出 + 文档生成（Postman/OpenAPI/Insomnia/WSDL） | 迁移与生态 | 1–2 周 |
-| P6 | Git 集成 | ✅ 已完成：调用系统 git 客户端（状态/暂存/提交/拉取/推送） | 已交付 |
-| P7 | ~~CLI 增强~~ | 已移除：不再提供 CLI，只保留桌面应用 | — |
-| P8 | 协议扩展（GraphQL 增强、SSE、WebSocket、gRPC） | 协议覆盖 | 2–4 周 |
-| P9 | Mock Server、AI、OpenAPI 同步、App 预览 | 高级/商业能力 | 长期 |
-
-## 如何选择
-
-可以按批次整体推进，也可以从任意一组功能中挑选单项。建议先做 **P0**，因为后续所有界面工作都会建立在新的布局、标签页和主题之上。
+| ~~R1~~ | ✅ 大部分已交付（0.1.22）：secret 变量编辑、`.env` 加载、编辑器内查找、Toast；剩 JSON 折叠、Timeline 分解 | 日常手感 | — |
+| R2 | 变量体系：全局环境、变量侧栏、Set as Variable、JS 沙箱设置 | 与官方 2.x 变量体验对齐 | 3–4 天 |
+| ~~R3~~ | ✅ 大部分已交付（0.1.22）：运行配置对话框、CSV/JSON 数据驱动；剩结果筛选与单请求重跑 | 测试工作流闭环 | — |
+| R4 | 响应示例 + 临时请求 + 请求 tags chips | 对齐官方 2.x 新交互 | 3–4 天 |
+| R5 | 导入导出补全：Postman 环境、OpenAPI URL、Insomnia、导出 OpenAPI/Postman、HTML 文档站、分享集合 | 生态与迁移 | 1–2 周 |
+| R6 | Git 增强：分支切换、diff、冲突、凭据 | 版本管理体验 | 1 周 |
+| R7 | 多集合/本地工作区 | 官方 2.x 组织方式 | 1 周 |
+| R8 | 协议扩展：WebSocket、gRPC、GraphQL 补全/点击插入 | 协议覆盖 | 2–4 周 |
+| 长期 | Mock Server、AI、OpenAPI 同步、App 预览、Devtools | 高级能力 | 长期 |

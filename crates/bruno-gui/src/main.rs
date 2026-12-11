@@ -31,7 +31,7 @@ use bruno_core::history::{History, HistoryEntry};
 use bruno_core::http::HttpResponse;
 use bruno_core::model::{
     AuthMode, BodyKind, ClientCertificate, ClientCertificateSettings, Collection, Item, ItemKind,
-    KeyValue, ProxyConfig, Request, RequestDefaults,
+    KeyValue, ProxyConfig, Request, RequestDefaults, SecretVar,
 };
 use bruno_core::openapi::import_openapi;
 use bruno_core::postman::import_postman;
@@ -169,6 +169,8 @@ struct Editor {
     /// Scroll offsets of the code editors, so the colored copy under the
     /// transparent input follows it. Keyed by editor name.
     code_scroll: HashMap<&'static str, f32>,
+    /// The find bar of the focused code editor, opened with Ctrl+F.
+    find: Option<crate::code_editor::FindState>,
     /// Auth fields whose value the eye button reveals. Keyed by field name.
     auth_visible: HashMap<String, bool>,
 }
@@ -194,6 +196,7 @@ impl Editor {
             bulk_edit: 0,
             bulk_text: String::new(),
             code_scroll: HashMap::new(),
+            find: None,
             auth_visible: HashMap::new(),
         }
     }
@@ -244,6 +247,30 @@ struct RunnerState {
     cancel_flag: Option<Arc<AtomicBool>>,
     summary: Option<RunSummary>,
     error: Option<String>,
+    /// The configuration the run started with, so "Run again" repeats it.
+    config: RunConfig,
+}
+
+/// What the runner dialog gathers before a run: the environment, how many
+/// times the whole target repeats, the pause between requests and an optional
+/// CSV or JSON file whose rows drive extra iterations as variables.
+#[derive(Clone)]
+struct RunConfig {
+    environment: Option<String>,
+    iterations: u32,
+    delay_ms: u64,
+    data_file: Option<PathBuf>,
+}
+
+/// The runner dialog's draft while it is open.
+struct RunConfigState {
+    target: PathBuf,
+    label: String,
+    /// 0 = no environment; otherwise an index into the collection's list.
+    env_index: usize,
+    iterations: String,
+    delay_ms: String,
+    data_file: Option<PathBuf>,
 }
 
 struct BrunoApp {
@@ -273,6 +300,8 @@ struct BrunoApp {
     rename_name: String,
     pending_delete: Option<(PathBuf, bool)>,
     runner: Option<RunnerState>,
+    /// The runner dialog's draft while it is open.
+    run_config: Option<RunConfigState>,
     global_search_open: bool,
     global_search_query: String,
     env_manage_name: String,
@@ -319,12 +348,22 @@ struct BrunoApp {
     environment: Option<String>,
     env_edit_index: usize,
     env_edit_vars: Vec<KeyValue>,
+    /// The secret rows of the environment being edited, kept apart from
+    /// `env_edit_vars` so the two tables stay independent.
+    env_edit_secrets: Vec<KeyValue>,
+    /// Whether the secrets table shows values instead of dots.
+    env_secrets_shown: bool,
     /// The environments editor open as a main-area tab, as in the official app.
     env_editor_active: bool,
     /// Which pane the environments editor shows: 0 = variables, 1 = secrets.
     env_editor_tab: usize,
     /// Whether the sidebar's .env files block is expanded.
     envfiles_open: bool,
+    /// The status also shown as a toast, until the frame declares it.
+    toast_pending: Option<(String, bool)>,
+    /// Set when Ctrl+F is pressed; the focused code editor opens its find
+    /// bar later in the same frame.
+    find_want: bool,
     /// The Generate Code dialog: which target is selected, whether variables
     /// are substituted, the snippet and the request it belongs to.
     generate_code_target: usize,
@@ -391,6 +430,7 @@ impl BrunoApp {
             rename_name: String::new(),
             pending_delete: None,
             runner: None,
+            run_config: None,
             runner_active: false,
             runner_rx: None,
             git_status: None,
@@ -429,9 +469,13 @@ impl BrunoApp {
             environment: None,
             env_edit_index: 0,
             env_edit_vars: Vec::new(),
+            env_edit_secrets: Vec::new(),
+            env_secrets_shown: false,
             env_editor_active: false,
             env_editor_tab: 0,
             envfiles_open: false,
+            toast_pending: None,
+            find_want: false,
             generate_code_target: 0,
             generate_code_interpolate: true,
             generate_code_text: String::new(),
@@ -449,8 +493,18 @@ impl BrunoApp {
     }
 
     fn set_status(&mut self, message: impl Into<String>, error: bool) {
-        self.status = message.into();
+        let message = message.into();
+        self.status = message.clone();
         self.status_error = error;
+        // Every status also pops as a toast in the corner, so the feedback
+        // is not missed when the status bar is out of view. Errors can carry
+        // request URLs with token-like query values; keep the toast short.
+        let toast_text = if error && message.chars().count() > 240 {
+            format!("{}…", message.chars().take(240).collect::<String>())
+        } else {
+            message
+        };
+        self.toast_pending = Some((toast_text, error));
     }
 
     fn main_panel(&mut self, ui: &mut Ui<'_>) {
@@ -498,12 +552,13 @@ impl BrunoApp {
             // The method/URL/send row spans the full width above both panes,
             // as in the official layout.
             let url_action = url_bar(ui, editor);
+            let find_want = self.find_want;
             let mut tab_action = EditorAction::None;
             if layout_horizontal {
                 ui.resizable(split_horizontal)
                     .min(360)
                     .first(|ui| {
-                        tab_action = request_panel(ui, editor, history, code_rows);
+                        tab_action = request_panel(ui, editor, history, code_rows, find_want);
                     })
                     .second(|ui| {
                         response_action = response_panel(ui, editor, sending_here);
@@ -513,7 +568,7 @@ impl BrunoApp {
                     .vertical()
                     .min(180)
                     .first(|ui| {
-                        tab_action = request_panel(ui, editor, history, code_rows);
+                        tab_action = request_panel(ui, editor, history, code_rows, find_want);
                     })
                     .second(|ui| {
                         response_action = response_panel(ui, editor, sending_here);
@@ -559,6 +614,15 @@ impl App for BrunoApp {
         self.poll_send();
         self.poll_runner();
         self.poll_git();
+        // The framework queues and fades toasts itself, bottom right.
+        if let Some((text, error)) = self.toast_pending.take() {
+            let toast = ui.toast(text);
+            if error {
+                toast.danger();
+            } else {
+                toast.success();
+            }
+        }
         if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("export-docs") {
             if let Some(path) = paths.first() {
                 if let Some(collection) = &self.collection {
@@ -661,6 +725,11 @@ impl App for BrunoApp {
             self.global_search_open = true;
             ui.open_dialog("global-search");
         }
+        // Ctrl+F: the code editor whose text area has focus opens its find
+        // bar later in this frame.
+        if ui.shortcut_pressed(Shortcut::command('f')) {
+            self.find_want = true;
+        }
         if ui.shortcut_pressed(Shortcut::command(Key::Tab).shift()) {
             self.cycle_tab(-1);
         } else if ui.shortcut_pressed(Shortcut::command(Key::Tab)) {
@@ -736,6 +805,8 @@ impl App for BrunoApp {
                 self.status_bar(ui);
             });
         self.dialogs(ui);
+        // The Ctrl+F wish was offered to this frame's code editors.
+        self.find_want = false;
     }
 
     fn update(&mut self, app: &mut AppControl<'_>) {

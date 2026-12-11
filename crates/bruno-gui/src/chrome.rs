@@ -243,8 +243,7 @@ impl BrunoApp {
                                 .as_ref()
                                 .map(|collection| collection.name().to_string())
                                 .unwrap_or_else(|| "Collection".to_string());
-                            let waker = ui.waker();
-                            self.start_runner(target, label, waker);
+                            self.open_run_config(ui, target, label);
                         }
                     }
                     if ui.menu_item(tr("Export documentation...")).clicked() {
@@ -283,8 +282,7 @@ impl BrunoApp {
                             .as_ref()
                             .map(|collection| collection.name().to_string())
                             .unwrap_or_else(|| "Collection".to_string());
-                        let waker = ui.waker();
-                        self.start_runner(target, label, waker);
+                        self.open_run_config(ui, target, label);
                     }
                 }
                 if ui
