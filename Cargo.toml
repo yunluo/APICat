@@ -3,7 +3,7 @@ members = ["crates/bruno-core", "crates/bruno-gui"]
 resolver = "2"
 
 [workspace.package]
-version = "0.1.27"
+version = "0.1.28"
 edition = "2021"
 rust-version = "1.89"
 license = "MIT"
@@ -11,9 +11,9 @@ license = "MIT"
 [workspace.dependencies]
 anyhow = "1"
 base64 = "0.22"
-boa_engine = "0.22"
+boa_engine = { version = "0.22", default-features = false }
 chrono = { version = "0.4", features = ["serde"] }
-cpui = { version = "0.2.1", features = ["jpeg", "webp"] }
+cpui = { version = "0.2.1" }
 dirs = "6"
 hex = "0.4"
 hmac = "0.12"
@@ -22,7 +22,7 @@ md-5 = "0.10"
 sha1 = "0.10"
 sha2 = "0.10"
 percent-encoding = "2"
-reqwest = { version = "0.13", features = ["blocking", "json", "multipart", "gzip", "brotli", "deflate", "cookies", "socks", "native-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "multipart", "gzip", "deflate", "cookies", "socks", "http2", "system-proxy", "native-tls"] }
 reqwest_cookie_store = { version = "0.10", features = ["serde"] }
 cookie_store = { version = "0.22", features = ["serde_json"] }
 serde = { version = "1", features = ["derive"] }

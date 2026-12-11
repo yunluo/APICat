@@ -43,6 +43,7 @@ A Rust reimplementation of the [Bruno](https://www.usebruno.com/) API client: a 
 - **Git**：查看分支与变更文件、暂存、提交、拉取、推送（调用系统 git 客户端）。
 - **三语界面**：简体中文 / 繁體中文 / English（默认跟随系统，偏好设置可切换）。
 - **本地优先**：无需账号、无需云端；历史和最近集合仅保存在本机用户目录。
+- **HTTPS 忽略证书校验**：内网自签名证书或主机名不匹配的 HTTPS 请求可直接发送（不校验证书链与主机名）；客户端证书支持 PFX 与 PKCS#8 PEM（按域名选择）。HTTP/2 支持 h2c 与 TLS。
 
 ### 项目结构
 
@@ -99,7 +100,7 @@ cargo run -p bruno-gui -- examples\demo-collection
 - 方法 + URL 栏；在 URL 输入框按 Enter 或点 **Send** 发送。
 - 请求标签页（与官方一致）：Params、Body、Headers、Auth、Vars、Script、Assert、Tests、Docs、App、Settings。
 - 响应标签页：Response（复制/下载/按行过滤）、Headers、Timeline、Tests。
-- 集合设置新增 **网络** 标签：HTTP/HTTPS/SOCKS4/SOCKS5 代理（Basic 认证、bypass 列表）、客户端证书（PEM 证书+私钥或 PFX/PKCS#12）、Cookie 查看与清除，以及 HTTP 版本选择（自动 / HTTP/1.1 / HTTP/2，对应官方 `bruno.json` 的 `http.version` 字段）。
+- 集合设置新增 **网络** 标签：HTTP/HTTPS/SOCKS4/SOCKS5 代理（Basic 认证、bypass 列表）、客户端证书（PFX 或 PKCS#8 PEM，按域名选择）、Cookie 查看与清除，以及 HTTP 版本选择（自动 / HTTP/1.1 / HTTP/2，对应官方 `bruno.json` 的 `http.version` 字段）。服务端证书与主机名校验始终忽略。
 - 认证标签页与官方对齐：模式下拉 + 左标签/右输入的两列布局；密码类字段默认掩码（`•••`），行尾的眼睛按钮可切换明文显示。所有认证字段支持 `{{变量}}` 引用，发送时从集合变量、环境变量或系统环境变量解析。
 - 生成代码对话框以右侧面板打开，窗口更大，按目标语言语法高亮（JavaScript 系、Python/Ruby、Shell/PHP）。
 - 偏好设置以右侧大面板打开，各分区（通用/主题/显示/快捷键/关于）沿左侧竖向排列；关于页包含版本、功能清单、仓库、许可与构建信息。
@@ -262,7 +263,7 @@ cargo test --workspace
 ### 已知限制
 
 - OAuth 2.0 仅支持客户端凭证与密码授权，授权码 / 隐式流程尚未实现。
-- 代理与客户端证书为集合级配置（请求级覆盖尚未实现）；Cookie 罐按集合持久化在 `.bruno/cookies.json`。
+- 代理与客户端证书为集合级配置（请求级覆盖尚未实现）；客户端证书支持 PFX 与 PKCS#8 PEM；Cookie 罐按集合持久化在 `.bruno/cookies.json`。
 - 脚本运行时不加载 Node 模块；`bru.setNextRequest` 目前只是记录，运行器还不会跳转。
 - `.bru` 解析器覆盖常用语法，但并非 Bruno 上游全部边缘语法的逐字节复刻。
 
@@ -303,6 +304,7 @@ MIT，见 [LICENSE](LICENSE)。
 - **Git**: branch, changed files, stage, commit, pull and push via the system git client.
 - **Three languages**: 简体中文 / 繁體中文 / English (follows the system by default; switch in Preferences).
 - **Local-first**: no account or cloud; history lives only on your machine.
+- **HTTPS ignores certificate validation**: intranet requests with self-signed certificates or hostname mismatches work directly (certificate chain and hostname are not verified); client certificates support PFX and PKCS#8 PEM, selected by domain. HTTP/2 works over TLS and cleartext h2c.
 
 ### Layout
 
@@ -347,7 +349,7 @@ Starting without an argument shows a welcome page with an open button and recent
 - Method + URL bar; press Enter in the URL field or click **Send**.
 - Request tabs (matching official Bruno): Params, Body, Headers, Auth, Vars, Script, Assert, Tests, Docs, App, Settings.
 - Response tabs: Response (copy / download / line filter), Headers, Timeline, Tests.
-- Collection settings include a **Network** tab: HTTP/HTTPS/SOCKS4/SOCKS5 proxies (Basic auth and bypass list), client certificates (PEM certificate + key or PFX/PKCS#12), cookie inspection and clearing, and an HTTP version picker (auto / HTTP/1.1 / HTTP/2, matching the official `bruno.json` `http.version` field).
+- Collection settings include a **Network** tab: HTTP/HTTPS/SOCKS4/SOCKS5 proxies (Basic auth and bypass list), client certificates (PFX or PKCS#8 PEM, selected by domain), cookie inspection and clearing, and an HTTP version picker (auto / HTTP/1.1 / HTTP/2, matching the official `bruno.json` `http.version` field). Server certificate and hostname verification are always skipped.
 - Responses with `text/event-stream` are parsed as an SSE stream: events show up live in an **Events** tab, and long-lived streams can set the request timeout to 0 (no timeout).
 - Docs export: **Export documentation…** in the collection menu or sidebar More menu writes a `.md` file with the collection, folder headings and each request's method, URL and Markdown docs; **Export HTML documentation…** writes a self-contained documentation page with a filterable request index.
 - Title bar: workspace menu, preferences (`Ctrl+,`), theme toggle, history.

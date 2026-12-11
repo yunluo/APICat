@@ -367,10 +367,10 @@ fn build_client(options: &HttpOptions, request_url: &str) -> Result<BuiltClient>
         } else {
             reqwest::redirect::Policy::none()
         })
-        // Keep rustls as the normal backend; PFX identities switch the client
-        // to native TLS because rustls cannot read PKCS#12.
-        .tls_backend_rustls()
-        .danger_accept_invalid_certs(options.insecure || !options.verify_tls);
+        // Intranet deployments use self-signed certificates and mismatched
+        // hostnames; TLS is intentionally not verified.
+        .tls_danger_accept_invalid_certs(true)
+        .tls_danger_accept_invalid_hostnames(true);
     match options.http_version.as_deref() {
         Some("http1") => builder = builder.http1_only(),
         Some("http2") => builder = builder.http2_prior_knowledge(),
@@ -385,13 +385,10 @@ fn build_client(options: &HttpOptions, request_url: &str) -> Result<BuiltClient>
         }
     }
     if let Some(settings) = options.client_certificates.as_ref() {
-        if let Some((identity, backend)) =
+        if let Some(identity) =
             select_identity(settings, request_url, options.collection_root.as_deref())?
         {
             builder = builder.identity(identity);
-            if matches!(backend, IdentityBackend::Native) {
-                builder = builder.tls_backend_native();
-            }
         }
     }
 
@@ -468,16 +465,11 @@ fn proxy_for(config: &ProxyConfig) -> Result<Option<reqwest::Proxy>> {
     Ok(Some(proxy))
 }
 
-enum IdentityBackend {
-    Rustls,
-    Native,
-}
-
 fn select_identity(
     settings: &ClientCertificateSettings,
     request_url: &str,
     base: Option<&Path>,
-) -> Result<Option<(reqwest::Identity, IdentityBackend)>> {
+) -> Result<Option<reqwest::Identity>> {
     if !settings.enabled || settings.certs.is_empty() {
         return Ok(None);
     }
@@ -510,22 +502,64 @@ fn select_identity(
             .with_context(|| format!("reading client certificate {}", path.display()))?;
         let identity = reqwest::Identity::from_pkcs12_der(&bytes, &cert.passphrase)
             .context("parsing client certificate (PFX)")?;
-        return Ok(Some((identity, IdentityBackend::Native)));
+        return Ok(Some(identity));
     }
 
     let cert_path = resolve(&cert.cert_file_path);
-    let cert_pem = std::fs::read(&cert_path)
+    let cert_text = std::fs::read_to_string(&cert_path)
         .with_context(|| format!("reading client certificate {}", cert_path.display()))?;
-    let identity = if cert.key_file_path.trim().is_empty() {
-        reqwest::Identity::from_pem(&cert_pem).context("parsing client certificate")?
+    let key_text = if cert.key_file_path.trim().is_empty() {
+        String::new()
     } else {
         let key_path = resolve(&cert.key_file_path);
-        let key_pem = std::fs::read(&key_path)
-            .with_context(|| format!("reading client key {}", key_path.display()))?;
-        reqwest::Identity::from_pkcs8_pem(&cert_pem, &key_pem)
-            .context("parsing client certificate and key")?
+        std::fs::read_to_string(&key_path)
+            .with_context(|| format!("reading client key {}", key_path.display()))?
     };
-    Ok(Some((identity, IdentityBackend::Rustls)))
+    let (cert_bundle, key_bundle) = if key_text.trim().is_empty() {
+        split_combined_pem(&cert_text)?
+    } else {
+        (cert_text, key_text)
+    };
+    let identity = reqwest::Identity::from_pkcs8_pem(cert_bundle.as_bytes(), key_bundle.as_bytes())
+        .context("parsing client certificate and PKCS#8 key")?;
+    Ok(Some(identity))
+}
+
+/// Splits a combined PEM file into a certificate chain and a PKCS#8 key block.
+fn split_combined_pem(text: &str) -> Result<(String, String)> {
+    let mut certificates = String::new();
+    let mut key: Option<String> = None;
+    let mut rest = text;
+    while let Some(begin) = rest.find("-----BEGIN ") {
+        let label_start = begin + "-----BEGIN ".len();
+        let Some(label_end) = rest[label_start..].find("-----") else {
+            break;
+        };
+        let label = &rest[label_start..label_start + label_end];
+        let end_marker = format!("-----END {label}-----");
+        let Some(end) = rest[begin..].find(&end_marker) else {
+            break;
+        };
+        let block_end = begin + end + end_marker.len();
+        let block = &rest[begin..block_end];
+        if label == "CERTIFICATE" {
+            certificates.push_str(block);
+            certificates.push('\n');
+        } else if label == "PRIVATE KEY" {
+            key = Some(block.to_string());
+        }
+        rest = &rest[block_end..];
+    }
+    let key = key.ok_or_else(|| {
+        anyhow!(
+            "the PEM client certificate has no PKCS#8 private key; \
+             provide a separate key file or use a PFX certificate"
+        )
+    })?;
+    if certificates.trim().is_empty() {
+        return Err(anyhow!("the PEM client certificate has no certificate block"));
+    }
+    Ok((certificates, key))
 }
 
 fn domain_matches(pattern: &str, host: &str) -> bool {
@@ -758,6 +792,16 @@ mod tests {
                 .is_none()
         );
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn splits_combined_pem_certificate_and_key() {
+        let text = "-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----\n\
+                    -----BEGIN PRIVATE KEY-----\nBBB\n-----END PRIVATE KEY-----\n";
+        let (certificates, key) = split_combined_pem(text).expect("split");
+        assert!(certificates.contains("BEGIN CERTIFICATE"));
+        assert!(key.contains("BEGIN PRIVATE KEY"));
+        assert!(split_combined_pem("not a pem").is_err());
     }
 
     #[test]

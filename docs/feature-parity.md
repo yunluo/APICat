@@ -1,7 +1,7 @@
 # Bruno Rust 版功能对照清单
 
 > 对照基准：官方 Bruno 2.x（`D:\DOWNLOAD\Compressed\bruno-main`，2026-12 快照，`packages/bruno-app`）
-> 当前实现：Rust 工作区 0.1.27（2026-12-11 更新：设置与全局环境改为可执行文件旁的 TOML；Postman 环境 / Insomnia / OpenAPI URL 导入，Postman 与 OpenAPI 导出，单文件 HTML 文档）
+> 当前实现：Rust 工作区 0.1.28（2026-12-11 更新：HTTPS 可用但忽略证书与主机名校验；体积 26.4MB → 约 22.6MB；设置与全局环境为可执行文件旁的 TOML）
 > 图例：✅ 已对齐　🟡 可用但与官方有差距　❌ 未实现　⚪ 商业/暂不考虑
 > 复杂度：S ≈ 1 天内　M ≈ 1–3 天　L ≈ 1 周以上（单人估算，含测试）
 
@@ -34,7 +34,7 @@
 | 功能 | 官方 | 当前 | 状态 | 复杂度 |
 |---|---|---|---|---|
 | HTTP/1.1 | ✅ | ✅ reqwest | ✅ | — |
-| HTTP/2 | ✅ | ✅ 集合设置可选 auto / HTTP/1.1 / HTTP/2，兼容官方 `http.version` | ✅ | — |
+| HTTP/2 | ✅ | ✅ 集合设置可选 auto / HTTP/1.1 / HTTP/2，兼容官方 `http.version`；支持 h2c 与 TLS | ✅ | — |
 | GraphQL（查询 + 变量） | ✅ | ✅ 基础 | 🟡 | S |
 | GraphQL Schema 内省 / 文档浏览器 | ✅ | 🟡 自动内省 + 可搜索 Schema 标签页；无补全、无点击插入 | 🟡 | M |
 | gRPC（unary + streaming + proto） | ✅ | 无（按需求明确不做） | ❌ | — |
@@ -84,7 +84,7 @@
 | AWS Signature v4 / WSSE / Akamai EdgeGrid | ✅ | ✅ | ✅ | — |
 | 集合/文件夹级认证 + 继承 | ✅ | ✅ 设置界面可编辑，内核解析继承 | ✅ | — |
 | OAuth2 令牌缓存/刷新 | ✅ | 🟡 进程内缓存（expires_in），无刷新令牌 | 🟡 | M |
-| 客户端证书 | ✅ | ✅ 集合级 PEM / PFX 按域名选择 | ✅ | — |
+| 客户端证书 | ✅ | ✅ 集合级 PFX / PKCS#8 PEM 按域名选择；服务端证书与主机名校验始终忽略（内网自签名可直接使用） | 🟡 | — |
 
 ## 五、响应查看
 
@@ -169,7 +169,7 @@
 |---|---|---|---|---|
 | 导入 Postman 集合 | ✅ | ✅ 文件导入为 YAML 集合（脚本/前置流程不转换）；请求示例、API Key 认证、GraphQL 体与禁用行一并导入 | 🟡 | S |
 | 导入 Postman 环境 | ✅ | ✅ 文件导入到当前集合的 `environments/`，`type: secret` 转为密钥变量 | ✅ | S |
-| 导入 OpenAPI / Swagger | ✅ | ✅ 本地文件或 URL（后台下载），OpenAPI 3 与 Swagger 2（`host`/`basePath`/`schemes`、`in: body`/`formData`）；本地 `#/components` `$ref` 自动解析；URL 导入在当前集合旁新建集合 | ✅ | S |
+| 导入 OpenAPI / Swagger | ✅ | ✅ 本地文件或 HTTP/HTTPS URL（后台下载，HTTPS 忽略证书校验），OpenAPI 3 与 Swagger 2（`host`/`basePath`/`schemes`、`in: body`/`formData`）；本地 `#/components` `$ref` 自动解析；URL 导入在当前集合旁新建集合 | ✅ | S |
 | 导入 Insomnia | ✅ | ✅ v4 资源树与 v5 集合树，文件夹/请求/查询与路径参数/头/体/Basic/Bearer 认证；环境数据按点号扁平化并合并子环境；`+json`/`+xml` 与 multipart 文件字段同样导入（脚本不转换） | 🟡 | M |
 | 导入 WSDL | ✅ | 无 | ❌ | L |
 | 导入 Bruno 集合 ZIP / 工作区 | ✅ | 无 | ❌ | M |

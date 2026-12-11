@@ -1579,19 +1579,16 @@ pub(crate) fn settings_tab(ui: &mut Ui<'_>, editor: &mut Editor) {
     if follow != editor.request.follow_redirects.unwrap_or(true) {
         editor.request.follow_redirects = Some(follow);
     }
-    let mut verify = editor.request.verify_tls.unwrap_or(true);
     ui.row().w_fill().gap(16).items_center().children(|ui| {
         ui.column().w_fill().children(|ui| {
-            ui.text(tr("Verify TLS Certificate")).text_sm();
-            ui.text(tr("Verify the TLS certificate of the server."))
-                .text_sm()
-                .muted();
+            ui.text(tr("Verify TLS certificate")).text_sm();
+            ui.text(tr(
+                "Disabled in this build: HTTPS certificates are accepted without verification.",
+            ))
+            .text_sm()
+            .muted();
         });
-        ui.checkbox(&mut verify, "");
     });
-    if verify != editor.request.verify_tls.unwrap_or(true) {
-        editor.request.verify_tls = Some(verify);
-    }
     let mut encode = editor.request.encode_url.unwrap_or(false);
     ui.row().w_fill().gap(16).items_center().children(|ui| {
         ui.column().w_fill().children(|ui| {

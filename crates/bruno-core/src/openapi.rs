@@ -358,6 +358,8 @@ fn apply_security(root: &Value, operation: &Value, request: &mut Request) {
 /// Downloads an OpenAPI/Swagger document for Import from URL.
 pub fn fetch_document(url: &str) -> Result<String> {
     let client = reqwest::blocking::Client::builder()
+        .tls_danger_accept_invalid_certs(true)
+        .tls_danger_accept_invalid_hostnames(true)
         .timeout(std::time::Duration::from_secs(30))
         .build()
         .context("creating the HTTP client")?;
