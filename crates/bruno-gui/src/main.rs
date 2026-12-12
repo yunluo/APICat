@@ -361,6 +361,14 @@ struct RunConfigState {
     tags: TagFilterDraft,
 }
 
+/// One toast of the corner stack: the oldest sits on top, the newest at the
+/// bottom, and each is gone after four seconds.
+struct ToastEntry {
+    text: String,
+    error: bool,
+    at: std::time::Instant,
+}
+
 struct BrunoApp {
     logo: cpui::Bitmap,
     history: History,
@@ -476,10 +484,12 @@ struct BrunoApp {
     /// Whether the sidebar's .env files block is expanded.
     envfiles_open: bool,
     /// The status also shown as a toast, until the frame declares it.
-    toast_pending: Option<(String, bool)>,
     /// The text of the last toast and when it popped, so the same message
     /// repeating within seconds does not pile up in the corner.
     last_toast: Option<(String, std::time::Instant)>,
+    /// The corner toasts, oldest first: the stack shows them top to bottom,
+    /// the newest at the bottom, each gone after four seconds.
+    toasts: Vec<ToastEntry>,
     /// Set when Ctrl+F is pressed; the focused code editor opens its find
     /// bar later in the same frame.
     find_want: bool,
@@ -651,8 +661,8 @@ impl BrunoApp {
             env_editor_active: false,
             env_editor_tab: 0,
             envfiles_open: false,
-            toast_pending: None,
             last_toast: None,
+            toasts: Vec::new(),
             find_want: false,
             generate_code_target: 0,
             generate_code_interpolate: true,
@@ -720,7 +730,15 @@ impl BrunoApp {
         });
         self.last_toast = Some((toast_text.clone(), now));
         if !repeated {
-            self.toast_pending = Some((toast_text, error));
+            self.toasts.push(ToastEntry {
+                text: toast_text,
+                error,
+                at: now,
+            });
+            // The corner holds a handful; older ones leave from the top.
+            if self.toasts.len() > 5 {
+                self.toasts.remove(0);
+            }
         }
     }
 
@@ -729,6 +747,53 @@ impl BrunoApp {
     fn set_status_quiet(&mut self, message: impl Into<String>, error: bool) {
         self.status = message.into();
         self.status_error = error;
+    }
+
+    /// The toasts of the corner, in a column pinned to the bottom right by
+    /// the window stack: the oldest on top, the newest at the bottom, each
+    /// gone after four seconds, at most five kept.
+    fn toast_overlay(&mut self, ui: &mut Ui<'_>) {
+        let t = ui.theme();
+        let now = std::time::Instant::now();
+        self.toasts
+            .retain(|toast| now.duration_since(toast.at).as_secs() < 4);
+        if self.toasts.is_empty() {
+            return;
+        }
+        // The clock keeps moving while the cards show, so they leave on
+        // time even on a quiet frame.
+        ui.request_repaint_after(std::time::Duration::from_millis(100));
+        let toasts = std::mem::take(&mut self.toasts);
+        ui.column()
+            .justify_self_end()
+            .self_end()
+            // Clear of the status bar the corner sits on.
+            .pb(40)
+            .gap(6)
+            .children(|ui| {
+                for toast in &toasts {
+                    let color = if toast.error { t.danger } else { t.success };
+                    ui.row()
+                        .w(420)
+                        .p(10)
+                        .gap(8)
+                        .items_center()
+                        .rounded(t.radius_sm)
+                        .bg(t.surface)
+                        .border(1, t.border)
+                        .children(|ui| {
+                            ui.icon(if toast.error {
+                                IconName::Error
+                            } else {
+                                IconName::Success
+                            })
+                            .size(14)
+                            .text_color(color);
+                            ui.text(toast.text.clone()).text_sm().truncate();
+                        });
+                }
+            });
+        self.toasts = toasts;
     }
 
     /// Persists the sidebar's collapse state when it drifted from the saved
@@ -1156,15 +1221,8 @@ impl App for BrunoApp {
         self.poll_rerun();
         self.poll_git();
         self.sync_ui_state();
-        // The framework queues and fades toasts itself, bottom right.
-        if let Some((text, error)) = self.toast_pending.take() {
-            let toast = ui.toast(text);
-            if error {
-                toast.danger();
-            } else {
-                toast.success();
-            }
-        }
+        // The toasts of the corner are drawn by the app itself, in a stack
+        // over the window below.
         if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("export-docs") {
             if let Some(path) = paths.first() {
                 if let Some(collection) = &self.collection {
@@ -1400,54 +1458,59 @@ impl App for BrunoApp {
             ui.request_repaint_after(std::time::Duration::from_millis(100));
         }
         let t = ui.theme();
-        ui.column()
-            .w_fill()
-            .h_fill()
-            .bg(t.background)
-            .children(|ui| {
-                self.title_bar(ui);
-                if self.collection.is_some() {
-                    // The sidebar drags wider and narrower on the divider; the
-                    // column inside fills the pane, so the drag is instant.
-                    let mut width = self.sidebar_width;
-                    let mut vars_width = self.vars_sidebar_width;
-                    let vars_open = self.vars_sidebar_open;
-                    ui.resizable(&mut width)
-                        .min(180.0)
-                        .max(480.0)
-                        .first(|ui| {
-                            self.sidebar(ui);
-                        })
-                        .second(|ui| {
-                            if vars_open {
-                                // The variables sidebar docks right of the
-                                // request pane, dragging on its own divider.
-                                ui.resizable(&mut vars_width)
-                                    .min(280.0)
-                                    .max(560.0)
-                                    .first(|ui| {
-                                        ui.column().w_fill().h_fill().children(|ui| {
-                                            self.tab_bar(ui);
-                                            self.main_panel(ui);
+        // The window is a stack: the panels fill it, and the toast column
+        // pins itself to the bottom right corner on top.
+        ui.stack().w_fill().h_fill().children(|ui| {
+            ui.column()
+                .w_fill()
+                .h_fill()
+                .bg(t.background)
+                .children(|ui| {
+                    self.title_bar(ui);
+                    if self.collection.is_some() {
+                        // The sidebar drags wider and narrower on the divider; the
+                        // column inside fills the pane, so the drag is instant.
+                        let mut width = self.sidebar_width;
+                        let mut vars_width = self.vars_sidebar_width;
+                        let vars_open = self.vars_sidebar_open;
+                        ui.resizable(&mut width)
+                            .min(180.0)
+                            .max(480.0)
+                            .first(|ui| {
+                                self.sidebar(ui);
+                            })
+                            .second(|ui| {
+                                if vars_open {
+                                    // The variables sidebar docks right of the
+                                    // request pane, dragging on its own divider.
+                                    ui.resizable(&mut vars_width)
+                                        .min(280.0)
+                                        .max(560.0)
+                                        .first(|ui| {
+                                            ui.column().w_fill().h_fill().children(|ui| {
+                                                self.tab_bar(ui);
+                                                self.main_panel(ui);
+                                            });
+                                        })
+                                        .second(|ui| {
+                                            self.vars_sidebar(ui);
                                         });
-                                    })
-                                    .second(|ui| {
-                                        self.vars_sidebar(ui);
+                                } else {
+                                    ui.column().w_fill().h_fill().children(|ui| {
+                                        self.tab_bar(ui);
+                                        self.main_panel(ui);
                                     });
-                            } else {
-                                ui.column().w_fill().h_fill().children(|ui| {
-                                    self.tab_bar(ui);
-                                    self.main_panel(ui);
-                                });
-                            }
-                        });
-                    self.sidebar_width = width;
-                    self.vars_sidebar_width = vars_width;
-                } else {
-                    self.welcome(ui);
-                }
-                self.status_bar(ui);
-            });
+                                }
+                            });
+                        self.sidebar_width = width;
+                        self.vars_sidebar_width = vars_width;
+                    } else {
+                        self.welcome(ui);
+                    }
+                    self.status_bar(ui);
+                });
+            self.toast_overlay(ui);
+        });
         self.dialogs(ui);
         // An example's Try opens a transient request that sends itself.
         if let Some(path) = self.auto_send_path.clone() {

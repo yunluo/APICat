@@ -78,9 +78,11 @@ impl BrunoApp {
                 // bar.
                 ui.spacer();
                 ui.row().gap(6).items_center().children(|ui| {
-                    // The logo is the cat emoji itself, drawn by the emoji
-                    // font, a little larger than the name.
-                    ui.text("\u{1f431}").text_size(t.font_size + 2.0);
+                    // The logo is the same image the executable carries as
+                    // its icon, so the title bar, the window, the taskbar and
+                    // Explorer all show one cat.
+                    let size = t.font_size + 2.0;
+                    ui.image(&self.logo).size(size, size);
                     ui.text("APICAT")
                         .text_sm()
                         .font_bold()
