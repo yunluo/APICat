@@ -553,6 +553,8 @@ impl BrunoApp {
                     self.set_status("Request URL copied", false);
                 }
             }
+            SidebarAction::ExportRequestMarkdown(path) => self.export_request_md(ui, path),
+            SidebarAction::ExportRequestHtml(path) => self.export_request_html(ui, path),
             SidebarAction::ShowInFolder(path) => {
                 if let Err(error) = reveal_in_folder(&path) {
                     self.set_status(error, true);
@@ -624,6 +626,69 @@ impl BrunoApp {
                 .directory(collection.root.clone())
                 .file_name(format!("{name}.openapi.yaml")),
         );
+    }
+
+    /// Opens the save dialog for one request's Markdown export.
+    pub(crate) fn export_request_md(&mut self, ui: &mut Ui<'_>, path: PathBuf) {
+        self.begin_request_export(ui, path, false);
+    }
+
+    /// Opens the save dialog for one request's HTML export.
+    pub(crate) fn export_request_html(&mut self, ui: &mut Ui<'_>, path: PathBuf) {
+        self.begin_request_export(ui, path, true);
+    }
+
+    /// The request exports start at the request's own folder, so the file
+    /// lands next to it unless the chooser says otherwise.
+    fn begin_request_export(&mut self, ui: &mut Ui<'_>, path: PathBuf, html: bool) {
+        let name = sanitize_file_name(&self.display_name(&path));
+        let directory = path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        self.export_request = Some(path);
+        if html {
+            ui.show_file_dialog(
+                "export-request-html",
+                FileDialog::save_file()
+                    .title("Export request as HTML")
+                    .filter("HTML", &["html"])
+                    .directory(directory)
+                    .file_name(format!("{name}.html")),
+            );
+        } else {
+            ui.show_file_dialog(
+                "export-request-md",
+                FileDialog::save_file()
+                    .title("Export request as Markdown")
+                    .filter("Markdown", &["md"])
+                    .directory(directory)
+                    .file_name(format!("{name}.md")),
+            );
+        }
+    }
+
+    /// Writes the request a per-request export was started for to `path`.
+    pub(crate) fn write_request_export(&mut self, path: &Path, html: bool) {
+        let Some(source) = self.export_request.take() else {
+            return;
+        };
+        let name = self.display_name(&source);
+        let written = match read_request(&source) {
+            Ok(request) => Ok(if html {
+                request_html(&name, &request)
+            } else {
+                request_markdown(&name, &request)
+            }),
+            Err(error) => Err(error),
+        };
+        match written {
+            Ok(text) => match std::fs::write(path, text) {
+                Ok(()) => self.set_status(format!("Exported to {}", path.display()), false),
+                Err(error) => self.set_status(format!("Could not export: {error}"), true),
+            },
+            Err(error) => self.set_status(format!("Could not export: {error}"), true),
+        }
     }
 }
 
@@ -753,6 +818,13 @@ fn request_menu(
     }
     if ui.menu_item(tr("Copy URL")).clicked() {
         *action = Some(SidebarAction::CopyUrl(item.path.clone()));
+    }
+    ui.menu_separator();
+    if ui.menu_item(tr("Export as Markdown...")).clicked() {
+        *action = Some(SidebarAction::ExportRequestMarkdown(item.path.clone()));
+    }
+    if ui.menu_item(tr("Export as HTML...")).clicked() {
+        *action = Some(SidebarAction::ExportRequestHtml(item.path.clone()));
     }
     ui.menu_separator();
     if ui.menu_item(tr("Show in folder")).clicked() {

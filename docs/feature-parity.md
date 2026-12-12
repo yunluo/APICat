@@ -52,7 +52,7 @@
 | Headers 表 | ✅ | ✅ | ✅ | — |
 | Body 8 种模式（官方 9 种去掉 GraphQL） | ✅ | ✅ 全部 | ✅ | — |
 | 表格批量编辑（BulkEditor） | ✅ | ✅ Params/Headers 纯文本批量编辑模式 | ✅ | — |
-| 表单 / multipart / 文件体 | ✅ | 🟡 文件用 value 内 `@file(路径)` + `@contentType(...)` 注解发送，无文件选择器 chips | 🟡 | M |
+| 表单 / multipart / 文件体 | ✅ | 🟡 multipart 表有 Key / Value / Content-Type / Description 列：文件在 value 里写 `@file(路径)`（多个用 `|` 分隔），类型填 Content-Type 列；File / Binary 表直接填路径与类型。没有文件选择器 chips | 🟡 | M |
 | Body 格式化/校验 | ✅ | ✅ JSON/XML Prettify + 实时语法校验（JSON 报行列，XML 报标签嵌套错误），错误在编辑区下方红字提示 | ✅ | — |
 | Auth 标签 | ✅ | ✅ 12 种模式（含继承） | ✅ | — |
 | Vars 独立标签 | ✅ | 🟡 合并进 Scripts | 🟡 | S |
@@ -145,7 +145,7 @@
 | 集合格式迁移（.bru ↔ YAML） | ✅ | 按需求不做 | ❌ | — |
 | `bruno.json` 元数据编辑 | ✅ | 🟡 保留但不可编辑 | 🟡 | S |
 | 集合级 headers/auth/scripts | ✅ | ✅ 设置界面可编辑 | ✅ | — |
-| 生成集合文档 | ✅ | ✅ 导出 Markdown（集合/文件夹/请求） | ✅ | — |
+| 生成集合文档 | ✅ | ✅ 导出 Markdown/HTML（集合/文件夹/请求）；单个请求也可从侧栏菜单导出 Markdown/HTML（含参数表与请求体） | ✅ | — |
 
 ## 八、GUI 运行器
 

@@ -5,7 +5,7 @@
 //! docs. Requests and folders without docs still get a heading, so the file
 //! doubles as a compact API reference.
 
-use crate::model::{Collection, Item};
+use crate::model::{BodyKind, Collection, Item, KeyValue, Request};
 
 /// Renders the collection's docs as one Markdown document.
 pub fn collection_markdown(collection: &Collection) -> String {
@@ -107,31 +107,7 @@ pub fn collection_html(collection: &Collection) -> String {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{name} — API documentation</title>
 <style>
-:root{{--bg:#ffffff;--fg:#1f2328;--muted:#656d76;--border:#d0d7de;--code:#f6f8fa;--link:#0969da}}
-@media (prefers-color-scheme: dark){{:root{{--bg:#0d1117;--fg:#e6edf3;--muted:#8b949e;--border:#30363d;--code:#161b22;--link:#58a6ff}}}}
-*{{box-sizing:border-box}}
-body{{margin:0;display:flex;background:var(--bg);color:var(--fg);font-family:-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;line-height:1.55}}
-aside{{position:sticky;top:0;width:300px;height:100vh;overflow:auto;padding:20px;border-right:1px solid var(--border);flex-shrink:0}}
-aside h1{{font-size:18px;margin:0 0 4px}}
-.meta{{color:var(--muted);font-size:12px;margin:0 0 16px}}
-#filter{{width:100%;padding:7px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--fg);font-size:13px;margin-bottom:14px}}
-nav ul{{list-style:none;margin:0;padding:0}}
-nav li{{margin:2px 0}}
-nav a{{display:block;padding:5px 8px;border-radius:5px;color:var(--fg);text-decoration:none;font-size:13px}}
-nav a:hover{{background:var(--code)}}
-nav .folder-link{{font-weight:600}}
-main{{flex:1;min-width:0;max-width:980px;padding:32px 44px 80px}}
-main h1{{font-size:28px;margin:0 0 6px}}
-section.collection-docs{{margin:20px 0 8px}}
-h2.folder{{font-size:20px;margin:36px 0 8px;padding-bottom:6px;border-bottom:1px solid var(--border)}}
-article.request{{padding:22px 0;border-bottom:1px solid var(--border)}}
-article.request h3{{font-size:16px;margin:0 0 8px;display:flex;align-items:center;gap:8px}}
-.method{{font:600 11px ui-monospace,SFMono-Regular,Consolas,monospace;padding:2px 7px;border-radius:4px;color:#fff;background:#6e7781;letter-spacing:.4px}}
-.method.get{{background:#1a7f37}}.method.post{{background:#0969da}}.method.put{{background:#9a6700}}.method.patch{{background:#8250df}}.method.delete{{background:#cf222e}}.method.head{{background:#57606a}}.method.options{{background:#6639ba}}.method.trace{{background:#57606a}}
-.url{{margin:0 0 10px;color:var(--muted);font:12px ui-monospace,SFMono-Regular,Consolas,monospace;word-break:break-all}}
-pre.docs{{white-space:pre-wrap;word-break:break-word;background:var(--code);padding:12px 14px;border-radius:6px;font:13px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;margin:0}}
-footer{{margin-top:48px;color:var(--muted);font-size:12px}}
-@media (max-width:760px){{body{{display:block}}aside{{position:static;width:auto;height:auto;border-right:0;border-bottom:1px solid var(--border)}}main{{padding:24px 20px}}}}
+{css}
 </style>
 </head>
 <body>
@@ -189,7 +165,366 @@ footer{{margin-top:48px;color:var(--muted);font-size:12px}}
 </html>
 "#,
         version = env!("CARGO_PKG_VERSION"),
+        css = DOCS_CSS,
     )
+}
+
+/// The stylesheet of the HTML exports: a light/dark page that needs no
+/// external assets. Shared by the collection page and the per-request one.
+const DOCS_CSS: &str = r#"
+:root{--bg:#ffffff;--fg:#1f2328;--muted:#656d76;--border:#d0d7de;--code:#f6f8fa;--link:#0969da}
+@media (prefers-color-scheme: dark){:root{--bg:#0d1117;--fg:#e6edf3;--muted:#8b949e;--border:#30363d;--code:#161b22;--link:#58a6ff}}
+*{box-sizing:border-box}
+body{margin:0;display:flex;background:var(--bg);color:var(--fg);font-family:-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;line-height:1.55}
+aside{position:sticky;top:0;width:300px;height:100vh;overflow:auto;padding:20px;border-right:1px solid var(--border);flex-shrink:0}
+aside h1{font-size:18px;margin:0 0 4px}
+.meta{color:var(--muted);font-size:12px;margin:0 0 16px}
+#filter{width:100%;padding:7px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--fg);font-size:13px;margin-bottom:14px}
+nav ul{list-style:none;margin:0;padding:0}
+nav li{margin:2px 0}
+nav a{display:block;padding:5px 8px;border-radius:5px;color:var(--fg);text-decoration:none;font-size:13px}
+nav a:hover{background:var(--code)}
+nav .folder-link{font-weight:600}
+main{flex:1;min-width:0;max-width:980px;padding:32px 44px 80px}
+main h1{font-size:28px;margin:0 0 6px}
+section.collection-docs{margin:20px 0 8px}
+h2.folder{font-size:20px;margin:36px 0 8px;padding-bottom:6px;border-bottom:1px solid var(--border)}
+article.request{padding:22px 0;border-bottom:1px solid var(--border)}
+article.request h3{font-size:16px;margin:0 0 8px;display:flex;align-items:center;gap:8px}
+.method{font:600 11px ui-monospace,SFMono-Regular,Consolas,monospace;padding:2px 7px;border-radius:4px;color:#fff;background:#6e7781;letter-spacing:.4px}
+.method.get{background:#1a7f37}.method.post{background:#0969da}.method.put{background:#9a6700}.method.patch{background:#8250df}.method.delete{background:#cf222e}.method.head{background:#57606a}.method.options{background:#6639ba}.method.trace{background:#57606a}
+.url{margin:0 0 10px;color:var(--muted);font:12px ui-monospace,SFMono-Regular,Consolas,monospace;word-break:break-all}
+pre.docs{white-space:pre-wrap;word-break:break-word;background:var(--code);padding:12px 14px;border-radius:6px;font:13px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;margin:0}
+footer{margin-top:48px;color:var(--muted);font-size:12px}
+main h2.section{font-size:18px;margin:30px 0 8px}
+table.params{border-collapse:collapse;margin:8px 0;font-size:13px}
+table.params th,table.params td{border:1px solid var(--border);padding:5px 10px;text-align:left;vertical-align:top}
+table.params th{background:var(--code);font-weight:600}
+table.params td code{font:12px ui-monospace,SFMono-Regular,Consolas,monospace}
+p.file{margin:8px 0;font:13px ui-monospace,SFMono-Regular,Consolas,monospace}
+@media (max-width:760px){body{display:block}aside{position:static;width:auto;height:auto;border-right:0;border-bottom:1px solid var(--border)}main{padding:24px 20px}}
+"#;
+
+/// Renders one request as a standalone HTML documentation page: its method,
+/// URL, docs and the tables a caller needs to reproduce the call. No external
+/// assets or network access are needed.
+pub fn request_html(title: &str, request: &Request) -> String {
+    let title = escape_html(if title.trim().is_empty() {
+        "Request"
+    } else {
+        title.trim()
+    });
+    let method = request.method.trim().to_uppercase();
+    let method_class = escape_html(&method.to_ascii_lowercase());
+    let method = escape_html(&method);
+    let url = escape_html(request.url.trim());
+    let mut sections = String::new();
+    if !url.is_empty() {
+        sections.push_str(&format!(
+            "<p class=\"url\"><span class=\"method {method_class}\">{method}</span> {url}</p>"
+        ));
+    }
+    let docs = request.docs.trim();
+    if !docs.is_empty() {
+        sections.push_str(&docs_block(docs));
+    }
+    sections.push_str(&params_html("Query parameters", &request.query));
+    sections.push_str(&params_html("Path parameters", &request.path_params));
+    sections.push_str(&params_html("Headers", &request.headers));
+    sections.push_str(&body_html(request));
+    let generated = chrono::Local::now().format("%Y-%m-%d %H:%M");
+    format!(
+        r#"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title} — API documentation</title>
+<style>
+{css}
+</style>
+</head>
+<body>
+<main>
+<h1>{title}</h1>
+<article class="request">{sections}</article>
+<footer>Generated with APICat {version} on {generated}.</footer>
+</main>
+</body>
+</html>
+"#,
+        version = env!("CARGO_PKG_VERSION"),
+        css = DOCS_CSS,
+    )
+}
+
+/// A `Query parameters`-style section of the enabled rows, or nothing when
+/// there is none.
+fn params_html(title: &str, rows: &[KeyValue]) -> String {
+    let rows: Vec<&KeyValue> = enabled_rows(rows);
+    if rows.is_empty() {
+        return String::new();
+    }
+    let mut table = format!(
+        "<h2 class=\"section\">{}</h2><table class=\"params\"><thead><tr><th>Name</th><th>Value</th><th>Description</th></tr></thead><tbody>",
+        escape_html(title)
+    );
+    for row in rows {
+        table.push_str(&format!(
+            "<tr><td><code>{}</code></td><td>{}</td><td>{}</td></tr>",
+            escape_html(&row.key),
+            escape_html(&row.value),
+            escape_html(row.description.as_deref().unwrap_or("")),
+        ));
+    }
+    table.push_str("</tbody></table>");
+    table
+}
+
+/// The `Request body` section, or nothing when the request has no body.
+fn body_html(request: &Request) -> String {
+    let mut section = String::new();
+    match request.body_kind {
+        BodyKind::None => return section,
+        BodyKind::Json | BodyKind::Text | BodyKind::Xml | BodyKind::Sparql => {
+            let text = request.body_text.trim();
+            if text.is_empty() {
+                return section;
+            }
+            section.push_str("<h2 class=\"section\">Request body</h2>");
+            section.push_str(&docs_block(text));
+        }
+        BodyKind::FormUrlEncoded => {
+            section.push_str("<h2 class=\"section\">Request body</h2>");
+            section.push_str(&table_html(
+                &["Name", "Value", "Description"],
+                &request.body_form,
+                row_html_cells_form,
+            ));
+        }
+        BodyKind::MultipartForm => {
+            section.push_str("<h2 class=\"section\">Request body</h2>");
+            section.push_str(&table_html(
+                &["Name", "Value", "Content-Type"],
+                &request.body_form,
+                row_html_cells_multipart,
+            ));
+        }
+        BodyKind::File => {
+            let Some(file) = request.body_form.iter().find(|row| row.enabled) else {
+                return section;
+            };
+            let (path, content_type) = crate::body::file_row(file);
+            let path = path.trim();
+            if path.is_empty() {
+                return section;
+            }
+            section.push_str("<h2 class=\"section\">Request body</h2>");
+            match content_type {
+                Some(content_type) => section.push_str(&format!(
+                    "<p class=\"file\">{} <span class=\"meta\">({})</span></p>",
+                    escape_html(path),
+                    escape_html(&content_type),
+                )),
+                None => section.push_str(&format!("<p class=\"file\">{}</p>", escape_html(path))),
+            }
+        }
+    }
+    section
+}
+
+/// The cells of a form row: name, value, description.
+fn row_html_cells_form(row: &KeyValue) -> Vec<String> {
+    vec![
+        format!("<code>{}</code>", escape_html(&row.key)),
+        escape_html(&row.value),
+        escape_html(row.description.as_deref().unwrap_or("")),
+    ]
+}
+
+/// The cells of a multipart row: name, value or file paths, content type.
+fn row_html_cells_multipart(row: &KeyValue) -> Vec<String> {
+    let value = crate::body::FormValue::of(row);
+    let content_type = value.content_type.unwrap_or("");
+    let value = match value.content {
+        crate::body::FormContent::Text(text) => text.to_string(),
+        crate::body::FormContent::Files(paths) => paths.join(", "),
+    };
+    vec![
+        format!("<code>{}</code>", escape_html(&row.key)),
+        escape_html(&value),
+        escape_html(content_type),
+    ]
+}
+
+/// A table of the enabled rows built through `cells`.
+fn table_html(columns: &[&str], rows: &[KeyValue], cells: fn(&KeyValue) -> Vec<String>) -> String {
+    let mut table = "<table class=\"params\"><thead><tr>".to_string();
+    for column in columns {
+        table.push_str(&format!("<th>{}</th>", escape_html(column)));
+    }
+    table.push_str("</tr></thead><tbody>");
+    for row in enabled_rows(rows) {
+        table.push_str("<tr>");
+        for cell in cells(row) {
+            table.push_str(&format!("<td>{cell}</td>"));
+        }
+        table.push_str("</tr>");
+    }
+    table.push_str("</tbody></table>");
+    table
+}
+
+/// Renders one request's documentation as a Markdown document: its method and
+/// URL, its docs, and the parameter tables and body a caller needs to
+/// reproduce the call.
+pub fn request_markdown(title: &str, request: &Request) -> String {
+    let mut sections = Vec::new();
+    let title = title.trim();
+    sections.push(format!(
+        "# {}",
+        if title.is_empty() { "Request" } else { title }
+    ));
+    let url = request.url.trim();
+    if !url.is_empty() {
+        sections.push(format!("`{}` `{}`", method_label(request), url));
+    }
+    let docs = request.docs.trim();
+    if !docs.is_empty() {
+        sections.push(docs.to_string());
+    }
+    if let Some(table) = params_markdown("Query parameters", &request.query) {
+        sections.push(table);
+    }
+    if let Some(table) = params_markdown("Path parameters", &request.path_params) {
+        sections.push(table);
+    }
+    if let Some(table) = params_markdown("Headers", &request.headers) {
+        sections.push(table);
+    }
+    if let Some(body) = body_markdown(request) {
+        sections.push(body);
+    }
+    format!("{}\n", sections.join("\n\n"))
+}
+
+fn method_label(request: &Request) -> String {
+    request.method.trim().to_uppercase()
+}
+
+/// A `## title` table of the enabled rows, or `None` when there is none.
+fn params_markdown(title: &str, rows: &[KeyValue]) -> Option<String> {
+    let rows: Vec<&KeyValue> = enabled_rows(rows);
+    if rows.is_empty() {
+        return None;
+    }
+    let mut table = format!("## {title}\n\n| Name | Value | Description |\n| --- | --- | --- |\n");
+    for row in rows {
+        table.push_str(&format!(
+            "| {} | {} | {} |\n",
+            md_cell(&row.key),
+            md_cell(&row.value),
+            md_cell(row.description.as_deref().unwrap_or("")),
+        ));
+    }
+    Some(table.trim_end().to_string())
+}
+
+fn enabled_rows(rows: &[KeyValue]) -> Vec<&KeyValue> {
+    rows.iter()
+        .filter(|row| row.enabled && !row.key.is_empty())
+        .collect()
+}
+
+/// A Markdown table cell: pipes and line breaks would break the table.
+fn md_cell(text: &str) -> String {
+    text.replace('|', "\\|").replace('\n', " ")
+}
+
+/// The `## Request body` section, or `None` when the request has no body.
+fn body_markdown(request: &Request) -> Option<String> {
+    match request.body_kind {
+        BodyKind::None => None,
+        BodyKind::Json | BodyKind::Text | BodyKind::Xml | BodyKind::Sparql => {
+            let text = request.body_text.trim();
+            if text.is_empty() {
+                return None;
+            }
+            let language = match request.body_kind {
+                BodyKind::Json => "json",
+                BodyKind::Xml => "xml",
+                _ => "",
+            };
+            Some(format!("## Request body\n\n```{language}\n{text}\n```"))
+        }
+        BodyKind::FormUrlEncoded => Some(format!(
+            "## Request body\n\n{}",
+            table_markdown("Name | Value | Description", &request.body_form, row_md_cells_form)
+        )),
+        BodyKind::MultipartForm => Some(format!(
+            "## Request body\n\n{}",
+            table_markdown(
+                "Name | Value | Content-Type",
+                &request.body_form,
+                row_md_cells_multipart
+            )
+        )),
+        BodyKind::File => {
+            let file = request.body_form.iter().find(|row| row.enabled)?;
+            let (path, content_type) = crate::body::file_row(file);
+            let path = path.trim();
+            if path.is_empty() {
+                return None;
+            }
+            Some(match content_type {
+                Some(content_type) => format!("## Request body\n\n`{path}` ({content_type})"),
+                None => format!("## Request body\n\n`{path}`"),
+            })
+        }
+    }
+}
+
+/// The cells of a form row: name, value, description.
+fn row_md_cells_form(row: &KeyValue) -> Vec<String> {
+    vec![
+        md_cell(&row.key),
+        md_cell(&row.value),
+        md_cell(row.description.as_deref().unwrap_or("")),
+    ]
+}
+
+/// The cells of a multipart row: name, value or file paths, content type.
+fn row_md_cells_multipart(row: &KeyValue) -> Vec<String> {
+    let value = crate::body::FormValue::of(row);
+    let content_type = value.content_type.unwrap_or("");
+    let value = match value.content {
+        crate::body::FormContent::Text(text) => text.to_string(),
+        crate::body::FormContent::Files(paths) => paths.join(", "),
+    };
+    vec![md_cell(&row.key), md_cell(&value), md_cell(content_type)]
+}
+
+/// A table of the enabled rows built through `cells`, with the given
+/// `Name | Value | ...` column line.
+fn table_markdown(
+    columns: &str,
+    rows: &[KeyValue],
+    cells: fn(&KeyValue) -> Vec<String>,
+) -> String {
+    let headers: Vec<&str> = columns.split(" | ").collect();
+    let mut table = format!("| {columns} |\n| ");
+    table.push_str(
+        &headers
+            .iter()
+            .map(|_| "---".to_string())
+            .collect::<Vec<_>>()
+            .join(" | "),
+    );
+    table.push_str(" |\n");
+    for row in enabled_rows(rows) {
+        table.push_str(&format!("| {} |\n", cells(row).join(" | ")));
+    }
+    table.trim_end().to_string()
 }
 
 fn write_html_item(
@@ -419,5 +754,81 @@ mod tests {
         assert!(html.contains("data-folder=\"folder-1\""));
         assert!(html.contains("data-folders=\"folder-1\""));
         assert!(html.contains("matching[folder.getAttribute('data-folder')]"));
+    }
+
+    fn sample_request() -> Request {
+        let mut request = Request::new("Create todo", "POST");
+        request.url = "{{host}}/todos?dry=<run>".to_string();
+        request.docs = "Creates one todo.".to_string();
+        request.path_params = vec![KeyValue::new("id", "42")];
+        let mut off = KeyValue::new("off", "not sent");
+        off.enabled = false;
+        request.query = vec![KeyValue::new("dry", "<run>"), off];
+        let mut header = KeyValue::new("X-Trace", "a|b");
+        header.description = Some("tracing".to_string());
+        request.headers = vec![header];
+        request.body_kind = BodyKind::Json;
+        request.body_text = "{\n  \"title\": \"milk\"\n}".to_string();
+        request
+    }
+
+    #[test]
+    fn exports_one_request_as_markdown() {
+        let markdown = request_markdown("Create todo", &sample_request());
+        assert!(markdown.starts_with("# Create todo\n\n`POST` `{{host}}/todos?dry=<run>`\n\nCreates one todo.\n"));
+        assert!(markdown.contains("## Query parameters\n\n| Name | Value | Description |\n| --- | --- | --- |\n| dry | <run> |  |"));
+        assert!(!markdown.contains("not sent"), "disabled rows stay out");
+        assert!(markdown.contains("## Headers\n\n| Name | Value | Description |\n| --- | --- | --- |\n| X-Trace | a\\|b | tracing |"));
+        assert!(markdown.contains("## Path parameters\n\n| Name | Value | Description |\n| --- | --- | --- |\n| id | 42 |  |"));
+        assert!(markdown.contains("## Request body\n\n```json\n{\n  \"title\": \"milk\"\n}\n```"));
+        assert!(markdown.ends_with('\n'));
+    }
+
+    #[test]
+    fn exports_one_request_as_html() {
+        let html = request_html("Create <todo>", &sample_request());
+        assert!(html.starts_with("<!doctype html>"));
+        assert!(html.contains("<title>Create &lt;todo&gt; — API documentation</title>"));
+        assert!(html.contains("class=\"method post\""));
+        assert!(html.contains("{{host}}/todos?dry=&lt;run&gt;"));
+        assert!(html.contains("<h2 class=\"section\">Query parameters</h2>"));
+        assert!(html.contains("<td><code>dry</code></td><td>&lt;run&gt;</td>"));
+        assert!(html.contains("<td><code>X-Trace</code></td><td>a|b</td>"));
+        assert!(!html.contains("not sent"));
+        assert!(html.contains("Creates one todo."));
+        assert!(html.contains("{\n  \"title\": \"milk\"\n}"));
+        assert!(!html.contains("cdn."));
+        // An empty title falls back to Request.
+        let request = Request::new("", "GET");
+        assert!(request_html("", &request).contains("<title>Request — API documentation</title>"));
+        assert!(request_markdown("", &request).starts_with("# Request\n"));
+    }
+
+    #[test]
+    fn exports_form_bodies_as_tables() {
+        let mut request = Request::new("Post form", "POST");
+        request.body_kind = BodyKind::FormUrlEncoded;
+        let mut row = KeyValue::new("title", "a title");
+        row.description = Some("the title".to_string());
+        request.body_form = vec![row];
+        let markdown = request_markdown("Post form", &request);
+        assert!(markdown.contains("## Request body\n\n| Name | Value | Description |\n| --- | --- | --- |\n| title | a title | the title |"));
+
+        let mut upload = KeyValue::new("files", "@file(./a.png|./b.png) @contentType(image/png)");
+        upload.kind = Some("file".to_string());
+        request.body_kind = BodyKind::MultipartForm;
+        request.body_form = vec![KeyValue::new("note", "hi"), upload];
+        let markdown = request_markdown("Upload", &request);
+        assert!(markdown.contains("| Name | Value | Content-Type |"));
+        assert!(markdown.contains("| note | hi |  |"));
+        assert!(markdown.contains("| files | ./a.png, ./b.png | image/png |"));
+
+        request.body_kind = BodyKind::File;
+        let markdown = request_markdown("Upload", &request);
+        assert!(markdown.contains("## Request body\n\n`./a.png` (image/png)"));
+
+        // No body, no section.
+        request.body_kind = BodyKind::None;
+        assert!(!request_markdown("Ping", &request).contains("Request body"));
     }
 }

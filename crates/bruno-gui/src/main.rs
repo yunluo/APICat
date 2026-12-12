@@ -16,11 +16,12 @@ use bruno_core::collection::{
     all_requests, collection_file, create_collection, create_collection_with_format,
     create_environment, create_folder, create_request, delete_environment, delete_folder,
     delete_request, duplicate_item, folder_file, load_collection, move_item, paste_item,
-    rename_collection, rename_environment, rename_folder, rename_request, sanitize_file_name,
-    save_collection_config, save_defaults, save_environment, save_request, InsertPosition,
+    read_request, rename_collection, rename_environment, rename_folder, rename_request,
+    sanitize_file_name, save_collection_config, save_defaults, save_environment, save_request,
+    InsertPosition,
 };
 use bruno_core::cookies;
-use bruno_core::docs::{collection_html, collection_markdown};
+use bruno_core::docs::{collection_html, collection_markdown, request_html, request_markdown};
 use bruno_core::git;
 use bruno_core::insomnia::import_insomnia;
 use crate::request::{request_panel, url_bar};
@@ -152,6 +153,9 @@ enum SidebarAction {
     /// Copy the remembered item into a folder.
     Paste(PathBuf),
     CopyUrl(PathBuf),
+    /// Export one request's documentation as a Markdown or an HTML file.
+    ExportRequestMarkdown(PathBuf),
+    ExportRequestHtml(PathBuf),
     ShowInFolder(PathBuf),
     Refresh,
 }
@@ -378,6 +382,9 @@ struct BrunoApp {
     /// The action that already uses the shortcut the user just pressed.
     keybinding_conflict: Option<bruno_core::keybindings::Action>,
     save_response_body: Option<String>,
+    /// The request a Markdown or an HTML export was started for; the save
+    /// dialog's outcome names the target file.
+    export_request: Option<PathBuf>,
     pending_rename: Option<(PathBuf, bool)>,
     rename_name: String,
     pending_delete: Option<(PathBuf, bool)>,
@@ -564,6 +571,7 @@ impl BrunoApp {
             keybinding_edit: None,
             keybinding_conflict: None,
             save_response_body: None,
+            export_request: None,
             sending: false,
             sending_path: None,
             cancel_flag: None,
@@ -1146,6 +1154,19 @@ impl App for BrunoApp {
                         ),
                     }
                 }
+            }
+        }
+        if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("export-request-md")
+        {
+            if let Some(path) = paths.first() {
+                self.write_request_export(path, false);
+            }
+        }
+        if let Some(FileDialogOutcome::Chosen(paths)) =
+            ui.file_dialog_outcome("export-request-html")
+        {
+            if let Some(path) = paths.first() {
+                self.write_request_export(path, true);
             }
         }
         if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("export-postman") {

@@ -103,7 +103,7 @@ cargo run -p bruno-gui -- examples\demo-collection
 - 响应为 `text/event-stream` 时自动按 SSE 流式解析：事件实时出现在 **Events** 标签页，长连接可在请求设置里把超时设为 0（不超时）。
 - 发送在后台线程执行，发送期间界面仍可操作；结果返回后自动写入响应区与本地历史。
 - 标题栏：左侧是应用菜单和集合下拉（新建请求/文件夹、集合设置、导入导出、运行集合等，位置同官方的工作区下拉），中间是 🐱 emoji（直接用 emoji 字体当 logo）和标题，右侧是偏好设置（`Ctrl+,`）、主题切换、历史；没有单独的集合工具栏。
-- 文档导出：集合菜单或侧栏更多菜单中的 **导出文档…** 按“集合 → 文件夹 → 请求”生成包含请求方法、URL 与 Markdown 文档的 `.md` 文件；**导出 HTML 文档…** 生成无需外部资源的单文件文档站（左侧可筛选请求索引）。
+- 文档导出：集合菜单或侧栏更多菜单中的 **导出文档…** 按“集合 → 文件夹 → 请求”生成包含请求方法、URL 与 Markdown 文档的 `.md` 文件；**导出 HTML 文档…** 生成无需外部资源的单文件文档站（左侧可筛选请求索引）。单个请求也能导出：侧栏请求菜单里的 **导出为 Markdown… / 导出为 HTML…** 生成该请求的完整文档（方法、URL、文档、查询/路径参数、请求头与请求体）。
 - 偏好设置：外观（跟随系统/浅色/深色）、浅色与深色主题选择、新建主题文件、导入 VS Code 配色、正文字号、界面缩放、代码字体、默认布局、自动保存、清空历史、快捷键编辑，以右侧面板打开，分区沿左侧竖向排列。
 - 状态栏：左端是环境下拉；右端依次是变量侧栏 / 运行器 / Git 按钮、请求状态、请求数、布局切换（左右/上下）、界面缩放（− 百分比 +，点百分比回到 100%）与版本号。代码字体在下次启动时生效。
 - 快捷键：`Ctrl+S` 保存、`Ctrl+N` 新建请求、`Ctrl+Enter` 发送、`Ctrl+W` 关闭标签、`Ctrl+Tab` / `Ctrl+Shift+Tab` 切换标签、`Ctrl+K` 全局搜索、`Ctrl+,` 偏好设置；完整清单与改键见偏好设置的「快捷键」页。
@@ -287,7 +287,6 @@ MIT，见 [LICENSE](LICENSE)。
 - **`.bru` and OpenCollection YAML**: reads and writes requests, folders, collections, environments and collection config; a directory is recognized by `bruno.json` or `opencollection.yml`, and new collections can be created in YAML.
 - **HTTP**: GET / POST / PUT / PATCH / DELETE / HEAD / OPTIONS with query params, path params, headers and many body types.
 - **Bodies**: JSON, text, XML, SPARQL, `x-www-form-urlencoded`, `multipart/form-data` and raw file upload.
-- **GraphQL schema introspection**: after a successful send, the introspection query goes to the same endpoint, and the **Schema** tab in the response pane browses Query/Mutation/Subscription and every type with a filter.
 - **Auth**: Basic, Bearer, API Key (header or query), Digest (401 challenge), OAuth 1.0 (HMAC-SHA1/SHA-256/PLAINTEXT), OAuth 2.0 (client credentials and password grants, cached tokens), NTLMv2, AWS Signature v4, WSSE and Akamai EdgeGrid, with inheritance from folders and the collection.
 - **Variables**: recursive `{{var}}` interpolation across global environments, collection, folders, environments, requests and runtime values, plus `process.env` and built-ins.
 - **Prompt variables `{{?name}}`**: the app asks for their values in a dialog on every send (cancel keeps the request unsent); values never persist, and the collection runner skips such requests with a note, as the official app does.
@@ -360,7 +359,7 @@ Starting without an argument shows a welcome page with an open button and recent
 - Response tabs: Response (copy / download / line filter), Headers, Timeline, Tests.
 - Collection settings include a **Network** tab: HTTP/HTTPS/SOCKS4/SOCKS5 proxies (Basic auth and bypass list), client certificates (PFX or PKCS#8 PEM, selected by domain), cookie inspection and clearing, and an HTTP version picker (auto / HTTP/1.1 / HTTP/2, matching the official `bruno.json` `http.version` field). Server certificate and hostname verification are always skipped.
 - Responses with `text/event-stream` are parsed as an SSE stream: events show up live in an **Events** tab, and long-lived streams can set the request timeout to 0 (no timeout).
-- Docs export: **Export documentation…** in the collection menu or sidebar More menu writes a `.md` file with the collection, folder headings and each request's method, URL and Markdown docs; **Export HTML documentation…** writes a self-contained documentation page with a filterable request index.
+- Docs export: **Export documentation…** in the collection menu or sidebar More menu writes a `.md` file with the collection, folder headings and each request's method, URL and Markdown docs; **Export HTML documentation…** writes a self-contained documentation page with a filterable request index. A single request exports too: **Export as Markdown… / Export as HTML…** in the sidebar request menu writes that request's full documentation (method, URL, docs, query/path parameters, headers and body).
 - Title bar: the app menu and the collection dropdown on the left (new request / folder, collection settings, import and export, run the collection; where the official title bar has the workspace dropdown), the logo and the name in the center, and preferences (`Ctrl+,`), theme toggle and history on the right. There is no separate collection toolbar.
 - Preferences: appearance (system/light/dark), light and dark theme pickers, new theme file, VS Code theme import, text size, interface zoom, code font, default layout, automatic saving, clear history, key bindings editor, in a side panel with the sections listed down the left.
 - Status bar: the environment picker on the left; on the right the variables sidebar / runner / Git buttons, the request status and count, the layout toggle (side-by-side / stacked), the interface zoom (− percentage +; the percentage returns to 100%) and the version. The code font takes effect at the next start.
