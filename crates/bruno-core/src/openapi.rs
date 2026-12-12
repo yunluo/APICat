@@ -894,6 +894,11 @@ fn export_openapi_items(
         let Some(request) = &item.request else {
             continue;
         };
+        // OpenAPI describes HTTP operations only; a WebSocket request has no
+        // path or method to export.
+        if request.is_websocket() {
+            continue;
+        }
         let (server, raw_path) = split_request_url(&request.url, variables);
         let mut operation_server = None;
         if let Some(server) = server {

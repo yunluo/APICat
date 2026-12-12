@@ -101,6 +101,8 @@ pub(crate) fn method_color(theme: &cpui::Theme, method: &str) -> Color {
         "DELETE" => Color::hex(if dark { 0xf0887d } else { 0xc75b63 }),
         "OPTIONS" => Color::hex(if dark { 0x7dd3c9 } else { 0x3f9c92 }),
         "HEAD" => Color::hex(if dark { 0x7db8f0 } else { 0x3a7fc4 }),
+        // WebSocket requests, as the official tree badges them.
+        "WS" => Color::hex(if dark { 0xb8a1f0 } else { 0x6f5fb5 }),
         _ => theme.muted_foreground,
     }
 }
@@ -554,6 +556,87 @@ pub(crate) fn auth_field_mut<'a>(fields: &'a mut Vec<KeyValue>, key: &str) -> &'
 pub(crate) fn url_bar(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
     let mut action = EditorAction::None;
     let t = ui.theme();
+    // A WebSocket request has no HTTP method: the badge is a static WS, the
+    // connection opens and closes from its own button, and Send sends the
+    // selected saved message (connecting first when needed), as the official
+    // URL bar does.
+    if editor.request.is_websocket() {
+        ui.row()
+            .w_fill()
+            .px(10)
+            .pt(6)
+            .pb(2)
+            .gap(8)
+            .items_center()
+            .children(|ui| {
+                ui.text("WS")
+                    .mono()
+                    .font_bold()
+                    .text_color(method_color(&t, "WS"));
+                let url = ui
+                    .text_input(&mut editor.request.url)
+                    .placeholder("ws://localhost:8080")
+                    .w_fill();
+                let submitted = url.submitted();
+                if ui
+                    .button("")
+                    .icon(IconName::Save)
+                    .icon_only()
+                    .ghost()
+                    .small()
+                    .tooltip(if editor.dirty() {
+                        tr("Save *")
+                    } else {
+                        tr("Save")
+                    })
+                    .clicked()
+                {
+                    action = EditorAction::Save;
+                }
+                let open = editor.ws.session.is_some();
+                let label = if editor.ws.connecting {
+                    tr("Connecting...")
+                } else if open {
+                    tr("Disconnect")
+                } else {
+                    tr("Connect")
+                };
+                let next = if open {
+                    EditorAction::DisconnectWs
+                } else {
+                    EditorAction::ConnectWs
+                };
+                if ui
+                    .button(label)
+                    .outline()
+                    .icon(if open {
+                        IconName::Close
+                    } else {
+                        IconName::Play
+                    })
+                    .clicked()
+                    || (submitted && !open)
+                {
+                    action = next;
+                }
+                if ui
+                    .button(if editor.dirty() {
+                        tr("Send *")
+                    } else {
+                        tr("Send")
+                    })
+                    .primary()
+                    .icon(IconName::Send)
+                    .disabled(
+                        (open && !editor.ws.connected) || editor.request.ws_messages.is_empty(),
+                    )
+                    .clicked()
+                {
+                    action = EditorAction::Send;
+                }
+            });
+        return action;
+    }
     ui.row()
         .w_fill()
         .px(10)
@@ -655,6 +738,8 @@ pub(crate) fn request_panel(
     let mut set_var_action: Option<(usize, u8)> = None;
     // The Examples tab reports the example whose Try button fired.
     let mut try_example_action: Option<usize> = None;
+    // The Message tab of a WebSocket request reports its own actions.
+    let mut ws_action = EditorAction::None;
     // The auth tab's Inherit panel reports the collection-settings link.
     let mut open_collection_settings = false;
     ui.column().w_fill().h_fill().gap(8).p(10).children(|ui| {
@@ -664,9 +749,9 @@ pub(crate) fn request_panel(
         // dropdown is never pushed out of view. Docs sits inline; only App and
         // Settings overflow.
         let tab = editor.tab;
-        let body_kind = &mut editor.request.body_kind;
-        let body_text = &mut editor.request.body_text;
-        if tab == 1 {
+        if tab == 1 && !editor.request.is_websocket() {
+            let body_kind = &mut editor.request.body_kind;
+            let body_text = &mut editor.request.body_text;
             let available = ui.available_width();
             // The mode selector's width varies with its label ("No Body" up to
             // "Form URL Encoded"); reserve that plus Prettify when it shows.
@@ -767,7 +852,13 @@ pub(crate) fn request_panel(
                     );
                 }
             }
-            1 => body_tab(ui, editor, code_rows, find_want),
+            1 => {
+                if editor.request.is_websocket() {
+                    ws_action = crate::ws::ws_messages_tab(ui, editor, code_rows, find_want);
+                } else {
+                    body_tab(ui, editor, code_rows, find_want);
+                }
+            }
             2 => {
                 // The official Headers tab is a plain table with the bulk
                 // editor link below it.
@@ -915,6 +1006,9 @@ pub(crate) fn request_panel(
     }
     if let Some(index) = try_example_action {
         return EditorAction::TryExample(index);
+    }
+    if ws_action != EditorAction::None {
+        return ws_action;
     }
     if open_collection_settings {
         return EditorAction::OpenCollectionSettings;
@@ -1141,6 +1235,22 @@ pub(crate) fn prettify_editor_body(editor: &mut Editor) {
     prettify_body(kind, text);
 }
 
+/// The auth modes a WebSocket handshake can carry: every scheme that only
+/// adds a header. Digest, NTLM and OAuth2 need an HTTP exchange or a token
+/// fetch the socket handshake does not run, so the tab hides them instead of
+/// sending nothing.
+const WS_AUTH_MODES: [AuthMode; 9] = [
+    AuthMode::None,
+    AuthMode::Inherit,
+    AuthMode::Basic,
+    AuthMode::Bearer,
+    AuthMode::ApiKey,
+    AuthMode::Oauth1,
+    AuthMode::AwsV4,
+    AuthMode::Wsse,
+    AuthMode::EdgeGrid,
+];
+
 /// The request pane's auth tab. `inherited` is the auth a mode of "inherit"
 /// resolves to: `(source label, resolved mode label)`. Returns true when the
 /// user clicked the link to the collection settings.
@@ -1152,12 +1262,17 @@ pub(crate) fn auth_tab(
     let inherited = inherited
         .as_ref()
         .map(|(source, label)| (source.as_str(), label.as_str()));
+    let modes = editor
+        .request
+        .is_websocket()
+        .then_some(WS_AUTH_MODES.as_slice());
     auth_editor(
         ui,
         &mut editor.request.auth_mode,
         &mut editor.request.auth_fields,
         &mut editor.auth_visible,
         inherited,
+        modes,
     )
 }
 
@@ -1210,17 +1325,22 @@ fn secret_value(
 
 /// The auth editor shared by the request pane and the settings dialogs.
 /// `inherited` feeds the Inherit panel: `(source label, resolved mode
-/// label)`. Returns true when the "open the collection settings" link was
-/// clicked.
+/// label)`; `allowed` narrows the mode list (a WebSocket request hides the
+/// modes its handshake cannot execute). Returns true when the "open the
+/// collection settings" link was clicked.
 pub(crate) fn auth_editor(
     ui: &mut Ui<'_>,
     mode: &mut AuthMode,
     fields: &mut Vec<KeyValue>,
     visible: &mut HashMap<String, bool>,
     inherited: Option<(&str, &str)>,
+    allowed: Option<&[AuthMode]>,
 ) -> bool {
     let mut open_settings = false;
-    let modes = AuthMode::SUPPORTED_MODES.to_vec();
+    let modes = match allowed {
+        Some(allowed) => allowed.to_vec(),
+        None => AuthMode::SUPPORTED_MODES.to_vec(),
+    };
     let t = ui.theme();
     // The mode box reads as a select, as in the official tab.
     let (_, trigger) = ui
@@ -1649,39 +1769,44 @@ pub(crate) fn settings_tab(
             ui.checkbox(value, "");
         });
     };
-    let mut follow = editor.request.follow_redirects.unwrap_or(true);
-    ui.row().w_fill().gap(16).items_center().children(|ui| {
-        ui.column().w_fill().children(|ui| {
-            ui.text(tr("Follow Redirects")).text_sm();
-            ui.text(tr("Automatically follow query parameters in the URL."))
+    // A WebSocket request has no redirects, TLS switch or URL encoding: its
+    // settings are the handshake timeout and the keep-alive ping interval.
+    let ws = editor.request.is_websocket();
+    if !ws {
+        let mut follow = editor.request.follow_redirects.unwrap_or(true);
+        ui.row().w_fill().gap(16).items_center().children(|ui| {
+            ui.column().w_fill().children(|ui| {
+                ui.text(tr("Follow Redirects")).text_sm();
+                ui.text(tr("Automatically follow query parameters in the URL."))
+                    .text_sm()
+                    .muted();
+            });
+            ui.checkbox(&mut follow, "");
+        });
+        if follow != editor.request.follow_redirects.unwrap_or(true) {
+            editor.request.follow_redirects = Some(follow);
+        }
+        ui.row().w_fill().gap(16).items_center().children(|ui| {
+            ui.column().w_fill().children(|ui| {
+                ui.text(tr("Verify TLS certificate")).text_sm();
+                ui.text(tr(
+                    "Disabled in this build: HTTPS certificates are accepted without verification.",
+                ))
                 .text_sm()
                 .muted();
+            });
         });
-        ui.checkbox(&mut follow, "");
-    });
-    if follow != editor.request.follow_redirects.unwrap_or(true) {
-        editor.request.follow_redirects = Some(follow);
-    }
-    ui.row().w_fill().gap(16).items_center().children(|ui| {
-        ui.column().w_fill().children(|ui| {
-            ui.text(tr("Verify TLS certificate")).text_sm();
-            ui.text(tr(
-                "Disabled in this build: HTTPS certificates are accepted without verification.",
-            ))
-            .text_sm()
-            .muted();
+        let mut encode = editor.request.encode_url.unwrap_or(false);
+        ui.row().w_fill().gap(16).items_center().children(|ui| {
+            ui.column().w_fill().children(|ui| {
+                ui.text(tr("URL Encoding")).text_sm();
+                ui.text(tr("Encode URL characters automatically.")).text_sm().muted();
+            });
+            ui.checkbox(&mut encode, "");
         });
-    });
-    let mut encode = editor.request.encode_url.unwrap_or(false);
-    ui.row().w_fill().gap(16).items_center().children(|ui| {
-        ui.column().w_fill().children(|ui| {
-            ui.text(tr("URL Encoding")).text_sm();
-            ui.text(tr("Encode URL characters automatically.")).text_sm().muted();
-        });
-        ui.checkbox(&mut encode, "");
-    });
-    if encode != editor.request.encode_url.unwrap_or(false) {
-        editor.request.encode_url = Some(encode);
+        if encode != editor.request.encode_url.unwrap_or(false) {
+            editor.request.encode_url = Some(encode);
+        }
     }
     let _ = &mut switch_row;
     ui.spacer();
@@ -1701,9 +1826,38 @@ pub(crate) fn settings_tab(
             editor.request.timeout_ms = timeout.trim().parse::<u64>().ok();
         }
     });
-    ui.text(tr("Use 0 for no timeout, for example with SSE streams."))
-        .text_sm()
-        .muted();
+    if ws {
+        ui.text(tr("The handshake times out after this; 0 disables the timeout."))
+            .text_sm()
+            .muted();
+        ui.row().gap(8).items_center().children(|ui| {
+            ui.text(tr("Keep-alive (ms)")).text_sm().muted();
+            let mut keep_alive = editor
+                .request
+                .keep_alive_ms
+                .map(|value| value.to_string())
+                .unwrap_or_default();
+            if ui
+                .text_input(&mut keep_alive)
+                .placeholder("0")
+                .w(140)
+                .changed()
+            {
+                editor.request.keep_alive_ms = keep_alive
+                    .trim()
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|value| *value > 0);
+            }
+        });
+        ui.text(tr("Ping the server this often; 0 disables the keep-alive."))
+            .text_sm()
+            .muted();
+    } else {
+        ui.text(tr("Use 0 for no timeout, for example with SSE streams."))
+            .text_sm()
+            .muted();
+    }
     ui.separator();
     ui.text(format_args!("File: {}", editor.path.display()))
         .text_sm()

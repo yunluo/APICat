@@ -290,6 +290,34 @@ fn prompt_skipped_run(request: &Request, path: &Path, iteration: u32) -> Request
     }
 }
 
+/// A placeholder for a WebSocket request in a collection run: a batch has no
+/// interactive socket to talk over, so it is skipped with a note, as the
+/// official runner does.
+fn websocket_skipped_run(request: &Request, path: &Path, iteration: u32) -> RequestRun {
+    RequestRun {
+        name: request.name.clone(),
+        path: path.to_path_buf(),
+        method: request.method.clone(),
+        url: request.url.clone(),
+        status: None,
+        status_text: String::new(),
+        success: false,
+        skipped: true,
+        error: Some("WebSocket requests are sent from the request pane".to_string()),
+        duration_ms: 0,
+        response_size: 0,
+        assertions: Vec::new(),
+        tests: Vec::new(),
+        logs: Vec::new(),
+        response: None,
+        sent_headers: Vec::new(),
+        sent_body: String::new(),
+        events: Vec::new(),
+        runtime_vars: Vec::new(),
+        iteration,
+    }
+}
+
 /// One data row of a data-driven run: variable name and value pairs.
 pub type DataRow = Vec<(String, String)>;
 
@@ -575,6 +603,12 @@ pub fn run_path(path: &Path, options: &RunOptions) -> Result<RunSummary, RunErro
                     runs.push(prompt_skipped_run(request, &item.path, passed_runs));
                     continue;
                 }
+                // A WebSocket request has no runnable HTTP exchange; the
+                // desktop app sends those from its request pane.
+                if request.is_websocket() {
+                    runs.push(websocket_skipped_run(request, &item.path, passed_runs));
+                    continue;
+                }
                 if options.tests_only && !has_executable_tests(&collection, item, request) {
                     continue;
                 }
@@ -619,6 +653,11 @@ pub fn run_single(
     overrides: &[(String, String)],
     options: &RunOptions,
 ) -> RequestRun {
+    // A WebSocket request is a live session, not a request/response pair;
+    // the desktop app opens it from the request pane instead.
+    if request.is_websocket() {
+        return websocket_skipped_run(request, path, 0);
+    }
     let mut runtime = seeded_runtime(options);
     execute_request(
         collection,
@@ -659,6 +698,86 @@ pub fn http_options_for(
         cancel: options.cancel.clone(),
         ..HttpOptions::default()
     }
+}
+
+/// The variables a WebSocket request resolves against: collection, folder,
+/// environment, global and runtime variables, plus the prompt answers.
+fn websocket_vars(
+    collection: &Collection,
+    path: &Path,
+    request: &Request,
+    environment: Option<&str>,
+    overrides: &[(String, String)],
+    options: &RunOptions,
+) -> Vars {
+    let env = environment.and_then(|name| collection.environment(name));
+    let globals = crate::globals::active_global();
+    let chain = collection.defaults_for(path);
+    let mut runtime = seeded_runtime(options);
+    build_vars(
+        collection,
+        &chain,
+        request,
+        env,
+        globals.as_ref(),
+        overrides,
+        &[],
+        &options.prompt_vars,
+        &mut runtime,
+    )
+}
+
+/// The handshake a WebSocket request sends: its URL and headers after the
+/// variables, auth and query parameters are applied. The preparation runs
+/// through the same path as an HTTP request, so both kinds resolve
+/// identically.
+pub fn prepare_websocket(
+    collection: &Collection,
+    path: &Path,
+    request: &Request,
+    environment: Option<&str>,
+    overrides: &[(String, String)],
+    options: &RunOptions,
+) -> anyhow::Result<crate::ws::WsConnectOptions> {
+    let vars = websocket_vars(collection, path, request, environment, overrides, options);
+    let chain = collection.defaults_for(path);
+    let script_req = ScriptRequest {
+        method: String::new(),
+        url: String::new(),
+        headers: Vec::new(),
+        body: crate::script::ScriptBody::Text(String::new()),
+        body_set: false,
+    };
+    let prepared = prepare_request(request, &chain, collection, &vars, &script_req, options)?;
+    // An unresolved variable would only fail later, inside the HTTP layer,
+    // with a message about URI characters; name the actual problem instead.
+    if prepared.url.contains("{{") {
+        anyhow::bail!(
+            "the URL still has unresolved variables: {} (check the active environment)",
+            prepared.url
+        );
+    }
+    Ok(crate::ws::WsConnectOptions {
+        url: prepared.url,
+        headers: prepared.headers,
+        keep_alive_ms: request.keep_alive_ms.unwrap_or(0),
+        timeout_ms: request.timeout_ms,
+    })
+}
+
+/// Interpolates one saved WebSocket message with the request's variables, at
+/// send time, as the official app does before queueing a message.
+pub fn interpolate_websocket_message(
+    collection: &Collection,
+    path: &Path,
+    request: &Request,
+    environment: Option<&str>,
+    overrides: &[(String, String)],
+    options: &RunOptions,
+    content: &str,
+) -> String {
+    let vars = websocket_vars(collection, path, request, environment, overrides, options);
+    vars::interpolate(content, &vars)
 }
 
 fn execute_request(
@@ -1188,6 +1307,11 @@ fn prepare_request(
             let encoded: String = utf8_percent_encode(&value, NON_ALPHANUMERIC).to_string();
             url_text = url_text.replace(&format!(":{}", param.key), &encoded);
         }
+    }
+    if request.is_websocket() {
+        // The official app lets a socket URL omit the scheme: a local host
+        // gets ws:// and any other host wss://.
+        url_text = crate::ws::normalize_url(&url_text);
     }
     let mut url = url::Url::parse(&url_text)
         .map_err(|error| anyhow::anyhow!("invalid URL {url_text}: {error}"))?;

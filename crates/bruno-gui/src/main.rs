@@ -14,11 +14,11 @@ use std::sync::Arc;
 
 use bruno_core::collection::{
     all_requests, collection_file, create_collection, create_collection_with_format,
-    create_environment, create_folder, create_request, delete_environment, delete_folder,
-    delete_request, duplicate_item, folder_file, load_collection, move_item, paste_item,
-    read_request, rename_collection, rename_environment, rename_folder, rename_request,
-    sanitize_file_name, save_collection_config, save_defaults, save_environment, save_request,
-    InsertPosition,
+    create_environment, create_folder, create_request, create_websocket_request,
+    delete_environment, delete_folder, delete_request, duplicate_item, folder_file, load_collection,
+    move_item, paste_item, read_request, rename_collection, rename_environment, rename_folder,
+    rename_request, sanitize_file_name, save_collection_config, save_defaults, save_environment,
+    save_request, InsertPosition,
 };
 use bruno_core::cookies;
 use bruno_core::docs::{collection_html, collection_markdown, request_html, request_markdown};
@@ -58,6 +58,7 @@ mod sidebar;
 mod tabs;
 mod theme;
 mod vars_sidebar;
+mod ws;
 use bruno_core::theme::{
     create_theme_file, entries as theme_entries, import_vscode, themes_dir, ResolvedColors,
     ThemeSet,
@@ -117,6 +118,16 @@ enum EditorAction {
     TryExample(usize),
     /// The auth tab's Inherit panel link: open the collection settings.
     OpenCollectionSettings,
+    /// Open the active WebSocket request's connection.
+    ConnectWs,
+    /// Close the active WebSocket request's connection.
+    DisconnectWs,
+    /// Send one saved WebSocket message.
+    WsSend(usize),
+    /// Append a saved WebSocket message.
+    WsAddMessage,
+    /// Remove one saved WebSocket message.
+    WsDeleteMessage(usize),
 }
 
 /// An action requested from the response pane.
@@ -131,6 +142,7 @@ enum ResponseAction {
 /// An action requested from the sidebar tree by a click or a context menu.
 enum SidebarAction {
     NewRequest(PathBuf),
+    NewWebSocket(PathBuf),
     NewFolder(PathBuf),
     Toggle(PathBuf),
     Rename(PathBuf, bool),
@@ -220,11 +232,14 @@ struct Editor {
     snapshot: Request,
     /// The code blocks the reader folded away in the response body.
     folded: crate::code_editor::FoldedBlocks,
+    /// The live WebSocket session, its log and its saved-message editor.
+    ws: crate::ws::WsState,
 }
 
 impl Editor {
     fn new(path: PathBuf, request: Request) -> Self {
         let tab = crate::tabs::default_request_tab(&request);
+        let ws = crate::ws::WsState::for_request(&request);
         let mut snapshot = request.clone();
         crate::request::strip_blank_rows(&mut snapshot);
         Self {
@@ -250,6 +265,7 @@ impl Editor {
             edited_at: None,
             snapshot,
             folded: crate::code_editor::FoldedBlocks::new(),
+            ws,
         }
     }
 
@@ -1196,6 +1212,21 @@ impl BrunoApp {
             EditorAction::TryExample(index) => {
                 self.try_example(index);
             }
+            EditorAction::ConnectWs => {
+                self.start_ws_connect(Vec::new(), ui.waker(), None);
+            }
+            EditorAction::DisconnectWs => {
+                self.ws_disconnect();
+            }
+            EditorAction::WsSend(index) => {
+                self.ws_send_saved(index, ui.waker());
+            }
+            EditorAction::WsAddMessage => {
+                self.ws_add_message();
+            }
+            EditorAction::WsDeleteMessage(index) => {
+                self.ws_delete_message(index);
+            }
             EditorAction::None => {}
         }
         match response_action {
@@ -1217,6 +1248,7 @@ impl BrunoApp {
 impl App for BrunoApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         self.poll_send();
+        self.poll_ws();
         self.poll_runner();
         self.poll_rerun();
         self.poll_git();

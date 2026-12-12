@@ -9,7 +9,7 @@ use anyhow::{bail, ensure, Context, Result};
 use crate::bru;
 use crate::model::{
     Collection, CollectionConfig, Environment, Item, ItemKind, KeyValue, Request, RequestDefaults,
-    SecretVar,
+    SecretVar, WsMessage,
 };
 use crate::opencollection;
 
@@ -592,6 +592,21 @@ pub fn create_request(dir: &Path, name: &str) -> Result<PathBuf> {
     let mut request = Request::new(name.trim(), "GET");
     request.url = "https://jsonplaceholder.typicode.com/todos/1".to_string();
     request.seq = next_seq(dir);
+    save_request(&path, &request)?;
+    Ok(path)
+}
+
+/// Creates a WebSocket request file in the collection's format, with one
+/// empty starter message as the official new-request action does.
+pub fn create_websocket_request(dir: &Path, name: &str) -> Result<PathBuf> {
+    fs::create_dir_all(dir)?;
+    let yaml = is_yaml_collection(dir)
+        || find_collection_root(dir).is_some_and(|root| is_yaml_collection(&root));
+    let (stem, extension) = (sanitize_file_name(name), if yaml { "yml" } else { "bru" });
+    let path = unique_path(dir, &stem, extension);
+    let mut request = Request::new_websocket(name.trim());
+    request.seq = next_seq(dir);
+    request.ws_messages = vec![WsMessage::new("message 1", "")];
     save_request(&path, &request)?;
     Ok(path)
 }

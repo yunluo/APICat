@@ -101,6 +101,7 @@ cargo run -p bruno-gui -- examples\demo-collection
 - 偏好设置以右侧大面板打开，各分区（通用/主题/显示/快捷键/关于）沿左侧竖向排列；关于页包含版本、功能清单、仓库、许可与构建信息。
 - 启动时自动恢复上次打开的集合，无需每次手动选择。
 - 响应为 `text/event-stream` 时自动按 SSE 流式解析：事件实时出现在 **Events** 标签页，长连接可在请求设置里把超时设为 0（不超时）。
+- WebSocket 请求：新建时选 **WebSocket**（或文件夹菜单 **新建 WebSocket**）；URL 栏的 **连接/断开** 管连接，**发送**（或 `Ctrl+Enter`）发送当前选中的保存消息（未连接时先自动连接，与官方一致），Message 页每条消息也有独立发送。Message 页管理保存的消息（名称/类型/内容，点击即选中，另有 Prettify），右侧是 消息/请求头 两个标签：消息日志（发送/接收/信息/错误，含时间与字节数、关闭码）与一次性发送框，请求头标签显示握手的 101 状态与响应头。Headers/Auth 与 HTTP 请求一致，Settings 提供握手超时与保活间隔。`.bru` 使用官方的 `meta type: ws` + `ws { }` + 多个 `body:ws { }` 消息块（content 恒为 `'''` 块，缺省 type 按 text 显示），YAML 集合用 `info.type: websocket` + `websocket` 块；批量 Runner 与 Postman/OpenAPI 导出按官方行为跳过 WebSocket 请求。
 - 发送在后台线程执行，发送期间界面仍可操作；结果返回后自动写入响应区与本地历史。
 - 标题栏：左侧是应用菜单和集合下拉（新建请求/文件夹、集合设置、导入导出、运行集合等，位置同官方的工作区下拉），中间是 🐱 emoji（直接用 emoji 字体当 logo）和标题，右侧是偏好设置（`Ctrl+,`）、主题切换、历史；没有单独的集合工具栏。
 - 文档导出：集合菜单或侧栏更多菜单中的 **导出文档…** 按“集合 → 文件夹 → 请求”生成包含请求方法、URL 与 Markdown 文档的 `.md` 文件；**导出 HTML 文档…** 生成无需外部资源的单文件文档站（左侧可筛选请求索引）。单个请求也能导出：侧栏请求菜单里的 **导出为 Markdown… / 导出为 HTML…** 生成该请求的完整文档（方法、URL、文档、查询/路径参数、请求头与请求体）。
@@ -185,7 +186,7 @@ cargo run -p bruno-gui -- examples\demo-collection
 - `environments/*.yml` 中的变量、类型值与 `secret` 变量
 - 集合 `config`：代理、客户端证书与 `extensions.bruno.http.version`
 
-保存采用“在原文档上合并”的方式：本应用没有建模的字段（例如 `app`、`extensions`、未知的 `settings` 项）会原样保留。gRPC 按需求明确不做；官方的 WebSocket / script / app 请求项暂不执行，也不会出现在树中。
+保存采用“在原文档上合并”的方式：本应用没有建模的字段（例如 `app`、`extensions`、未知的 `settings` 项）会原样保留。gRPC 按需求明确不做；WebSocket 请求项（`info.type: websocket` + `websocket` 块）会出现在树中并可连接收发；script / app 请求项仍不执行、不会出现在树中。
 
 ### 变量优先级
 
@@ -359,6 +360,7 @@ Starting without an argument shows a welcome page with an open button and recent
 - Response tabs: Response (copy / download / line filter), Headers, Cookies, Timeline, Tests.
 - Collection settings include a **Network** tab: HTTP/HTTPS/SOCKS4/SOCKS5 proxies (Basic auth and bypass list), client certificates (PFX or PKCS#8 PEM, selected by domain), cookie inspection and clearing, and an HTTP version picker (auto / HTTP/1.1 / HTTP/2, matching the official `bruno.json` `http.version` field). Server certificate and hostname verification are always skipped.
 - Responses with `text/event-stream` are parsed as an SSE stream: events show up live in an **Events** tab, and long-lived streams can set the request timeout to 0 (no timeout).
+- WebSocket requests: create one with the **WebSocket** type (or **New WebSocket** in a folder menu). **Connect / Disconnect** in the URL bar manages the socket, and **Send** (or `Ctrl+Enter`) sends the selected saved message, connecting first when needed, as the official app does; each message also has its own Send. The Message tab manages saved messages (name, type, content; clicking one selects it; Prettify formats them all). The right pane has Messages and Headers tabs: the log (sent / received / info / error, with time, byte counts and close codes) plus a one-off composer, and the handshake's 101 status with its response headers. Headers and Auth work as for HTTP requests, and Settings holds the handshake timeout and keep-alive interval. `.bru` files use the official `meta type: ws` with a `ws { }` block and one `body:ws { }` per message (content always a `'''` block; a missing type shows as text); YAML collections use `info.type: websocket` with a `websocket` block. Collection runs and Postman/OpenAPI exports skip WebSocket requests, as the official app does.
 - Docs export: **Export documentation…** in the collection menu or sidebar More menu writes a `.md` file with the collection, folder headings and each request's method, URL and Markdown docs; **Export HTML documentation…** writes a self-contained documentation page with a filterable request index. A single request exports too: **Export as Markdown… / Export as HTML…** in the sidebar request menu writes that request's full documentation (method, URL, docs, query/path parameters, headers and body).
 - Title bar: the app menu and the collection dropdown on the left (new request / folder, collection settings, import and export, run the collection; where the official title bar has the workspace dropdown), the logo and the name in the center, and preferences (`Ctrl+,`), theme toggle and history on the right. There is no separate collection toolbar.
 - Preferences: appearance (system/light/dark), light and dark theme pickers, new theme file, VS Code theme import, text size, interface zoom, code font, default layout, automatic saving, clear history, key bindings editor, in a side panel with the sections listed down the left.
@@ -442,7 +444,7 @@ A directory rooted at `opencollection.yml` (or `.yaml`) loads as a YAML collecti
 - `environments/*.yml`: variables, typed values and `secret` variables
 - Collection `config`: proxy, client certificates and `extensions.bruno.http.version`
 
-Saving merges into the original document, so fields this app does not model (`app`, `extensions`, unknown `settings` entries) survive a round trip. gRPC is explicitly out of scope; official WebSocket / script / app items are not executed and do not appear in the tree.
+Saving merges into the original document, so fields this app does not model (`app`, `extensions`, unknown `settings` entries) survive a round trip. gRPC is explicitly out of scope. WebSocket items (`info.type: websocket` with a `websocket` block) appear in the tree and connect from the request pane; script and app items are still not executed and do not appear in the tree.
 
 New collections are created as OpenCollection YAML by default; `.bru` collections still open, run and save in their own format.
 

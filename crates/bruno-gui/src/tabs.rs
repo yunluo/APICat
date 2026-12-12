@@ -79,6 +79,10 @@ pub(crate) fn overflow_tabs<'u, 'a, V: PartialEq + Clone + 'u, T: Display + Clon
 /// The tab a freshly opened request starts on: GET requests have no body, so
 /// they land on Params; everything else opens the Body tab.
 pub(crate) fn default_request_tab(request: &Request) -> usize {
+    if request.is_websocket() {
+        // The Message tab is the only editable content of an opened socket.
+        return 1;
+    }
     if request.method.eq_ignore_ascii_case("GET") {
         0
     } else {
@@ -93,16 +97,33 @@ pub(crate) fn request_tabs(request: &Request) -> Vec<(usize, String)> {
             .filter(|row| row.enabled && !row.key.is_empty())
             .count()
     };
-    let params = count(&request.query);
     let headers = count(&request.headers);
+    let has_auth = !matches!(request.auth_mode, AuthMode::None | AuthMode::Inherit);
+    let has_docs = !request.docs.trim().is_empty();
+    let has_tags = !request.tags.is_empty();
+    // A WebSocket request has no params, body modes, scripts, assertions or
+    // tests; the official pane offers Message, Headers, Auth, Docs and
+    // Settings.
+    if request.is_websocket() {
+        let entries: [(usize, &str, Indicator); 5] = [
+            (
+                1,
+                tr("Message"),
+                Indicator::Count(request.ws_messages.len()),
+            ),
+            (2, tr("Headers"), Indicator::Count(headers)),
+            (3, tr("Auth"), Indicator::Dot(has_auth)),
+            (8, tr("Docs"), Indicator::Dot(has_docs)),
+            (10, tr("Settings"), Indicator::Dot(has_tags)),
+        ];
+        return labeled_tabs(entries);
+    }
+    let params = count(&request.query);
     let vars = count(&request.vars_pre) + count(&request.vars_post);
     let asserts = count(&request.asserts);
     let has_body = request.body_kind != BodyKind::None;
-    let has_auth = !matches!(request.auth_mode, AuthMode::None | AuthMode::Inherit);
     let has_script = !request.script_pre.trim().is_empty() || !request.script_post.trim().is_empty();
     let has_tests = !request.tests.trim().is_empty();
-    let has_docs = !request.docs.trim().is_empty();
-    let has_tags = !request.tags.is_empty();
 
     // Docs sits right after Auth (user preference); the tab index is the
     // content selector, so the label order here is display-only.
@@ -120,6 +141,11 @@ pub(crate) fn request_tabs(request: &Request) -> Vec<(usize, String)> {
         (10, tr("Settings"), Indicator::Dot(has_tags)),
         (11, tr("History"), Indicator::Count(0)),
     ];
+    labeled_tabs(entries)
+}
+
+/// Turns tab entries into their labels, with the count or dot indicator.
+fn labeled_tabs<const N: usize>(entries: [(usize, &str, Indicator); N]) -> Vec<(usize, String)> {
     entries
         .into_iter()
         .map(|(index, label, indicator)| {

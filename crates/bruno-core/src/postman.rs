@@ -695,6 +695,11 @@ fn postman_item(item: &Item) -> Option<Value> {
         return Some(json!({ "name": item.name, "item": children }));
     }
     let request = item.request.as_ref()?;
+    // A Postman collection has no WebSocket item type; skip rather than
+    // writing a bogus HTTP request.
+    if request.is_websocket() {
+        return None;
+    }
     let mut entry = serde_json::Map::new();
     entry.insert("name".to_string(), json!(item.name));
     entry.insert("request".to_string(), postman_request(request));

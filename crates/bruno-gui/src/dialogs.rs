@@ -475,6 +475,7 @@ impl BrunoApp {
                         &mut defaults.auth_fields,
                         &mut self.auth_visible,
                         inherited,
+                        None,
                     );
                 }
                 3 => {
@@ -1153,13 +1154,19 @@ impl BrunoApp {
         let mut cancel = false;
         let title = if self.new_item_kind == 1 {
             tr("New folder")
+        } else if self.new_item_kind == 2 {
+            tr("New WebSocket")
         } else {
             tr("New request")
         };
         ui.dialog("new-item").title(title).children(|ui| {
             ui.tabs(
                 &mut self.new_item_kind,
-                &[(0usize, tr("Request")), (1, tr("Folder"))],
+                &[
+                    (0usize, tr("Request")),
+                    (1, tr("Folder")),
+                    (2, tr("WebSocket")),
+                ],
             );
             ui.text_input(&mut self.new_item_name)
                 .placeholder(tr("Name"));

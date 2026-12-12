@@ -15,6 +15,7 @@ use crate::body::{file_annotation, file_row, FormContent, FormValue};
 use crate::model::{
     AuthMode, BodyKind, ClientCertificate, ClientCertificateSettings, CollectionConfig, Environment,
     HttpSettings, KeyValue, ProxyAuth, ProxyConfig, Request, RequestDefaults, RequestExample,
+    RequestKind, WsMessage,
 };
 
 // ---------------------------------------------------------------------------
@@ -185,23 +186,24 @@ fn parse_bool_field(fields: &[KeyValue], key: &str) -> Option<bool> {
 // Requests
 // ---------------------------------------------------------------------------
 
-/// Parses an OpenCollection HTTP request item. Returns `None` for item types
-/// this app does not run (gRPC is out of scope; GraphQL, WebSocket, script
-/// and app items are not run).
+/// Parses an OpenCollection request item. Returns `None` for item types this
+/// app does not run (gRPC is out of scope; GraphQL items are skipped).
 pub fn parse_request(text: &str) -> Option<Request> {
     let doc = new_doc(text);
     let root = doc.as_mapping()?;
     let info = sub(root, "info");
     let declared = info.and_then(|info| str_at(info, "type")).unwrap_or_default();
-    // Only http items run; GraphQL items are skipped rather than misread, and
-    // unknown types (grpc, websocket, ...) were never supported.
-    match declared {
-        "http" => {}
+    // Only http and websocket items run; GraphQL items are skipped rather
+    // than misread, and unknown types (grpc, script, app, ...) are skipped.
+    let ws = match declared {
+        "http" => false,
+        "websocket" | "ws" => true,
         "graphql" => return None,
         "" if root.contains_key("graphql") && !root.contains_key("http") => return None,
-        "" if root.contains_key("http") => {}
+        "" if root.contains_key("websocket") => true,
+        "" if root.contains_key("http") => false,
         _ => return None,
-    }
+    };
 
     let mut request = Request::default();
     request.name = info
@@ -218,19 +220,39 @@ pub fn parse_request(text: &str) -> Option<Request> {
     }
 
     let empty = Mapping::new();
-    let section = sub(root, "http").unwrap_or(&empty);
-    let method = string_at(section, "method");
-    request.method = if method.trim().is_empty() {
-        "GET".to_string()
+    if ws {
+        // A WebSocket item keeps its URL, headers, messages and auth in a
+        // `websocket` section instead of `http`.
+        request.kind = RequestKind::Ws;
+        request.method = "WS".to_string();
+        let section = sub(root, "websocket").unwrap_or(&empty);
+        request.url = string_at(section, "url");
+        parse_headers(section, &mut request.headers);
+        parse_ws_messages(section, &mut request.ws_messages);
+        parse_auth_value(
+            section.get("auth"),
+            &mut request.auth_mode,
+            &mut request.auth_fields,
+        );
     } else {
-        method.trim().to_ascii_uppercase()
-    };
-    request.url = string_at(section, "url");
-    parse_headers(section, &mut request.headers);
-    parse_params(section, &mut request.query, &mut request.path_params);
-    parse_auth_value(section.get("auth"), &mut request.auth_mode, &mut request.auth_fields);
+        let section = sub(root, "http").unwrap_or(&empty);
+        let method = string_at(section, "method");
+        request.method = if method.trim().is_empty() {
+            "GET".to_string()
+        } else {
+            method.trim().to_ascii_uppercase()
+        };
+        request.url = string_at(section, "url");
+        parse_headers(section, &mut request.headers);
+        parse_params(section, &mut request.query, &mut request.path_params);
+        parse_auth_value(
+            section.get("auth"),
+            &mut request.auth_mode,
+            &mut request.auth_fields,
+        );
 
-    parse_body(section, &mut request);
+        parse_body(section, &mut request);
+    }
 
     if let Some(runtime) = sub(root, "runtime") {
         parse_runtime(runtime, &mut request);
@@ -412,6 +434,52 @@ fn parse_params(section: &Mapping, query: &mut Vec<KeyValue>, path: &mut Vec<Key
             query.push(row);
         }
     }
+}
+
+/// Reads `websocket.message`: the official format stores a single unnamed
+/// message flat, and several or named ones as `title`/`selected`/`message`
+/// variants.
+fn parse_ws_messages(section: &Mapping, out: &mut Vec<WsMessage>) {
+    let Some(message) = section.get("message") else {
+        return;
+    };
+    if let Some(items) = message.as_sequence() {
+        for item in items.iter().filter_map(Value::as_mapping) {
+            let payload = sub(item, "message").unwrap_or(item);
+            let kind = string_at(payload, "type");
+            let content = string_at(payload, "data");
+            out.push(WsMessage {
+                name: string_at(item, "title"),
+                // The official YAML reader treats a missing type as text.
+                kind: if kind.trim().is_empty() {
+                    "text".to_string()
+                } else {
+                    kind
+                },
+                content,
+                selected: bool_at(item, "selected").unwrap_or(false),
+            });
+        }
+        return;
+    }
+    let Some(flat) = message.as_mapping() else {
+        return;
+    };
+    let content = string_at(flat, "data");
+    if content.trim().is_empty() {
+        return;
+    }
+    let kind = string_at(flat, "type");
+    out.push(WsMessage {
+        name: String::new(),
+        kind: if kind.trim().is_empty() {
+            "text".to_string()
+        } else {
+            kind
+        },
+        content,
+        selected: false,
+    });
 }
 
 fn parse_body(section: &Mapping, request: &mut Request) {
@@ -629,7 +697,9 @@ fn parse_settings(root: &Mapping, request: &mut Request) {
     request.max_redirects = i64_at(settings, "maxRedirects")
         .and_then(|value| u32::try_from(value).ok())
         .filter(|value| *value <= 50);
-    request.timeout_ms = i64_at(settings, "timeout")
+    // Zero is a meaningful timeout ("no timeout"), so keep it.
+    request.timeout_ms = i64_at(settings, "timeout").and_then(|value| u64::try_from(value).ok());
+    request.keep_alive_ms = i64_at(settings, "keepAliveInterval")
         .and_then(|value| u64::try_from(value).ok())
         .filter(|value| *value > 0);
     request.verify_tls = bool_at(settings, "verifyTls");
@@ -649,11 +719,12 @@ pub fn write_request(request: &Request) -> String {
     // Requests are always http items now; drop a stale graphql block so a
     // collection written by another tool does not keep one around.
     root.remove("graphql");
+    let ws = request.kind == RequestKind::Ws;
     {
         let info = ensure_sub(root, "info");
         let name = request.name.trim();
         set_str(info, "name", if name.is_empty() { "Untitled Request" } else { name });
-        set_str(info, "type", "http");
+        set_str(info, "type", if ws { "websocket" } else { "http" });
         match request.seq {
             Some(seq) => {
                 info.insert("seq".into(), Value::from(seq));
@@ -664,7 +735,17 @@ pub fn write_request(request: &Request) -> String {
         }
         set_seq(info, "tags", string_list(&request.tags));
     }
-    {
+    if ws {
+        // A WebSocket item's URL, headers, messages and auth live in a
+        // `websocket` section; it has no HTTP method, params or body mode.
+        root.remove("http");
+        let section = ensure_sub(root, "websocket");
+        set_str(section, "url", &request.url);
+        write_headers(section, &request.headers);
+        write_ws_messages(section, &request.ws_messages);
+        write_auth(section, request.auth_mode, &request.auth_fields);
+    } else {
+        root.remove("websocket");
         let section = ensure_sub(root, "http");
         let method = request.method.trim();
         set_str(
@@ -696,8 +777,35 @@ pub fn write_request(request: &Request) -> String {
             root.remove("runtime");
         }
     }
-    {
+    if ws {
+        // The official WS settings carry only the timeout and the keep-alive
+        // interval; the HTTP options below do not apply to a socket. A new
+        // request has neither, and gets no settings block, like the
+        // official writer.
+        let empty = {
+            let settings = ensure_sub(root, "settings");
+            match (request.timeout_ms, request.keep_alive_ms) {
+                (None, None) => {
+                    settings.remove("timeout");
+                    settings.remove("keepAliveInterval");
+                    settings.is_empty()
+                }
+                (timeout, keep_alive) => {
+                    settings.insert("timeout".into(), Value::from(timeout.unwrap_or(0)));
+                    settings.insert(
+                        "keepAliveInterval".into(),
+                        Value::from(keep_alive.unwrap_or(0)),
+                    );
+                    false
+                }
+            }
+        };
+        if empty {
+            root.remove("settings");
+        }
+    } else {
         let settings = ensure_sub(root, "settings");
+        settings.remove("keepAliveInterval");
         let encode = request.encode_url.unwrap_or(true);
         settings.insert("encodeUrl".into(), Value::Bool(encode));
         if request.timeout_ms.unwrap_or(0) > 0 {
@@ -751,6 +859,56 @@ fn write_headers(section: &mut Mapping, headers: &[KeyValue]) {
         })
         .collect();
     set_seq(section, "headers", items);
+}
+
+/// Writes `websocket.message`: a flat message for a single unnamed one and
+/// named variants otherwise, as the official serializer chooses.
+fn write_ws_messages(section: &mut Mapping, messages: &[WsMessage]) {
+    if messages.is_empty() {
+        section.remove("message");
+        return;
+    }
+    // The official writer's fallback for a message without a type.
+    let kind_of = |message: &WsMessage| {
+        let kind = message.kind.trim();
+        if kind.is_empty() {
+            "text".to_string()
+        } else {
+            kind.to_string()
+        }
+    };
+    let flat = messages.len() == 1
+        && messages[0].name.trim().is_empty()
+        && !messages[0].selected
+        && !messages[0].content.trim().is_empty();
+    if flat {
+        let message = &messages[0];
+        let mut entry = Mapping::new();
+        set_str(&mut entry, "type", &kind_of(message));
+        set_str(&mut entry, "data", &message.content);
+        section.insert("message".into(), Value::Mapping(entry));
+        return;
+    }
+    let items: Vec<Value> = messages
+        .iter()
+        .enumerate()
+        .map(|(index, message)| {
+            let mut entry = Mapping::new();
+            let name = if message.name.trim().is_empty() {
+                format!("message {}", index + 1)
+            } else {
+                message.name.clone()
+            };
+            set_str(&mut entry, "title", &name);
+            entry.insert("selected".into(), Value::Bool(message.selected));
+            let mut payload = Mapping::new();
+            set_str(&mut payload, "type", &kind_of(message));
+            set_str(&mut payload, "data", &message.content);
+            entry.insert("message".into(), Value::Mapping(payload));
+            Value::Mapping(entry)
+        })
+        .collect();
+    section.insert("message".into(), Value::Sequence(items));
 }
 
 fn write_params(section: &mut Mapping, query: &[KeyValue], path: &[KeyValue]) {
@@ -2531,5 +2689,40 @@ request:
         assert_eq!(again.name, "response-time");
         assert_eq!(again.auth_mode, AuthMode::Basic);
         assert_eq!(again.vars_pre[0].value, "200");
+    }
+
+    #[test]
+    fn round_trips_a_websocket_item() {
+        let text = "info:\n  name: Echo\n  type: websocket\n  seq: 3\nwebsocket:\n  url: ws://localhost:9001\n  headers:\n    - name: x-token\n      value: abc\n  message:\n    - title: greeting\n      selected: true\n      message:\n        type: json\n        data: '{\"hello\":\"world\"}'\n    - title: plain\n      selected: false\n      message:\n        type: text\n        data: ping\nsettings:\n  timeout: 0\n  keepAliveInterval: 5000\n";
+        let request = parse_request(text).expect("parse websocket");
+        assert_eq!(request.kind, RequestKind::Ws);
+        assert_eq!(request.method, "WS");
+        assert_eq!(request.url, "ws://localhost:9001");
+        assert_eq!(request.headers[0].key, "x-token");
+        assert_eq!(request.ws_messages.len(), 2);
+        assert_eq!(request.ws_messages[0].name, "greeting");
+        assert!(request.ws_messages[0].selected);
+        assert_eq!(request.ws_messages[1].content, "ping");
+        assert_eq!(request.keep_alive_ms, Some(5000));
+
+        let written = write_request(&request);
+        assert!(written.contains("type: websocket"), "{written}");
+        assert!(written.contains("websocket:"));
+        assert!(written.contains("keepAliveInterval: 5000"));
+        assert!(!written.contains("http:"));
+        let again = parse_request(&written).expect("parse written");
+        assert_eq!(again.kind, RequestKind::Ws);
+        assert_eq!(again.ws_messages, request.ws_messages);
+        assert_eq!(again.headers, request.headers);
+    }
+
+    #[test]
+    fn reads_a_flat_single_websocket_message() {
+        let text = "info:\n  name: Ping\n  type: websocket\nwebsocket:\n  url: wss://example.com/socket\n  message:\n    type: text\n    data: hello\n";
+        let request = parse_request(text).expect("parse");
+        assert_eq!(request.ws_messages.len(), 1);
+        assert_eq!(request.ws_messages[0].content, "hello");
+        assert_eq!(request.ws_messages[0].kind, "text");
+        assert!(request.ws_messages[0].name.is_empty());
     }
 }

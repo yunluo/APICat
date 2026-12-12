@@ -7,7 +7,7 @@
 use crate::body::{content_type_annotation, file_annotation, FormContent, FormValue};
 use crate::model::{
     AuthMode, BodyContent, BodyKind, CollectionConfig, Environment, KeyValue, Request,
-    RequestDefaults,
+    RequestDefaults, RequestKind, WsMessage,
 };
 
 #[derive(Debug, Clone, Default)]
@@ -509,6 +509,7 @@ pub fn parse_request(text: &str) -> Request {
         meta_entries = &meta.entries;
         req.name = entry_value(&meta.entries, "name");
         req.seq = entry_value(&meta.entries, "seq").parse::<i64>().ok();
+        req.kind = RequestKind::from_token(&entry_value(&meta.entries, "type"));
         req.tags = entry_value(&meta.entries, "tags")
             .split([',', '\n'])
             .map(|s| s.trim().to_string())
@@ -516,9 +517,26 @@ pub fn parse_request(text: &str) -> Request {
             .collect();
     }
 
+    let mut ws_message_blocks: Vec<Vec<KeyValue>> = Vec::new();
     for section in &doc.sections {
         match section.name.as_str() {
             "meta" => {}
+            // A WebSocket request replaces the method block with a `ws` block
+            // holding the URL and the body selector, as the official file
+            // format does.
+            "ws" => {
+                req.kind = RequestKind::Ws;
+                req.method = "WS".to_string();
+                req.url = entry_value(&section.entries, "url");
+                let body = entry_value(&section.entries, "body");
+                if !body.is_empty() {
+                    body_token = body;
+                }
+                let auth = entry_value(&section.entries, "auth");
+                if !auth.is_empty() {
+                    auth_token = auth;
+                }
+            }
             "params:query" => req.query = entries_to_kv(&section.entries),
             "params:path" => req.path_params = entries_to_kv(&section.entries),
             "headers" => req.headers = entries_to_kv(&section.entries),
@@ -533,7 +551,13 @@ pub fn parse_request(text: &str) -> Request {
                 auth_token = entry_value(&section.entries, "mode");
             }
             "settings" => {
+                // Zero is a meaningful timeout ("no timeout", as the Settings
+                // tab documents), so it survives a save, like the official
+                // parser keeps it.
                 req.timeout_ms = entry_value(&section.entries, "timeout")
+                    .parse::<u64>()
+                    .ok();
+                req.keep_alive_ms = entry_value(&section.entries, "keepAliveInterval")
                     .parse::<u64>()
                     .ok()
                     .filter(|v| *v > 0);
@@ -548,6 +572,13 @@ pub fn parse_request(text: &str) -> Request {
             }
             name if name.starts_with("body:") => {
                 let token = name[5..].to_string();
+                // Every `body:ws` block is one saved message of a WebSocket
+                // request; unlike body modes they accumulate instead of
+                // replacing each other.
+                if token == "ws" {
+                    ws_message_blocks.push(entries_to_kv(&section.entries));
+                    continue;
+                }
                 let content = match token.as_str() {
                     "form-urlencoded" | "multipart-form" | "file" => {
                         let mut rows = entries_to_kv(&section.entries);
@@ -600,6 +631,11 @@ pub fn parse_request(text: &str) -> Request {
     } else {
         method_block.to_uppercase()
     };
+    if req.kind == RequestKind::Ws {
+        // A WebSocket request has no HTTP method; the tree and the URL bar
+        // badge it with WS.
+        req.method = "WS".to_string();
+    }
     if !body_token.is_empty() {
         req.body_kind = BodyKind::from_token(&body_token);
     } else if let Some((token, _)) = body_blocks.first() {
@@ -625,6 +661,20 @@ pub fn parse_request(text: &str) -> Request {
                 }
             }
         }
+    }
+    req.ws_messages = ws_message_blocks
+        .iter()
+        .map(|entries| ws_message_from_entries(entries))
+        .collect();
+    if req.kind == RequestKind::Ws && req.ws_messages.is_empty() {
+        // The official reader gives a WebSocket request without messages one
+        // starter message, so the pane always has something to send.
+        req.ws_messages.push(WsMessage {
+            name: "message 1".to_string(),
+            kind: String::new(),
+            content: "{}".to_string(),
+            selected: false,
+        });
     }
     if !auth_blocks.is_empty() {
         // Pick the block the request (or folder) selected; without a
@@ -656,8 +706,13 @@ pub fn parse_request(text: &str) -> Request {
         req.auth_mode = AuthMode::from_token(&auth_token);
     } else {
         // No auth anywhere: Bruno requests inherit collection and folder
-        // auth.
-        req.auth_mode = AuthMode::Inherit;
+        // auth. A WebSocket request without a selector reads as no auth in
+        // the official app, so match that for sockets only.
+        req.auth_mode = if req.kind == RequestKind::Ws {
+            AuthMode::None
+        } else {
+            AuthMode::Inherit
+        };
     }
     if req.name.is_empty() {
         req.name = "Untitled".into();
@@ -675,6 +730,26 @@ fn parse_bool(value: &str) -> Option<bool> {
         "true" | "yes" | "1" => Some(true),
         "false" | "no" | "0" => Some(false),
         _ => None,
+    }
+}
+
+/// Reads one saved WebSocket message from its `body:ws` entries. The
+/// official serializer writes `name`, `type` (`json`, `xml` or `text`),
+/// `selected` and `content`; a missing type stays empty, which the pane
+/// shows as text.
+fn ws_message_from_entries(entries: &[KeyValue]) -> WsMessage {
+    let field = |key: &str| {
+        entries
+            .iter()
+            .find(|entry| entry.key.eq_ignore_ascii_case(key))
+            .map(|entry| entry.value.clone())
+            .unwrap_or_default()
+    };
+    WsMessage {
+        name: field("name"),
+        kind: field("type"),
+        content: field("content"),
+        selected: parse_bool(&field("selected")).unwrap_or(false),
     }
 }
 
@@ -811,9 +886,14 @@ pub fn write_request(req: &Request) -> String {
     } else {
         req.method.trim()
     };
+    let ws = req.kind == RequestKind::Ws;
     out.push_str("meta {\n");
     out.push_str(&format!("  name: {}\n", format_value(&req.name)));
-    out.push_str("  type: http\n");
+    out.push_str(if ws {
+        "  type: ws\n"
+    } else {
+        "  type: http\n"
+    });
     if let Some(seq) = req.seq {
         out.push_str(&format!("  seq: {}\n", seq));
     }
@@ -826,11 +906,21 @@ pub fn write_request(req: &Request) -> String {
     }
     out.push_str("}\n\n");
 
-    out.push_str(&format!("{} {{\n", method.to_ascii_lowercase()));
-    out.push_str(&format!("  url: {}\n", format_value(&req.url)));
-    out.push_str(&format!("  body: {}\n", req.body_kind.token()));
-    out.push_str(&format!("  auth: {}\n", req.auth_mode.token()));
-    out.push_str("}\n");
+    if ws {
+        // A WebSocket request replaces the method block with a `ws` block:
+        // the URL, the body selector and the auth selector.
+        out.push_str("ws {\n");
+        out.push_str(&format!("  url: {}\n", format_value(&req.url)));
+        out.push_str("  body: ws\n");
+        out.push_str(&format!("  auth: {}\n", req.auth_mode.token()));
+        out.push_str("}\n");
+    } else {
+        out.push_str(&format!("{} {{\n", method.to_ascii_lowercase()));
+        out.push_str(&format!("  url: {}\n", format_value(&req.url)));
+        out.push_str(&format!("  body: {}\n", req.body_kind.token()));
+        out.push_str(&format!("  auth: {}\n", req.auth_mode.token()));
+        out.push_str("}\n");
+    }
 
     write_kv_section(&mut out, "params:query", &req.query);
     write_kv_section(&mut out, "params:path", &req.path_params);
@@ -861,19 +951,26 @@ pub fn write_request(req: &Request) -> String {
         );
     }
 
-    match req.body_kind {
-        BodyKind::None => {}
-        BodyKind::Json => write_text_section(&mut out, "body:json", &req.body_text),
-        BodyKind::Text => write_text_section(&mut out, "body:text", &req.body_text),
-        BodyKind::Xml => write_text_section(&mut out, "body:xml", &req.body_text),
-        BodyKind::Sparql => write_text_section(&mut out, "body:sparql", &req.body_text),
-        BodyKind::FormUrlEncoded => {
-            write_kv_section(&mut out, "body:form-urlencoded", &req.body_form)
+    if ws {
+        // Each saved message is its own `body:ws` block, in list order.
+        for message in &req.ws_messages {
+            write_ws_message_section(&mut out, message);
         }
-        BodyKind::MultipartForm => {
-            write_kv_section(&mut out, "body:multipart-form", &req.body_form)
+    } else {
+        match req.body_kind {
+            BodyKind::None => {}
+            BodyKind::Json => write_text_section(&mut out, "body:json", &req.body_text),
+            BodyKind::Text => write_text_section(&mut out, "body:text", &req.body_text),
+            BodyKind::Xml => write_text_section(&mut out, "body:xml", &req.body_text),
+            BodyKind::Sparql => write_text_section(&mut out, "body:sparql", &req.body_text),
+            BodyKind::FormUrlEncoded => {
+                write_kv_section(&mut out, "body:form-urlencoded", &req.body_form)
+            }
+            BodyKind::MultipartForm => {
+                write_kv_section(&mut out, "body:multipart-form", &req.body_form)
+            }
+            BodyKind::File => write_kv_section(&mut out, "body:file", &req.body_form),
         }
-        BodyKind::File => write_kv_section(&mut out, "body:file", &req.body_form),
     }
 
     for (token, content) in &req.extra_bodies {
@@ -902,6 +999,7 @@ pub fn write_request(req: &Request) -> String {
         write_text_section(&mut out, "docs", &req.docs);
     }
     if req.timeout_ms.is_some()
+        || req.keep_alive_ms.is_some()
         || req.follow_redirects.is_some()
         || req.verify_tls.is_some()
         || req.encode_url.is_some()
@@ -909,6 +1007,9 @@ pub fn write_request(req: &Request) -> String {
         out.push_str("\nsettings {\n");
         if let Some(timeout) = req.timeout_ms {
             out.push_str(&format!("  timeout: {}\n", timeout));
+        }
+        if let Some(keep_alive) = req.keep_alive_ms {
+            out.push_str(&format!("  keepAliveInterval: {}\n", keep_alive));
         }
         if let Some(follow) = req.follow_redirects {
             out.push_str(&format!("  followRedirects: {}\n", follow));
@@ -1480,6 +1581,33 @@ fn format_value(value: &str) -> String {
     value.replace('\r', "").replace('\n', " ")
 }
 
+/// One `body:ws` block, as the official serializer writes it: the name, the
+/// type only when set, `selected` only when true, and the content always in
+/// a `'''` block.
+fn write_ws_message_section(out: &mut String, message: &WsMessage) {
+    out.push('\n');
+    out.push_str("body:ws {\n");
+    out.push_str(&format!("  name: {}\n", format_value(&message.name)));
+    let kind = message.kind.trim();
+    if !kind.is_empty() {
+        out.push_str(&format!("  type: {}\n", format_value(kind)));
+    }
+    if message.selected {
+        out.push_str("  selected: true\n");
+    }
+    out.push_str("  content: '''\n");
+    for line in message.content.replace('\r', "").split('\n') {
+        // An empty line stays empty: indenting it would leave trailing spaces.
+        if !line.is_empty() {
+            out.push_str("    ");
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    out.push_str("  '''\n");
+    out.push_str("}\n");
+}
+
 fn trim_end(out: &mut String) {
     while out.ends_with('\n') || out.ends_with(' ') {
         out.pop();
@@ -2022,5 +2150,32 @@ example {
         assert!(written.contains("example {"));
         assert!(written.contains("body:json: {"));
         assert!(written.contains("content: '''"));
+    }
+
+    #[test]
+    fn round_trips_a_websocket_request_and_its_messages() {
+        let text = "meta {\n  name: Echo\n  type: ws\n  seq: 2\n}\n\nws {\n  url: ws://localhost:9001/socket\n  body: ws\n  auth: inherit\n}\n\nheaders {\n  x-token: abc\n}\n\nbody:ws {\n  name: greeting\n  type: json\n  selected: true\n  content: '''\n    {\n      \"hello\": \"world\"\n    }\n  '''\n}\n\nbody:ws {\n  name: plain\n  type: text\n  selected: false\n  content: ping\n}\n";
+        let request = parse_request(text);
+        assert_eq!(request.kind, RequestKind::Ws);
+        assert_eq!(request.method, "WS");
+        assert_eq!(request.url, "ws://localhost:9001/socket");
+        assert_eq!(request.auth_mode, AuthMode::Inherit);
+        assert_eq!(request.headers.len(), 1);
+        assert_eq!(request.ws_messages.len(), 2);
+        assert_eq!(request.ws_messages[0].name, "greeting");
+        assert_eq!(request.ws_messages[0].kind, "json");
+        assert!(request.ws_messages[0].selected);
+        assert!(request.ws_messages[0].content.contains("\"hello\": \"world\""));
+        assert_eq!(request.ws_messages[1].content, "ping");
+        assert!(!request.ws_messages[1].selected);
+
+        let written = write_request(&request);
+        assert!(written.contains("  type: ws\n"), "{written}");
+        assert!(written.contains("ws {\n  url: ws://localhost:9001/socket\n"));
+        assert_eq!(written.matches("body:ws {").count(), 2);
+        let again = parse_request(&written);
+        assert_eq!(again.kind, RequestKind::Ws);
+        assert_eq!(again.ws_messages, request.ws_messages);
+        assert_eq!(again.headers, request.headers);
     }
 }

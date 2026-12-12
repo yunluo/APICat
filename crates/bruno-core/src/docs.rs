@@ -236,6 +236,7 @@ pub fn request_html(title: &str, request: &Request) -> String {
     sections.push_str(&params_html("Path parameters", &request.path_params));
     sections.push_str(&params_html("Headers", &request.headers));
     sections.push_str(&body_html(request));
+    sections.push_str(&ws_messages_html(request));
     let generated = chrono::Local::now().format("%Y-%m-%d %H:%M");
     format!(
         r#"<!doctype html>
@@ -286,8 +287,7 @@ fn params_html(title: &str, rows: &[KeyValue]) -> String {
 }
 
 /// The `Request body` section, or nothing when the request has no body.
-fn body_html(request: &Request) -> String {
-    let mut section = String::new();
+fn body_html(request: &Request) -> String {    let mut section = String::new();
     match request.body_kind {
         BodyKind::None => return section,
         BodyKind::Json | BodyKind::Text | BodyKind::Xml | BodyKind::Sparql => {
@@ -338,6 +338,27 @@ fn body_html(request: &Request) -> String {
                 )),
                 None => section.push_str(&format!("<p class=\"file\">{}</p>", escape_html(path))),
             }
+        }
+    }
+    section
+}
+
+/// The saved messages of a WebSocket request, one block each, or nothing
+/// when the request holds none.
+fn ws_messages_html(request: &Request) -> String {
+    if request.ws_messages.is_empty() {
+        return String::new();
+    }
+    let mut section = String::from("<h2 class=\"section\">Messages</h2>");
+    for (index, message) in request.ws_messages.iter().enumerate() {
+        section.push_str(&format!(
+            "<p class=\"file\"><strong>{}</strong> <span class=\"meta\">({})</span></p>",
+            escape_html(&message.label(index)),
+            escape_html(&message.kind),
+        ));
+        let content = message.content.trim_end();
+        if !content.is_empty() {
+            section.push_str(&docs_block(content));
         }
     }
     section
@@ -414,6 +435,9 @@ pub fn request_markdown(title: &str, request: &Request) -> String {
     }
     if let Some(body) = body_markdown(request) {
         sections.push(body);
+    }
+    if let Some(messages) = ws_messages_markdown(request) {
+        sections.push(messages);
     }
     format!("{}\n", sections.join("\n\n"))
 }
@@ -510,6 +534,29 @@ fn body_markdown(request: &Request) -> Option<String> {
             })
         }
     }
+}
+
+/// The saved messages of a WebSocket request, one fenced block each, or
+/// `None` when the request holds none.
+fn ws_messages_markdown(request: &Request) -> Option<String> {
+    if request.ws_messages.is_empty() {
+        return None;
+    }
+    let mut out = String::from("## Messages");
+    for (index, message) in request.ws_messages.iter().enumerate() {
+        let language = match message.kind.to_ascii_lowercase().as_str() {
+            "json" => "json",
+            "xml" => "xml",
+            _ => "text",
+        };
+        out.push_str(&format!(
+            "\n\n**{}** ({})\n\n```{language}\n{}\n```",
+            message.label(index),
+            message.kind,
+            message.content.trim_end()
+        ));
+    }
+    Some(out)
 }
 
 /// The cells of a form row: name, value, description.

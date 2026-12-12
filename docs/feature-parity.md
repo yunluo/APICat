@@ -38,7 +38,7 @@
 | GraphQL（查询 + 变量） | ✅ | ❌ 按需求移除；旧 `.bru` 文件兼容读取（body 打开为空），YAML graphql 条目跳过 | ❌ | — |
 | GraphQL Schema 内省 / 文档浏览器 | ✅ | ❌ 随 GraphQL 一并移除 | ❌ | — |
 | gRPC（unary + streaming + proto） | ✅ | 无（按需求明确不做） | ❌ | — |
-| WebSocket | ✅ | 无 | ❌ | L |
+| WebSocket | ✅ | ✅ `meta type: ws` / YAML `type: websocket`；连接/断开、主发送自动连接并发送选中消息（`selected` 持久化）、变量插值、消息记录、保存消息与 Prettify、Headers/Auth/Settings（握手超时 0=不超时、保活）、响应 消息/请求头 标签（101 与握手头）、关闭码（1000/对端码）与错误级事件、多值子协议合并；批量 Runner 与 Postman/OpenAPI 导出跳过（与官方一致） | 🟡 | M |
 | SSE / EventSource | ✅ | ✅ 自动识别 `text/event-stream`，Events 标签页实时流 | ✅ | — |
 | SOAP / WSDL | ✅ 导入并请求 | 无 | ❌ | L |
 
@@ -212,5 +212,5 @@
 | ~~R5~~ | ✅ 大部分已交付（0.1.26）：Postman 环境、OpenAPI URL、Insomnia v4/v5、Postman/OpenAPI 导出、单文件 HTML 文档；剩分享集合、Bruno ZIP/工作区导入 | 生态与迁移 | — |
 | ~~R6~~ | 🟡 已大部分交付（0.1.33–0.1.34）：单文件 diff、逐文件暂存/撤销/丢弃、冲突检测提示、Fetch；分支管理按需求不做；剩冲突自动解决与凭据管理 | 版本管理体验 | — |
 | R7 | 多集合/本地工作区 | 官方 2.x 组织方式 | 1 周 |
-| R8 | 协议扩展：WebSocket（gRPC、GraphQL 按需求不做） | 协议覆盖 | 1 周 |
+| ~~R8~~ | ✅ 已交付：WebSocket 请求（连接/断开、消息日志、保存消息、文档导出；Runner 按官方行为跳过） | 协议覆盖 | — |
 | 长期 | Mock Server、AI、OpenAPI 同步、App 预览、Devtools | 高级能力 | 长期 |

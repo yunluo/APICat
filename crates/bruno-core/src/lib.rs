@@ -35,11 +35,12 @@ pub mod sse;
 pub mod theme;
 pub mod ui_state;
 pub mod vars;
+pub mod ws;
 
 pub use collection::{
     all_requests, collection_file, create_collection, create_collection_with_format, create_folder,
-    create_request, duplicate_item, find_collection_root, folder_file, is_collection_root,
-    is_yaml_collection, load_collection, move_item, paste_item, read_request,
+    create_request, create_websocket_request, duplicate_item, find_collection_root, folder_file,
+    is_collection_root, is_yaml_collection, load_collection, move_item, paste_item, read_request,
     save_collection_config, save_defaults, save_environment, save_request, yaml_collection_file,
     InsertPosition,
 };
@@ -52,7 +53,8 @@ pub use http::{HttpOptions, HttpResponse, PreparedBody, PreparedRequest};
 pub use keybindings::{Action as KeybindingAction, KeyBindings};
 pub use model::{
     AuthMode, BodyKind, Collection, CollectionConfig, Environment, ExampleRequest, ExampleResponse,
-    Item, ItemKind, KeyValue, Request, RequestDefaults, RequestExample, SecretVar,
+    Item, ItemKind, KeyValue, Request, RequestDefaults, RequestExample, RequestKind, SecretVar,
+    WsMessage,
 };
 pub use runner::{run_path, run_single, CheckResult, RequestRun, RunError, RunOptions, RunSummary};
 pub use settings::{AppearanceMode, Settings};

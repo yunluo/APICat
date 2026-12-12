@@ -44,6 +44,82 @@ pub enum BodyContent {
     Form(Vec<KeyValue>),
 }
 
+/// Whether a request is an ordinary HTTP request or a WebSocket one. The
+/// `.bru` format marks WebSocket requests with `meta type: ws` and a `ws { }`
+/// block in place of the method block; OpenCollection YAML uses
+/// `info.type: websocket` and a `websocket` section.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum RequestKind {
+    #[default]
+    Http,
+    Ws,
+}
+
+impl RequestKind {
+    pub const ALL: [RequestKind; 2] = [RequestKind::Http, RequestKind::Ws];
+
+    /// The token used in the `meta` block and in OpenCollection's `info.type`.
+    pub fn token(self) -> &'static str {
+        match self {
+            RequestKind::Http => "http",
+            RequestKind::Ws => "ws",
+        }
+    }
+
+    pub fn from_token(token: &str) -> RequestKind {
+        match token {
+            "ws" | "websocket" => RequestKind::Ws,
+            _ => RequestKind::Http,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            RequestKind::Http => "Request",
+            RequestKind::Ws => "WebSocket",
+        }
+    }
+}
+
+/// One saved message of a WebSocket request, stored as a `body:ws` block in
+/// `.bru` files and as an entry of `websocket.message` in OpenCollection YAML.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct WsMessage {
+    /// The display name in the request pane's message list.
+    pub name: String,
+    /// The payload type the official app offers: `json`, `xml` or `text`.
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub content: String,
+    /// Whether this is the message the pane marks as the default to send.
+    #[serde(default)]
+    pub selected: bool,
+}
+
+impl WsMessage {
+    pub fn new(name: impl Into<String>, content: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            kind: "json".to_string(),
+            content: content.into(),
+            selected: false,
+        }
+    }
+
+    /// The label the message list shows; unnamed messages fall back to their
+    /// content type.
+    pub fn label(&self, index: usize) -> String {
+        if self.name.trim().is_empty() {
+            format!("message {}", index + 1)
+        } else {
+            self.name.clone()
+        }
+    }
+}
+
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum BodyKind {
@@ -323,10 +399,16 @@ pub struct Request {
     pub name: String,
     #[serde(default)]
     pub seq: Option<i64>,
+    /// Whether this is an HTTP or a WebSocket request.
+    #[serde(default)]
+    pub kind: RequestKind,
     #[serde(default)]
     pub method: String,
     #[serde(default)]
     pub url: String,
+    /// The saved messages of a WebSocket request, in file order.
+    #[serde(default)]
+    pub ws_messages: Vec<WsMessage>,
     #[serde(default)]
     pub body_kind: BodyKind,
     #[serde(default)]
@@ -361,6 +443,10 @@ pub struct Request {
     pub tags: Vec<String>,
     #[serde(default)]
     pub timeout_ms: Option<u64>,
+    /// The WebSocket keep-alive interval in milliseconds: the session pings
+    /// the server this often. None or 0 disables it.
+    #[serde(default)]
+    pub keep_alive_ms: Option<u64>,
     /// Maximum redirects to follow; None uses the built-in default of 10.
     #[serde(default)]
     pub max_redirects: Option<u32>,
@@ -454,6 +540,23 @@ impl Request {
             auth_mode: AuthMode::None,
             ..Self::default()
         }
+    }
+
+    /// A new WebSocket request. The official app badges it with `WS` rather
+    /// than an HTTP method, so the method field carries that label.
+    pub fn new_websocket(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            kind: RequestKind::Ws,
+            method: "WS".to_string(),
+            url: String::new(),
+            auth_mode: AuthMode::Inherit,
+            ..Self::default()
+        }
+    }
+
+    pub fn is_websocket(&self) -> bool {
+        self.kind == RequestKind::Ws
     }
 
     pub fn auth_field(&self, key: &str) -> String {

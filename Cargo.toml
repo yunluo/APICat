@@ -3,7 +3,7 @@ members = ["crates/bruno-core", "crates/bruno-gui"]
 resolver = "2"
 
 [workspace.package]
-version = "0.1.43"
+version = "0.1.44"
 edition = "2021"
 rust-version = "1.89"
 license = "MIT"
@@ -22,6 +22,7 @@ hex = "0.4"
 hmac = "0.12"
 md4 = "0.10"
 md-5 = "0.10"
+native-tls = "0.2"
 sha1 = "0.10"
 sha2 = "0.10"
 percent-encoding = "2"
@@ -34,6 +35,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 serde_yaml = "0.9"
 thiserror = "2"
 toml = "1"
+tungstenite = { version = "0.30", default-features = false, features = ["handshake", "native-tls"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 

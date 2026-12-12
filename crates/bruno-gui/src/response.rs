@@ -126,6 +126,11 @@ fn hex_dump(bytes: &[u8]) -> String {
 
 
 pub(crate) fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool) -> ResponseAction {
+    // A WebSocket request has no response body: its pane is the message log
+    // and the composer.
+    if editor.request.is_websocket() {
+        return crate::ws::ws_response_panel(ui, editor);
+    }
     let t = ui.theme();
     let mut action = ResponseAction::None;
     let live_events = editor.events.clone();

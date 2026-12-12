@@ -225,15 +225,15 @@ impl BrunoApp {
             self.set_status("Enter a name for the new item", true);
             return false;
         }
-        let result = if self.new_item_kind == 1 {
-            create_folder(&self.new_item_parent, &name)
-        } else {
-            create_request(&self.new_item_parent, &name)
+        let result = match self.new_item_kind {
+            1 => create_folder(&self.new_item_parent, &name),
+            2 => create_websocket_request(&self.new_item_parent, &name),
+            _ => create_request(&self.new_item_parent, &name),
         };
         match result {
             Ok(path) => {
                 self.reload_collection();
-                if self.new_item_kind == 0 {
+                if self.new_item_kind != 1 {
                     self.open_request(path);
                 }
                 self.set_status(format!("Created {name}"), false);

@@ -4,6 +4,35 @@ use super::*;
 
 impl BrunoApp {
     pub(crate) fn send_current(&mut self, ui: &mut Ui<'_>) {
+        // A WebSocket Send sends the selected saved message, opening the
+        // connection first when needed, as the official URL bar does.
+        let ws = self
+            .active_editor()
+            .map(|editor| editor.request.is_websocket())
+            .unwrap_or(false);
+        if ws {
+            let has_messages = self
+                .active_editor()
+                .map(|editor| !editor.request.ws_messages.is_empty())
+                .unwrap_or(false);
+            if !has_messages {
+                self.set_status("Add a message before sending", true);
+                return;
+            }
+            let prompts = self
+                .active_editor()
+                .map(|editor| bruno_core::vars::prompt_variables_of_request(&editor.request))
+                .unwrap_or_default();
+            if prompts.is_empty() {
+                let waker = ui.waker();
+                self.ws_send_selected(waker);
+                return;
+            }
+            self.prompt_names = prompts;
+            self.prompt_values = vec![String::new(); self.prompt_names.len()];
+            ui.open_dialog("input-required");
+            return;
+        }
         if self.sending {
             self.set_status("A request is already running", true);
             return;
@@ -31,6 +60,11 @@ impl BrunoApp {
         let Some(editor) = self.editors.get(index) else {
             return;
         };
+        if editor.request.is_websocket() {
+            // The prompt dialog funnels both kinds of request through here.
+            self.ws_send_after_prompts(prompt_vars, waker);
+            return;
+        }
         let Some(collection) = self.collection.clone() else {
             return;
         };

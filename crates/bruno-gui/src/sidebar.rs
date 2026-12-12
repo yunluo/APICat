@@ -472,6 +472,12 @@ impl BrunoApp {
                 self.new_item_name.clear();
                 ui.open_dialog("new-item");
             }
+            SidebarAction::NewWebSocket(parent) => {
+                self.new_item_parent = parent;
+                self.new_item_kind = 2;
+                self.new_item_name.clear();
+                ui.open_dialog("new-item");
+            }
             SidebarAction::NewFolder(parent) => {
                 self.new_item_parent = parent;
                 self.new_item_kind = 1;
@@ -746,6 +752,9 @@ fn folder_menu(
     if ui.menu_item(tr("New request")).clicked() {
         *action = Some(SidebarAction::NewRequest(item.path.clone()));
     }
+    if ui.menu_item(tr("New WebSocket")).clicked() {
+        *action = Some(SidebarAction::NewWebSocket(item.path.clone()));
+    }
     if ui.menu_item(tr("New folder")).clicked() {
         *action = Some(SidebarAction::NewFolder(item.path.clone()));
     }
@@ -795,7 +804,12 @@ fn request_menu(
     if ui.menu_item(tr("Open")).clicked() {
         *selected = Some(item.path.clone());
     }
-    if ui.menu_item(tr("Generate Code")).clicked() {
+    if item
+        .request
+        .as_ref()
+        .is_some_and(|request| !request.is_websocket())
+        && ui.menu_item(tr("Generate Code")).clicked()
+    {
         *action = Some(SidebarAction::GenerateCode(item.path.clone()));
     }
     if let Some(parent) = item.path.parent().map(Path::to_path_buf) {
