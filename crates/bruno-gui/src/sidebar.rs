@@ -669,24 +669,26 @@ impl BrunoApp {
     }
 
     /// Writes the request a per-request export was started for to `path`.
+    /// The status names the file that failed, so a read error on the source
+    /// is not mistaken for a write error on the target.
     pub(crate) fn write_request_export(&mut self, path: &Path, html: bool) {
         let Some(source) = self.export_request.take() else {
             return;
         };
         let name = self.display_name(&source);
-        let written = match read_request(&source) {
-            Ok(request) => Ok(if html {
-                request_html(&name, &request)
-            } else {
-                request_markdown(&name, &request)
-            }),
-            Err(error) => Err(error),
-        };
+        let written = read_request(&source)
+            .map_err(|error| format!("could not read {}: {error}", source.display()))
+            .and_then(|request| {
+                let text = if html {
+                    request_html(&name, &request)
+                } else {
+                    request_markdown(&name, &request)
+                };
+                std::fs::write(path, text)
+                    .map_err(|error| format!("could not write {}: {error}", path.display()))
+            });
         match written {
-            Ok(text) => match std::fs::write(path, text) {
-                Ok(()) => self.set_status(format!("Exported to {}", path.display()), false),
-                Err(error) => self.set_status(format!("Could not export: {error}"), true),
-            },
+            Ok(()) => self.set_status(format!("Exported to {}", path.display()), false),
             Err(error) => self.set_status(format!("Could not export: {error}"), true),
         }
     }

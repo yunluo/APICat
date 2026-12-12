@@ -1169,6 +1169,17 @@ impl App for BrunoApp {
                 self.write_request_export(path, true);
             }
         }
+        // A cancelled or unavailable dialog leaves nothing pending.
+        if let Some(FileDialogOutcome::Cancelled | FileDialogOutcome::Unavailable) =
+            ui.file_dialog_outcome("export-request-md")
+        {
+            self.export_request = None;
+        }
+        if let Some(FileDialogOutcome::Cancelled | FileDialogOutcome::Unavailable) =
+            ui.file_dialog_outcome("export-request-html")
+        {
+            self.export_request = None;
+        }
         if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("export-postman") {
             if let Some(path) = paths.first() {
                 if let Some(collection) = &self.collection {

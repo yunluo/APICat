@@ -1,9 +1,13 @@
-//! Markdown documentation exported from a collection.
+//! Markdown and HTML documentation exported from a collection or from one
+//! request.
 //!
-//! The export follows the tree: the collection is the top heading, folders
-//! nest below it and each request contributes its method, URL and Markdown
-//! docs. Requests and folders without docs still get a heading, so the file
-//! doubles as a compact API reference.
+//! The collection export follows the tree: the collection is the top heading,
+//! folders nest below it and each request contributes its method, URL and
+//! Markdown docs. Requests and folders without docs still get a heading, so
+//! the file doubles as a compact API reference. `request_markdown` and
+//! `request_html` export one request on its own, with its parameter tables
+//! and body. Both HTML exports are self-contained pages on one shared
+//! stylesheet.
 
 use crate::model::{BodyKind, Collection, Item, KeyValue, Request};
 
@@ -295,6 +299,9 @@ fn body_html(request: &Request) -> String {
             section.push_str(&docs_block(text));
         }
         BodyKind::FormUrlEncoded => {
+            if enabled_rows(&request.body_form).is_empty() {
+                return section;
+            }
             section.push_str("<h2 class=\"section\">Request body</h2>");
             section.push_str(&table_html(
                 &["Name", "Value", "Description"],
@@ -303,6 +310,9 @@ fn body_html(request: &Request) -> String {
             ));
         }
         BodyKind::MultipartForm => {
+            if enabled_rows(&request.body_form).is_empty() {
+                return section;
+            }
             section.push_str("<h2 class=\"section\">Request body</h2>");
             section.push_str(&table_html(
                 &["Name", "Value", "Content-Type"],
@@ -436,9 +446,12 @@ fn enabled_rows(rows: &[KeyValue]) -> Vec<&KeyValue> {
         .collect()
 }
 
-/// A Markdown table cell: pipes and line breaks would break the table.
+/// A Markdown table cell: a carriage return or a line break would end the
+/// row, and a pipe would break the table.
 fn md_cell(text: &str) -> String {
-    text.replace('|', "\\|").replace('\n', " ")
+    text.replace('\r', "")
+        .replace('\n', " ")
+        .replace('|', "\\|")
 }
 
 /// The `## Request body` section, or `None` when the request has no body.
@@ -453,22 +466,37 @@ fn body_markdown(request: &Request) -> Option<String> {
             let language = match request.body_kind {
                 BodyKind::Json => "json",
                 BodyKind::Xml => "xml",
-                _ => "",
+                BodyKind::Text => "text",
+                _ => "sparql",
             };
             Some(format!("## Request body\n\n```{language}\n{text}\n```"))
         }
-        BodyKind::FormUrlEncoded => Some(format!(
-            "## Request body\n\n{}",
-            table_markdown("Name | Value | Description", &request.body_form, row_md_cells_form)
-        )),
-        BodyKind::MultipartForm => Some(format!(
-            "## Request body\n\n{}",
-            table_markdown(
-                "Name | Value | Content-Type",
-                &request.body_form,
-                row_md_cells_multipart
-            )
-        )),
+        BodyKind::FormUrlEncoded => {
+            if enabled_rows(&request.body_form).is_empty() {
+                return None;
+            }
+            Some(format!(
+                "## Request body\n\n{}",
+                table_markdown(
+                    &["Name", "Value", "Description"],
+                    &request.body_form,
+                    row_md_cells_form
+                )
+            ))
+        }
+        BodyKind::MultipartForm => {
+            if enabled_rows(&request.body_form).is_empty() {
+                return None;
+            }
+            Some(format!(
+                "## Request body\n\n{}",
+                table_markdown(
+                    &["Name", "Value", "Content-Type"],
+                    &request.body_form,
+                    row_md_cells_multipart
+                )
+            ))
+        }
         BodyKind::File => {
             let file = request.body_form.iter().find(|row| row.enabled)?;
             let (path, content_type) = crate::body::file_row(file);
@@ -504,23 +532,13 @@ fn row_md_cells_multipart(row: &KeyValue) -> Vec<String> {
     vec![md_cell(&row.key), md_cell(&value), md_cell(content_type)]
 }
 
-/// A table of the enabled rows built through `cells`, with the given
-/// `Name | Value | ...` column line.
-fn table_markdown(
-    columns: &str,
-    rows: &[KeyValue],
-    cells: fn(&KeyValue) -> Vec<String>,
-) -> String {
-    let headers: Vec<&str> = columns.split(" | ").collect();
-    let mut table = format!("| {columns} |\n| ");
-    table.push_str(
-        &headers
-            .iter()
-            .map(|_| "---".to_string())
-            .collect::<Vec<_>>()
-            .join(" | "),
-    );
-    table.push_str(" |\n");
+/// A table of the enabled rows built through `cells`.
+fn table_markdown(columns: &[&str], rows: &[KeyValue], cells: fn(&KeyValue) -> Vec<String>) -> String {
+    let mut table = format!("| {} |\n", columns.join(" | "));
+    table.push_str(&format!(
+        "| {} |\n",
+        columns.iter().map(|_| "---").collect::<Vec<_>>().join(" | ")
+    ));
     for row in enabled_rows(rows) {
         table.push_str(&format!("| {} |\n", cells(row).join(" | ")));
     }
@@ -817,15 +835,30 @@ mod tests {
         let mut upload = KeyValue::new("files", "@file(./a.png|./b.png) @contentType(image/png)");
         upload.kind = Some("file".to_string());
         request.body_kind = BodyKind::MultipartForm;
-        request.body_form = vec![KeyValue::new("note", "hi"), upload];
+        request.body_form = vec![KeyValue::new("note", "hi"), upload.clone()];
         let markdown = request_markdown("Upload", &request);
         assert!(markdown.contains("| Name | Value | Content-Type |"));
         assert!(markdown.contains("| note | hi |  |"));
         assert!(markdown.contains("| files | ./a.png, ./b.png | image/png |"));
 
+        // The File body takes the first enabled row, so it gets its own.
         request.body_kind = BodyKind::File;
+        request.body_form = vec![upload];
         let markdown = request_markdown("Upload", &request);
         assert!(markdown.contains("## Request body\n\n`./a.png` (image/png)"));
+
+        // A form whose every row is disabled has nothing to show.
+        let mut off = KeyValue::new("off", "not sent");
+        off.enabled = false;
+        request.body_kind = BodyKind::FormUrlEncoded;
+        request.body_form = vec![off];
+        assert!(!request_markdown("Empty form", &request).contains("Request body"));
+        assert!(!request_html("Empty form", &request).contains("Request body"));
+
+        // A carriage return must not break the table row.
+        request.body_form = vec![KeyValue::new("crlf", "a\r\nb")];
+        let markdown = request_markdown("CRLF", &request);
+        assert!(markdown.contains("| crlf | a b |  |"));
 
         // No body, no section.
         request.body_kind = BodyKind::None;

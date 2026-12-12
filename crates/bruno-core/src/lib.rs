@@ -43,7 +43,9 @@ pub use collection::{
     save_collection_config, save_defaults, save_environment, save_request, yaml_collection_file,
     InsertPosition,
 };
-pub use docs::{collection_html, collection_markdown};
+pub use docs::{
+    collection_html, collection_markdown, request_html, request_markdown,
+};
 pub use globals::GlobalEnvironments;
 pub use history::{History, HistoryEntry};
 pub use http::{HttpOptions, HttpResponse, PreparedBody, PreparedRequest};
