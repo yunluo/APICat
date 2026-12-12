@@ -149,6 +149,242 @@ fn validate_xml(text: &str) -> Result<(), BodyError> {
     Ok(())
 }
 
+/// XML formatted: elements with different names sit on their own indented
+/// lines, while a run of same-name elements shares one line instead of being
+/// broken apart. A text-only element is written inline, a comment or CDATA
+/// keeps its content untouched, and a `>` inside them does not end them
+/// early. Returns `None` when the text has no complete tag.
+pub fn format_xml(text: &str) -> Option<String> {
+    let roots = parse_xml(text)?;
+    let mut out = String::with_capacity(text.len());
+    for node in &roots {
+        write_node(node, 0, &mut out);
+    }
+    Some(out.trim_end().to_string())
+}
+
+/// One parsed XML node.
+#[derive(Debug, PartialEq, Eq)]
+enum XmlNode {
+    /// Character data, folded onto one line.
+    Text(String),
+    /// A comment, CDATA block, processing instruction or doctype, verbatim.
+    Block(String),
+    Elem(XmlElem),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct XmlElem {
+    /// The tag name, the grouping key of the formatter.
+    name: String,
+    /// The folded open tag, `<note to="a">`.
+    open: String,
+    /// The matching close tag, empty for a self-closing element.
+    close: String,
+    children: Vec<XmlNode>,
+}
+
+/// Parses the text into nodes. Mismatched or unclosed tags decline the
+/// formatting, so broken XML is left as it is.
+fn parse_xml(text: &str) -> Option<Vec<XmlNode>> {
+    let mut roots = Vec::new();
+    let mut stack: Vec<XmlElem> = Vec::new();
+    let mut rest = text.trim();
+    while !rest.is_empty() {
+        let start = rest.find('<')?;
+        push_text(&mut stack, &mut roots, &rest[..start]);
+        rest = &rest[start..];
+        // Comments and CDATA run to their own closing marker; other
+        // declarations and processing instructions end at the first `>`
+        // outside quotes.
+        let block_len = if rest.starts_with("<!--") {
+            rest.find("-->")? + "-->".len()
+        } else if rest.starts_with("<![CDATA[") {
+            rest.find("]]>")? + "]]>".len()
+        } else if rest.starts_with("<?") || rest.starts_with("<!") {
+            find_tag_end(rest)? + 1
+        } else {
+            0
+        };
+        if block_len > 0 {
+            let node = XmlNode::Block(rest[..block_len].to_string());
+            push_node(&mut stack, &mut roots, node);
+            rest = &rest[block_len..];
+            continue;
+        }
+        let end = find_tag_end(rest)?;
+        let raw = &rest[..=end];
+        if raw.starts_with("</") {
+            // The close tag has to match what is open; anything else leaves
+            // the text alone rather than re-flowing broken XML.
+            let name = tag_name(raw);
+            match stack.last() {
+                Some(open) if open.name == name => {}
+                _ => return None,
+            }
+            let elem = stack.pop()?;
+            push_node(&mut stack, &mut roots, XmlNode::Elem(elem));
+        } else {
+            let name = tag_name(raw).to_string();
+            let elem = XmlElem {
+                name: name.clone(),
+                open: fold_tag_spaces(raw),
+                close: if raw.ends_with("/>") {
+                    String::new()
+                } else {
+                    format!("</{name}>")
+                },
+                children: Vec::new(),
+            };
+            if elem.close.is_empty() {
+                push_node(&mut stack, &mut roots, XmlNode::Elem(elem));
+            } else {
+                stack.push(elem);
+            }
+        }
+        rest = &rest[end + 1..];
+    }
+    if stack.is_empty() {
+        Some(roots)
+    } else {
+        None
+    }
+}
+
+/// The index of the first `>` outside quoted attribute values.
+fn find_tag_end(text: &str) -> Option<usize> {
+    let mut quoted = false;
+    for (index, character) in text.char_indices() {
+        match character {
+            '"' => quoted = !quoted,
+            '>' if !quoted => return Some(index),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The name of an open, close or self-closing tag.
+fn tag_name(tag: &str) -> &str {
+    let rest = tag.strip_prefix("</").unwrap_or(&tag[1..]);
+    let end = rest
+        .find(|character: char| character.is_whitespace() || character == '/' || character == '>')
+        .unwrap_or(rest.len());
+    rest[..end].trim_end()
+}
+
+/// Folds runs of whitespace into one space outside quoted attribute values,
+/// so a tag written across lines lands on one line with its values intact.
+fn fold_tag_spaces(tag: &str) -> String {
+    let mut out = String::with_capacity(tag.len());
+    let mut quoted = false;
+    let mut pending_space = false;
+    for character in tag.chars() {
+        if character.is_whitespace() && !quoted {
+            pending_space = !out.is_empty();
+        } else {
+            if pending_space {
+                out.push(' ');
+                pending_space = false;
+            }
+            out.push(character);
+            if character == '"' {
+                quoted = !quoted;
+            }
+        }
+    }
+    out
+}
+
+fn push_text(stack: &mut [XmlElem], roots: &mut Vec<XmlNode>, text: &str) {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if !text.is_empty() {
+        push_node(stack, roots, XmlNode::Text(text));
+    }
+}
+
+fn push_node(stack: &mut [XmlElem], roots: &mut Vec<XmlNode>, node: XmlNode) {
+    match stack.last_mut() {
+        Some(top) => top.children.push(node),
+        None => roots.push(node),
+    }
+}
+
+fn write_node(node: &XmlNode, depth: usize, out: &mut String) {
+    match node {
+        XmlNode::Elem(elem) => write_elem(elem, depth, out),
+        XmlNode::Text(text) | XmlNode::Block(text) => write_line(depth, text, out),
+    }
+}
+
+/// Writes one element. One holding child elements spreads them over indented
+/// lines — a run of same-name children shares one line — while a text-only
+/// or empty element is written inline.
+fn write_elem(elem: &XmlElem, depth: usize, out: &mut String) {
+    let holds_elements = elem
+        .children
+        .iter()
+        .any(|child| matches!(child, XmlNode::Elem(_)));
+    if !holds_elements {
+        write_line(depth, &inline_elem(elem), out);
+        return;
+    }
+    write_line(depth, &elem.open, out);
+    let mut index = 0;
+    while index < elem.children.len() {
+        let XmlNode::Elem(child) = &elem.children[index] else {
+            write_node(&elem.children[index], depth + 1, out);
+            index += 1;
+            continue;
+        };
+        // A run of same-name siblings goes on one line, inline.
+        let name = child.name.as_str();
+        let mut run_end = index;
+        while matches!(elem.children.get(run_end + 1), Some(XmlNode::Elem(next)) if next.name == name)
+        {
+            run_end += 1;
+        }
+        if run_end == index {
+            write_elem(child, depth + 1, out);
+        } else {
+            let mut run = inline_elem(child);
+            for sibling in &elem.children[index + 1..=run_end] {
+                if let XmlNode::Elem(sibling) = sibling {
+                    run.push_str(&inline_elem(sibling));
+                }
+            }
+            write_line(depth + 1, &run, out);
+        }
+        index = run_end + 1;
+    }
+    write_line(depth, &elem.close, out);
+}
+
+/// The element and everything it holds, on one line.
+fn inline_elem(elem: &XmlElem) -> String {
+    if elem.close.is_empty() {
+        return elem.open.clone();
+    }
+    let mut out = elem.open.clone();
+    for child in &elem.children {
+        out.push_str(&match child {
+            XmlNode::Text(text) | XmlNode::Block(text) => text.clone(),
+            XmlNode::Elem(child) => inline_elem(child),
+        });
+    }
+    out.push_str(&elem.close);
+    out
+}
+
+fn write_line(depth: usize, text: &str, out: &mut String) {
+    if text.is_empty() {
+        return;
+    }
+    out.push_str(&"  ".repeat(depth));
+    out.push_str(text);
+    out.push('\n');
+}
+
 /// What a row of a form body sends.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FormContent<'a> {
@@ -343,5 +579,55 @@ mod tests {
             ("./a.png".to_string(), Some("image/png".to_string()))
         );
         assert_eq!(file_row(&KeyValue::new("", "")), (String::new(), None));
+    }
+
+    #[test]
+    fn format_xml_keeps_same_name_siblings_on_one_line() {
+        let xml = "<list>\n  <item>1</item>\n  <item>2</item>\n</list>\n";
+        assert_eq!(
+            format_xml(xml).as_deref(),
+            Some("<list>\n  <item>1</item><item>2</item>\n</list>")
+        );
+        // Different names each get their own line.
+        assert_eq!(
+            format_xml("<note><to>a</to><from>b</from></note>").as_deref(),
+            Some("<note>\n  <to>a</to>\n  <from>b</from>\n</note>")
+        );
+        // The children of a shared line stay inline with it.
+        assert_eq!(
+            format_xml("<a><b><x>1</x><x>2</x></b><b><x>3</x></b></a>").as_deref(),
+            Some("<a>\n  <b><x>1</x><x>2</x></b><b><x>3</x></b>\n</a>")
+        );
+    }
+
+    #[test]
+    fn format_xml_indents_and_keeps_declarations() {
+        let xml = "<?xml version=\"1.0\"?>\n<note to=\"a\">\n  <body>hello\nworld</body>\n</note>\n";
+        assert_eq!(
+            format_xml(xml).as_deref(),
+            Some("<?xml version=\"1.0\"?>\n<note to=\"a\">\n  <body>hello world</body>\n</note>")
+        );
+        // A value keeps the spaces inside its quotes; a tag written across
+        // lines lands on one line.
+        assert_eq!(
+            format_xml("<note\n  to=\"a  b\"\n  from=\"c\">x</note>").as_deref(),
+            Some("<note to=\"a  b\" from=\"c\">x</note>")
+        );
+        // Comments and CDATA keep their content, and a `>` inside them does
+        // not end them early.
+        let comment = "<!-- a > b\nmultiline -->\n<a/>";
+        assert_eq!(format_xml(comment).as_deref(), Some(comment.trim_end()));
+        let cdata = "<a><![CDATA[x > y\nz]]></a>";
+        assert_eq!(format_xml(cdata).as_deref(), Some(cdata));
+        assert_eq!(format_xml("<a/>").as_deref(), Some("<a/>"));
+    }
+
+    #[test]
+    fn format_xml_needs_a_complete_tag() {
+        assert_eq!(format_xml("<a"), None);
+        assert_eq!(format_xml("plain text"), None);
+        assert_eq!(format_xml("<!-- x"), None);
+        assert_eq!(format_xml("<a><b></a></b>"), None);
+        assert_eq!(format_xml("</a>"), None);
     }
 }

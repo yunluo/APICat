@@ -83,7 +83,7 @@ pub(crate) fn formatted_body(response: &HttpResponse, format: ResponseFormat) ->
         ResponseFormat::Html => response.text.clone(),
         ResponseFormat::Xml => {
             let text = response.text.clone();
-            crate::request::prettify_xml(&text).unwrap_or(text)
+            bruno_core::body::format_xml(&text).unwrap_or(text)
         }
         ResponseFormat::JavaScript | ResponseFormat::Raw => response.text.clone(),
         ResponseFormat::Hex => hex_dump(&response.body),

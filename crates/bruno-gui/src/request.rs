@@ -1112,7 +1112,9 @@ fn body_kind_dropdown(ui: &mut Ui<'_>, kind: &mut BodyKind) {
     });
 }
 
-/// Formats a JSON or XML body the way the official Prettify action does.
+/// Formats a JSON or XML body: JSON gets the multi-line pretty form, XML
+/// groups same-name elements onto one line — the Prettify action keeps the
+/// pairs of one key together instead of breaking every tag apart.
 fn prettify_body(kind: BodyKind, text: &mut String) {
     match kind {
         BodyKind::Json => {
@@ -1123,8 +1125,8 @@ fn prettify_body(kind: BodyKind, text: &mut String) {
             }
         }
         BodyKind::Xml => {
-            if let Some(pretty) = prettify_xml(text) {
-                *text = pretty;
+            if let Some(formatted) = bruno_core::body::format_xml(text) {
+                *text = formatted;
             }
         }
         _ => {}
@@ -1137,41 +1139,6 @@ pub(crate) fn prettify_editor_body(editor: &mut Editor) {
     let kind = editor.request.body_kind;
     let text = &mut editor.request.body_text;
     prettify_body(kind, text);
-}
-
-/// A small XML indenter: every tag starts a line and nesting adds two spaces.
-pub(crate) fn prettify_xml(input: &str) -> Option<String> {
-    let mut out = String::new();
-    let mut depth = 0usize;
-    let mut rest = input.trim();
-    while !rest.is_empty() {
-        if let Some(start) = rest.find('<') {
-            let text = rest[..start].trim();
-            if !text.is_empty() {
-                out.push_str(&"  ".repeat(depth));
-                out.push_str(text);
-                out.push('\n');
-            }
-            rest = &rest[start..];
-        }
-        let end = rest.find('>')?;
-        let tag = &rest[..=end];
-        if tag.starts_with("</") {
-            depth = depth.saturating_sub(1);
-            out.push_str(&"  ".repeat(depth));
-            out.push_str(tag);
-        } else if tag.starts_with("<?") || tag.starts_with("<!") || tag.ends_with("/>") {
-            out.push_str(&"  ".repeat(depth));
-            out.push_str(tag);
-        } else {
-            out.push_str(&"  ".repeat(depth));
-            out.push_str(tag);
-            depth += 1;
-        }
-        out.push('\n');
-        rest = &rest[end + 1..];
-    }
-    Some(out.trim_end().to_string())
 }
 
 /// The request pane's auth tab. `inherited` is the auth a mode of "inherit"
