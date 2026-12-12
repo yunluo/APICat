@@ -12,11 +12,12 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, Context, Result};
 use serde_json::{json, Map, Value};
 
+use crate::body::file_annotation;
 use crate::collection::{
     create_folder, create_imported_collection, create_request, read_request, save_request,
 };
 use crate::model::{AuthMode, BodyKind, Collection, Item, ItemKind, KeyValue, Request};
-use crate::opencollection::{file_annotation, split_file_annotation};
+use crate::opencollection::split_file_annotation;
 
 /// Imports the OpenAPI document at `source` into a new folder inside
 /// `output_dir`. Returns the created collection root.

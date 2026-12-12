@@ -10,12 +10,15 @@ use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 
 use crate::auth;
 use crate::assertion::Operator;
+use crate::body::{file_row, FormContent, FormValue};
 use crate::collection::{all_requests, load_collection, requests_in};
 use crate::http::{
     self, AuthExecution, HttpOptions, HttpResponse, MultipartPart, PreparedBody, PreparedRequest,
 };
 use crate::model::{AuthMode, BodyKind, Collection, Item, KeyValue, Request};
-use crate::script::{self, ScriptRequest, ScriptResponse, TestResult};
+use crate::script::{
+    self, ScriptBody, ScriptFormPart, ScriptRequest, ScriptResponse, TestResult,
+};
 use crate::sse::SseEvent;
 use crate::vars::{self, Vars};
 
@@ -726,7 +729,8 @@ fn execute_request(
         method: request.method.clone(),
         url: vars::interpolate(&request.url, &vars),
         headers: effective_headers(collection, &chain, request, &vars),
-        body: script_body_text(request, &vars),
+        body: script_body(request, &vars),
+        body_set: false,
     };
     let pre_script = inherited_scripts(collection, &chain, |d| &d.script_pre, &request.script_pre);
     for source in &pre_script {
@@ -773,7 +777,6 @@ fn execute_request(
         &vars,
         &script_req,
         options,
-        path,
     ) {
         Ok(prepared) => prepared,
         Err(error) => {
@@ -814,7 +817,8 @@ fn execute_request(
         method: prepared.method.clone(),
         url: prepared.url.clone(),
         headers: prepared.headers.clone(),
-        body: prepared.body.body_text(),
+        body: ScriptBody::Text(prepared.body.body_text()),
+        body_set: false,
     };
     let post_scripts =
         inherited_scripts(collection, &chain, |d| &d.script_post, &request.script_post);
@@ -1161,7 +1165,6 @@ fn prepare_request(
     vars: &Vars,
     script_req: &ScriptRequest,
     options: &RunOptions,
-    path: &Path,
 ) -> anyhow::Result<PreparedRequest> {
     let method = vars::interpolate(
         if script_req.method.trim().is_empty() {
@@ -1221,17 +1224,25 @@ fn prepare_request(
     }
     prepared.url = url.to_string();
 
-    if !prepared.has_header("content-type") {
-        if let Some((body, content_type)) = build_body(request, vars, path, &script_req.body)? {
-            if let Some(content_type) = content_type {
+    if let Some((body, content_type)) = build_body(
+        request,
+        vars,
+        &collection.root,
+        &script_req.body,
+        script_req.body_set,
+    )? {
+        if let Some(content_type) = content_type {
+            // The content type of a File / Binary body belongs to the file, so
+            // it replaces a header the request lists. Every other body's type
+            // is a default: it stands only while the request names none.
+            if request.body_kind == BodyKind::File || !prepared.has_header("content-type") {
                 prepared.header("content-type", content_type);
             }
-            prepared.body = body;
+        } else if request.body_kind == BodyKind::File && !prepared.has_header("content-type") {
+            // The type the official app sends a file without one with.
+            prepared.header("content-type", "application/octet-stream");
         }
-    } else {
-        if let Some((body, _)) = build_body(request, vars, path, &script_req.body)? {
-            prepared.body = body;
-        }
+        prepared.body = body;
     }
 
     match auth_mode {
@@ -1550,26 +1561,160 @@ fn upsert_header(headers: &mut Vec<(String, String)>, name: &str, value: &str) {
     }
 }
 
-/// The body a pre-request script starts from: the text of a text body, or
-/// the encoded pairs of a form body. A form body must not show the text of
-/// an earlier JSON body here.
-fn script_body_text(request: &Request, vars: &Vars) -> String {
+/// The body a pre-request script starts from: the text of a text body, the
+/// encoded pairs of a form body, or the parts of a multipart body. A form
+/// body must not show the text of an earlier JSON body here.
+fn script_body(request: &Request, vars: &Vars) -> ScriptBody {
     match request.body_kind {
         BodyKind::Json | BodyKind::Text | BodyKind::Xml | BodyKind::Sparql => {
-            vars::interpolate(&request.body_text, vars)
+            ScriptBody::Text(vars::interpolate(&request.body_text, vars))
         }
-        BodyKind::FormUrlEncoded => form_body_text(&request.body_form, vars),
-        BodyKind::MultipartForm | BodyKind::File | BodyKind::None => String::new(),
+        BodyKind::FormUrlEncoded => ScriptBody::Text(form_body_text(&request.body_form, vars)),
+        BodyKind::MultipartForm => ScriptBody::Multipart(script_parts(&request.body_form, vars)),
+        BodyKind::File | BodyKind::None => ScriptBody::default(),
     }
 }
 
-/// The text a text body sends: the one a pre-request script set with
-/// `req.setBody`, or else the request's own.
-fn text_body_text(request: &Request, vars: &Vars, script_body: &str) -> String {
-    if script_body.is_empty() {
-        vars::interpolate(&request.body_text, vars)
+/// The parts of a multipart body's rows as a script sees them: one per text
+/// and per file.
+fn script_parts(rows: &[KeyValue], vars: &Vars) -> Vec<ScriptFormPart> {
+    let mut parts = Vec::new();
+    for row in rows.iter().filter(|row| row.enabled && !row.key.is_empty()) {
+        let value = FormValue::of(row);
+        let name = vars::interpolate(&row.key, vars);
+        let content_type = value
+            .content_type
+            .map(|content_type| vars::interpolate(content_type, vars))
+            .filter(|content_type| !content_type.is_empty());
+        let mut push = |kind: &str, text: &str| {
+            parts.push(ScriptFormPart {
+                name: name.clone(),
+                kind: kind.to_string(),
+                value: vars::interpolate(text, vars),
+                content_type: content_type.clone(),
+            })
+        };
+        match value.content {
+            FormContent::Text(text) => push("text", text),
+            FormContent::Files(paths) => {
+                for path in paths {
+                    push("file", path);
+                }
+            }
+        }
+    }
+    parts
+}
+
+/// The parts a script leaves, ready to send. A file path is relative to the
+/// collection root, as in the official app.
+fn prepared_parts(parts: &[ScriptFormPart], vars: &Vars, root: &Path) -> Vec<MultipartPart> {
+    parts
+        .iter()
+        .map(|part| {
+            let name = vars::interpolate(&part.name, vars);
+            let content_type = part
+                .content_type
+                .as_deref()
+                .map(|content_type| vars::interpolate(content_type, vars))
+                .filter(|content_type| !content_type.is_empty());
+            if part.kind == "file" {
+                MultipartPart {
+                    name,
+                    value: None,
+                    file: Some(resolve_path(root, &vars::interpolate(&part.value, vars))),
+                    content_type,
+                }
+            } else {
+                MultipartPart {
+                    name,
+                    value: Some(vars::interpolate(&part.value, vars)),
+                    file: None,
+                    content_type,
+                }
+            }
+        })
+        .collect()
+}
+
+/// The text a pre-request script's body goes out as, when it is not the
+/// parts of a multipart body: the text it set, or the JSON of a value it set.
+fn script_text(body: Option<&ScriptBody>) -> Option<String> {
+    match body {
+        Some(ScriptBody::Text(text)) => Some(text.clone()),
+        Some(ScriptBody::Json(value)) => Some(value.to_string()),
+        _ => None,
+    }
+}
+
+/// The pairs of the object, or of the `{ name, value }` array, a script set as
+/// the body of a form request: the way the official app stringifies either.
+fn json_form_pairs(value: &serde_json::Value) -> Vec<(String, String)> {
+    let mut pairs = Vec::new();
+    if let serde_json::Value::Array(items) = value {
+        for item in items {
+            let Some(object) = item.as_object() else {
+                continue;
+            };
+            if let Some(serde_json::Value::String(name)) = object.get("name") {
+                pairs.push((name.clone(), json_scalar(object.get("value"))));
+            }
+        }
     } else {
-        script_body.to_string()
+        push_form_pairs(&mut pairs, None, value);
+    }
+    pairs
+}
+
+/// Adds an object's leaves to the pairs. A key nested in an object is written
+/// `outer[inner]`, and an array gives one pair per item, as `qs.stringify` does.
+fn push_form_pairs(
+    pairs: &mut Vec<(String, String)>,
+    key: Option<&str>,
+    value: &serde_json::Value,
+) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (name, value) in map {
+                let nested = match key {
+                    Some(key) => format!("{key}[{name}]"),
+                    None => name.clone(),
+                };
+                push_form_pairs(pairs, Some(&nested), value);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                push_form_pairs(pairs, key, item);
+            }
+        }
+        _ => pairs.push((key.unwrap_or("").to_string(), json_scalar(Some(value)))),
+    }
+}
+
+/// A pair's value as text: a string as it is, null as empty, anything else as
+/// the JSON it is written as.
+fn json_scalar(value: Option<&serde_json::Value>) -> String {
+    match value {
+        Some(serde_json::Value::String(text)) => text.clone(),
+        Some(serde_json::Value::Null) | None => String::new(),
+        Some(value) => value.to_string(),
+    }
+}
+
+fn encode_pairs(pairs: Vec<(String, String)>) -> String {
+    url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(pairs)
+        .finish()
+}
+
+/// The content type of a text body, which stands while the request names none.
+fn text_content_type(kind: BodyKind) -> &'static str {
+    match kind {
+        BodyKind::Json => "application/json",
+        BodyKind::Xml => "application/xml",
+        BodyKind::Sparql => "application/sparql-query",
+        _ => "text/plain",
     }
 }
 
@@ -1585,95 +1730,98 @@ fn form_body_text(rows: &[KeyValue], vars: &Vars) -> String {
             )
         })
         .collect();
-    url::form_urlencoded::Serializer::new(String::new())
-        .extend_pairs(pairs)
-        .finish()
+    encode_pairs(pairs)
 }
 
 fn build_body(
     request: &Request,
     vars: &Vars,
-    path: &Path,
-    script_body: &str,
+    root: &Path,
+    script_body: &ScriptBody,
+    body_set: bool,
 ) -> anyhow::Result<Option<(PreparedBody, Option<String>)>> {
-    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    // The body a pre-request script set with `req.setBody`, when it set one.
+    let set = body_set.then_some(script_body);
     let body = match request.body_kind {
-        BodyKind::None => return Ok(None),
-        // A pre-request script's `req.setBody` replaces the text, whatever the
-        // body type. A body the script left alone is the request's own text.
-        BodyKind::Json => (
-            PreparedBody::Text(text_body_text(request, vars, script_body).into_bytes()),
-            Some("application/json".to_string()),
-        ),
-        BodyKind::Text => (
-            PreparedBody::Text(text_body_text(request, vars, script_body).into_bytes()),
-            Some("text/plain".to_string()),
-        ),
-        BodyKind::Xml => (
-            PreparedBody::Text(text_body_text(request, vars, script_body).into_bytes()),
-            Some("application/xml".to_string()),
-        ),
-        BodyKind::Sparql => (
-            PreparedBody::Text(text_body_text(request, vars, script_body).into_bytes()),
-            Some("application/sparql-query".to_string()),
-        ),
+        // Nothing goes out unless a pre-request script gave the request a body.
+        BodyKind::None => match set {
+            // An object is sent as JSON, the way axios sends one.
+            Some(ScriptBody::Json(value)) => (
+                PreparedBody::Text(value.to_string().into_bytes()),
+                Some("application/json".to_string()),
+            ),
+            _ => match script_text(set) {
+                Some(text) if !text.is_empty() => (PreparedBody::Text(text.into_bytes()), None),
+                _ => return Ok(None),
+            },
+        },
+        BodyKind::Json | BodyKind::Text | BodyKind::Xml | BodyKind::Sparql => {
+            // A pre-request script's `req.setBody` replaces the text, whatever
+            // the body type; a body it left alone is the request's own text.
+            let text = script_text(set)
+                .unwrap_or_else(|| vars::interpolate(&request.body_text, vars));
+            (
+                PreparedBody::Text(text.into_bytes()),
+                Some(text_content_type(request.body_kind).to_string()),
+            )
+        }
         BodyKind::FormUrlEncoded => {
-            let encoded = form_body_text(&request.body_form, vars);
-            // A pre-request script's `req.setBody("a=1&b=2")` replaces the
-            // pairs, as it replaces a JSON body. The script starts from the
-            // encoded pairs, so leaving the body alone sends them unchanged.
-            let encoded = if script_body.is_empty() {
-                encoded
-            } else {
-                script_body.to_string()
+            // The script starts from the encoded pairs, so a body it left alone
+            // sends them unchanged. `req.setBody("a=1&b=2")` replaces them, and
+            // so does an object, which is encoded into pairs.
+            let encoded = match set {
+                Some(ScriptBody::Json(value)) => encode_pairs(json_form_pairs(value)),
+                _ => script_text(set)
+                    .unwrap_or_else(|| form_body_text(&request.body_form, vars)),
             };
             (
                 PreparedBody::Text(encoded.into_bytes()),
                 Some("application/x-www-form-urlencoded".to_string()),
             )
         }
-        BodyKind::MultipartForm => {
-            let mut parts = Vec::new();
-            for row in &request.body_form {
-                if !row.enabled || row.key.is_empty() {
-                    continue;
-                }
-                let name = vars::interpolate(&row.key, vars);
-                let value = vars::interpolate(&row.value, vars);
-                if let Some((file, content_type)) = parse_file_annotation(&value) {
-                    let file = vars::interpolate(&file, vars);
-                    parts.push(MultipartPart {
-                        name,
-                        value: None,
-                        file: Some(resolve_path(dir, &file)),
-                        content_type,
-                    });
-                } else {
-                    parts.push(MultipartPart {
-                        name,
-                        value: Some(value),
-                        file: None,
-                        content_type: row.content_type.clone(),
-                    });
-                }
-            }
-            (PreparedBody::Multipart(parts), None)
-        }
+        BodyKind::MultipartForm => match script_body {
+            // The parts as the script left them, changed in place or replaced.
+            ScriptBody::Multipart(parts) => (
+                PreparedBody::Multipart(prepared_parts(parts, vars, root)),
+                None,
+            ),
+            // A string a script set goes out as it is, as in the official app,
+            // under the request's own type while it names none.
+            _ if body_set => (
+                PreparedBody::Text(script_text(set).unwrap_or_default().into_bytes()),
+                Some("multipart/form-data".to_string()),
+            ),
+            _ => (
+                PreparedBody::Multipart(prepared_parts(
+                    &script_parts(&request.body_form, vars),
+                    vars,
+                    root,
+                )),
+                None,
+            ),
+        },
         BodyKind::File => {
-            let value = request
+            // The first selected row's file goes out, as in the official app,
+            // and its type names the request's. A row without a file leaves
+            // the request without a body, unless a script set one in its place.
+            let (path, content_type) = request
                 .body_form
                 .iter()
-                .find(|row| row.enabled && !row.key.is_empty())
-                .map(|row| row.value.clone())
+                .find(|row| row.enabled)
+                .map(file_row)
                 .unwrap_or_default();
-            let (file, content_type) = parse_file_annotation(&value).unwrap_or((value, None));
-            (
-                PreparedBody::File {
-                    path: resolve_path(dir, &vars::interpolate(&file, vars)),
-                    content_type,
+            let path = vars::interpolate(path.trim(), vars);
+            let content_type = content_type
+                .filter(|content_type| !content_type.is_empty())
+                .map(|content_type| vars::interpolate(&content_type, vars));
+            let body = match script_text(set) {
+                Some(text) => PreparedBody::Text(text.into_bytes()),
+                None if path.is_empty() => PreparedBody::None,
+                None => PreparedBody::File {
+                    path: resolve_path(root, &path),
                 },
-                None,
-            )
+            };
+            (body, content_type)
         }
     };
     Ok(Some(body))
@@ -1705,30 +1853,17 @@ impl BodyText for PreparedBody {
     }
 }
 
-fn parse_file_annotation(value: &str) -> Option<(String, Option<String>)> {
-    let file_start = value.find("@file(")?;
-    let after = &value[file_start + 6..];
-    let file_end = after.find(')')?;
-    let file = after[..file_end].to_string();
-    let content_type = value
-        .find("@contentType(")
-        .map(|start| {
-            let rest = &value[start + 13..];
-            rest.find(')')
-                .map(|end| rest[..end].to_string())
-                .unwrap_or_default()
-        })
-        .filter(|s| !s.is_empty());
-    Some((file, content_type))
-}
-
-fn resolve_path(dir: &Path, path: &str) -> PathBuf {
+/// A file path of a request body: one written relative to the collection
+/// root, as the official app resolves the paths its files store.
+fn resolve_path(root: &Path, path: &str) -> PathBuf {
     let path = PathBuf::from(path.trim());
-    if path.is_absolute() {
+    let path = if path.is_absolute() {
         path
     } else {
-        dir.join(path)
-    }
+        root.join(path)
+    };
+    // The paths the official app writes start with `./`.
+    path.components().collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -2193,10 +2328,16 @@ mod tests {
     }
 
     /// The text and the content type `build_body` sends for a request.
-    fn sent_text(request: &Request, vars: &Vars, script_body: &str) -> (String, Option<String>) {
-        let (body, content_type) = build_body(request, vars, Path::new("."), script_body)
-            .expect("body")
-            .expect("a body is sent");
+    fn sent_text(
+        request: &Request,
+        vars: &Vars,
+        script_body: ScriptBody,
+        body_set: bool,
+    ) -> (String, Option<String>) {
+        let (body, content_type) =
+            build_body(request, vars, Path::new("."), &script_body, body_set)
+                .expect("body")
+                .expect("a body is sent");
         let PreparedBody::Text(bytes) = body else {
             panic!("the body is sent as text");
         };
@@ -2219,20 +2360,37 @@ mod tests {
         vars.insert("title", "a title");
 
         // A pre-request script sees the pairs, not the stale JSON text.
-        let pairs = script_body_text(&request, &vars);
+        let ScriptBody::Text(pairs) = script_body(&request, &vars) else {
+            panic!("the script sees the pairs as text");
+        };
         assert_eq!(pairs, "title=a+title&a%26b=c%3Dd+e");
-        // Without a script body, and with the pairs the script read and left alone.
-        for script_body in ["", pairs.as_str()] {
-            let (sent, content_type) = sent_text(&request, &vars, script_body);
+        // Without a script, and with the pairs the script read and left alone.
+        let body_and_set = [
+            (ScriptBody::Text(String::new()), false),
+            (ScriptBody::Text(pairs.clone()), true),
+        ];
+        for (script_body, body_set) in body_and_set {
+            let (sent, content_type) = sent_text(&request, &vars, script_body, body_set);
             assert_eq!(sent, pairs);
             assert_eq!(
                 content_type.as_deref(),
                 Some("application/x-www-form-urlencoded")
             );
         }
-        // `req.setBody("grant_type=client_credentials")` replaces the pairs.
-        let (sent, _) = sent_text(&request, &vars, "grant_type=client_credentials");
-        assert_eq!(sent, "grant_type=client_credentials");
+        let set = |body: ScriptBody| sent_text(&request, &vars, body, true).0;
+        // `req.setBody("grant_type=client_credentials")` replaces the pairs,
+        // and so does an object, which is encoded into pairs.
+        assert_eq!(
+            set(ScriptBody::Text("grant_type=client_credentials".into())),
+            "grant_type=client_credentials"
+        );
+        let form = serde_json::json!({ "grant_type": "client_credentials", "scope": ["a", "b"] });
+        assert_eq!(
+            set(ScriptBody::Json(form)),
+            "grant_type=client_credentials&scope=a&scope=b"
+        );
+        // A body the script empties is sent empty.
+        assert_eq!(set(ScriptBody::Text(String::new())), "");
     }
 
     #[test]
@@ -2248,13 +2406,207 @@ mod tests {
             request.body_text = "stored".to_string();
             let vars = Vars::new();
 
-            let (sent, type_of) = sent_text(&request, &vars, "");
+            let (sent, type_of) = sent_text(&request, &vars, ScriptBody::default(), false);
             assert_eq!(sent, "stored");
             assert_eq!(type_of.as_deref(), Some(content_type));
 
-            let (sent, _) = sent_text(&request, &vars, "set by the script");
+            let (sent, _) = sent_text(
+                &request,
+                &vars,
+                ScriptBody::Text("set by the script".into()),
+                true,
+            );
             assert_eq!(sent, "set by the script");
+            // Text a script left alone is not one it set.
+            let (sent, _) = sent_text(
+                &request,
+                &vars,
+                ScriptBody::Text("not set".into()),
+                false,
+            );
+            assert_eq!(sent, "stored");
+            // An object goes out as JSON.
+            let (sent, _) = sent_text(
+                &request,
+                &vars,
+                ScriptBody::Json(serde_json::json!({ "a": 1 })),
+                true,
+            );
+            assert_eq!(sent, r#"{"a":1}"#);
         }
+    }
+
+    #[test]
+    fn a_request_without_a_body_sends_the_one_a_script_sets() {
+        let mut request = Request::new("Get", "GET");
+        request.body_kind = BodyKind::None;
+        let vars = Vars::new();
+
+        let body = build_body(&request, &vars, Path::new("."), &ScriptBody::default(), false)
+            .unwrap();
+        assert!(body.is_none());
+        let (sent, type_of) = sent_text(
+            &request,
+            &vars,
+            ScriptBody::Text("<a/>".into()),
+            true,
+        );
+        assert_eq!(sent, "<a/>");
+        assert_eq!(type_of, None);
+        // An object is sent as JSON.
+        let (sent, type_of) = sent_text(
+            &request,
+            &vars,
+            ScriptBody::Json(serde_json::json!({ "a": 1 })),
+            true,
+        );
+        assert_eq!(sent, r#"{"a":1}"#);
+        assert_eq!(type_of.as_deref(), Some("application/json"));
+    }
+
+    #[test]
+    fn a_multipart_body_sends_each_part_with_its_type() {
+        let mut request = Request::new("Upload", "POST");
+        request.body_kind = BodyKind::MultipartForm;
+        let mut note = KeyValue::new("note", "a note");
+        note.content_type = Some("text/plain".to_string());
+        let files = KeyValue::new("files", "@file(./a.png|./b.png) @contentType(image/png)");
+        // A type typed into the value goes out with the text before it.
+        let typed = KeyValue::new("typed", "hi @contentType(text/x-custom)");
+        let mut off = KeyValue::new("off", "not sent");
+        off.enabled = false;
+        request.body_form = vec![
+            note,
+            files,
+            typed,
+            off,
+            KeyValue::new("", "no name"),
+        ];
+        let vars = Vars::new();
+
+        // A script sees one part per text and per file.
+        let parts = script_parts(&request.body_form, &vars);
+        let seen: Vec<(&str, &str, &str)> = parts
+            .iter()
+            .map(|part| (part.name.as_str(), part.kind.as_str(), part.value.as_str()))
+            .collect();
+        assert_eq!(
+            seen,
+            vec![
+                ("note", "text", "a note"),
+                ("files", "file", "./a.png"),
+                ("files", "file", "./b.png"),
+                ("typed", "text", "hi"),
+            ]
+        );
+        assert_eq!(parts[1].content_type.as_deref(), Some("image/png"));
+        assert_eq!(parts[3].content_type.as_deref(), Some("text/x-custom"));
+
+        let root = Path::new("C:/demo");
+        let (body, content_type) =
+            build_body(&request, &vars, root, &ScriptBody::default(), false)
+                .unwrap()
+                .expect("a body is sent");
+        let PreparedBody::Multipart(parts) = body else {
+            panic!("the body is sent as multipart");
+        };
+        assert_eq!(content_type, None);
+        assert_eq!(parts.len(), 4);
+        assert_eq!(parts[0].value.as_deref(), Some("a note"));
+        assert_eq!(parts[0].content_type.as_deref(), Some("text/plain"));
+        // A file path is relative to the collection root.
+        assert_eq!(
+            parts[1].file.as_deref(),
+            Some(root.join("a.png").as_path())
+        );
+        assert_eq!(
+            parts[2].file.as_deref(),
+            Some(root.join("b.png").as_path())
+        );
+        assert_eq!(parts[3].value.as_deref(), Some("hi"));
+        assert_eq!(parts[3].content_type.as_deref(), Some("text/x-custom"));
+    }
+
+    #[test]
+    fn a_multipart_body_a_script_changes_is_the_one_it_leaves() {
+        let mut request = Request::new("Upload", "POST");
+        request.body_kind = BodyKind::MultipartForm;
+        request.body_form = vec![KeyValue::new("note", "stored")];
+        let vars = Vars::new();
+        // `req.getBody().push(...)`: the part a script adds is sent, though the
+        // script never calls `req.setBody`.
+        let mut parts = script_parts(&request.body_form, &vars);
+        parts.push(ScriptFormPart {
+            name: "file".into(),
+            kind: "file".into(),
+            value: "./a.png".into(),
+            content_type: Some("application/xml".into()),
+        });
+        let (body, _) =
+            build_body(&request, &vars, Path::new("."), &ScriptBody::Multipart(parts), false)
+                .unwrap()
+                .expect("a body is sent");
+        let PreparedBody::Multipart(parts) = body else {
+            panic!("the body is sent as multipart");
+        };
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0].value.as_deref(), Some("stored"));
+        assert_eq!(
+            parts[1].file.as_deref(),
+            Some(Path::new(".").join("a.png").as_path())
+        );
+        assert_eq!(parts[1].content_type.as_deref(), Some("application/xml"));
+        // A string a script sets goes out as it is.
+        let (sent, _) = sent_text(
+            &request,
+            &vars,
+            ScriptBody::Text("a=1".into()),
+            true,
+        );
+        assert_eq!(sent, "a=1");
+    }
+
+    #[test]
+    fn a_file_body_sends_the_first_selected_file() {
+        let mut request = Request::new("Upload", "POST");
+        request.body_kind = BodyKind::File;
+        let mut skipped = KeyValue::new("file", "@file(./old.bin)");
+        skipped.enabled = false;
+        let selected = KeyValue::new("file", "@file(./data.bin) @contentType(image/png)");
+        request.body_form = vec![skipped, selected];
+        let vars = Vars::new();
+        let root = Path::new("C:/demo");
+
+        let (body, content_type) =
+            build_body(&request, &vars, root, &ScriptBody::default(), false)
+                .unwrap()
+                .expect("a body is sent");
+        let PreparedBody::File { path } = body else {
+            panic!("the body is the file");
+        };
+        assert_eq!(path, root.join("data.bin"));
+        assert_eq!(content_type.as_deref(), Some("image/png"));
+
+        // A body a script set takes the file's place; the file still names
+        // the type.
+        let (sent, type_of) = sent_text(
+            &request,
+            &vars,
+            ScriptBody::Text("set by the script".into()),
+            true,
+        );
+        assert_eq!(sent, "set by the script");
+        assert_eq!(type_of.as_deref(), Some("image/png"));
+
+        // Without a selected file the request has no body, and no type of
+        // its own: the caller then falls back to the default for a file.
+        request.body_form[1].enabled = false;
+        let (body, content_type) =
+            build_body(&request, &vars, root, &ScriptBody::default(), false)
+                .unwrap()
+                .expect("a body is returned");
+        assert!(matches!(body, PreparedBody::None));
+        assert_eq!(content_type, None);
     }
 
     /// Collection > Folder (Basic) > Request, for the inheritance tests.

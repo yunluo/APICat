@@ -4,6 +4,7 @@
 //! sections used by the desktop app for HTTP requests, folders, collections and environments,
 //! and keeps unknown sections out of the way instead of failing on them.
 
+use crate::body::{content_type_annotation, file_annotation, FormContent, FormValue};
 use crate::model::{
     AuthMode, BodyContent, BodyKind, CollectionConfig, Environment, KeyValue, Request,
     RequestDefaults,
@@ -263,11 +264,20 @@ fn parse_entries(lines: &[&str]) -> Vec<BruEntry> {
         if value == "'''" {
             let mut body: Vec<&str> = Vec::new();
             i += 1;
-            while i < lines.len() && lines[i].trim() != "'''" {
+            // The closing quotes may be followed by an annotation, as in
+            // `''' @contentType(text/plain)` after a multiline form value.
+            let mut trailing = "";
+            while i < lines.len() && !closes_multiline(lines[i]) {
                 body.push(lines[i]);
                 i += 1;
             }
+            if i < lines.len() {
+                trailing = lines[i].trim_start()[3..].trim();
+            }
             value = dedent(&body);
+            if !trailing.is_empty() {
+                value = format!("{value} {trailing}");
+            }
             consumed_multiline = true;
         } else if value.starts_with("'''") && value.ends_with("'''") && value.len() >= 6 {
             value = value[3..value.len() - 3].to_string();
@@ -285,6 +295,57 @@ fn parse_entries(lines: &[&str]) -> Vec<BruEntry> {
         i += 1;
     }
     entries
+}
+
+/// Whether a line closes a multiline value: the three quotes alone, or
+/// followed by whitespace and an annotation such as `@contentType(text/plain)`.
+fn closes_multiline(line: &str) -> bool {
+    line.trim_start()
+        .strip_prefix("'''")
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+}
+
+/// Marks the rows of a `body:multipart-form` or `body:file` block the way the
+/// YAML format keeps them: a `@file(...)` value is a file row, and the type of
+/// a `@contentType(...)` annotation is the row's content type, which a text
+/// value does not keep. A File / Binary body keeps its path in a `@file(...)`
+/// value, where an earlier table had it typed into the key.
+fn read_body_rows(token: &str, rows: &mut [KeyValue]) {
+    for row in rows {
+        // Read first and write after: the value is borrowed while it is read.
+        let (value, content_type, kind) = {
+            let value = FormValue::new(&row.value, row.content_type.as_deref());
+            let content_type = value.content_type.map(str::to_string);
+            match value.content {
+                FormContent::Text(text) if token == "file" => {
+                    let (path, content_type) = if row.key.is_empty() || row.key == "file" {
+                        (text.to_string(), content_type)
+                    } else {
+                        // The key held the path and the value the type.
+                        let typed = (!text.is_empty()).then(|| text.to_string());
+                        (row.key.clone(), typed.or(content_type))
+                    };
+                    (
+                        file_annotation(&path, content_type.as_deref().unwrap_or("")),
+                        content_type,
+                        "file",
+                    )
+                }
+                FormContent::Text(text) => (text.to_string(), content_type, "text"),
+                FormContent::Files(paths) => {
+                    // `@file()` is a file body row that has no file yet.
+                    let kept = token != "file" || !paths.is_empty();
+                    (if kept { row.value.clone() } else { String::new() }, content_type, "file")
+                }
+            }
+        };
+        row.value = value;
+        row.content_type = content_type;
+        row.kind = Some(kind.to_string());
+        if token == "file" {
+            row.key = "file".to_string();
+        }
+    }
 }
 
 /// Finds the first colon outside quotes and splits the line there.
@@ -489,7 +550,9 @@ pub fn parse_request(text: &str) -> Request {
                 let token = name[5..].to_string();
                 let content = match token.as_str() {
                     "form-urlencoded" | "multipart-form" | "file" => {
-                        BodyContent::Form(entries_to_kv(&section.entries))
+                        let mut rows = entries_to_kv(&section.entries);
+                        read_body_rows(&token, &mut rows);
+                        BodyContent::Form(rows)
                     }
                     _ => BodyContent::Text(section.text.clone()),
                 };
@@ -1393,6 +1456,11 @@ fn format_entry_line(entry: &KeyValue) -> String {
     } else {
         out.push_str(&entry.value);
     }
+    // The content type of a multipart part or of a File / Binary body's file
+    // is an annotation after the value, unless the value ends with one.
+    if let Some(annotation) = content_type_annotation(entry) {
+        out.push_str(&annotation);
+    }
     out
 }
 
@@ -1629,6 +1697,100 @@ tests {
         assert_eq!(again.auth_mode, req.auth_mode);
         assert_eq!(again.query.len(), req.query.len());
         assert_eq!(again.tests.trim(), req.tests.trim());
+    }
+
+    #[test]
+    fn multipart_rows_keep_their_type_and_write_it_as_an_annotation() {
+        let input = r#"meta {
+  name: Upload
+  type: http
+}
+
+post {
+  url: https://example.com/upload
+  body: multipart-form
+  auth: none
+}
+
+body:multipart-form {
+  note: hi @contentType(text/plain)
+  ~off: skipped
+  upload: @file(./a.png|./b.png) @contentType(image/png)
+  field: '''
+    Line1
+    Line2
+  ''' @contentType(text/plain)
+}
+"#;
+        let req = parse_request(input);
+        let rows = &req.body_form;
+        // The type leaves the text value, as in the YAML format.
+        assert_eq!(rows[0].value, "hi");
+        assert_eq!(rows[0].kind.as_deref(), Some("text"));
+        assert_eq!(rows[0].content_type.as_deref(), Some("text/plain"));
+        assert!(!rows[1].enabled);
+        assert_eq!(rows[2].kind.as_deref(), Some("file"));
+        assert_eq!(rows[2].value, "@file(./a.png|./b.png) @contentType(image/png)");
+        assert_eq!(rows[2].content_type.as_deref(), Some("image/png"));
+        assert_eq!(rows[3].value, "Line1\nLine2");
+        assert_eq!(rows[3].content_type.as_deref(), Some("text/plain"));
+
+        // The type is written back as the annotation the official format has.
+        let text = write_request(&req);
+        assert!(text.contains("  note: hi @contentType(text/plain)\n"), "{text}");
+        assert!(text.contains("  ~off: skipped\n"), "{text}");
+        assert!(
+            text.contains("  upload: @file(./a.png|./b.png) @contentType(image/png)\n"),
+            "{text}"
+        );
+        assert!(text.contains("  ''' @contentType(text/plain)\n"), "{text}");
+        assert_eq!(parse_request(&text).body_form, req.body_form);
+    }
+
+    #[test]
+    fn a_file_body_keeps_its_path_in_the_value() {
+        let input = r#"meta {
+  name: Upload
+  type: http
+}
+
+post {
+  url: https://example.com/file
+  body: file
+  auth: none
+}
+
+body:file {
+  file: @file(./data.bin) @contentType(image/png)
+  ~file: @file(./old.bin)
+}
+"#;
+        let req = parse_request(input);
+        assert_eq!(
+            req.body_form[0].value,
+            "@file(./data.bin) @contentType(image/png)"
+        );
+        assert_eq!(req.body_form[0].content_type.as_deref(), Some("image/png"));
+        assert_eq!(req.body_form[1].value, "@file(./old.bin)");
+        assert!(!req.body_form[1].enabled);
+        let text = write_request(&req);
+        assert!(
+            text.contains("  file: @file(./data.bin) @contentType(image/png)\n"),
+            "{text}"
+        );
+        assert!(text.contains("  ~file: @file(./old.bin)\n"), "{text}");
+        assert_eq!(parse_request(&text).body_form, req.body_form);
+
+        // An earlier table had the path typed into the key and the type into
+        // the value; both come back the way the file keeps them.
+        let typed = "body:file {\n  ./data.bin: image/png\n}\n";
+        let req = parse_request(typed);
+        assert_eq!(req.body_form[0].key, "file");
+        assert_eq!(
+            req.body_form[0].value,
+            "@file(./data.bin) @contentType(image/png)"
+        );
+        assert_eq!(req.body_form[0].content_type.as_deref(), Some("image/png"));
     }
 
     #[test]

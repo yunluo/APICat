@@ -14,12 +14,12 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, Context, Result};
 use serde_json::Value;
 
+use crate::body::file_annotation;
 use crate::collection::{
     create_folder, create_imported_collection, create_request, read_request,
     save_imported_environment, save_request,
 };
 use crate::model::{AuthMode, BodyKind, KeyValue, Request};
-use crate::opencollection::file_annotation;
 
 /// Imports the Insomnia export at `source` into a new folder inside
 /// `output_dir`. Returns the created collection root.

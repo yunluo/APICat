@@ -4,6 +4,7 @@
 //! common targets directly from the request, using the same variables the
 //! runner would send.
 
+use crate::body::{file_row, FormContent, FormValue};
 use crate::model::{AuthMode, BodyKind, Collection, KeyValue, Request};
 use crate::runner::{build_vars, effective_headers, resolve_auth};
 use crate::vars::{self, Vars};
@@ -316,20 +317,28 @@ fn build_body(request: &Request, vars: &Vars) -> (Body, Option<String>) {
                     .body_form
                     .iter()
                     .filter(|row| row.enabled && !row.key.is_empty())
-                    .map(|row| {
+                    .flat_map(|row| {
                         let name = interp(&row.key);
-                        let raw = interp(&row.value);
-                        match file_annotation(&raw) {
-                            Some((file, content_type)) => Field {
+                        let value = FormValue::of(row);
+                        let content_type = value
+                            .content_type
+                            .map(|content_type| interp(content_type))
+                            .filter(|content_type| !content_type.is_empty());
+                        match value.content {
+                            // One field per file, as the request sends.
+                            FormContent::Files(paths) => paths
+                                .into_iter()
+                                .map(move |path| Field {
+                                    name: name.clone(),
+                                    value: FieldValue::File(interp(path)),
+                                    content_type: content_type.clone(),
+                                })
+                                .collect::<Vec<Field>>(),
+                            FormContent::Text(text) => vec![Field {
                                 name,
-                                value: FieldValue::File(file),
+                                value: FieldValue::Text(interp(text)),
                                 content_type,
-                            },
-                            None => Field {
-                                name,
-                                value: FieldValue::Text(raw),
-                                content_type: row.content_type.clone(),
-                            },
+                            }],
                         }
                     })
                     .collect(),
@@ -337,40 +346,22 @@ fn build_body(request: &Request, vars: &Vars) -> (Body, Option<String>) {
             None,
         ),
         BodyKind::File => {
-            let raw = request
+            // The first selected row's file, as the runner sends it.
+            let (path, content_type) = request
                 .body_form
                 .iter()
-                .find(|row| row.enabled && !row.key.is_empty())
-                .map(|row| interp(&row.value))
+                .find(|row| row.enabled)
+                .map(|row| {
+                    let (path, content_type) = file_row(row);
+                    (interp(&path), content_type.map(|content_type| interp(&content_type)))
+                })
                 .unwrap_or_default();
-            let (path, content_type) =
-                file_annotation(&raw).unwrap_or((raw, None));
-            (
-                Body::Binary { path },
-                Some(
-                    content_type.unwrap_or_else(|| "application/octet-stream".to_string()),
-                ),
-            )
+            let content_type = content_type
+                .filter(|content_type| !content_type.is_empty())
+                .unwrap_or_else(|| "application/octet-stream".to_string());
+            (Body::Binary { path }, Some(content_type))
         }
     }
-}
-
-/// Reads `@file(path) @contentType(type)` out of a form value.
-fn file_annotation(value: &str) -> Option<(String, Option<String>)> {
-    let start = value.find("@file(")? + 6;
-    let rest = &value[start..];
-    let end = rest.find(')')?;
-    let path = rest[..end].to_string();
-    let content_type = value
-        .find("@contentType(")
-        .map(|start| {
-            let rest = &value[start + 13..];
-            rest.find(')')
-                .map(|end| rest[..end].to_string())
-                .unwrap_or_default()
-        })
-        .filter(|text| !text.is_empty());
-    Some((path, content_type))
 }
 
 fn auth_field(fields: &[KeyValue], name: &str, vars: &Vars) -> String {

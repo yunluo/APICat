@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, Context, Result};
 use serde_json::{json, Value};
 
+use crate::body::file_annotation;
 use crate::collection::{
     collection_file, create_folder, create_imported_collection, create_request, load_collection,
     read_request, save_defaults, save_imported_environment, save_request,
@@ -18,7 +19,7 @@ use crate::model::{
     AuthMode, BodyKind, Collection, Environment, ExampleRequest, ExampleResponse, Item, ItemKind,
     KeyValue, Request, RequestExample, SecretVar,
 };
-use crate::opencollection::{file_annotation, split_file_annotation};
+use crate::opencollection::split_file_annotation;
 
 /// Imports the Postman collection at `source` into a new folder inside
 /// `output_dir`. Returns the created collection root.

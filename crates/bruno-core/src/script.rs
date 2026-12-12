@@ -11,12 +11,91 @@ use serde::{Deserialize, Serialize};
 
 use crate::vars::Vars;
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct ScriptRequest {
     pub method: String,
     pub url: String,
     pub headers: Vec<(String, String)>,
-    pub body: String,
+    pub body: ScriptBody,
+    /// Whether a script replaced the body with `req.setBody`, which counts
+    /// even when the new body is empty.
+    pub body_set: bool,
+}
+
+/// The body a pre-request script reads with `req.getBody()` and replaces with
+/// `req.setBody`: text that goes out as it is, a value a script set as an
+/// object or an array, or the parts of a multipart body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum ScriptBody {
+    Text(String),
+    Multipart(Vec<ScriptFormPart>),
+    Json(serde_json::Value),
+}
+
+impl Default for ScriptBody {
+    fn default() -> Self {
+        ScriptBody::Text(String::new())
+    }
+}
+
+/// One part of a multipart body, in the shape of the official `req.getBody()`:
+/// `{ name, type, value, contentType }`. A part is one text or one file, so a
+/// field with several files is several parts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScriptFormPart {
+    #[serde(default)]
+    pub name: String,
+    /// `text` or `file`.
+    #[serde(rename = "type", default)]
+    pub kind: String,
+    /// The text, or the path of the file.
+    #[serde(default)]
+    pub value: String,
+    #[serde(
+        default,
+        rename = "contentType",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub content_type: Option<String>,
+}
+
+/// The request as the epilogue reports it. The body arrives as the JSON it
+/// is: a string, the parts of a multipart body, or a value the script set,
+/// which `body_is_parts` tells apart.
+#[derive(Deserialize, Default)]
+struct RequestOut {
+    #[serde(default)]
+    method: String,
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    headers: Vec<(String, String)>,
+    #[serde(default)]
+    body: serde_json::Value,
+    #[serde(default)]
+    body_is_parts: bool,
+    #[serde(default)]
+    body_set: bool,
+}
+
+impl From<RequestOut> for ScriptRequest {
+    fn from(out: RequestOut) -> Self {
+        let body = if out.body_is_parts {
+            ScriptBody::Multipart(serde_json::from_value(out.body).unwrap_or_default())
+        } else if let serde_json::Value::String(text) = out.body {
+            ScriptBody::Text(text)
+        } else {
+            ScriptBody::Json(out.body)
+        };
+        ScriptRequest {
+            method: out.method,
+            url: out.url,
+            headers: out.headers,
+            body,
+            body_set: out.body_set,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -104,7 +183,7 @@ struct Output {
     #[serde(default)]
     next_request: Option<String>,
     #[serde(default)]
-    request: Option<ScriptRequest>,
+    request: Option<RequestOut>,
 }
 
 /// Runs a script. Empty scripts are a no-op.
@@ -187,7 +266,7 @@ fn evaluate(source: &str) -> Result<ScriptOutcome> {
         errors: out.errors,
         stop: out.stop,
         next_request: out.next_request,
-        request: out.request,
+        request: out.request.map(ScriptRequest::from),
     })
 }
 
@@ -198,6 +277,8 @@ globalThis.__bruno_out = {
   tests: [], errors: [], logs: [],
   stop: false, next_request: null, request: null
 };
+// Set by `req.setBody`, which the epilogue reports with the request.
+globalThis.__bruno_body_set = false;
 (function () {
   const input = __bruno_input;
   const out = __bruno_out;
@@ -236,7 +317,12 @@ globalThis.__bruno_out = {
     },
     getHeaders() { return Object.assign({}, this.headers); },
     getBody() { return this.body; },
-    setBody(value) { this.body = typeof value === "string" ? value : JSON.stringify(value); }
+    // A value that is not a string stays what it is: the runner encodes an
+    // object or an array the way the body's content type calls for.
+    setBody(value) {
+      globalThis.__bruno_body_set = true;
+      this.body = value === undefined || value === null ? "" : value;
+    }
   };
 
   if (input.res) {
@@ -396,15 +482,46 @@ globalThis.__bruno_out = {
 
 /// Runs after the script: the request it leaves behind is the one the script
 /// changed. While this snapshot ran before the script, `req.setHeader`,
-/// `req.setUrl`, `req.setMethod` and `req.setBody` had no effect.
+/// `req.setUrl`, `req.setMethod` and `req.setBody` had no effect. The parts of
+/// a multipart body come back as one part per text and per file, whatever
+/// shape the script left them in; any other body is the JSON it is, so the
+/// runner can encode an object or an array by the body's content type.
 fn epilogue() -> &'static str {
     r#"
 (function () {
+  // A field with several values is one part per value, and a file part
+  // without a path is left out.
+  const formParts = (items) => {
+    const parts = [];
+    for (const item of items) {
+      if (!item || typeof item !== "object") continue;
+      const name = item.name === undefined || item.name === null ? "" : String(item.name);
+      const contentType = item.contentType ? String(item.contentType) : null;
+      const values = Array.isArray(item.value) ? item.value : [item.value];
+      const file = item.type === "file";
+      for (let value of values) {
+        if (value === undefined || value === null) value = "";
+        value = String(value);
+        if (file && value === "") continue;
+        const part = { name: name, type: file ? "file" : "text", value: value };
+        if (contentType) part.contentType = contentType;
+        parts.push(part);
+      }
+    }
+    return parts;
+  };
+  const input = __bruno_input.req;
+  // Only a multipart request's array is parts; elsewhere an array is a value.
+  const parts = Array.isArray(input.body) && Array.isArray(req.body);
+  let body = parts ? formParts(req.body) : req.body;
+  if (body === undefined || typeof body === "function") body = "";
   __bruno_out.request = {
     method: req.method,
     url: req.url,
     headers: Object.keys(req.headers).map((k) => [k, req.headers[k]]),
-    body: typeof req.body === "string" ? req.body : JSON.stringify(req.body)
+    body: body,
+    body_is_parts: parts,
+    body_set: __bruno_body_set || input.body_set === true
   };
 })();
 "#
@@ -419,7 +536,8 @@ mod tests {
             method: "GET".into(),
             url: "https://example.com".into(),
             headers: Vec::new(),
-            body: String::new(),
+            body: ScriptBody::Text("stored".into()),
+            body_set: false,
         }
     }
 
@@ -471,8 +589,111 @@ req.setBody("a=1");
             run(script, &request(), None, &Vars::new(), &ScriptGlobals::default(), ".").unwrap();
         let request = out.request.expect("the script's request is returned");
         assert_eq!(request.url, "https://example.com/other");
-        assert_eq!(request.body, "a=1");
+        assert_eq!(request.body, ScriptBody::Text("a=1".into()));
+        assert!(request.body_set);
         assert_eq!(request.headers, vec![("X-Trace".to_string(), "1".to_string())]);
+    }
+
+    #[test]
+    fn a_body_the_script_leaves_alone_is_not_one_it_set() {
+        let out = run(
+            "console.log('hi');",
+            &request(),
+            None,
+            &Vars::new(),
+            &ScriptGlobals::default(),
+            ".",
+        )
+        .unwrap();
+        let request = out.request.expect("the request is returned");
+        assert_eq!(request.body, ScriptBody::Text("stored".into()));
+        assert!(!request.body_set);
+    }
+
+    #[test]
+    fn an_object_body_is_kept_as_a_value() {
+        // The runner encodes it by content type: JSON text, or form pairs.
+        let script = r#"
+req.setBody({ grant_type: "client_credentials" });
+"#;
+        let out =
+            run(script, &request(), None, &Vars::new(), &ScriptGlobals::default(), ".").unwrap();
+        let request = out.request.expect("the script's request is returned");
+        assert_eq!(
+            request.body,
+            ScriptBody::Json(serde_json::json!({ "grant_type": "client_credentials" }))
+        );
+        // Clearing the body counts as setting it, even to nothing.
+        let out = run(
+            "req.setBody();",
+            &request(),
+            None,
+            &Vars::new(),
+            &ScriptGlobals::default(),
+            ".",
+        )
+        .unwrap();
+        let request = out.request.expect("the script's request is returned");
+        assert_eq!(request.body, ScriptBody::Text(String::new()));
+        assert!(request.body_set);
+    }
+
+    #[test]
+    fn a_multipart_body_is_read_and_replaced_as_parts() {
+        let part = |name: &str, kind: &str, value: &str| ScriptFormPart {
+            name: name.into(),
+            kind: kind.into(),
+            value: value.into(),
+            content_type: None,
+        };
+        let mut request = request();
+        request.body = ScriptBody::Multipart(vec![part("note", "text", "hi")]);
+        // The shape of the official `req.getBody()`: a file field's value is
+        // the list of its paths, and a field may list several values.
+        let script = r#"
+const body = req.getBody();
+test("reads the parts", function () {
+  expect(body.length).to.equal(1);
+  expect(body[0].type).to.equal("text");
+});
+body.push({
+  name: "upload", type: "file", value: ["/tmp/a.png", "/tmp/b.png"], contentType: "image/png"
+});
+body.push({ name: "tag", type: "text", value: ["one", "two"] });
+body.push({ name: "gone", type: "file", value: "" });
+req.setBody(body);
+"#;
+        let out =
+            run(script, &request, None, &Vars::new(), &ScriptGlobals::default(), ".").unwrap();
+        assert!(out.tests[0].passed, "{:?}", out.tests);
+        let request = out.request.expect("the script's request is returned");
+        let mut upload = part("upload", "file", "/tmp/a.png");
+        upload.content_type = Some("image/png".into());
+        let mut upload_b = part("upload", "file", "/tmp/b.png");
+        upload_b.content_type = Some("image/png".into());
+        assert_eq!(
+            request.body,
+            ScriptBody::Multipart(vec![
+                part("note", "text", "hi"),
+                upload,
+                upload_b,
+                part("tag", "text", "one"),
+                part("tag", "text", "two"),
+            ])
+        );
+        assert!(request.body_set);
+        // A string a script sets on a multipart request is not parts.
+        let out = run(
+            "req.setBody('a=1');",
+            &request,
+            None,
+            &Vars::new(),
+            &ScriptGlobals::default(),
+            ".",
+        )
+        .unwrap();
+        let request = out.request.expect("the script's request is returned");
+        assert_eq!(request.body, ScriptBody::Text("a=1".into()));
     }
 
     #[test]

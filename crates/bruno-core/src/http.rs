@@ -18,10 +18,7 @@ use crate::sse::{SseEvent, SseParser};
 pub enum PreparedBody {
     None,
     Text(Vec<u8>),
-    File {
-        path: PathBuf,
-        content_type: Option<String>,
-    },
+    File { path: PathBuf },
     Multipart(Vec<MultipartPart>),
 }
 
@@ -607,12 +604,9 @@ fn execute_once(
         PreparedBody::Text(bytes) => {
             request_builder = request_builder.body(bytes.clone());
         }
-        PreparedBody::File { path, content_type } => {
+        PreparedBody::File { path } => {
             let bytes = std::fs::read(path)
                 .with_context(|| format!("reading request body file {}", path.display()))?;
-            if let Some(content_type) = content_type {
-                request_builder = request_builder.header(CONTENT_TYPE, content_type);
-            }
             request_builder = request_builder.body(bytes);
         }
         PreparedBody::Multipart(parts) => {
@@ -634,7 +628,17 @@ fn execute_once(
                     }
                     form = form.part(part.name.clone(), reqwest_part);
                 } else {
-                    form = form.text(part.name.clone(), part.value.clone().unwrap_or_default());
+                    let value = part.value.clone().unwrap_or_default();
+                    let mut text_part = Part::text(value.clone());
+                    // The type a text field names is its own. Without one, or
+                    // with one that does not parse as a type, the part goes
+                    // out as the plain text every text field is.
+                    if let Some(content_type) = &part.content_type {
+                        text_part = text_part
+                            .mime_str(content_type)
+                            .unwrap_or_else(|_| Part::text(value));
+                    }
+                    form = form.part(part.name.clone(), text_part);
                 }
             }
             request_builder = request_builder.multipart(form);

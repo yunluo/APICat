@@ -11,6 +11,7 @@ use std::collections::HashSet;
 
 use serde_yaml::{Mapping, Value};
 
+use crate::body::{file_annotation, file_row, FormContent, FormValue};
 use crate::model::{
     AuthMode, BodyKind, ClientCertificate, ClientCertificateSettings, CollectionConfig, Environment,
     HttpSettings, KeyValue, ProxyAuth, ProxyConfig, Request, RequestDefaults, RequestExample,
@@ -491,26 +492,28 @@ fn parse_multipart(body: &Mapping) -> Vec<KeyValue> {
                 out.push(row);
             }
         } else {
-            let mut row = key_value(name, string_at(entry, "value"), enabled, description);
+            let text = string_at(entry, "value");
+            // A type typed into the value as an annotation counts as well.
+            let value = FormValue::new(&text, Some(content_type.as_str()));
+            let (value, content_type) = match value.content {
+                FormContent::Text(text) => (
+                    text.to_string(),
+                    value.content_type.map(str::to_string),
+                ),
+                FormContent::Files(_) => (
+                    text,
+                    (!content_type.is_empty()).then(|| content_type.clone()),
+                ),
+            };
+            let mut row = key_value(name, value, enabled, description);
             row.kind = Some("text".to_string());
-            if !content_type.is_empty() {
+            if let Some(content_type) = content_type {
                 row.content_type = Some(content_type);
             }
             out.push(row);
         }
     }
     out
-}
-
-pub(crate) fn file_annotation(path: &str, content_type: &str) -> String {
-    if path.is_empty() {
-        return String::new();
-    }
-    if content_type.is_empty() {
-        format!("@file({path})")
-    } else {
-        format!("@file({path}) @contentType({content_type})")
-    }
 }
 
 pub(crate) fn split_file_annotation(value: &str) -> (String, String) {
@@ -810,26 +813,26 @@ fn write_body(section: &mut Mapping, request: &Request) {
                 .map(|row| {
                     let mut entry = Mapping::new();
                     set_str(&mut entry, "name", &row.key);
-                    let (path, annotated_type) = split_file_annotation(&row.value);
-                    let is_file = row.kind.as_deref() == Some("file")
-                        || row.value.contains("@file(")
-                        || !annotated_type.is_empty();
-                    if is_file {
-                        set_str(&mut entry, "type", "file");
-                        entry.insert(
-                            "value".into(),
-                            Value::Sequence(vec![Value::String(path)]),
-                        );
-                    } else {
-                        set_str(&mut entry, "type", "text");
-                        set_str(&mut entry, "value", &row.value);
+                    let value = FormValue::of(row);
+                    match value.content {
+                        FormContent::Files(paths) => {
+                            set_str(&mut entry, "type", "file");
+                            entry.insert(
+                                "value".into(),
+                                Value::Sequence(
+                                    paths
+                                        .iter()
+                                        .map(|path| Value::String((*path).to_string()))
+                                        .collect(),
+                                ),
+                            );
+                        }
+                        FormContent::Text(text) => {
+                            set_str(&mut entry, "type", "text");
+                            set_str(&mut entry, "value", text);
+                        }
                     }
-                    let content_type = row
-                        .content_type
-                        .clone()
-                        .filter(|value| !value.is_empty())
-                        .or_else(|| (!annotated_type.is_empty()).then_some(annotated_type));
-                    if let Some(content_type) = content_type {
+                    if let Some(content_type) = value.content_type {
                         set_str(&mut entry, "contentType", content_type);
                     }
                     if let Some(description) = &row.description {
@@ -852,16 +855,13 @@ fn write_body(section: &mut Mapping, request: &Request) {
                 .iter()
                 .map(|row| {
                     let mut entry = Mapping::new();
-                    let (path, annotated_type) = split_file_annotation(&row.value);
-                    let path = if path.is_empty() { row.key.clone() } else { path };
-                    set_str(&mut entry, "filePath", path);
-                    let content_type = row
-                        .content_type
-                        .clone()
-                        .filter(|value| !value.is_empty())
-                        .or_else(|| (!annotated_type.is_empty()).then_some(annotated_type))
-                        .unwrap_or_default();
-                    set_str(&mut entry, "contentType", content_type);
+                    let (path, content_type) = file_row(row);
+                    set_str(&mut entry, "filePath", &path);
+                    set_str(
+                        &mut entry,
+                        "contentType",
+                        content_type.as_deref().unwrap_or(""),
+                    );
                     entry.insert("selected".into(), Value::Bool(row.enabled));
                     if let Some(description) = &row.description {
                         set_str(&mut entry, "description", description);
@@ -873,8 +873,8 @@ fn write_body(section: &mut Mapping, request: &Request) {
             set_str(&mut body, "type", "file");
             body.insert("data".into(), Value::Sequence(items));
             section.insert("body".into(), Value::Mapping(body));
+        }
     }
-}
 }
 
 fn write_variables(m: &mut Mapping, variables: &[KeyValue]) {

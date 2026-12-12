@@ -1,6 +1,7 @@
-//! Validation of the request body formats that have a syntax of their own.
+//! Validation of the request body formats that have a syntax of their own,
+//! and the `@file(...)` and `@contentType(...)` annotations of the form rows.
 
-use crate::model::BodyKind;
+use crate::model::{BodyKind, KeyValue};
 
 /// A syntax error in a request body, with the place it was found.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,6 +149,123 @@ fn validate_xml(text: &str) -> Result<(), BodyError> {
     Ok(())
 }
 
+/// What a row of a form body sends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FormContent<'a> {
+    /// Text, sent as it is.
+    Text(&'a str),
+    /// The files of a `@file(a|b)` annotation, one part each.
+    Files(Vec<&'a str>),
+}
+
+/// A row of a form body the way the official format reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormValue<'a> {
+    pub content: FormContent<'a>,
+    /// The content type of a `@contentType(...)` annotation at the end of the
+    /// value, or else the one the row was saved with.
+    pub content_type: Option<&'a str>,
+}
+
+impl<'a> FormValue<'a> {
+    /// Reads a value and the content type saved with it.
+    pub fn new(value: &'a str, content_type: Option<&'a str>) -> Self {
+        let (text, annotated) = split_annotation(value);
+        let content = match file_paths(text) {
+            Some(paths) => FormContent::Files(paths),
+            None => FormContent::Text(text),
+        };
+        Self {
+            content,
+            content_type: annotated
+                .or(content_type)
+                .filter(|content_type| !content_type.is_empty()),
+        }
+    }
+
+    /// Reads a row. One saved as a file without a path is a file row still.
+    pub fn of(row: &'a KeyValue) -> Self {
+        let value = Self::new(&row.value, row.content_type.as_deref());
+        if row.kind.as_deref() == Some("file") && !value.is_file() {
+            Self {
+                content: FormContent::Files(Vec::new()),
+                ..value
+            }
+        } else {
+            value
+        }
+    }
+
+    pub fn is_file(&self) -> bool {
+        matches!(self.content, FormContent::Files(_))
+    }
+}
+
+/// Takes a `@contentType(...)` annotation off the end of a value, as the
+/// official parser does: the value without it, and the type.
+fn split_annotation(value: &str) -> (&str, Option<&str>) {
+    let Some(start) = value.rfind("@contentType(") else {
+        return (value, None);
+    };
+    let rest = &value[start + "@contentType(".len()..];
+    match rest.find(')') {
+        Some(end) if rest[end + 1..].trim().is_empty() => {
+            (value[..start].trim_end(), Some(&rest[..end]))
+        }
+        _ => (value, None),
+    }
+}
+
+/// The paths of a `@file(a|b)` value, or `None` for any other value.
+fn file_paths(value: &str) -> Option<Vec<&str>> {
+    let paths = value.strip_prefix("@file(")?.strip_suffix(')')?;
+    Some(
+        paths
+            .split('|')
+            .filter(|path| !path.is_empty())
+            .collect(),
+    )
+}
+
+/// The value that stores a file path with its content type.
+pub fn file_annotation(path: &str, content_type: &str) -> String {
+    if path.is_empty() {
+        return String::new();
+    }
+    if content_type.is_empty() {
+        format!("@file({path})")
+    } else {
+        format!("@file({path}) @contentType({content_type})")
+    }
+}
+
+/// The `@contentType(...)` annotation to write after a form row's value, when
+/// the row names a content type its value does not end with one for.
+pub(crate) fn content_type_annotation(row: &KeyValue) -> Option<String> {
+    if split_annotation(&row.value).1.is_some() {
+        return None;
+    }
+    row.content_type
+        .as_deref()
+        .filter(|content_type| !content_type.is_empty())
+        .map(|content_type| format!(" @contentType({content_type})"))
+}
+
+/// The file a row of a File / Binary body sends, and its content type. The
+/// row keeps both the way the file does, in a `@file(path) @contentType(type)`
+/// value; a value without the annotation is a path on its own.
+pub fn file_row(row: &KeyValue) -> (String, Option<String>) {
+    let value = FormValue::new(&row.value, row.content_type.as_deref());
+    let content_type = value.content_type.map(str::to_string);
+    match value.content {
+        FormContent::Files(paths) => (
+            paths.first().copied().unwrap_or("").to_string(),
+            content_type,
+        ),
+        FormContent::Text(text) => (text.trim().to_string(), content_type),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,5 +307,41 @@ mod tests {
     fn formats_without_a_syntax_are_always_valid() {
         assert_eq!(validate(BodyKind::Text, "anything goes"), Ok(()));
         assert_eq!(validate(BodyKind::None, ""), Ok(()));
+    }
+
+    #[test]
+    fn a_file_annotation_lists_its_files() {
+        let value = FormValue::new("@file(/tmp/a.png|/tmp/b.png) @contentType(image/png)", None);
+        assert_eq!(
+            value.content,
+            FormContent::Files(vec!["/tmp/a.png", "/tmp/b.png"])
+        );
+        assert_eq!(value.content_type, Some("image/png"));
+        // `@file()` is a file row that has no file yet.
+        assert!(FormValue::new("@file()", None).is_file());
+        assert!(!FormValue::new("see @file(x) for details", None).is_file());
+    }
+
+    #[test]
+    fn a_text_value_ends_before_its_annotation() {
+        let value = FormValue::new("line one\nline two @contentType(text/plain)", None);
+        assert_eq!(value.content, FormContent::Text("line one\nline two"));
+        assert_eq!(value.content_type, Some("text/plain"));
+        // An annotation that is not at the end is part of the text, and the
+        // type the row was saved with stands.
+        let value = FormValue::new("see @contentType(x) docs", Some("text/y"));
+        assert_eq!(value.content, FormContent::Text("see @contentType(x) docs"));
+        assert_eq!(value.content_type, Some("text/y"));
+    }
+
+    #[test]
+    fn a_file_body_row_keeps_its_path_and_type() {
+        let mut upload = KeyValue::new("file", "@file(./a.png) @contentType(image/png)");
+        upload.kind = Some("file".to_string());
+        assert_eq!(
+            file_row(&upload),
+            ("./a.png".to_string(), Some("image/png".to_string()))
+        );
+        assert_eq!(file_row(&KeyValue::new("", "")), (String::new(), None));
     }
 }

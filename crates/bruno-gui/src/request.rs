@@ -156,6 +156,9 @@ pub(crate) struct TableFlags {
     pub add_row: bool,
     /// The braces button that opens Set as variable for the row's value.
     pub set_var: bool,
+    /// The Content-Type column of the multipart form, where a part's own type
+    /// goes.
+    pub content_type: bool,
 }
 
 impl Default for TableFlags {
@@ -165,6 +168,7 @@ impl Default for TableFlags {
             delete: true,
             add_row: true,
             set_var: false,
+            content_type: false,
         }
     }
 }
@@ -230,6 +234,11 @@ pub(crate) fn kv_table_with(
             if flags.set_var {
                 ui.row().w(28).children(|_| {});
             }
+            if flags.content_type {
+                ui.row().w(112).px(6).children(|ui| {
+                    ui.text("Content-Type").text_sm().font_bold();
+                });
+            }
             ui.row().w(112).px(6).children(|ui| {
                 ui.text(tr("Description")).text_sm().font_bold();
             });
@@ -272,6 +281,18 @@ pub(crate) fn kv_table_with(
                         .clicked()
                     {
                         set_var_row = Some(index);
+                    }
+                }
+                if flags.content_type {
+                    // The type a part goes out with on its own; empty is the
+                    // default. Written back only once it changed, so a row the
+                    // table merely shows is not an edit.
+                    let mut content_type = row.content_type.clone().unwrap_or_default();
+                    ui.text_input(&mut content_type)
+                        .placeholder("Auto")
+                        .w(112);
+                    if content_type != row.content_type.clone().unwrap_or_default() {
+                        row.content_type = (!content_type.is_empty()).then_some(content_type);
                     }
                 }
                 let mut description = row.description.clone().unwrap_or_default();
@@ -741,6 +762,7 @@ pub(crate) fn request_panel(
                             delete: false,
                             add_row: false,
                             set_var: false,
+                            ..TableFlags::default()
                         },
                     );
                 }
@@ -990,20 +1012,59 @@ pub(crate) fn body_tab(
                 });
             }
         }
-        BodyKind::FormUrlEncoded | BodyKind::MultipartForm => {
+        BodyKind::FormUrlEncoded => {
             // The same key/value table as the params and headers tabs, as in
             // the official form bodies.
             kv_table(ui, &mut editor.request.body_form, "Key", tr("Value"));
         }
-        BodyKind::File => {
-            kv_table(
+        BodyKind::MultipartForm => {
+            // The official multipart table has a Content-Type column as well.
+            // A file is a `@file(path)` value: the column holds its type.
+            let _ = kv_table_with(
                 ui,
                 &mut editor.request.body_form,
-                "File",
-                "Content-Type",
+                "Key",
+                tr("Value"),
+                None,
+                TableFlags {
+                    content_type: true,
+                    ..TableFlags::default()
+                },
             );
         }
+        BodyKind::File => file_body_table(ui, &mut editor.request.body_form),
     }
+}
+
+/// The File / Binary body: the File and Content-Type cells of the official
+/// table. A row keeps both the way the file does, in a
+/// `@file(path) @contentType(type)` value, so the table shows the two apart
+/// and puts them back together.
+fn file_body_table(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>) {
+    let mut view: Vec<KeyValue> = rows
+        .iter()
+        .map(|row| {
+            let (path, content_type) = bruno_core::body::file_row(row);
+            KeyValue {
+                key: path,
+                value: content_type.unwrap_or_default(),
+                ..row.clone()
+            }
+        })
+        .collect();
+    // The table writes new rows into the blank one at its end. This one is
+    // dropped again below, so a row the user emptied stays a row.
+    view.push(KeyValue::new("", ""));
+    kv_table(ui, &mut view, "File", "Content-Type");
+    view.pop();
+    for row in &mut view {
+        let path = row.key.trim().to_string();
+        let content_type = row.value.trim().to_string();
+        row.key = "file".to_string();
+        row.value = bruno_core::body::file_annotation(&path, &content_type);
+        row.content_type = (!content_type.is_empty()).then_some(content_type);
+    }
+    *rows = view;
 }
 
 /// The Body type dropdown at the right end of the request tab row, as in

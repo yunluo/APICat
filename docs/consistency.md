@@ -11,7 +11,7 @@
 | 方法段选择器 + `auth:`/`body:` 子键 | ✅ |
 | query/path/header 表（含 `~` 禁用、引号键、冒号键、`{braces}` 键） | ✅ |
 | **多 auth 段共存**（basic/bearer/digest/wsse/awsv4/oauth2 + `auth { mode }` 选择器） | ✅ 已修复：未激活段保留在 `extra_auth`，写回不再丢失 |
-| `body:file` 的 `@file(path) @contentType(...)` 注解 | ✅（原样保留在 value 中，运行器解析） |
+| `body:file` 的 `@file(path) @contentType(...)` 注解 | ✅（value 内注解；multipart 行尾的 `@contentType(...)` 读成该行的 content-type，写回时补上；`@file(a\|b)` 多文件、多行值 `''' ... ''' @contentType(...)` 均支持；相对路径按集合根解析） |
 | `vars:pre-request / post-response`（`~` 禁用、`@` 本地） | ✅ |
 | `assert` 段 | ✅ |
 | `script / tests / docs` 文本块与三引号多行 | ✅ |
