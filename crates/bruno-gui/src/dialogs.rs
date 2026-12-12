@@ -416,7 +416,13 @@ impl BrunoApp {
                             ] {
                                 ui.row().w_fill().gap(8).children(|ui| {
                                     ui.text(label).text_sm().muted().w(120);
-                                    ui.text(value).text_sm().mono();
+                                    ui.text(if value.is_empty() {
+                                        "-".to_string()
+                                    } else {
+                                        value
+                                    })
+                                    .text_sm()
+                                    .mono();
                                 });
                             }
                         }

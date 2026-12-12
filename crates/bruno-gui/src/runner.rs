@@ -34,6 +34,10 @@ impl BrunoApp {
             self.set_status("A run is already in progress", true);
             return;
         }
+        // A single-request re-run still in flight belongs to the finished
+        // run; starting a new one drops it rather than letting it land in
+        // the wrong result list.
+        self.rerun_rx = None;
         let environment = config.environment.clone();
         let iterations = config.iterations;
         let delay_ms = config.delay_ms;
@@ -139,15 +143,28 @@ impl BrunoApp {
             Ok((index, run)) => {
                 self.rerun_rx = None;
                 let name = run.name.clone();
-                if let Some(slot) = self
+                // The re-run is a real request: its runtime variables feed
+                // the sidebar and the next run, as a full run's do.
+                for (key, value) in &run.runtime_vars {
+                    match self.runtime_vars.iter_mut().find(|(name, _)| name == key) {
+                        Some(slot) => slot.1 = value.clone(),
+                        None => self.runtime_vars.push((key.clone(), value.clone())),
+                    }
+                }
+                let replaced = self
                     .runner
                     .as_mut()
                     .and_then(|runner| runner.summary.as_mut())
                     .and_then(|summary| summary.runs.get_mut(index))
-                {
-                    *slot = run;
+                    .map(|slot| {
+                        *slot = run;
+                    })
+                    .is_some();
+                if replaced {
+                    self.set_status(format!("Re-ran {name}"), false);
+                } else {
+                    self.set_status(format!("{name} ran again, but its result is gone"), false);
                 }
-                self.set_status(format!("Re-ran {name}"), false);
             }
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => {
@@ -457,14 +474,17 @@ impl BrunoApp {
                 // A request name, or the passed / failed / skipped bucket.
                 let query = runner.filter.trim().to_lowercase();
                 let matches_filter = |run: &RequestRun| {
-                    query.is_empty()
-                        || run.name.to_lowercase().contains(&query)
-                        || match query.as_str() {
-                            "passed" => run.success && !run.skipped,
-                            "failed" => !run.success && !run.skipped,
-                            "skipped" => run.skipped,
-                            _ => false,
-                        }
+                    if query.is_empty() {
+                        return true;
+                    }
+                    // The buckets win over the name: a request called
+                    // "failed login" must not appear under failed.
+                    match query.as_str() {
+                        "passed" => run.success && !run.skipped,
+                        "failed" => !run.success && !run.skipped,
+                        "skipped" => run.skipped,
+                        _ => run.name.to_lowercase().contains(&query),
+                    }
                 };
                 ui.separator();
                 ui.scroll().h_fill().px(10).children(|ui| {
@@ -556,21 +576,21 @@ impl BrunoApp {
                 ui.spacer();
             }
             ui.spacer();
-            let rerun = ui
-                .row()
-                .w_fill()
-                .px(10)
-                .pb(10)
-                .justify_end()
-                .gap(8)
-                .children(|ui| {
-                    ui.button(tr("Run again"))
-                        .small()
-                        .outline()
-                        .icon(IconName::Play)
-                        .disabled(running)
-                        .clicked()
-                });
+                let rerun = ui
+                    .row()
+                    .w_fill()
+                    .px(10)
+                    .pb(10)
+                    .justify_end()
+                    .gap(8)
+                    .children(|ui| {
+                        ui.button(tr("Run again"))
+                            .small()
+                            .outline()
+                            .icon(IconName::Play)
+                            .disabled(running || self.rerun_rx.is_some())
+                            .clicked()
+                    });
             rerun
         });
         if cancel_requested {

@@ -102,7 +102,9 @@ impl BrunoApp {
                     count = editor.events.len();
                 }
                 if count > 0 {
-                    self.set_status(format!("Streaming... {count} events"), false);
+                    // Progress that repeats per event must not toast, or the
+                    // corner piles up with a toast per event.
+                    self.set_status_quiet(format!("Streaming... {count} events"), false);
                 }
             }
             Ok(SendMessage::Done {

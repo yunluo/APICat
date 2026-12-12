@@ -667,7 +667,7 @@ pub(crate) fn response_timeline(ui: &mut Ui<'_>, run: &RequestRun) {
             (tr("Content download"), timeline.download_ms),
         ] {
             ui.row().w_fill().gap(8).children(|ui| {
-                ui.text(label).text_sm().muted().w(120);
+                ui.text(label).text_sm().muted().w(170);
                 ui.text(format_args!("{ms} ms")).mono().text_sm();
             });
         }

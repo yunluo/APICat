@@ -156,8 +156,9 @@ fn is_cancelled(options: &HttpOptions) -> bool {
 /// The phases of one request, in milliseconds. The DNS and TCP times come
 /// from a probe connection opened just before the request — every send
 /// builds its own client, so the probe repeats the connection setup the
-/// request pays. The wait covers the TLS handshake and the time to the
-/// response headers; the download is the body after them.
+/// request pays; with a proxy configured the request connects elsewhere and
+/// the phases stay at zero. The wait covers the TLS handshake and the time
+/// to the response headers; the download is the body after them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ResponseTimeline {
     pub dns_ms: u128,
@@ -660,11 +661,11 @@ fn execute_once(
         }
     }
 
-    let timeline = probe_timeline(&request.url);
-    let started = Instant::now();
     if is_cancelled(options) {
         return Err(anyhow!("request was cancelled"));
     }
+    let timeline = probe_timeline(&request.url, options);
+    let started = Instant::now();
     let response = request_builder.send().context("sending request")?;
     let wait_ms = started.elapsed().as_millis();
     let status = response.status();
@@ -716,10 +717,20 @@ fn execute_once(
 }
 
 /// The DNS and TCP timings of a probe connection: the request's host is
-/// resolved and a socket is connected to, timing each step. Failures leave
-/// the phase at zero — the request itself surfaces the real error.
-fn probe_timeline(url: &str) -> ResponseTimeline {
+/// resolved and a socket is connected to, timing each step. A configured
+/// proxy carries the real connection instead, so probing would time a
+/// connection the request never makes, and the phases stay at zero. A
+/// failed probe leaves its phase at zero too — the request itself surfaces
+/// the real error.
+fn probe_timeline(url: &str, options: &HttpOptions) -> ResponseTimeline {
     let mut timeline = ResponseTimeline::default();
+    let proxied = options
+        .proxy
+        .as_ref()
+        .is_some_and(|proxy| proxy.enabled && !proxy.hostname.trim().is_empty());
+    if proxied {
+        return timeline;
+    }
     let Ok(url) = url::Url::parse(url) else {
         return timeline;
     };
@@ -734,12 +745,15 @@ fn probe_timeline(url: &str) -> ResponseTimeline {
         return timeline;
     };
     timeline.dns_ms = started.elapsed().as_millis();
-    let Some(address) = addresses.into_iter().next() else {
-        return timeline;
-    };
+    // The first address that connects wins, so an unreachable IPv6 does not
+    // turn the whole wait into a "connect time".
     let started = Instant::now();
-    let _ = std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_secs(5));
-    timeline.tcp_ms = started.elapsed().as_millis();
+    let connected = addresses.into_iter().any(|address| {
+        std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_secs(3)).is_ok()
+    });
+    if connected {
+        timeline.tcp_ms = started.elapsed().as_millis();
+    }
     timeline
 }
 

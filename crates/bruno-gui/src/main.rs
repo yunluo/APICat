@@ -477,6 +477,9 @@ struct BrunoApp {
     envfiles_open: bool,
     /// The status also shown as a toast, until the frame declares it.
     toast_pending: Option<(String, bool)>,
+    /// The text of the last toast and when it popped, so the same message
+    /// repeating within seconds does not pile up in the corner.
+    last_toast: Option<(String, std::time::Instant)>,
     /// Set when Ctrl+F is pressed; the focused code editor opens its find
     /// bar later in the same frame.
     find_want: bool,
@@ -649,6 +652,7 @@ impl BrunoApp {
             env_editor_tab: 0,
             envfiles_open: false,
             toast_pending: None,
+            last_toast: None,
             find_want: false,
             generate_code_target: 0,
             generate_code_interpolate: true,
@@ -707,7 +711,24 @@ impl BrunoApp {
         } else {
             message
         };
-        self.toast_pending = Some((toast_text, error));
+        // The same text within two seconds does not pop another toast:
+        // repeated statuses used to pile up in the corner and the pile
+        // covered the older ones.
+        let now = std::time::Instant::now();
+        let repeated = self.last_toast.as_ref().is_some_and(|(text, shown)| {
+            *text == toast_text && now.duration_since(*shown).as_secs() < 2
+        });
+        self.last_toast = Some((toast_text.clone(), now));
+        if !repeated {
+            self.toast_pending = Some((toast_text, error));
+        }
+    }
+
+    /// Updates the status bar without popping a toast, for progress that
+    /// repeats quickly, such as the events of a streaming response.
+    fn set_status_quiet(&mut self, message: impl Into<String>, error: bool) {
+        self.status = message.into();
+        self.status_error = error;
     }
 
     /// Persists the sidebar's collapse state when it drifted from the saved
@@ -773,7 +794,7 @@ impl BrunoApp {
             Action::CloseTab => {
                 if let Some(index) = self.active_tab {
                     if self.editors.get(index).is_some_and(|editor| editor.pinned) {
-                        self.set_status("The tab is pinned", true);
+                        self.set_status(tr("The tab is pinned"), true);
                     } else {
                         self.close_tab(index, ui);
                     }
@@ -852,9 +873,13 @@ impl BrunoApp {
     }
 
     /// Closes the tabs one by one; the unsaved ones ask first, and the
-    /// rest wait for the answer.
+    /// rest wait for the answer. Pinned tabs stay open.
     pub(crate) fn close_all_tabs_step(&mut self, ui: &mut Ui<'_>) {
-        while let Some(index) = self.editors.iter().position(|editor| editor.dirty()) {
+        while let Some(index) = self
+            .editors
+            .iter()
+            .position(|editor| !editor.pinned && editor.dirty())
+        {
             let Some(editor) = self.editors.get(index) else {
                 break;
             };
@@ -866,8 +891,8 @@ impl BrunoApp {
             ui.open_dialog("close-tab");
             return;
         }
-        while !self.editors.is_empty() {
-            self.close_tab_now(0);
+        while let Some(index) = self.editors.iter().position(|editor| !editor.pinned) {
+            self.close_tab_now(index);
         }
         self.close_all_pending = false;
     }

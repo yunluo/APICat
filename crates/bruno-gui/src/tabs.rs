@@ -280,7 +280,7 @@ impl BrunoApp {
                 }
                 TabAction::Close(index) => {
                     if self.editors.get(index).is_some_and(|editor| editor.pinned) {
-                        self.set_status("The tab is pinned", true);
+                        self.set_status(tr("The tab is pinned"), true);
                     } else {
                         self.close_tab(index, ui);
                     }
@@ -323,6 +323,9 @@ impl BrunoApp {
                     if self.runner.as_ref().is_some_and(|runner| runner.running) {
                         self.set_status("A run is in progress; wait for it to finish", true);
                     } else {
+                        // A pending single-request re-run belongs to this
+                        // runner; dropping the tab drops it too.
+                        self.rerun_rx = None;
                         self.runner = None;
                         self.runner_active = false;
                     }
