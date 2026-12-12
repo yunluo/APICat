@@ -634,6 +634,22 @@ pub fn create_imported_collection(root: &Path, name: &str) -> Result<()> {
 
 /// Creates a collection in the `.bru` format or in the OpenCollection YAML
 /// format that Bruno 2.0 uses.
+/// The default `.gitignore` a new collection starts with, matching the
+/// official app: secrets and dependencies stay out of the repository.
+const DEFAULT_GITIGNORE: &str =
+    "# Secrets\n.env*\n\n# Dependencies\nnode_modules\n\n# OS files\n.DS_Store\nThumbs.db";
+
+/// Writes the default `.gitignore` into a fresh collection, unless the folder
+/// already has one.
+fn write_default_gitignore(root: &Path) -> Result<()> {
+    let path = root.join(".gitignore");
+    if !path.exists() {
+        fs::write(&path, DEFAULT_GITIGNORE)
+            .with_context(|| format!("writing {}", path.display()))?;
+    }
+    Ok(())
+}
+
 pub fn create_collection_with_format(root: &Path, name: &str, yaml: bool) -> Result<()> {
     let name = if name.trim().is_empty() {
         root.file_name()
@@ -648,6 +664,7 @@ pub fn create_collection_with_format(root: &Path, name: &str, yaml: bool) -> Res
             bail!("a collection already exists at {}", root.display());
         }
         fs::create_dir_all(root)?;
+        write_default_gitignore(root)?;
         let defaults = RequestDefaults {
             name: name.clone(),
             ..RequestDefaults::default()
@@ -678,6 +695,7 @@ pub fn create_collection_with_format(root: &Path, name: &str, yaml: bool) -> Res
         bail!("a collection already exists at {}", root.display());
     }
     fs::create_dir_all(root)?;
+    write_default_gitignore(root)?;
     let config = CollectionConfig {
         version: "1".to_string(),
         name: name.clone(),

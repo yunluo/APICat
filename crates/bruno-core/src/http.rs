@@ -153,6 +153,19 @@ fn is_cancelled(options: &HttpOptions) -> bool {
         .is_some_and(|flag| flag.load(Ordering::Relaxed))
 }
 
+/// The phases of one request, in milliseconds. The DNS and TCP times come
+/// from a probe connection opened just before the request — every send
+/// builds its own client, so the probe repeats the connection setup the
+/// request pays. The wait covers the TLS handshake and the time to the
+/// response headers; the download is the body after them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ResponseTimeline {
+    pub dns_ms: u128,
+    pub tcp_ms: u128,
+    pub wait_ms: u128,
+    pub download_ms: u128,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct HttpResponse {
     pub status: u16,
@@ -166,6 +179,8 @@ pub struct HttpResponse {
     pub events: Vec<SseEvent>,
     /// True when the stream was cut short, for example by the request timeout.
     pub truncated: bool,
+    /// The per-phase timings of the last connection attempt.
+    pub timeline: ResponseTimeline,
 }
 
 impl HttpResponse {
@@ -645,11 +660,13 @@ fn execute_once(
         }
     }
 
+    let timeline = probe_timeline(&request.url);
     let started = Instant::now();
     if is_cancelled(options) {
         return Err(anyhow!("request was cancelled"));
     }
     let response = request_builder.send().context("sending request")?;
+    let wait_ms = started.elapsed().as_millis();
     let status = response.status();
     let final_url = response.url().to_string();
     let header_rows: Vec<(String, String)> = response
@@ -689,7 +706,41 @@ fn execute_once(
         final_url,
         events,
         truncated,
+        timeline: ResponseTimeline {
+            dns_ms: timeline.dns_ms,
+            tcp_ms: timeline.tcp_ms,
+            wait_ms,
+            download_ms: duration_ms.saturating_sub(wait_ms),
+        },
     })
+}
+
+/// The DNS and TCP timings of a probe connection: the request's host is
+/// resolved and a socket is connected to, timing each step. Failures leave
+/// the phase at zero — the request itself surfaces the real error.
+fn probe_timeline(url: &str) -> ResponseTimeline {
+    let mut timeline = ResponseTimeline::default();
+    let Ok(url) = url::Url::parse(url) else {
+        return timeline;
+    };
+    let Some(host) = url.host_str() else {
+        return timeline;
+    };
+    let port = url
+        .port_or_known_default()
+        .unwrap_or(if url.scheme() == "https" { 443 } else { 80 });
+    let started = Instant::now();
+    let Ok(addresses) = std::net::ToSocketAddrs::to_socket_addrs(&(host, port)) else {
+        return timeline;
+    };
+    timeline.dns_ms = started.elapsed().as_millis();
+    let Some(address) = addresses.into_iter().next() else {
+        return timeline;
+    };
+    let started = Instant::now();
+    let _ = std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_secs(5));
+    timeline.tcp_ms = started.elapsed().as_millis();
+    timeline
 }
 
 /// Reads a `text/event-stream` response, dispatching events as they arrive.

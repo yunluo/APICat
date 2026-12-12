@@ -170,6 +170,8 @@ enum SettingsTarget {
 /// Tabs of the collection and folder settings dialogs.
 enum TabAction {
     Activate(usize),
+    /// Pin or unpin the tab, so closing skips it.
+    Pin(usize, bool),
     Close(usize),
     CloseOthers(usize),
     CloseAll,
@@ -207,6 +209,9 @@ struct Editor {
     /// A transient request: the file lives in the app's temp directory, so
     /// closing the tab discards it and saving asks where to put it.
     transient: bool,
+    /// A pinned tab has no close button, and closing skips it until it is
+    /// unpinned.
+    pinned: bool,
     /// The Settings tab's tag input: Enter adds the tag as a chip.
     tag_input: String,
     /// When the request last changed, for the automatic save.
@@ -240,6 +245,7 @@ impl Editor {
             find: None,
             auth_visible: HashMap::new(),
             transient: false,
+            pinned: false,
             tag_input: String::new(),
             edited_at: None,
             snapshot,
@@ -304,6 +310,8 @@ struct RunnerState {
     error: Option<String>,
     /// The configuration the run started with, so "Run again" repeats it.
     config: RunConfig,
+    /// The results filter: a request name, or passed / failed / skipped.
+    filter: String,
 }
 
 /// What the runner dialog gathers before a run: the environment, how many
@@ -397,6 +405,9 @@ struct BrunoApp {
     env_rename_name: String,
     runner_active: bool,
     runner_rx: Option<Receiver<Result<RunSummary, String>>>,
+    /// The single-request re-run of the runner, one at a time: the index of
+    /// the result it replaces and the fresh run.
+    rerun_rx: Option<Receiver<(usize, RequestRun)>>,
     git_status: Option<git::GitStatus>,
     git_log: Vec<String>,
     git_error: Option<String>,
@@ -587,6 +598,7 @@ impl BrunoApp {
             run_config: None,
             runner_active: false,
             runner_rx: None,
+            rerun_rx: None,
             git_status: None,
             git_log: Vec::new(),
             git_error: None,
@@ -760,7 +772,11 @@ impl BrunoApp {
             }
             Action::CloseTab => {
                 if let Some(index) = self.active_tab {
-                    self.close_tab(index, ui);
+                    if self.editors.get(index).is_some_and(|editor| editor.pinned) {
+                        self.set_status("The tab is pinned", true);
+                    } else {
+                        self.close_tab(index, ui);
+                    }
                 }
             }
             Action::CloseAllTabs => {
@@ -1112,6 +1128,7 @@ impl App for BrunoApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         self.poll_send();
         self.poll_runner();
+        self.poll_rerun();
         self.poll_git();
         self.sync_ui_state();
         // The framework queues and fades toasts itself, bottom right.
@@ -1422,6 +1439,7 @@ impl App for BrunoApp {
     fn update(&mut self, app: &mut AppControl<'_>) {
         self.poll_send();
         self.poll_runner();
+        self.poll_rerun();
         self.poll_git();
         self.poll_import_url();
         if app.windows().is_empty() {

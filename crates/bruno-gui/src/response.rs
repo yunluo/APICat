@@ -239,7 +239,7 @@ pub(crate) fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool
                 let tabs = response_tabs(has_events);
                 ui.row().w_fill().items_center().gap(8).children(|ui| {
                     ui.column().w_fill().children(|ui| {
-                        overflow_tabs(ui, response_tab, &tabs, 4, |_ui| {});
+                        overflow_tabs(ui, response_tab, &tabs, 5, |_ui| {});
                     });
                     if *response_tab == 0 {
                         format_selector(ui, &mut format);
@@ -260,13 +260,14 @@ pub(crate) fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool
                         );
                     }
                     1 => response_headers(ui, run),
-                    2 => response_timeline(ui, run),
-                    3 => response_tests(ui, run),
+                    2 => response_cookies(ui, run),
+                    3 => response_timeline(ui, run),
+                    4 => response_tests(ui, run),
                     _ => response_events(ui, &run_events),
                 }
             } else if has_events {
                 let tabs = response_tabs(has_events);
-                overflow_tabs(ui, response_tab, &tabs, 4, |_ui| {});
+                overflow_tabs(ui, response_tab, &tabs, 5, |_ui| {});
                 response_events(ui, &live_events);
             } else {
                 // Empty state with the paper-plane icon and shortcut list,
@@ -513,6 +514,50 @@ pub(crate) fn response_headers(ui: &mut Ui<'_>, run: &RequestRun) {
     }
 }
 
+/// The cookies the response set, from its `set-cookie` headers: each one's
+/// name and value, with the attributes that follow in muted small text.
+pub(crate) fn response_cookies(ui: &mut Ui<'_>, run: &RequestRun) {
+    let t = ui.theme();
+    let Some(response) = &run.response else {
+        return;
+    };
+    let cookies: Vec<&str> = response
+        .headers
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case("set-cookie"))
+        .map(|(_, value)| value.as_str())
+        .collect();
+    if cookies.is_empty() {
+        ui.text(tr("(no cookies)")).muted().text_sm();
+        return;
+    }
+    for cookie in cookies {
+        let (pair, attributes) = match cookie.split_once(';') {
+            Some((pair, attributes)) => (pair.trim(), attributes.trim()),
+            None => (cookie.trim(), ""),
+        };
+        let (name, value) = match pair.split_once('=') {
+            Some((name, value)) => (name.trim(), value.trim()),
+            None => (pair, ""),
+        };
+        ui.row().w_fill().gap(8).items_center().children(|ui| {
+            ui.text(name.to_string())
+                .mono()
+                .text_sm()
+                .font_bold()
+                .text_color(t.muted_foreground)
+                .w(220);
+            ui.text(value.to_string()).mono().text_sm().selectable();
+            if !attributes.is_empty() {
+                ui.text(attributes.to_string())
+                    .text_sm()
+                    .text_color(t.muted_foreground)
+                    .truncate();
+            }
+        });
+    }
+}
+
 pub(crate) fn response_tests(ui: &mut Ui<'_>, run: &RequestRun) {
     let t = ui.theme();
     if run.assertions.is_empty() && run.tests.is_empty() {
@@ -611,6 +656,22 @@ pub(crate) fn response_timeline(ui: &mut Ui<'_>, run: &RequestRun) {
         ui.text(tr("Response size")).text_sm().muted().w(120);
         ui.text(human_size(run.response_size)).mono().text_sm();
     });
+    if let Some(response) = &run.response {
+        let timeline = &response.timeline;
+        ui.separator();
+        ui.text(tr("Phases")).text_sm().muted().font_bold();
+        for (label, ms) in [
+            (tr("DNS lookup"), timeline.dns_ms),
+            (tr("TCP connect"), timeline.tcp_ms),
+            (tr("Waiting for response (incl. TLS)"), timeline.wait_ms),
+            (tr("Content download"), timeline.download_ms),
+        ] {
+            ui.row().w_fill().gap(8).children(|ui| {
+                ui.text(label).text_sm().muted().w(120);
+                ui.text(format_args!("{ms} ms")).mono().text_sm();
+            });
+        }
+    }
     ui.separator();
     ui.text(tr("Sent headers")).text_sm().muted().font_bold();
     for (name, value) in &run.sent_headers {

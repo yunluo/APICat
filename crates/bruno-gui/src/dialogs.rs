@@ -398,6 +398,29 @@ impl BrunoApp {
                             }
                         });
                         ui.separator();
+                        ui.text(tr("Metadata")).text_sm().muted().font_bold();
+                        if let Some(collection) = self.collection.as_ref() {
+                            let format = if bruno_core::collection::yaml_collection_file(
+                                &collection.root,
+                            )
+                            .is_some()
+                            {
+                                "opencollection.yml"
+                            } else {
+                                "bruno.json"
+                            };
+                            for (label, value) in [
+                                (tr("Format"), format.to_string()),
+                                (tr("Version"), collection.config.version.clone()),
+                                (tr("Type"), collection.config.kind.clone()),
+                            ] {
+                                ui.row().w_fill().gap(8).children(|ui| {
+                                    ui.text(label).text_sm().muted().w(120);
+                                    ui.text(value).text_sm().mono();
+                                });
+                            }
+                        }
+                        ui.separator();
                         let (requests, folders, envs) = self.settings_stats;
                         ui.row().w_fill().gap(28).children(|ui| {
                             for (label, value) in [

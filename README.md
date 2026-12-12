@@ -356,7 +356,7 @@ Starting without an argument shows a welcome page with an open button and recent
 - Multi-tab: one tab per request, dirty markers, close / close others / close all.
 - Method + URL bar; press Enter in the URL field or click **Send**.
 - Request tabs: Params, Body, Headers, Auth, Docs, Examples, Vars, Script, Assert, Tests, Settings, History.
-- Response tabs: Response (copy / download / line filter), Headers, Timeline, Tests.
+- Response tabs: Response (copy / download / line filter), Headers, Cookies, Timeline, Tests.
 - Collection settings include a **Network** tab: HTTP/HTTPS/SOCKS4/SOCKS5 proxies (Basic auth and bypass list), client certificates (PFX or PKCS#8 PEM, selected by domain), cookie inspection and clearing, and an HTTP version picker (auto / HTTP/1.1 / HTTP/2, matching the official `bruno.json` `http.version` field). Server certificate and hostname verification are always skipped.
 - Responses with `text/event-stream` are parsed as an SSE stream: events show up live in an **Events** tab, and long-lived streams can set the request timeout to 0 (no timeout).
 - Docs export: **Export documentation…** in the collection menu or sidebar More menu writes a `.md` file with the collection, folder headings and each request's method, URL and Markdown docs; **Export HTML documentation…** writes a self-contained documentation page with a filterable request index. A single request exports too: **Export as Markdown… / Export as HTML…** in the sidebar request menu writes that request's full documentation (method, URL, docs, query/path parameters, headers and body).

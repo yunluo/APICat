@@ -141,20 +141,21 @@ enum Indicator {
     /// Whether the tab holds anything.
     Dot(bool),
 }
-/// Response tabs mirror the official pane: Response, Headers, Timeline, Tests.
-/// Streams add an Events tab.
+/// Response tabs mirror the official pane: Response, Headers, Cookies,
+/// Timeline, Tests. Streams add an Events tab.
 pub(crate) fn response_tabs(has_events: bool) -> Vec<(usize, String)> {
     let mut tabs: Vec<(usize, String)> = [
         (0, tr("Response")),
         (1, tr("Headers")),
-        (2, tr("Timeline")),
-        (3, tr("Tests")),
+        (2, tr("Cookies")),
+        (3, tr("Timeline")),
+        (4, tr("Tests")),
     ]
     .into_iter()
     .map(|(index, label)| (index, label.to_string()))
     .collect();
     if has_events {
-        tabs.push((4, tr("Events").to_string()));
+        tabs.push((5, tr("Events").to_string()));
     }
     tabs
 }
@@ -272,11 +273,22 @@ impl BrunoApp {
                         self.sync_selection();
                     }
                 }
-                TabAction::Close(index) => self.close_tab(index, ui),
+                TabAction::Pin(index, pinned) => {
+                    if let Some(editor) = self.editors.get_mut(index) {
+                        editor.pinned = pinned;
+                    }
+                }
+                TabAction::Close(index) => {
+                    if self.editors.get(index).is_some_and(|editor| editor.pinned) {
+                        self.set_status("The tab is pinned", true);
+                    } else {
+                        self.close_tab(index, ui);
+                    }
+                }
                 TabAction::CloseOthers(keep) => {
                     let mut dirty = None;
                     for index in (0..self.editors.len()).rev() {
-                        if index == keep {
+                        if index == keep || self.editors[index].pinned {
                             continue;
                         }
                         if self.editors[index].dirty() {
@@ -294,6 +306,9 @@ impl BrunoApp {
                 TabAction::CloseAll => {
                     let mut dirty = None;
                     for index in (0..self.editors.len()).rev() {
+                        if self.editors[index].pinned {
+                            continue;
+                        }
                         if self.editors[index].dirty() {
                             dirty = Some(index);
                             continue;
@@ -337,6 +352,7 @@ impl BrunoApp {
                         let method = editor.request.method.clone();
                         let name = truncate_chars(&editor.request.name, 22);
                         let dirty = editor.dirty();
+                        let pinned = editor.pinned;
                         let (_, response) = ui
                             .row()
                             .w(TAB_WIDTH)
@@ -358,7 +374,21 @@ impl BrunoApp {
                                     ui.text("\u{2022}").font_bold().text_color(t.accent);
                                 }
                                 ui.spacer();
-                                if ui
+                                if pinned {
+                                    // The pin replaces the close button: click
+                                    // it to let the tab close again.
+                                    if ui
+                                        .button("")
+                                        .icon(IconName::Pin)
+                                        .icon_only()
+                                        .ghost()
+                                        .small()
+                                        .tooltip(tr("Unpin tab"))
+                                        .clicked()
+                                    {
+                                        actions.push(TabAction::Pin(index, false));
+                                    }
+                                } else if ui
                                     .button("")
                                     .icon(IconName::Close)
                                     .icon_only()
@@ -379,6 +409,17 @@ impl BrunoApp {
                                 actions.push(TabAction::Activate(index));
                             }
                             ui.context_menu(&response).children(|ui| {
+                                if ui
+                                    .menu_item(tr(if pinned {
+                                        "Unpin tab"
+                                    } else {
+                                        "Pin tab"
+                                    }))
+                                    .clicked()
+                                {
+                                    actions.push(TabAction::Pin(index, !pinned));
+                                }
+                                ui.menu_separator();
                                 if ui.menu_item(tr("Close")).clicked() {
                                     actions.push(TabAction::Close(index));
                                 }

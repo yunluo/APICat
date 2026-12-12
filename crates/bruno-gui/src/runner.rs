@@ -51,6 +51,7 @@ impl BrunoApp {
             summary: None,
             error: None,
             config,
+            filter: String::new(),
         });
         self.runner_active = true;
         self.env_editor_active = false;
@@ -73,6 +74,86 @@ impl BrunoApp {
             let _ = sender.send(result);
             waker.wake();
         });
+    }
+
+    /// Runs one request of a finished run again, with the run's environment,
+    /// and replaces its result when it comes back. A request asking for
+    /// prompt variables runs from its tab, where the values can be typed.
+    pub(crate) fn rerun_request(&mut self, index: usize, waker: Waker) {
+        let Some(runner) = self.runner.as_ref() else {
+            return;
+        };
+        if runner.running || self.rerun_rx.is_some() {
+            return;
+        }
+        let Some(run) = runner.summary.as_ref().and_then(|summary| summary.runs.get(index))
+        else {
+            return;
+        };
+        let path = run.path.clone();
+        let environment = runner.environment.clone();
+        let runtime_vars = self.runtime_vars.clone();
+        let Some(collection) = self.collection.clone() else {
+            return;
+        };
+        let Ok(request) = read_request(&path) else {
+            self.set_status("Could not read the request to run it again", true);
+            return;
+        };
+        if !bruno_core::vars::prompt_variables_of_request(&request).is_empty() {
+            self.set_status(
+                "This request asks for prompt variables; send it from its tab",
+                true,
+            );
+            return;
+        }
+        let (sender, receiver) = mpsc::channel();
+        self.rerun_rx = Some(receiver);
+        self.set_status(format!("Running {}...", request.name), false);
+        std::thread::spawn(move || {
+            let options = RunOptions {
+                environment: environment.clone(),
+                runtime_vars,
+                ..RunOptions::default()
+            };
+            let run = run_single(
+                &collection,
+                &path,
+                &request,
+                environment.as_deref(),
+                &[],
+                &options,
+            );
+            let _ = sender.send((index, run));
+            waker.wake();
+        });
+    }
+
+    /// Takes a finished single-request re-run and replaces the result it
+    /// belongs to, so the counts follow.
+    pub(crate) fn poll_rerun(&mut self) {
+        let Some(receiver) = &self.rerun_rx else {
+            return;
+        };
+        match receiver.try_recv() {
+            Ok((index, run)) => {
+                self.rerun_rx = None;
+                let name = run.name.clone();
+                if let Some(slot) = self
+                    .runner
+                    .as_mut()
+                    .and_then(|runner| runner.summary.as_mut())
+                    .and_then(|summary| summary.runs.get_mut(index))
+                {
+                    *slot = run;
+                }
+                self.set_status(format!("Re-ran {name}"), false);
+            }
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => {
+                self.rerun_rx = None;
+            }
+        }
     }
 
     pub(crate) fn poll_runner(&mut self) {
@@ -314,8 +395,9 @@ impl BrunoApp {
         let t = ui.theme();
         let running = self.runner.as_ref().is_some_and(|runner| runner.running);
         let mut cancel_requested = false;
+        let mut rerun_index: Option<usize> = None;
         let rerun = ui.column().w_fill().h_fill().bg(t.surface).children(|ui| {
-            let Some(runner) = self.runner.as_ref() else {
+            let Some(runner) = self.runner.as_mut() else {
                 return false;
             };
             ui.row()
@@ -368,10 +450,28 @@ impl BrunoApp {
                             .text_sm()
                             .muted();
                         ui.spacer();
+                        ui.text_input(&mut runner.filter)
+                            .placeholder(tr("Filter requests"))
+                            .w(160);
                     });
+                // A request name, or the passed / failed / skipped bucket.
+                let query = runner.filter.trim().to_lowercase();
+                let matches_filter = |run: &RequestRun| {
+                    query.is_empty()
+                        || run.name.to_lowercase().contains(&query)
+                        || match query.as_str() {
+                            "passed" => run.success && !run.skipped,
+                            "failed" => !run.success && !run.skipped,
+                            "skipped" => run.skipped,
+                            _ => false,
+                        }
+                };
                 ui.separator();
                 ui.scroll().h_fill().px(10).children(|ui| {
-                    for run in &summary.runs {
+                    for (index, run) in summary.runs.iter().enumerate() {
+                        if !matches_filter(run) {
+                            continue;
+                        }
                         let status_label = if run.skipped {
                             "SKIP".to_string()
                         } else if let Some(status) = run.status {
@@ -421,6 +521,19 @@ impl BrunoApp {
                                 ui.text(format_args!("{} ms", run.duration_ms))
                                     .text_sm()
                                     .muted();
+                                if !running
+                                    && self.rerun_rx.is_none()
+                                    && ui
+                                        .button("")
+                                        .icon(IconName::Refresh)
+                                        .icon_only()
+                                        .ghost()
+                                        .small()
+                                        .tooltip(tr("Run this request again"))
+                                        .clicked()
+                                {
+                                    rerun_index = Some(index);
+                                }
                             });
                         if let Some(error) = &run.error {
                             ui.row().w_fill().pl(40).children(|ui| {
@@ -478,6 +591,10 @@ impl BrunoApp {
                 let waker = ui.waker();
                 self.start_runner(target, label, config, waker);
             }
+        }
+        if let Some(index) = rerun_index {
+            let waker = ui.waker();
+            self.rerun_request(index, waker);
         }
         let _ = running;
     }
