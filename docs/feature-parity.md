@@ -90,10 +90,10 @@
 | 功能 | 官方 | 当前 | 状态 | 复杂度 |
 |---|---|---|---|---|
 | 状态码 / 耗时 / 大小 | ✅ | ✅ | ✅ | — |
-| 响应体展示（行号+高亮+格式切换） | ✅ | ✅ JSON/HTML/XML/JavaScript/Raw/Hex/Base64，源码视图 | ✅ | — |
+| 响应体展示（行号+高亮+格式切换） | ✅ | ✅ JSON/HTML/XML/JavaScript/YAML/Raw/Hex/Base64，源码视图；YAML 按 `text/yaml` 等 Content-Type 自动识别 | ✅ | — |
 | 响应内搜索/过滤 | ✅ | ✅ 按行过滤 + 匹配计数 | ✅ | — |
 | 复制 / 下载响应 | ✅ | ✅ 复制 + 保存对话框下载 | ✅ | — |
-| JSON/XML 折叠 | ✅ | 🟡 响应体按括号块折叠，样式同官方：行号右侧 ▾/▸ 标记，折叠行保留源码并以 ↤N↦（JSON 对象/数组的成员数）或 ↔ 占位，点标记或占位展开；XML 按标签、YAML 按缩进的折叠未做，编辑区不折叠 | 🟡 | M |
+| JSON/XML 折叠 | ✅ | ✅ 响应体折叠，样式同官方：行号右侧 ▾/▸ 标记，折叠行保留源码并以 ↤N↦（JSON 对象/数组的成员数）或 ↔ 占位，点标记或占位展开；JSON 按括号、XML/HTML 按标签（跳过注释/CDATA/属性引号、空元素）、YAML 按缩进，编辑区不折叠 | ✅ | — |
 | 预览格式（HTML/图片/PDF 渲染） | ✅ | 按需求取消，仅保留源码视图 | ❌ | — |
 | 响应 Headers 表 | ✅ | ✅ | ✅ | — |
 | Timeline（DNS/TCP/TLS/TTFB 分解） | ✅ | ✅ Timeline 标签页：方法/URL/状态/总耗时/大小 + 已发送 headers/body + 阶段耗时（DNS 解析、TCP 连接为发送前探测连接实测，等待响应含 TLS 握手与首字节，内容下载为读体耗时；每次发送新建连接，探测即真实建连开销） | ✅ | — |
@@ -145,7 +145,7 @@
 | 集合格式迁移（.bru ↔ YAML） | ✅ | 按需求不做 | ❌ | — |
 | `bruno.json` 元数据编辑 | ✅ | ✅ 集合设置 Overview：名称可编辑；格式（bruno.json / opencollection.yml）、version、type 就地展示 | ✅ | S |
 | 集合级 headers/auth/scripts | ✅ | ✅ 设置界面可编辑 | ✅ | — |
-| 生成集合文档 | ✅ | ✅ 导出 Markdown/HTML（集合/文件夹/请求）；单个请求也可从侧栏菜单导出 Markdown/HTML（含参数表与请求体） | ✅ | — |
+| 生成集合文档 | ✅ | ✅ 每个入口（集合/文件夹/请求）都有 Markdown 与 HTML 两种导出：Markdown 含参数表（Name/Type/Example/Description）、请求体、响应示例汇总与响应体；HTML 为内嵌 swagger-ui-dist 5.36.0 与 OpenAPI 3 spec 的单文件 Swagger UI 页面（离线可用、deepLinking、Try it out） | ✅ | — |
 
 ## 八、GUI 运行器
 
@@ -174,7 +174,7 @@
 | 导入 Bruno 集合 ZIP / 工作区 | ✅ | 无 | ❌ | M |
 | 导出集合（Postman/OpenAPI 格式） | ✅ | ✅ Postman v2.1（请求/文件夹/变量/Basic、Bearer、API Key/体/多部分文件/示例含示例请求体）与 OpenAPI 3 YAML（服务器、参数、各体类型、认证、示例响应；禁用行用 `x-bruno-disabled`、多主机用 operation `servers`、重复方法/路径用 `x-bruno-variants` 保留） | 🟡 | M |
 | 分享集合（ShareCollection） | ✅ 2.x | 无 | ❌ | S |
-| 生成 HTML 文档站 | ✅ | ✅ 单文件 HTML（内嵌样式与筛选脚本，无外部资源；筛选时按文件夹隐藏空标题）；官方为 CDN 驱动的交互式 playground | 🟡 | M |
+| 生成 HTML 文档站 | ✅ | ✅ 单文件 Swagger UI：内嵌 swagger-ui-dist 5.36.0 的 JS/CSS 与整份 OpenAPI 3 spec，无外部资源、离线可用；deepLinking 锚点、Try it out、参数类型列、请求体字段表、按状态码分组的响应示例下拉 | ✅ | — |
 
 ## 十一、Git 集成
 

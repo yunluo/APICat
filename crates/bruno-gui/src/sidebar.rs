@@ -561,6 +561,8 @@ impl BrunoApp {
             }
             SidebarAction::ExportRequestMarkdown(path) => self.export_request_md(ui, path),
             SidebarAction::ExportRequestHtml(path) => self.export_request_html(ui, path),
+            SidebarAction::ExportFolderMarkdown(path) => self.export_folder_docs(ui, path, false),
+            SidebarAction::ExportFolderHtml(path) => self.export_folder_docs(ui, path, true),
             SidebarAction::ShowInFolder(path) => {
                 if let Err(error) = reveal_in_folder(&path) {
                     self.set_status(error, true);
@@ -644,6 +646,45 @@ impl BrunoApp {
         self.begin_request_export(ui, path, true);
     }
 
+    /// Opens the save dialog for a folder's Markdown or Swagger-format HTML
+    /// export. The file lands in the collection root, like the collection
+    /// exports.
+    pub(crate) fn export_folder_docs(&mut self, ui: &mut Ui<'_>, path: PathBuf, html: bool) {
+        let Some(collection) = &self.collection else {
+            return;
+        };
+        let Some(folder) = collection.find(&path) else {
+            return;
+        };
+        let name = sanitize_file_name(&folder.name);
+        self.export_folder = Some((html, path));
+        let (dialog, title, filter, extension, file_name) = if html {
+            (
+                "export-folder-html",
+                "Export HTML documentation",
+                "HTML",
+                "html",
+                format!("{name}.html"),
+            )
+        } else {
+            (
+                "export-folder-md",
+                "Export documentation",
+                "Markdown",
+                "md",
+                format!("{name}.md"),
+            )
+        };
+        ui.show_file_dialog(
+            dialog,
+            FileDialog::save_file()
+                .title(title)
+                .filter(filter, &[extension])
+                .directory(collection.root.clone())
+                .file_name(file_name),
+        );
+    }
+
     /// The request exports start at the request's own folder, so the file
     /// lands next to it unless the chooser says otherwise.
     fn begin_request_export(&mut self, ui: &mut Ui<'_>, path: PathBuf, html: bool) {
@@ -685,16 +726,60 @@ impl BrunoApp {
         let written = read_request(&source)
             .map_err(|error| format!("could not read {}: {error}", source.display()))
             .and_then(|request| {
-                let text = if html {
-                    request_html(&name, &request)
-                } else {
-                    request_markdown(&name, &request)
+                let text = match (html, self.collection.as_ref()) {
+                    (true, Some(collection)) => {
+                        swagger_html(&request_export_collection(&name, &request, collection))
+                    }
+                    (true, None) => {
+                        // No open collection to take the variables from; the
+                        // export still renders, with unresolved base URLs.
+                        let empty = bruno_core::model::Collection {
+                            root: PathBuf::from("."),
+                            config: Default::default(),
+                            defaults: Default::default(),
+                            items: Vec::new(),
+                            environments: Vec::new(),
+                        };
+                        swagger_html(&request_export_collection(&name, &request, &empty))
+                    }
+                    (false, _) => request_markdown(&name, &request),
                 };
                 std::fs::write(path, text)
                     .map_err(|error| format!("could not write {}: {error}", path.display()))
             });
         match written {
-            Ok(()) => self.set_status(format!("Exported to {}", path.display()), false),
+            Ok(()) => self.set_status(export_status(1, path), false),
+            Err(error) => self.set_status(format!("Could not export: {error}"), true),
+        }
+    }
+
+    /// Writes the folder export a dialog confirmed. The status carries the
+    /// request count, so a folder of sockets only does not read as a
+    /// success with contents.
+    pub(crate) fn write_folder_export(&mut self, path: &Path, html: bool) {        let Some((started_html, source)) = self.export_folder.take() else {
+            return;
+        };
+        if started_html != html {
+            return;
+        }
+        let Some(docs) = self
+            .collection
+            .as_ref()
+            .and_then(|collection| folder_export_collection(collection, &source))
+        else {
+            self.set_status(
+                format!("Could not export: could not read {}", source.display()),
+                true,
+            );
+            return;
+        };
+        let text = if html {
+            swagger_html(&docs)
+        } else {
+            collection_markdown(&docs)
+        };
+        match std::fs::write(path, text) {
+            Ok(()) => self.set_status(export_status(exportable_requests(&docs), path), false),
             Err(error) => self.set_status(format!("Could not export: {error}"), true),
         }
     }
@@ -767,6 +852,12 @@ fn folder_menu(
     ui.menu_separator();
     if ui.menu_item(tr("Run folder")).clicked() {
         *action = Some(SidebarAction::RunFolder(item.path.clone()));
+    }
+    if ui.menu_item(tr("Export documentation...")).clicked() {
+        *action = Some(SidebarAction::ExportFolderMarkdown(item.path.clone()));
+    }
+    if ui.menu_item(tr("Export HTML documentation...")).clicked() {
+        *action = Some(SidebarAction::ExportFolderHtml(item.path.clone()));
     }
     if ui.menu_item(tr("Clone")).clicked() {
         *action = Some(SidebarAction::Duplicate(item.path.clone()));

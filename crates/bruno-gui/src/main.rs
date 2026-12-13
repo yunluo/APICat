@@ -21,7 +21,10 @@ use bruno_core::collection::{
     save_request, InsertPosition,
 };
 use bruno_core::cookies;
-use bruno_core::docs::{collection_html, collection_markdown, request_html, request_markdown};
+use bruno_core::docs::{
+    collection_markdown, export_status, exportable_requests, folder_export_collection,
+    request_export_collection, request_markdown, swagger_html,
+};
 use bruno_core::git;
 use bruno_core::insomnia::import_insomnia;
 use crate::request::{request_panel, url_bar};
@@ -168,6 +171,9 @@ enum SidebarAction {
     /// Export one request's documentation as a Markdown or an HTML file.
     ExportRequestMarkdown(PathBuf),
     ExportRequestHtml(PathBuf),
+    /// Export one folder's documentation as a Markdown or an HTML file.
+    ExportFolderMarkdown(PathBuf),
+    ExportFolderHtml(PathBuf),
     ShowInFolder(PathBuf),
     Refresh,
 }
@@ -417,6 +423,9 @@ struct BrunoApp {
     /// The request a Markdown or an HTML export was started for; the save
     /// dialog's outcome names the target file.
     export_request: Option<PathBuf>,
+    /// The folder an export was started for and whether it is the HTML one;
+    /// the save dialog's outcome names the target file.
+    export_folder: Option<(bool, PathBuf)>,
     pending_rename: Option<(PathBuf, bool)>,
     rename_name: String,
     pending_delete: Option<(PathBuf, bool)>,
@@ -612,6 +621,7 @@ impl BrunoApp {
             keybinding_conflict: None,
             save_response_body: None,
             export_request: None,
+            export_folder: None,
             sending: false,
             sending_path: None,
             cancel_flag: None,
@@ -1261,7 +1271,7 @@ impl App for BrunoApp {
                     let markdown = collection_markdown(collection);
                     match std::fs::write(path, markdown) {
                         Ok(()) => self.set_status(
-                            format!("Documentation exported to {}", path.display()),
+                            export_status(exportable_requests(collection), path),
                             false,
                         ),
                         Err(error) => {
@@ -1274,10 +1284,10 @@ impl App for BrunoApp {
         if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("export-docs-html") {
             if let Some(path) = paths.first() {
                 if let Some(collection) = &self.collection {
-                    let html = collection_html(collection);
+                    let html = swagger_html(collection);
                     match std::fs::write(path, html) {
                         Ok(()) => self.set_status(
-                            format!("HTML documentation exported to {}", path.display()),
+                            export_status(exportable_requests(collection), path),
                             false,
                         ),
                         Err(error) => self.set_status(
@@ -1301,6 +1311,17 @@ impl App for BrunoApp {
                 self.write_request_export(path, true);
             }
         }
+        if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("export-folder-md") {
+            if let Some(path) = paths.first() {
+                self.write_folder_export(path, false);
+            }
+        }
+        if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("export-folder-html")
+        {
+            if let Some(path) = paths.first() {
+                self.write_folder_export(path, true);
+            }
+        }
         // A cancelled or unavailable dialog leaves nothing pending.
         if let Some(FileDialogOutcome::Cancelled | FileDialogOutcome::Unavailable) =
             ui.file_dialog_outcome("export-request-md")
@@ -1311,6 +1332,16 @@ impl App for BrunoApp {
             ui.file_dialog_outcome("export-request-html")
         {
             self.export_request = None;
+        }
+        if let Some(FileDialogOutcome::Cancelled | FileDialogOutcome::Unavailable) =
+            ui.file_dialog_outcome("export-folder-md")
+        {
+            self.export_folder = None;
+        }
+        if let Some(FileDialogOutcome::Cancelled | FileDialogOutcome::Unavailable) =
+            ui.file_dialog_outcome("export-folder-html")
+        {
+            self.export_folder = None;
         }
         if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("export-postman") {
             if let Some(path) = paths.first() {

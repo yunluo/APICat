@@ -1,17 +1,114 @@
-//! Markdown and HTML documentation exported from a collection or from one
-//! request.
+//! Markdown and Swagger-format HTML documentation exported from a
+//! collection, one folder of it, or one request.
 //!
-//! The collection export follows the tree: the collection is the top heading,
-//! folders nest below it and each request contributes its method, URL and
-//! Markdown docs. Requests and folders without docs still get a heading, so
-//! the file doubles as a compact API reference. `request_markdown` and
-//! `request_html` export one request on its own, with its parameter tables
-//! and body. Both HTML exports are self-contained pages on one shared
-//! stylesheet.
+//! The HTML export embeds the swagger-ui-dist build output together with the
+//! collection's OpenAPI 3 document, so the page renders like swagger-ui and
+//! needs no network access. The Markdown export carries the same information
+//! as tables: parameters with an inferred type and their value as the
+//! example, the request body, and the saved examples as responses. The
+//! folder-level and single-request exports render through a synthesized
+//! collection, so all entries share one implementation.
 
-use crate::model::{BodyKind, Collection, Item, KeyValue, Request};
+use crate::model::{BodyKind, Collection, Item, ItemKind, KeyValue, Request};
+use crate::openapi::{export_openapi_value, inferred_type};
 
-/// Renders the collection's docs as one Markdown document.
+// The swagger-ui-dist 5.36.0 build output, vendored under
+// assets/swagger-ui/ (its README names the source tarball and the upgrade
+// steps). Embedded at compile time; an inline `<script>` page cannot carry
+// `<!--` or a literal `</script`, and in JS strings and regexes `\/` and
+// `\!` mean the plain characters, so the escaped bundle behaves the same.
+const SWAGGER_UI_BUNDLE: &str = include_str!("../assets/swagger-ui/swagger-ui-bundle.js");
+const SWAGGER_UI_CSS: &str = include_str!("../assets/swagger-ui/swagger-ui.css");
+
+/// A copy of the collection carrying just one folder's subtree, for the
+/// folder-level exports: the folder becomes the name, its docs the
+/// description, and the collection's variables still resolve the base URL.
+pub fn folder_export_collection(
+    collection: &Collection,
+    folder_path: &std::path::Path,
+) -> Option<Collection> {
+    let folder = collection.find(folder_path)?;
+    if !folder.is_folder() {
+        return None;
+    }
+    let mut config = collection.config.clone();
+    config.name = folder.name.trim().to_string();
+    Some(Collection {
+        root: collection.root.clone(),
+        config,
+        defaults: crate::model::RequestDefaults {
+            docs: folder.defaults.docs.clone(),
+            ..collection.defaults.clone()
+        },
+        items: vec![folder.clone()],
+        environments: Vec::new(),
+    })
+}
+
+/// A collection holding just one request, for the request-level exports.
+/// The collection's variables still resolve the base URL; its docs do not
+/// describe the request, so they stay out.
+pub fn request_export_collection(
+    name: &str,
+    request: &Request,
+    collection: &Collection,
+) -> Collection {
+    let name = name.trim();
+    let mut config = collection.config.clone();
+    config.name = name.to_string();
+    Collection {
+        root: collection.root.clone(),
+        config,
+        defaults: crate::model::RequestDefaults {
+            docs: String::new(),
+            ..collection.defaults.clone()
+        },
+        items: vec![Item {
+            name: name.to_string(),
+            seq: Some(1),
+            path: std::path::PathBuf::new(),
+            kind: ItemKind::Request,
+            defaults: crate::model::RequestDefaults::default(),
+            request: Some(request.clone()),
+            children: Vec::new(),
+        }],
+        environments: Vec::new(),
+    }
+}
+
+/// The requests the exports describe: every non-hidden, non-WebSocket one.
+/// The status line of an export names this count, so an export that came out
+/// empty (a folder of sockets only) says so.
+pub fn exportable_requests(collection: &Collection) -> usize {
+    fn count(items: &[Item]) -> usize {
+        items
+            .iter()
+            .filter(|item| !item.name.starts_with('.'))
+            .map(|item| match item.kind {
+                ItemKind::Folder => count(&item.children),
+                ItemKind::Request => {
+                    usize::from(
+                        item.request
+                            .as_ref()
+                            .is_some_and(|request| !request.is_websocket()),
+                    )
+                }
+            })
+            .sum()
+    }
+    count(&collection.items)
+}
+
+/// The status line every export ends with: the request count tells an
+/// all-socket folder's export from an empty one.
+pub fn export_status(count: usize, path: &std::path::Path) -> String {
+    let noun = if count == 1 { "request" } else { "requests" };
+    format!("Exported {count} {noun} to {}", path.display())
+}
+
+/// Renders the collection's docs as one Markdown document: the collection is
+/// the top heading, folders nest below it and every request contributes its
+/// parameter tables, body and saved responses.
 pub fn collection_markdown(collection: &Collection) -> String {
     let name = collection.name().trim();
     let mut sections = Vec::new();
@@ -33,9 +130,8 @@ fn write_item(item: &Item, level: usize, sections: &mut Vec<String>) {
     if item.name.starts_with('.') {
         return;
     }
-    let heading = "#".repeat(level.min(6));
-    if item.kind == crate::model::ItemKind::Folder {
-        let mut section = format!("{heading} {}", item.name);
+    if item.kind == ItemKind::Folder {
+        let mut section = format!("{} {}", heading(level), item.name);
         let docs = item.defaults.docs.trim();
         if !docs.is_empty() {
             section.push_str("\n\n");
@@ -55,408 +151,89 @@ fn write_item(item: &Item, level: usize, sections: &mut Vec<String>) {
     } else {
         item.name.trim()
     };
-    let mut section = format!("{heading} {}", title);
-    let url = request.url.trim();
-    if !url.is_empty() {
-        section.push_str(&format!("\n\n`{}` `{}`", request.method, url));
-    }
-    let docs = request.docs.trim();
-    if !docs.is_empty() {
-        section.push_str("\n\n");
-        section.push_str(docs);
-    }
-    sections.push(section);
+    // The saved messages belong to the socket's own export; the collection
+    // file describes the HTTP API only.
+    sections.push(request_section(title, request, level, false));
 }
 
-/// Renders the collection as one self-contained HTML documentation page:
-/// a filterable request index on the left, request sections with method, URL
-/// and docs on the right. No external assets or network access are needed.
-pub fn collection_html(collection: &Collection) -> String {
-    let name = escape_html(collection.name().trim());
-    let name = if name.is_empty() {
-        "Collection".to_string()
-    } else {
-        name
-    };
-    let mut nav = String::new();
-    let mut sections = String::new();
-    let mut index = 0usize;
-    let mut requests = 0usize;
-    let mut folders = 0usize;
-    let mut folder_ids: Vec<String> = Vec::new();
-    let collection_docs = collection.defaults.docs.trim();
-    if !collection_docs.is_empty() {
-        sections.push_str(&format!(
-            "<section class=\"collection-docs\">{}</section>",
-            docs_block(collection_docs)
-        ));
-    }
-    for item in &collection.items {
-        write_html_item(
-            item,
-            &mut nav,
-            &mut sections,
-            &mut index,
-            &mut requests,
-            &mut folders,
-            &mut folder_ids,
-        );
-    }
-    let generated = chrono::Local::now().format("%Y-%m-%d %H:%M");
-    format!(
-        r#"<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{name} — API documentation</title>
-<style>
-{css}
-</style>
-</head>
-<body>
-<aside>
-<h1>{name}</h1>
-<p class="meta">{requests} requests · {folders} folders<br>Generated by APICat {version} · {generated}</p>
-<input id="filter" type="search" placeholder="Filter requests" aria-label="Filter requests">
-<nav><ul>{nav}</ul></nav>
-</aside>
-<main>
-<h1>{name}</h1>
-{sections}
-<footer>Generated with APICat {version} on {generated}.</footer>
-</main>
-<script>
-(function(){{
-  var input = document.getElementById('filter');
-  if (!input) return;
-  var articles = Array.prototype.slice.call(document.querySelectorAll('article.request'));
-  var folders = Array.prototype.slice.call(document.querySelectorAll('h2.folder'));
-  var links = Array.prototype.slice.call(document.querySelectorAll('nav a'));
-  input.addEventListener('input', function() {{
-    var query = input.value.trim().toLowerCase();
-    var matching = {{}};
-    folders.forEach(function(folder) {{
-      if (query !== '' && folder.textContent.toLowerCase().indexOf(query) !== -1) {{
-        matching[folder.getAttribute('data-folder')] = true;
-      }}
-    }});
-    articles.forEach(function(article) {{
-      var hit = query === '' || article.textContent.toLowerCase().indexOf(query) !== -1;
-      if (!hit) {{
-        var chain = (article.getAttribute('data-folders') || '').split(' ');
-        hit = chain.some(function(id) {{ return matching[id]; }});
-      }}
-      article.hidden = !hit;
-    }});
-    folders.forEach(function(folder) {{
-      var id = folder.getAttribute('data-folder');
-      var has = articles.some(function(article) {{
-        if (article.hidden) return false;
-        var chain = ' ' + (article.getAttribute('data-folders') || '') + ' ';
-        return chain.indexOf(' ' + id + ' ') !== -1;
-      }});
-      folder.hidden = !(has || matching[id]);
-    }});
-    links.forEach(function(link) {{
-      var target = document.querySelector(link.getAttribute('href'));
-      link.hidden = target ? target.hidden : false;
-    }});
-  }});
-}})();
-</script>
-</body>
-</html>
-"#,
-        version = env!("CARGO_PKG_VERSION"),
-        css = DOCS_CSS,
-    )
+fn heading(level: usize) -> String {
+    "#".repeat(level.min(6))
 }
 
-/// The stylesheet of the HTML exports: a light/dark page that needs no
-/// external assets. Shared by the collection page and the per-request one.
-const DOCS_CSS: &str = r#"
-:root{--bg:#ffffff;--fg:#1f2328;--muted:#656d76;--border:#d0d7de;--code:#f6f8fa;--link:#0969da}
-@media (prefers-color-scheme: dark){:root{--bg:#0d1117;--fg:#e6edf3;--muted:#8b949e;--border:#30363d;--code:#161b22;--link:#58a6ff}}
-*{box-sizing:border-box}
-body{margin:0;display:flex;background:var(--bg);color:var(--fg);font-family:-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;line-height:1.55}
-aside{position:sticky;top:0;width:300px;height:100vh;overflow:auto;padding:20px;border-right:1px solid var(--border);flex-shrink:0}
-aside h1{font-size:18px;margin:0 0 4px}
-.meta{color:var(--muted);font-size:12px;margin:0 0 16px}
-#filter{width:100%;padding:7px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--fg);font-size:13px;margin-bottom:14px}
-nav ul{list-style:none;margin:0;padding:0}
-nav li{margin:2px 0}
-nav a{display:block;padding:5px 8px;border-radius:5px;color:var(--fg);text-decoration:none;font-size:13px}
-nav a:hover{background:var(--code)}
-nav .folder-link{font-weight:600}
-main{flex:1;min-width:0;max-width:980px;padding:32px 44px 80px}
-main h1{font-size:28px;margin:0 0 6px}
-section.collection-docs{margin:20px 0 8px}
-h2.folder{font-size:20px;margin:36px 0 8px;padding-bottom:6px;border-bottom:1px solid var(--border)}
-article.request{padding:22px 0;border-bottom:1px solid var(--border)}
-article.request h3{font-size:16px;margin:0 0 8px;display:flex;align-items:center;gap:8px}
-.method{font:600 11px ui-monospace,SFMono-Regular,Consolas,monospace;padding:2px 7px;border-radius:4px;color:#fff;background:#6e7781;letter-spacing:.4px}
-.method.get{background:#1a7f37}.method.post{background:#0969da}.method.put{background:#9a6700}.method.patch{background:#8250df}.method.delete{background:#cf222e}.method.head{background:#57606a}.method.options{background:#6639ba}.method.trace{background:#57606a}
-.url{margin:0 0 10px;color:var(--muted);font:12px ui-monospace,SFMono-Regular,Consolas,monospace;word-break:break-all}
-pre.docs{white-space:pre-wrap;word-break:break-word;background:var(--code);padding:12px 14px;border-radius:6px;font:13px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;margin:0}
-footer{margin-top:48px;color:var(--muted);font-size:12px}
-main h2.section{font-size:18px;margin:30px 0 8px}
-table.params{border-collapse:collapse;margin:8px 0;font-size:13px}
-table.params th,table.params td{border:1px solid var(--border);padding:5px 10px;text-align:left;vertical-align:top}
-table.params th{background:var(--code);font-weight:600}
-table.params td code{font:12px ui-monospace,SFMono-Regular,Consolas,monospace}
-p.file{margin:8px 0;font:13px ui-monospace,SFMono-Regular,Consolas,monospace}
-@media (max-width:760px){body{display:block}aside{position:static;width:auto;height:auto;border-right:0;border-bottom:1px solid var(--border)}main{padding:24px 20px}}
-"#;
-
-/// Renders one request as a standalone HTML documentation page: its method,
-/// URL, docs and the tables a caller needs to reproduce the call. No external
-/// assets or network access are needed.
-pub fn request_html(title: &str, request: &Request) -> String {
-    let title = escape_html(if title.trim().is_empty() {
-        "Request"
-    } else {
-        title.trim()
-    });
-    let method = request.method.trim().to_uppercase();
-    let method_class = escape_html(&method.to_ascii_lowercase());
-    let method = escape_html(&method);
-    let url = escape_html(request.url.trim());
-    let mut sections = String::new();
-    if !url.is_empty() {
-        sections.push_str(&format!(
-            "<p class=\"url\"><span class=\"method {method_class}\">{method}</span> {url}</p>"
-        ));
-    }
-    let docs = request.docs.trim();
-    if !docs.is_empty() {
-        sections.push_str(&docs_block(docs));
-    }
-    sections.push_str(&params_html("Query parameters", &request.query));
-    sections.push_str(&params_html("Path parameters", &request.path_params));
-    sections.push_str(&params_html("Headers", &request.headers));
-    sections.push_str(&body_html(request));
-    sections.push_str(&ws_messages_html(request));
-    let generated = chrono::Local::now().format("%Y-%m-%d %H:%M");
-    format!(
-        r#"<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{title} — API documentation</title>
-<style>
-{css}
-</style>
-</head>
-<body>
-<main>
-<h1>{title}</h1>
-<article class="request">{sections}</article>
-<footer>Generated with APICat {version} on {generated}.</footer>
-</main>
-</body>
-</html>
-"#,
-        version = env!("CARGO_PKG_VERSION"),
-        css = DOCS_CSS,
-    )
-}
-
-/// A `Query parameters`-style section of the enabled rows, or nothing when
-/// there is none.
-fn params_html(title: &str, rows: &[KeyValue]) -> String {
-    let rows: Vec<&KeyValue> = enabled_rows(rows);
-    if rows.is_empty() {
-        return String::new();
-    }
-    let mut table = format!(
-        "<h2 class=\"section\">{}</h2><table class=\"params\"><thead><tr><th>Name</th><th>Value</th><th>Description</th></tr></thead><tbody>",
-        escape_html(title)
-    );
-    for row in rows {
-        table.push_str(&format!(
-            "<tr><td><code>{}</code></td><td>{}</td><td>{}</td></tr>",
-            escape_html(&row.key),
-            escape_html(&row.value),
-            escape_html(row.description.as_deref().unwrap_or("")),
-        ));
-    }
-    table.push_str("</tbody></table>");
-    table
-}
-
-/// The `Request body` section, or nothing when the request has no body.
-fn body_html(request: &Request) -> String {    let mut section = String::new();
-    match request.body_kind {
-        BodyKind::None => return section,
-        BodyKind::Json | BodyKind::Text | BodyKind::Xml | BodyKind::Sparql => {
-            let text = request.body_text.trim();
-            if text.is_empty() {
-                return section;
-            }
-            section.push_str("<h2 class=\"section\">Request body</h2>");
-            section.push_str(&docs_block(text));
-        }
-        BodyKind::FormUrlEncoded => {
-            if enabled_rows(&request.body_form).is_empty() {
-                return section;
-            }
-            section.push_str("<h2 class=\"section\">Request body</h2>");
-            section.push_str(&table_html(
-                &["Name", "Value", "Description"],
-                &request.body_form,
-                row_html_cells_form,
-            ));
-        }
-        BodyKind::MultipartForm => {
-            if enabled_rows(&request.body_form).is_empty() {
-                return section;
-            }
-            section.push_str("<h2 class=\"section\">Request body</h2>");
-            section.push_str(&table_html(
-                &["Name", "Value", "Content-Type"],
-                &request.body_form,
-                row_html_cells_multipart,
-            ));
-        }
-        BodyKind::File => {
-            let Some(file) = request.body_form.iter().find(|row| row.enabled) else {
-                return section;
-            };
-            let (path, content_type) = crate::body::file_row(file);
-            let path = path.trim();
-            if path.is_empty() {
-                return section;
-            }
-            section.push_str("<h2 class=\"section\">Request body</h2>");
-            match content_type {
-                Some(content_type) => section.push_str(&format!(
-                    "<p class=\"file\">{} <span class=\"meta\">({})</span></p>",
-                    escape_html(path),
-                    escape_html(&content_type),
-                )),
-                None => section.push_str(&format!("<p class=\"file\">{}</p>", escape_html(path))),
-            }
-        }
-    }
-    section
-}
-
-/// The saved messages of a WebSocket request, one block each, or nothing
-/// when the request holds none.
-fn ws_messages_html(request: &Request) -> String {
-    if request.ws_messages.is_empty() {
-        return String::new();
-    }
-    let mut section = String::from("<h2 class=\"section\">Messages</h2>");
-    for (index, message) in request.ws_messages.iter().enumerate() {
-        section.push_str(&format!(
-            "<p class=\"file\"><strong>{}</strong> <span class=\"meta\">({})</span></p>",
-            escape_html(&message.label(index)),
-            escape_html(&message.kind),
-        ));
-        let content = message.content.trim_end();
-        if !content.is_empty() {
-            section.push_str(&docs_block(content));
-        }
-    }
-    section
-}
-
-/// The cells of a form row: name, value, description.
-fn row_html_cells_form(row: &KeyValue) -> Vec<String> {
-    vec![
-        format!("<code>{}</code>", escape_html(&row.key)),
-        escape_html(&row.value),
-        escape_html(row.description.as_deref().unwrap_or("")),
-    ]
-}
-
-/// The cells of a multipart row: name, value or file paths, content type.
-fn row_html_cells_multipart(row: &KeyValue) -> Vec<String> {
-    let value = crate::body::FormValue::of(row);
-    let content_type = value.content_type.unwrap_or("");
-    let value = match value.content {
-        crate::body::FormContent::Text(text) => text.to_string(),
-        crate::body::FormContent::Files(paths) => paths.join(", "),
-    };
-    vec![
-        format!("<code>{}</code>", escape_html(&row.key)),
-        escape_html(&value),
-        escape_html(content_type),
-    ]
-}
-
-/// A table of the enabled rows built through `cells`.
-fn table_html(columns: &[&str], rows: &[KeyValue], cells: fn(&KeyValue) -> Vec<String>) -> String {
-    let mut table = "<table class=\"params\"><thead><tr>".to_string();
-    for column in columns {
-        table.push_str(&format!("<th>{}</th>", escape_html(column)));
-    }
-    table.push_str("</tr></thead><tbody>");
-    for row in enabled_rows(rows) {
-        table.push_str("<tr>");
-        for cell in cells(row) {
-            table.push_str(&format!("<td>{cell}</td>"));
-        }
-        table.push_str("</tr>");
-    }
-    table.push_str("</tbody></table>");
-    table
-}
-
-/// Renders one request's documentation as a Markdown document: its method and
-/// URL, its docs, and the parameter tables and body a caller needs to
-/// reproduce the call.
+/// Renders one request's documentation as a Markdown document: its method
+/// and URL, its docs, the parameter tables, the body, the saved responses
+/// and the saved socket messages.
 pub fn request_markdown(title: &str, request: &Request) -> String {
+    format!(
+        "{}\n",
+        request_section(title, request, 1, true)
+    )
+}
+
+/// One request's Markdown at `level`: its headings run from there, so the
+/// same section serves the standalone export and a nested spot in the
+/// collection file.
+fn request_section(title: &str, request: &Request, level: usize, messages: bool) -> String {
     let mut sections = Vec::new();
-    let title = title.trim();
-    sections.push(format!(
-        "# {}",
-        if title.is_empty() { "Request" } else { title }
-    ));
+    let mut head = format!(
+        "{} {}",
+        heading(level),
+        if title.trim().is_empty() { "Request" } else { title.trim() }
+    );
     let url = request.url.trim();
     if !url.is_empty() {
-        sections.push(format!("`{}` `{}`", method_label(request), url));
+        head.push_str(&format!(
+            "\n\n`{}` `{}`",
+            request.method.trim().to_uppercase(),
+            url
+        ));
     }
     let docs = request.docs.trim();
     if !docs.is_empty() {
-        sections.push(docs.to_string());
+        head.push_str("\n\n");
+        head.push_str(docs);
     }
-    if let Some(table) = params_markdown("Query parameters", &request.query) {
+    sections.push(head);
+    let level = level + 1;
+    if let Some(table) = params_markdown("Query parameters", &request.query, level) {
         sections.push(table);
     }
-    if let Some(table) = params_markdown("Path parameters", &request.path_params) {
+    if let Some(table) = params_markdown("Path parameters", &request.path_params, level) {
         sections.push(table);
     }
-    if let Some(table) = params_markdown("Headers", &request.headers) {
+    if let Some(table) = params_markdown("Headers", &request.headers, level) {
         sections.push(table);
     }
-    if let Some(body) = body_markdown(request) {
+    if let Some(body) = body_markdown(request, level) {
         sections.push(body);
     }
-    if let Some(messages) = ws_messages_markdown(request) {
-        sections.push(messages);
+    if let Some(responses) = responses_markdown(request, level) {
+        sections.push(responses);
     }
-    format!("{}\n", sections.join("\n\n"))
+    if messages {
+        if let Some(list) = ws_messages_markdown(request, level) {
+            sections.push(list);
+        }
+    }
+    sections.join("\n\n")
 }
 
-fn method_label(request: &Request) -> String {
-    request.method.trim().to_uppercase()
-}
-
-/// A `## title` table of the enabled rows, or `None` when there is none.
-fn params_markdown(title: &str, rows: &[KeyValue]) -> Option<String> {
+/// A `## title` table of the enabled rows with an inferred type per row, or
+/// `None` when there is none.
+fn params_markdown(title: &str, rows: &[KeyValue], level: usize) -> Option<String> {
     let rows: Vec<&KeyValue> = enabled_rows(rows);
     if rows.is_empty() {
         return None;
     }
-    let mut table = format!("## {title}\n\n| Name | Value | Description |\n| --- | --- | --- |\n");
+    let mut table = format!(
+        "{} {title}\n\n| Name | Type | Example | Description |\n| --- | --- | --- | --- |\n",
+        heading(level)
+    );
     for row in rows {
         table.push_str(&format!(
-            "| {} | {} | {} |\n",
+            "| {} | {} | {} | {} |\n",
             md_cell(&row.key),
+            inferred_type(&row.value),
             md_cell(&row.value),
             md_cell(row.description.as_deref().unwrap_or("")),
         ));
@@ -478,8 +255,10 @@ fn md_cell(text: &str) -> String {
         .replace('|', "\\|")
 }
 
-/// The `## Request body` section, or `None` when the request has no body.
-fn body_markdown(request: &Request) -> Option<String> {
+/// The `## Request body (json)`-style section, or `None` when the request
+/// has no body.
+fn body_markdown(request: &Request, level: usize) -> Option<String> {
+    let head = |label: &str| format!("{} Request body ({label})", heading(level));
     match request.body_kind {
         BodyKind::None => None,
         BodyKind::Json | BodyKind::Text | BodyKind::Xml | BodyKind::Sparql => {
@@ -493,19 +272,19 @@ fn body_markdown(request: &Request) -> Option<String> {
                 BodyKind::Text => "text",
                 _ => "sparql",
             };
-            Some(format!("## Request body\n\n```{language}\n{text}\n```"))
+            Some(format!(
+                "{}\n\n```{language}\n{text}\n```",
+                head(language)
+            ))
         }
         BodyKind::FormUrlEncoded => {
             if enabled_rows(&request.body_form).is_empty() {
                 return None;
             }
             Some(format!(
-                "## Request body\n\n{}",
-                table_markdown(
-                    &["Name", "Value", "Description"],
-                    &request.body_form,
-                    row_md_cells_form
-                )
+                "{}\n\n{}",
+                head("form-urlencoded"),
+                table_markdown(&request.body_form, row_md_cells_form)
             ))
         }
         BodyKind::MultipartForm => {
@@ -513,12 +292,9 @@ fn body_markdown(request: &Request) -> Option<String> {
                 return None;
             }
             Some(format!(
-                "## Request body\n\n{}",
-                table_markdown(
-                    &["Name", "Value", "Content-Type"],
-                    &request.body_form,
-                    row_md_cells_multipart
-                )
+                "{}\n\n{}",
+                head("multipart/form-data"),
+                table_markdown(&request.body_form, row_md_cells_multipart)
             ))
         }
         BodyKind::File => {
@@ -529,20 +305,90 @@ fn body_markdown(request: &Request) -> Option<String> {
                 return None;
             }
             Some(match content_type {
-                Some(content_type) => format!("## Request body\n\n`{path}` ({content_type})"),
-                None => format!("## Request body\n\n`{path}`"),
+                Some(content_type) => format!(
+                    "{}\n\n`{path}` ({content_type})",
+                    head("file")
+                ),
+                None => format!("{}\n\n`{path}`", head("file")),
             })
         }
     }
 }
 
+/// The saved examples as a `## Responses` section: one summary table row per
+/// example, then each example's response headers and body, or `None` when
+/// the request has no examples.
+fn responses_markdown(request: &Request, level: usize) -> Option<String> {
+    if request.examples.is_empty() {
+        return None;
+    }
+    let mut out = format!(
+        "{} Responses\n\n| Name | Status | Body type | Description |\n| --- | --- | --- | --- |\n",
+        heading(level)
+    );
+    for (index, example) in request.examples.iter().enumerate() {
+        let name = example_label(example, index);
+        let status = if example.response.status == 0 {
+            "200".to_string()
+        } else {
+            example.response.status.to_string()
+        };
+        let status = match example.response.status_text.trim() {
+            "" => status,
+            text => format!("{status} {text}"),
+        };
+        let description = example.description.as_deref().unwrap_or("").trim();
+        out.push_str(&format!(
+            "| {} | {} | {} | {} |\n",
+            md_cell(&name),
+            md_cell(&status),
+            md_cell(example.response.body_type.trim()),
+            md_cell(description),
+        ));
+    }
+    for (index, example) in request.examples.iter().enumerate() {
+        out.push_str(&format!("\n\n**{}**", example_label(example, index)));
+        let headers: Vec<&KeyValue> = enabled_rows(&example.response.headers);
+        if !headers.is_empty() {
+            out.push_str("\n\n| Header | Value |\n| --- | --- |");
+            for row in headers {
+                out.push_str(&format!(
+                    "\n| {} | {} |",
+                    md_cell(&row.key),
+                    md_cell(&row.value)
+                ));
+            }
+        }
+        let body = example.response.body.trim_end();
+        if !body.is_empty() {
+            let language = match example.response.body_type.trim().to_ascii_lowercase().as_str() {
+                "json" => "json",
+                "xml" => "xml",
+                _ => "text",
+            };
+            out.push_str(&format!("\n\n```{language}\n{body}\n```"));
+        }
+    }
+    Some(out)
+}
+
+/// An example's name, or a numbered fallback when it has none.
+fn example_label(example: &crate::model::RequestExample, index: usize) -> String {
+    let name = example.name.trim();
+    if name.is_empty() {
+        format!("example {}", index + 1)
+    } else {
+        name.to_string()
+    }
+}
+
 /// The saved messages of a WebSocket request, one fenced block each, or
 /// `None` when the request holds none.
-fn ws_messages_markdown(request: &Request) -> Option<String> {
+fn ws_messages_markdown(request: &Request, level: usize) -> Option<String> {
     if request.ws_messages.is_empty() {
         return None;
     }
-    let mut out = String::from("## Messages");
+    let mut out = format!("{} Messages", heading(level));
     for (index, message) in request.ws_messages.iter().enumerate() {
         let language = match message.kind.to_ascii_lowercase().as_str() {
             "json" => "json",
@@ -559,113 +405,99 @@ fn ws_messages_markdown(request: &Request) -> Option<String> {
     Some(out)
 }
 
-/// The cells of a form row: name, value, description.
+/// The cells of a form row: name, inferred type, value as the example,
+/// description.
 fn row_md_cells_form(row: &KeyValue) -> Vec<String> {
     vec![
         md_cell(&row.key),
+        inferred_type(&row.value).to_string(),
         md_cell(&row.value),
         md_cell(row.description.as_deref().unwrap_or("")),
     ]
 }
 
-/// The cells of a multipart row: name, value or file paths, content type.
+/// The cells of a multipart row: name, file or inferred text type, the file
+/// paths or the text as the example, description.
 fn row_md_cells_multipart(row: &KeyValue) -> Vec<String> {
     let value = crate::body::FormValue::of(row);
-    let content_type = value.content_type.unwrap_or("");
     let value = match value.content {
         crate::body::FormContent::Text(text) => text.to_string(),
         crate::body::FormContent::Files(paths) => paths.join(", "),
     };
-    vec![md_cell(&row.key), md_cell(&value), md_cell(content_type)]
+    let kind = if row.kind.as_deref() == Some("file") {
+        "file".to_string()
+    } else {
+        inferred_type(&value).to_string()
+    };
+    vec![
+        md_cell(&row.key),
+        kind,
+        md_cell(&value),
+        md_cell(row.description.as_deref().unwrap_or("")),
+    ]
 }
 
 /// A table of the enabled rows built through `cells`.
-fn table_markdown(columns: &[&str], rows: &[KeyValue], cells: fn(&KeyValue) -> Vec<String>) -> String {
-    let mut table = format!("| {} |\n", columns.join(" | "));
-    table.push_str(&format!(
-        "| {} |\n",
-        columns.iter().map(|_| "---").collect::<Vec<_>>().join(" | ")
-    ));
+fn table_markdown(rows: &[KeyValue], cells: fn(&KeyValue) -> Vec<String>) -> String {
+    let mut table =
+        "| Name | Type | Example | Description |\n| --- | --- | --- | --- |\n".to_string();
     for row in enabled_rows(rows) {
         table.push_str(&format!("| {} |\n", cells(row).join(" | ")));
     }
     table.trim_end().to_string()
 }
 
-fn write_html_item(
-    item: &Item,
-    nav: &mut String,
-    sections: &mut String,
-    index: &mut usize,
-    requests: &mut usize,
-    folders: &mut usize,
-    folder_ids: &mut Vec<String>,
-) {
-    if item.name.starts_with('.') {
-        return;
-    }
-    if item.kind == crate::model::ItemKind::Folder {
-        *index += 1;
-        *folders += 1;
-        let id = format!("folder-{}", *index);
-        let name = escape_html(item.name.trim());
-        nav.push_str(&format!(
-            "<li><a class=\"folder-link\" href=\"#{id}\">{name}</a></li>"
-        ));
-        folder_ids.push(id.clone());
-        let docs = item.defaults.docs.trim();
-        sections.push_str(&format!(
-            "<h2 class=\"folder\" data-folder=\"{id}\" id=\"{id}\">{name}</h2>{}",
-            if docs.is_empty() {
-                String::new()
-            } else {
-                docs_block(docs)
-            }
-        ));
-        for child in &item.children {
-            write_html_item(child, nav, sections, index, requests, folders, folder_ids);
-        }
-        folder_ids.pop();
-        return;
-    }
-    let Some(request) = &item.request else {
-        return;
-    };
-    *index += 1;
-    *requests += 1;
-    let id = format!("request-{}", *index);
-    let title = if item.name.trim().is_empty() {
-        request.name.trim()
-    } else {
-        item.name.trim()
-    };
-    let title = escape_html(title);
-    let method = request.method.trim().to_uppercase();
-    let method_class = escape_html(&method.to_ascii_lowercase());
-    let method = escape_html(&method);
-    let url = escape_html(request.url.trim());
-    nav.push_str(&format!(
-        "<li><a href=\"#{id}\"><span class=\"method {method_class}\">{method}</span> {title}</a></li>"
-    ));
-    let mut section = format!(
-        "<article class=\"request\" id=\"{id}\" data-folders=\"{}\"><h3><span class=\"method {method_class}\">{method}</span> {title}</h3>",
-        folder_ids.join(" ")
-    );
-    if !url.is_empty() {
-        section.push_str(&format!(
-            "<p class=\"url\">{method} {url}</p>"
-        ));
-    }
-    let docs = request.docs.trim();
-    if !docs.is_empty() {
-        section.push_str(&docs_block(docs));
-    }
-    section.push_str("</article>");
-    sections.push_str(&section);
-}
-
-fn docs_block(text: &str) -> String {
-    format!("<pre class=\"docs\">{}</pre>", escape_html(text))
+/// Renders a collection as one self-contained Swagger UI page: the
+/// swagger-ui-dist assets and the collection's OpenAPI document are inlined,
+/// so the page renders and navigates like swagger-ui with no network access.
+pub fn swagger_html(collection: &Collection) -> String {
+    let name = collection.name().trim();
+    let title = escape_html(if name.is_empty() { "Collection" } else { name });
+    let spec = export_openapi_value(collection);
+    // A `</` in the spec (say, in a doc string) would end our script block;
+    // in JSON strings `\/` means the same character, so this rewrite is
+    // invisible to the reader.
+    let spec_json = serde_json::to_string(&spec)
+        .unwrap_or_else(|_| "{}".to_string())
+        .replace("</", "<\\/");
+    let bundle = SWAGGER_UI_BUNDLE
+        .replace("</script", "<\\/script")
+        .replace("<!--", "<\\!--");
+    let css = SWAGGER_UI_CSS
+        .replace("/*# sourceMappingURL=swagger-ui.css.map */", "")
+        .replace("</style", "<\\/style");
+    format!(
+        r#"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title} — API documentation</title>
+<style>
+{css}
+</style>
+</head>
+<body>
+<div id="swagger-ui"></div>
+<script>
+{bundle}
+</script>
+<script>
+window.onload = function () {{
+  SwaggerUIBundle({{
+    spec: {spec_json},
+    dom_id: '#swagger-ui',
+    deepLinking: true,
+    presets: [SwaggerUIBundle.presets.apis],
+    layout: 'BaseLayout',
+    validatorUrl: null
+  }});
+}};
+</script>
+</body>
+</html>
+"#
+    )
 }
 
 fn escape_html(text: &str) -> String {
@@ -686,9 +518,7 @@ fn escape_html(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{
-        Collection, CollectionConfig, Item, ItemKind, Request, RequestDefaults,
-    };
+    use crate::model::{CollectionConfig, RequestDefaults, RequestExample, WsMessage};
 
     fn collection(items: Vec<Item>, docs: &str) -> Collection {
         Collection {
@@ -703,6 +533,18 @@ mod tests {
             },
             items,
             environments: Vec::new(),
+        }
+    }
+
+    fn request_item(name: &str, request: Request) -> Item {
+        Item {
+            name: name.to_string(),
+            seq: Some(1),
+            path: std::path::PathBuf::from(format!("{name}.yml")),
+            kind: ItemKind::Request,
+            defaults: RequestDefaults::default(),
+            request: Some(request),
+            children: Vec::new(),
         }
     }
 
@@ -725,25 +567,9 @@ mod tests {
                     ..RequestDefaults::default()
                 },
                 request: None,
-                children: vec![Item {
-                    name: "Create todo".to_string(),
-                    seq: Some(1),
-                    path: "Todos/Create todo.yml".into(),
-                    kind: ItemKind::Request,
-                    defaults: RequestDefaults::default(),
-                    request: Some(nested),
-                    children: Vec::new(),
-                }],
+                children: vec![request_item("Create todo", nested)],
             },
-            Item {
-                name: "List todos".to_string(),
-                seq: Some(2),
-                path: "List todos.yml".into(),
-                kind: ItemKind::Request,
-                defaults: RequestDefaults::default(),
-                request: Some(request),
-                children: Vec::new(),
-            },
+            request_item("List todos", request),
         ];
         let markdown = collection_markdown(&collection(items, "The todo service."));
         assert!(markdown.starts_with("# Todo API\n\nThe todo service."));
@@ -756,69 +582,8 @@ mod tests {
     #[test]
     fn keeps_headings_for_items_without_docs() {
         let request = Request::new("Ping", "GET");
-        let items = vec![Item {
-            name: "Ping".to_string(),
-            seq: Some(1),
-            path: "Ping.bru".into(),
-            kind: ItemKind::Request,
-            defaults: RequestDefaults::default(),
-            request: Some(request),
-            children: Vec::new(),
-        }];
-        let markdown = collection_markdown(&collection(items, ""));
+        let markdown = collection_markdown(&collection(vec![request_item("Ping", request)], ""));
         assert_eq!(markdown, "# Todo API\n\n## Ping\n");
-    }
-
-    #[test]
-    fn exports_a_standalone_html_page() {
-        let mut request = Request::new("List <todos>", "GET");
-        request.url = "{{host}}/todos?a=1&b=<2>".to_string();
-        request.docs = "Returns <b>every</b> todo & more.".to_string();
-        let items = vec![Item {
-            name: "List <todos>".to_string(),
-            seq: Some(1),
-            path: "List todos.yml".into(),
-            kind: ItemKind::Request,
-            defaults: RequestDefaults::default(),
-            request: Some(request),
-            children: Vec::new(),
-        }];
-        let html = collection_html(&collection(items, "The <todo> service."));
-        assert!(html.starts_with("<!doctype html>"));
-        assert!(html.contains("<title>Todo API — API documentation</title>"));
-        assert!(html.contains("1 requests · 0 folders"));
-        assert!(html.contains("The &lt;todo&gt; service."));
-        assert!(html.contains("Returns &lt;b&gt;every&lt;/b&gt; todo &amp; more."));
-        assert!(html.contains("{{host}}/todos?a=1&amp;b=&lt;2&gt;"));
-        assert!(html.contains("id=\"request-1\""));
-        assert!(html.contains("class=\"method get\""));
-        assert!(!html.contains("cdn."));
-    }
-
-    #[test]
-    fn html_associates_requests_with_their_folders() {
-        let request = Request::new("Inside", "GET");
-        let items = vec![Item {
-            name: "Group".to_string(),
-            seq: Some(1),
-            path: "Group".into(),
-            kind: ItemKind::Folder,
-            defaults: RequestDefaults::default(),
-            request: None,
-            children: vec![Item {
-                name: "Inside".to_string(),
-                seq: Some(1),
-                path: "Group/Inside.yml".into(),
-                kind: ItemKind::Request,
-                defaults: RequestDefaults::default(),
-                request: Some(request),
-                children: Vec::new(),
-            }],
-        }];
-        let html = collection_html(&collection(items, ""));
-        assert!(html.contains("data-folder=\"folder-1\""));
-        assert!(html.contains("data-folders=\"folder-1\""));
-        assert!(html.contains("matching[folder.getAttribute('data-folder')]"));
     }
 
     fn sample_request() -> Request {
@@ -841,32 +606,65 @@ mod tests {
     fn exports_one_request_as_markdown() {
         let markdown = request_markdown("Create todo", &sample_request());
         assert!(markdown.starts_with("# Create todo\n\n`POST` `{{host}}/todos?dry=<run>`\n\nCreates one todo.\n"));
-        assert!(markdown.contains("## Query parameters\n\n| Name | Value | Description |\n| --- | --- | --- |\n| dry | <run> |  |"));
+        assert!(markdown.contains("## Query parameters\n\n| Name | Type | Example | Description |\n| --- | --- | --- | --- |\n| dry | string | <run> |  |"));
         assert!(!markdown.contains("not sent"), "disabled rows stay out");
-        assert!(markdown.contains("## Headers\n\n| Name | Value | Description |\n| --- | --- | --- |\n| X-Trace | a\\|b | tracing |"));
-        assert!(markdown.contains("## Path parameters\n\n| Name | Value | Description |\n| --- | --- | --- |\n| id | 42 |  |"));
-        assert!(markdown.contains("## Request body\n\n```json\n{\n  \"title\": \"milk\"\n}\n```"));
+        assert!(markdown.contains("## Headers\n\n| Name | Type | Example | Description |\n| --- | --- | --- | --- |\n| X-Trace | string | a\\|b | tracing |"));
+        assert!(markdown.contains("## Path parameters\n\n| Name | Type | Example | Description |\n| --- | --- | --- | --- |\n| id | integer | 42 |  |"));
+        assert!(markdown.contains("## Request body (json)\n\n```json\n{\n  \"title\": \"milk\"\n}\n```"));
         assert!(markdown.ends_with('\n'));
+
+        // An empty title falls back to Request.
+        let request = Request::new("", "GET");
+        assert!(request_markdown("", &request).starts_with("# Request\n"));
     }
 
     #[test]
-    fn exports_one_request_as_html() {
-        let html = request_html("Create <todo>", &sample_request());
-        assert!(html.starts_with("<!doctype html>"));
-        assert!(html.contains("<title>Create &lt;todo&gt; — API documentation</title>"));
-        assert!(html.contains("class=\"method post\""));
-        assert!(html.contains("{{host}}/todos?dry=&lt;run&gt;"));
-        assert!(html.contains("<h2 class=\"section\">Query parameters</h2>"));
-        assert!(html.contains("<td><code>dry</code></td><td>&lt;run&gt;</td>"));
-        assert!(html.contains("<td><code>X-Trace</code></td><td>a|b</td>"));
-        assert!(!html.contains("not sent"));
-        assert!(html.contains("Creates one todo."));
-        assert!(html.contains("{\n  \"title\": \"milk\"\n}"));
-        assert!(!html.contains("cdn."));
-        // An empty title falls back to Request.
-        let request = Request::new("", "GET");
-        assert!(request_html("", &request).contains("<title>Request — API documentation</title>"));
-        assert!(request_markdown("", &request).starts_with("# Request\n"));
+    fn exports_saved_examples_as_responses() {
+        let mut request = sample_request();
+        let mut ok = RequestExample::default();
+        ok.name = "ok".to_string();
+        ok.response.status = 200;
+        ok.response.status_text = "OK".to_string();
+        ok.response.body_type = "text".to_string();
+        ok.response.body = "created".to_string();
+        let mut denied = RequestExample::default();
+        denied.name = "denied".to_string();
+        denied.description = Some("no session".to_string());
+        denied.response.status = 403;
+        denied.response.status_text = "Forbidden".to_string();
+        denied.response.body_type = "json".to_string();
+        denied.response.headers = vec![KeyValue::new("Content-Type", "application/json")];
+        denied.response.body = "{\"error\": \"denied\"}".to_string();
+        request.examples = vec![ok, denied];
+        let markdown = request_markdown("Create todo", &request);
+        assert!(markdown.contains("## Responses\n\n| Name | Status | Body type | Description |\n| --- | --- | --- | --- |\n| ok | 200 OK | text |  |\n| denied | 403 Forbidden | json | no session |"));
+        assert!(markdown.contains("**ok**\n\n```text\ncreated\n```"));
+        assert!(markdown.contains("**denied**\n\n| Header | Value |\n| --- | --- |\n| Content-Type | application/json |\n\n```json\n{\"error\": \"denied\"}\n```"));
+
+        // The spec export groups the same examples by status code.
+        let doc = export_openapi_value(&request_export_collection("Todo", &request, &collection(Vec::new(), "")));
+        let responses = &doc["paths"]["/todos"]["post"]["responses"];
+        assert_eq!(responses["200"]["description"], "OK");
+        assert_eq!(responses["200"]["content"]["application/json"]["example"], "created");
+        assert_eq!(responses["403"]["description"], "Forbidden");
+    }
+
+    #[test]
+    fn groups_same_status_examples_under_a_dropdown() {
+        let mut request = Request::new("List todos", "GET");
+        request.url = "{{host}}/todos".to_string();
+        let mut first = RequestExample::default();
+        first.name = "first page".to_string();
+        first.response.status = 200;
+        first.response.body = "first body".to_string();
+        let mut second = RequestExample::default();
+        second.response.status = 200;
+        second.response.body = "second body".to_string();
+        request.examples = vec![first, second];
+        let doc = export_openapi_value(&request_export_collection("Todo", &request, &collection(Vec::new(), "")));
+        let media = &doc["paths"]["/todos"]["get"]["responses"]["200"]["content"]["application/json"];
+        assert_eq!(media["examples"]["first page"]["value"], "first body");
+        assert_eq!(media["examples"]["example 2"]["value"], "second body");
     }
 
     #[test]
@@ -877,22 +675,20 @@ mod tests {
         row.description = Some("the title".to_string());
         request.body_form = vec![row];
         let markdown = request_markdown("Post form", &request);
-        assert!(markdown.contains("## Request body\n\n| Name | Value | Description |\n| --- | --- | --- |\n| title | a title | the title |"));
+        assert!(markdown.contains("## Request body (form-urlencoded)\n\n| Name | Type | Example | Description |\n| --- | --- | --- | --- |\n| title | string | a title | the title |"));
 
         let mut upload = KeyValue::new("files", "@file(./a.png|./b.png) @contentType(image/png)");
         upload.kind = Some("file".to_string());
         request.body_kind = BodyKind::MultipartForm;
         request.body_form = vec![KeyValue::new("note", "hi"), upload.clone()];
         let markdown = request_markdown("Upload", &request);
-        assert!(markdown.contains("| Name | Value | Content-Type |"));
-        assert!(markdown.contains("| note | hi |  |"));
-        assert!(markdown.contains("| files | ./a.png, ./b.png | image/png |"));
+        assert!(markdown.contains("## Request body (multipart/form-data)\n\n| Name | Type | Example | Description |\n| --- | --- | --- | --- |\n| note | string | hi |  |\n| files | file | ./a.png, ./b.png |  |"));
 
         // The File body takes the first enabled row, so it gets its own.
         request.body_kind = BodyKind::File;
         request.body_form = vec![upload];
         let markdown = request_markdown("Upload", &request);
-        assert!(markdown.contains("## Request body\n\n`./a.png` (image/png)"));
+        assert!(markdown.contains("## Request body (file)\n\n`./a.png` (image/png)"));
 
         // A form whose every row is disabled has nothing to show.
         let mut off = KeyValue::new("off", "not sent");
@@ -900,15 +696,82 @@ mod tests {
         request.body_kind = BodyKind::FormUrlEncoded;
         request.body_form = vec![off];
         assert!(!request_markdown("Empty form", &request).contains("Request body"));
-        assert!(!request_html("Empty form", &request).contains("Request body"));
 
         // A carriage return must not break the table row.
         request.body_form = vec![KeyValue::new("crlf", "a\r\nb")];
         let markdown = request_markdown("CRLF", &request);
-        assert!(markdown.contains("| crlf | a b |  |"));
+        assert!(markdown.contains("| crlf | string | a b |  |"));
 
         // No body, no section.
         request.body_kind = BodyKind::None;
         assert!(!request_markdown("Ping", &request).contains("Request body"));
+    }
+
+    #[test]
+    fn exports_a_swagger_page() {
+        let mut request = Request::new("List todos", "GET");
+        request.url = "{{host}}/todos".to_string();
+        request.docs = "Returns every todo. Reads `</script>` safely.".to_string();
+        let mut socket = Request::new_websocket("Chat");
+        socket.url = "ws://host/chat".to_string();
+        socket.ws_messages = vec![WsMessage::new("hello", "json")];
+        let items = vec![request_item("List todos", request), request_item("Chat", socket)];
+        let html = swagger_html(&collection(items, "The todo service."));
+        assert!(html.starts_with("<!doctype html>"));
+        assert!(html.contains("<title>Todo API — API documentation</title>"));
+        assert!(html.contains("SwaggerUIBundle({"));
+        assert!(html.contains("validatorUrl: null"));
+        assert!(html.contains("\"openapi\":\"3.0.0\""));
+        assert!(html.contains("\"title\":\"Todo API\""));
+        assert!(html.contains(".swagger-ui"), "the stylesheet is inlined");
+        // A literal `</script>` in a doc string cannot end the script block.
+        assert!(html.contains("<\\/script>` safely"));
+        // The socket request has no path to export.
+        assert!(!html.contains("\"/chat\""));
+    }
+
+    #[test]
+    fn synthesizes_folder_and_request_collections() {
+        let mut request = Request::new("Create todo", "POST");
+        request.url = "{{host}}/todos".to_string();
+        let mut socket = Request::new_websocket("Chat");
+        socket.url = "ws://host/chat".to_string();
+        let mut vars = crate::model::KeyValue::new("host", "https://api.example.com");
+        vars.enabled = true;
+        let mut outer = collection(
+            vec![Item {
+                name: "Todos".to_string(),
+                seq: Some(1),
+                path: "Todos".into(),
+                kind: ItemKind::Folder,
+                defaults: RequestDefaults {
+                    docs: "Everything about todos.".to_string(),
+                    ..RequestDefaults::default()
+                },
+                request: None,
+                children: vec![request_item("Create todo", request), request_item("Chat", socket)],
+            }],
+            "The todo service.",
+        );
+        outer.defaults.vars_pre = vec![vars];
+
+        let folder = folder_export_collection(&outer, std::path::Path::new("Todos")).unwrap();
+        assert_eq!(folder.name(), "Todos");
+        assert_eq!(folder.defaults.docs, "Everything about todos.");
+        assert_eq!(folder.defaults.vars_pre.len(), 1);
+        assert_eq!(exportable_requests(&folder), 1);
+        assert_eq!(folder.items.len(), 1);
+        assert_eq!(folder.items[0].children.len(), 2);
+
+        assert!(folder_export_collection(&outer, std::path::Path::new("Nope")).is_none());
+
+        let inner = folder.items[0].children[0].request.clone().unwrap();
+        let single = request_export_collection("Create todo", &inner, &folder);
+        assert_eq!(single.name(), "Create todo");
+        assert!(single.defaults.docs.is_empty(), "collection docs do not describe one request");
+        assert_eq!(exportable_requests(&single), 1);
+
+        // The sockets stay out of the count that names the export.
+        assert_eq!(exportable_requests(&outer), 1);
     }
 }

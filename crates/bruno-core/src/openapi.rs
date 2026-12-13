@@ -5,7 +5,7 @@
 //! bodies get a generated example, and operations are grouped by their first
 //! tag.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -16,7 +16,9 @@ use crate::body::file_annotation;
 use crate::collection::{
     create_folder, create_imported_collection, create_request, read_request, save_request,
 };
-use crate::model::{AuthMode, BodyKind, Collection, Item, ItemKind, KeyValue, Request};
+use crate::model::{
+    AuthMode, BodyKind, Collection, Item, ItemKind, KeyValue, Request, RequestExample,
+};
 use crate::opencollection::split_file_annotation;
 
 /// Imports the OpenAPI document at `source` into a new folder inside
@@ -820,8 +822,14 @@ fn example_from_schema(schema: Option<&Value>) -> String {
 /// Exports a collection as an OpenAPI 3 YAML document. Requests become
 /// operations grouped by their path; the first folder above a request becomes
 /// its tag. Query/path/header rows, bodies and supported auth are carried over,
-/// and saved examples become the response example.
+/// and saved examples become the responses.
 pub fn export_openapi(collection: &Collection) -> String {
+    serde_yaml::to_string(&export_openapi_value(collection)).unwrap_or_default()
+}
+
+/// The same export as the JSON document, for callers that embed it rather
+/// than ship it as YAML — the Swagger-format HTML export builds on this.
+pub fn export_openapi_value(collection: &Collection) -> Value {
     let variables: HashMap<String, String> = collection
         .defaults
         .vars_pre
@@ -861,7 +869,7 @@ pub fn export_openapi(collection: &Collection) -> String {
         components.insert("securitySchemes".to_string(), Value::Object(schemes));
         doc.insert("components".to_string(), Value::Object(components));
     }
-    serde_yaml::to_string(&Value::Object(doc)).unwrap_or_default()
+    Value::Object(doc)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1005,12 +1013,30 @@ fn export_operation(
     Value::Object(operation)
 }
 
+/// A row's OpenAPI type, inferred from its value: `true`/`false` read as a
+/// boolean, integral text as an integer, other numbers as a number, and
+/// everything else (including empty) as a string. The model keeps no per-row
+/// type, so this one rule feeds both the spec's `schema.type` and the Type
+/// column of the Markdown exports.
+pub fn inferred_type(value: &str) -> &'static str {
+    let value = value.trim();
+    if value == "true" || value == "false" {
+        return "boolean";
+    }
+    if value.parse::<i64>().is_ok() {
+        return "integer";
+    }
+    if value.parse::<f64>().is_ok() {
+        return "number";
+    }
+    "string"
+}
+
 fn export_parameters(
     request: &Request,
     placeholders: &[String],
     raw_path: &str,
-) -> Vec<Value> {
-    let mut out = Vec::new();
+) -> Vec<Value> {    let mut out = Vec::new();
     let mut seen: HashSet<(String, String)> = HashSet::new();
     let mut push =
         |location: &str,
@@ -1025,7 +1051,11 @@ fn export_parameters(
             let mut entry = json!({
                 "name": name,
                 "in": location,
-                "required": required
+                "required": required,
+                // The model keeps no per-row type, so Swagger UI's type column
+                // reads the same inference the Markdown export's Type column
+                // shows.
+                "schema": { "type": inferred_type(value) }
             });
             if !value.is_empty() {
                 entry["example"] = json!(value);
@@ -1185,27 +1215,40 @@ fn form_schema(request: &Request, multipart: bool) -> Value {
     json!({ "type": "object", "properties": properties })
 }
 
+/// The saved examples as the operation's responses: one response per status
+/// code, and several examples sharing a status land in that response's
+/// media-type `examples` map, which Swagger UI renders as a dropdown. A
+/// media type with a single example keeps the plain `example` form.
 fn export_responses(request: &Request) -> Value {
-    let (status, description, example) = match request.examples.first() {
-        Some(example) => {
-            let status = if (100..600).contains(&example.response.status) {
-                example.response.status
-            } else {
-                200
-            };
-            let description = if example.response.status_text.trim().is_empty() {
-                "Successful response".to_string()
-            } else {
-                example.response.status_text.clone()
-            };
-            (status, description, Some(example))
-        }
-        None => (200, "Successful response".to_string(), None),
-    };
-    let mut response = Map::new();
-    response.insert("description".to_string(), json!(description));
-    if let Some(example) = example {
-        if !example.response.body.trim().is_empty() {
+    let mut grouped: BTreeMap<u16, Vec<&RequestExample>> = BTreeMap::new();
+    for example in &request.examples {
+        let status = if (100..600).contains(&example.response.status) {
+            example.response.status
+        } else {
+            200
+        };
+        grouped.entry(status).or_default().push(example);
+    }
+    if grouped.is_empty() {
+        let mut responses = Map::new();
+        responses.insert(
+            "200".to_string(),
+            json!({ "description": "Successful response" }),
+        );
+        return Value::Object(responses);
+    }
+    let mut responses = Map::new();
+    for (status, examples) in grouped {
+        let description = examples
+            .iter()
+            .map(|example| example.response.status_text.trim())
+            .find(|text| !text.is_empty())
+            .unwrap_or("Successful response");
+        let mut media_by_type: BTreeMap<&str, Vec<&&RequestExample>> = BTreeMap::new();
+        for example in &examples {
+            if example.response.body.trim().is_empty() {
+                continue;
+            }
             let content_type = example
                 .response
                 .headers
@@ -1214,20 +1257,44 @@ fn export_responses(request: &Request) -> Value {
                 .and_then(|row| row.value.split(';').next())
                 .map(str::trim)
                 .filter(|value| !value.is_empty())
-                .unwrap_or("application/json")
-                .to_string();
-            let body = serde_json::from_str::<Value>(&example.response.body)
-                .unwrap_or_else(|_| Value::String(example.response.body.clone()));
-            let mut media = Map::new();
-            media.insert("example".to_string(), body);
+                .unwrap_or("application/json");
+            media_by_type.entry(content_type).or_default().push(example);
+        }
+        let mut response = Map::new();
+        response.insert("description".to_string(), json!(description));
+        if !media_by_type.is_empty() {
             let mut content = Map::new();
-            content.insert(content_type, Value::Object(media));
+            for (content_type, group) in media_by_type {
+                let mut media = Map::new();
+                if group.len() == 1 {
+                    media.insert("example".to_string(), example_body(group[0]));
+                } else {
+                    let mut named = Map::new();
+                    for (index, example) in group.iter().enumerate() {
+                        let name = example.name.trim();
+                        let name = if name.is_empty() {
+                            format!("example {}", index + 1)
+                        } else {
+                            name.to_string()
+                        };
+                        named.insert(name, json!({ "value": example_body(example) }));
+                    }
+                    media.insert("examples".to_string(), Value::Object(named));
+                }
+                content.insert(content_type.to_string(), Value::Object(media));
+            }
             response.insert("content".to_string(), Value::Object(content));
         }
+        responses.insert(status.to_string(), Value::Object(response));
     }
-    let mut responses = Map::new();
-    responses.insert(status.to_string(), Value::Object(response));
     Value::Object(responses)
+}
+
+/// One example's response body as the spec value: parsed JSON keeps its
+/// shape, everything else travels as a string.
+fn example_body(example: &RequestExample) -> Value {
+    serde_json::from_str::<Value>(&example.response.body)
+        .unwrap_or_else(|_| Value::String(example.response.body.clone()))
 }
 
 fn export_security(request: &Request, schemes: &mut Map<String, Value>) -> Option<Value> {

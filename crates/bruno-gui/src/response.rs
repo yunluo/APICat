@@ -12,17 +12,19 @@ pub(crate) enum ResponseFormat {
     Html,
     Xml,
     JavaScript,
+    Yaml,
     Raw,
     Hex,
     Base64,
 }
 
 impl ResponseFormat {
-    pub(crate) const ALL: [ResponseFormat; 7] = [
+    pub(crate) const ALL: [ResponseFormat; 8] = [
         ResponseFormat::Json,
         ResponseFormat::Html,
         ResponseFormat::Xml,
         ResponseFormat::JavaScript,
+        ResponseFormat::Yaml,
         ResponseFormat::Raw,
         ResponseFormat::Hex,
         ResponseFormat::Base64,
@@ -34,6 +36,7 @@ impl ResponseFormat {
             ResponseFormat::Html => "HTML",
             ResponseFormat::Xml => "XML",
             ResponseFormat::JavaScript => "JavaScript",
+            ResponseFormat::Yaml => "YAML",
             ResponseFormat::Raw => "Raw",
             ResponseFormat::Hex => "Hex",
             ResponseFormat::Base64 => "Base64",
@@ -51,6 +54,8 @@ impl ResponseFormat {
             ResponseFormat::Xml
         } else if content_type.contains("javascript") || content_type.contains("ecmascript") {
             ResponseFormat::JavaScript
+        } else if content_type.contains("yaml") || content_type.contains("yml") {
+            ResponseFormat::Yaml
         } else if content_type.starts_with("image/")
             || content_type.starts_with("audio/")
             || content_type.starts_with("video/")
@@ -69,8 +74,24 @@ impl ResponseFormat {
             ResponseFormat::Json => highlight::HighlightKind::Json,
             ResponseFormat::Html | ResponseFormat::Xml => highlight::HighlightKind::Markup,
             ResponseFormat::JavaScript => highlight::HighlightKind::JavaScript,
+            ResponseFormat::Yaml
+            | ResponseFormat::Raw
+            | ResponseFormat::Hex
+            | ResponseFormat::Base64 => highlight::HighlightKind::Plain,
+        }
+    }
+
+    /// The block syntax the folded body follows: brackets for JSON and
+    /// JavaScript, matching tags for markup, and indentation for YAML.
+    fn fold_kind(self) -> bruno_core::fold::FoldKind {
+        match self {
+            ResponseFormat::Json | ResponseFormat::JavaScript => {
+                bruno_core::fold::FoldKind::Json
+            }
+            ResponseFormat::Html | ResponseFormat::Xml => bruno_core::fold::FoldKind::Markup,
+            ResponseFormat::Yaml => bruno_core::fold::FoldKind::Yaml,
             ResponseFormat::Raw | ResponseFormat::Hex | ResponseFormat::Base64 => {
-                highlight::HighlightKind::Plain
+                bruno_core::fold::FoldKind::Json
             }
         }
     }
@@ -85,7 +106,11 @@ pub(crate) fn formatted_body(response: &HttpResponse, format: ResponseFormat) ->
             let text = response.text.clone();
             bruno_core::body::format_xml(&text).unwrap_or(text)
         }
-        ResponseFormat::JavaScript | ResponseFormat::Raw => response.text.clone(),
+        // YAML keeps the response text as it arrived: re-serializing would
+        // drop comments, key order and formatting the server chose.
+        ResponseFormat::JavaScript | ResponseFormat::Yaml | ResponseFormat::Raw => {
+            response.text.clone()
+        }
         ResponseFormat::Hex => hex_dump(&response.body),
         ResponseFormat::Base64 => {
             use base64::Engine;
@@ -392,8 +417,9 @@ fn format_selector(ui: &mut Ui<'_>, format: &mut ResponseFormat) {
         .icon_end(IconName::ChevronDown)
         .response();
     ui.dropdown_menu(&trigger).children(|ui| {
-        for (index, option) in ResponseFormat::ALL.iter().enumerate() {
-            if index == 4 {
+        for option in ResponseFormat::ALL.iter() {
+            // The structured formats come first, the byte views after them.
+            if option.label() == "Raw" {
                 ui.menu_separator();
             }
             if ui.menu_item(option.label()).clicked() {
@@ -451,7 +477,14 @@ pub(crate) fn response_body(
                     // body falls back to the single colored paragraph.
                     if lines.len() <= 5_000 {
                         // The blocks of a structured body can be folded away.
-                        crate::code_editor::foldable_code(ui, body, kind, "response_body", folded);
+                        crate::code_editor::foldable_code(
+                            ui,
+                            body,
+                            kind,
+                            format.fold_kind(),
+                            "response_body",
+                            folded,
+                        );
                     } else {
                         let spans = highlight::highlight(kind, body);
                         ui.rich_text::<()>(|rt| {

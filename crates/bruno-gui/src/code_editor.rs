@@ -257,13 +257,14 @@ pub(crate) fn foldable_code(
     ui: &mut Ui<'_>,
     code: &str,
     kind: HighlightKind,
+    fold_kind: bruno_core::fold::FoldKind,
     key: &'static str,
     folded: &mut FoldedBlocks,
 ) {
     let t = ui.theme();
     let line_height = (t.font_size * 1.4).round();
     let lines = highlighted_lines(kind, code);
-    let folds = bruno_core::fold::folds(code);
+    let folds = bruno_core::fold::folds_for(fold_kind, code);
     let collapsed = folded.entry(key).or_default();
     let collapsed_list: Vec<usize> = collapsed.iter().copied().collect();
     let hidden = bruno_core::fold::hidden_lines(&folds, &collapsed_list);
@@ -295,7 +296,7 @@ pub(crate) fn foldable_code(
                 cut_spans(closing, fold.close_at.saturating_sub(start_of(fold.end - 1)));
             (
                 before,
-                bruno_core::fold::placeholder(code, fold, kind == HighlightKind::Json),
+                bruno_core::fold::placeholder(code, fold, fold_kind),
                 after,
             )
         });

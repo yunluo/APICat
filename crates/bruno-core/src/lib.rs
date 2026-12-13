@@ -45,7 +45,8 @@ pub use collection::{
     InsertPosition,
 };
 pub use docs::{
-    collection_html, collection_markdown, request_html, request_markdown,
+    collection_markdown, export_status, exportable_requests, folder_export_collection,
+    request_export_collection, request_markdown, swagger_html,
 };
 pub use globals::GlobalEnvironments;
 pub use history::{History, HistoryEntry};
