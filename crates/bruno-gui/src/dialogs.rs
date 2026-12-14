@@ -1370,9 +1370,13 @@ impl BrunoApp {
                                     .w_fill()
                                     .response();
                                 // A pasted cURL command switches the dialog to
-                                // the From cURL type, as the official one does.
+                                // the From cURL type, as the official one does,
+                                // which tests `/^\s*curl\s/i`.
+                                let pasted = self.new_item_url.trim_start().to_string();
+                                let head: String = pasted.chars().take(4).collect();
                                 if url.pasted()
-                                    && self.new_item_url.trim_start().starts_with("curl")
+                                    && head.eq_ignore_ascii_case("curl")
+                                    && pasted.chars().nth(4).is_some_and(|c| c.is_whitespace())
                                 {
                                     self.new_item_command = std::mem::take(&mut self.new_item_url);
                                     self.new_item_kind = 3;

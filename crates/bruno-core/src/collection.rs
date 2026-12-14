@@ -356,6 +356,13 @@ pub fn save_environment(env: &Environment) -> Result<()> {
 pub fn create_environment(root: &Path, name: &str) -> Result<PathBuf> {
     let name = name.trim();
     ensure!(!name.is_empty(), "the environment name is empty");
+    // Path separators and the dot names would escape the environments
+    // folder, so they are refused; every other awkward character the file
+    // name sanitizing takes care of.
+    ensure!(
+        !name.contains(['/', '\\']) && name != "." && name != "..",
+        "the environment name contains path separators"
+    );
     let stem = sanitize_file_name(name);
     let dir = root.join("environments");
     fs::create_dir_all(&dir)?;
@@ -420,6 +427,10 @@ pub fn save_imported_environment(
 pub fn rename_environment(path: &Path, new_name: &str) -> Result<PathBuf> {
     let new_name = new_name.trim();
     ensure!(!new_name.is_empty(), "the environment name is empty");
+    ensure!(
+        !new_name.contains(['/', '\\']) && new_name != "." && new_name != "..",
+        "the environment name contains path separators"
+    );
     let stem = sanitize_file_name(new_name);
     let text = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     let mut env = if is_yaml_path(path) {
@@ -1220,6 +1231,7 @@ pub fn read_request(path: &Path) -> Result<Request> {
 #[cfg(test)]
 mod manage_tests {
     use super::*;
+    use crate::model::{AuthMode, BodyKind};
     use std::env;
 
     fn temp_collection() -> PathBuf {
@@ -1322,7 +1334,7 @@ mod manage_tests {
             path.file_name().and_then(|name| name.to_str()),
             Some("Staging-.bru")
         );
-        let renamed = rename_environment(&path, "prod/backup").expect("rename environment");
+        let renamed = rename_environment(&path, "prod?backup").expect("rename environment");
         assert_eq!(
             renamed.file_name().and_then(|name| name.to_str()),
             Some("prod-backup.bru")

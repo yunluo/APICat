@@ -63,8 +63,10 @@ pub fn parse_curl(command: &str) -> Option<CurlRequest> {
         }
         // A bare token is the URL, or a piece of one the shell kept apart.
         if url_like(&token) {
+            // Without a scheme curl sends plain http, so the official
+            // importer tacks that on, not https.
             if request.url.is_empty() && !has_scheme(&token) {
-                request.url.push_str("https://");
+                request.url.push_str("http://");
             }
             request.url.push_str(&token);
         } else if !request.url.is_empty() && query_fragment(&token) {
@@ -545,9 +547,9 @@ mod tests {
     }
 
     #[test]
-    fn reads_a_bare_domain_as_https() {
+    fn reads_a_bare_domain_as_http() {
         let parsed = parse_curl("curl example.com/api/items").expect("parse");
-        assert_eq!(parsed.url, "https://example.com/api/items");
+        assert_eq!(parsed.url, "http://example.com/api/items");
         assert_eq!(parsed.method, "GET");
         assert_eq!(parsed.body_kind, BodyKind::None);
     }
@@ -648,7 +650,8 @@ mod tests {
         assert_eq!(multiline.header_value("X-Tag"), "me'ow");
 
         let dollar = parse_curl("curl $'https://example.com/na\\u00efve'").expect("parse");
-        assert_eq!(dollar.url, "https://example.com/na茂ve");
+        // The expectation stays escaped, so no editor can mangle the letter.
+        assert_eq!(dollar.url, "https://example.com/na\u{ef}ve");
     }
 
     #[test]
