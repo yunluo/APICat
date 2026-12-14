@@ -207,15 +207,16 @@ enum TabAction {
 struct Editor {
     path: PathBuf,
     request: Request,
-    original: Request,
     tab: usize,
     response_tab: usize,
     response_search: String,
     response: Option<RequestRun>,
     /// The selected representation of the response body.
     response_format: ResponseFormat,
-    /// Server-sent events received while the request is streaming.
+    /// Server-sent events received while the request is streaming. The list
+    /// is capped; the counter keeps the true total for the status line.
     events: Vec<SseEvent>,
+    events_total: usize,
     /// Which half the Script tab shows: 0 = pre request, 1 = post response.
     script_tab: usize,
     /// Whether the Docs tab shows the rendered Markdown instead of the editor.
@@ -242,6 +243,9 @@ struct Editor {
     tag_input: String,
     /// When the request last changed, for the automatic save.
     edited_at: Option<std::time::Instant>,
+    /// Whether the request has changed since it was last saved. A flag,
+    /// not a saved copy, so a tab does not keep a second whole request.
+    dirty: bool,
     /// The request as of the last frame, so a change can be spotted.
     snapshot: Request,
     /// The code blocks the reader folded away in the response body.
@@ -258,7 +262,7 @@ impl Editor {
         crate::request::strip_blank_rows(&mut snapshot);
         Self {
             path,
-            original: request.clone(),
+            dirty: false,
             request,
             tab,
             response_tab: 0,
@@ -266,6 +270,7 @@ impl Editor {
             response: None,
             response_format: ResponseFormat::Json,
             events: Vec::new(),
+            events_total: 0,
             script_tab: 0,
             docs_preview: true,
             bulk_edit: 0,
@@ -284,11 +289,7 @@ impl Editor {
     }
 
     fn dirty(&self) -> bool {
-        // The tables keep a blank row at their bottom; it is not part of the
-        // request and must not count as a change.
-        let mut current = self.request.clone();
-        crate::request::strip_blank_rows(&mut current);
-        current != self.original
+        self.dirty
     }
 }
 
@@ -1056,6 +1057,7 @@ impl BrunoApp {
         if current != editor.snapshot {
             editor.snapshot = current;
             editor.edited_at = Some(std::time::Instant::now());
+            editor.dirty = true;
         }
     }
 

@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// How many streamed events one tab keeps; older ones are dropped, like the
+/// WebSocket log's own cap, so a long stream cannot pile up without bound.
+const MAX_EVENTS: usize = 500;
+
 impl BrunoApp {
     pub(crate) fn send_current(&mut self, ui: &mut Ui<'_>) {
         // A WebSocket Send sends the selected saved message, opening the
@@ -83,6 +87,7 @@ impl BrunoApp {
         if let Some(editor) = self.editors.get_mut(index) {
             editor.response = None;
             editor.events.clear();
+            editor.events_total = 0;
             // Folds are kept by line number, which says nothing about the
             // response that is about to replace this one.
             editor.folded.clear();
@@ -133,7 +138,14 @@ impl BrunoApp {
                 let mut count = 0;
                 if let Some(editor) = self.editors.iter_mut().find(|editor| editor.path == path) {
                     editor.events.push(event);
-                    count = editor.events.len();
+                    // The counter keeps the true total for the status line;
+                    // the log itself drops the oldest past the cap.
+                    editor.events_total += 1;
+                    if editor.events.len() > MAX_EVENTS {
+                        let excess = editor.events.len() - MAX_EVENTS;
+                        editor.events.drain(..excess);
+                    }
+                    count = editor.events_total;
                 }
                 if count > 0 {
                     // Progress that repeats per event must not toast, or the
@@ -152,8 +164,15 @@ impl BrunoApp {
                 self.sending = false;
                 self.sending_path = None;
                 self.cancel_flag = None;
+                let mut run = *run;
+                // A long stream is capped like the WebSocket log, so a tab
+                // does not keep every event it ever saw.
+                if run.events.len() > MAX_EVENTS {
+                    let excess = run.events.len() - MAX_EVENTS;
+                    run.events.drain(..excess);
+                }
                 if let Some(editor) = self.editors.iter_mut().find(|editor| editor.path == path) {
-                    editor.response = Some((*run).clone());
+                    editor.response = Some(run.clone());
                     // The sidebar shows the run's runtime variables until the
                     // next send; scripts may also have written the global
                     // environment store.
