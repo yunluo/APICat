@@ -11,6 +11,7 @@ pub mod bulk;
 pub mod codegen;
 pub mod collection;
 pub mod cookies;
+pub mod curl;
 pub mod dotenv;
 pub mod docs;
 pub mod fold;
@@ -40,7 +41,9 @@ pub mod ws;
 
 pub use collection::{
     all_requests, collection_file, create_collection, create_collection_with_format, create_folder,
-    create_request, create_websocket_request, duplicate_item, find_collection_root, folder_file,
+    create_folder_with, create_request, create_request_from_curl, create_request_with,
+    create_websocket_request, create_websocket_request_with, duplicate_item, find_collection_root,
+    folder_file,
     is_collection_root, is_yaml_collection, load_collection, move_item, paste_item, read_request,
     save_collection_config, save_defaults, save_environment, save_request, yaml_collection_file,
     InsertPosition,

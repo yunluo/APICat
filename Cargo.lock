@@ -619,7 +619,7 @@ dependencies = [
 
 [[package]]
 name = "bruno-core"
-version = "0.1.48"
+version = "0.1.49"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -650,7 +650,7 @@ dependencies = [
 
 [[package]]
 name = "bruno-gui"
-version = "0.1.48"
+version = "0.1.49"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

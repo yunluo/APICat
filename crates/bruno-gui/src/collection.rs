@@ -196,6 +196,22 @@ impl BrunoApp {
 }
 
 impl BrunoApp {
+    /// Clears the new-item dialog's fields for a fresh request, WebSocket or
+    /// folder in `parent`. The dialog shows the name input focused.
+    pub(crate) fn reset_new_item(&mut self, parent: PathBuf, kind: usize) {
+        self.new_item_parent = parent;
+        self.new_item_kind = kind;
+        self.new_item_name.clear();
+        self.new_item_url.clear();
+        self.new_item_method = 0;
+        self.new_item_command.clear();
+        self.new_item_filename.clear();
+        self.new_item_filename_custom = false;
+        self.new_item_show_filename = false;
+        self.new_item_error.clear();
+        self.new_item_focus = true;
+    }
+
     pub(crate) fn begin_new_item(&mut self, folder: bool) {
         let parent = self
             .selected
@@ -214,21 +230,72 @@ impl BrunoApp {
                     .map(|collection| collection.root.clone())
             })
             .unwrap_or_else(|| PathBuf::from("."));
-        self.new_item_parent = parent;
-        self.new_item_kind = if folder { 1 } else { 0 };
-        self.new_item_name.clear();
+        self.reset_new_item(parent, if folder { 1 } else { 0 });
+    }
+
+    /// The file or folder name the dialog shows: the display name with the
+    /// characters the file system refuses replaced.
+    pub(crate) fn synced_file_name(&self) -> String {
+        let name = self.new_item_name.trim();
+        if name.is_empty() {
+            String::new()
+        } else {
+            sanitize_file_name(name)
+        }
     }
 
     pub(crate) fn create_new_item(&mut self) -> bool {
         let name = self.new_item_name.trim().to_string();
         if name.is_empty() {
-            self.set_status("Enter a name for the new item", true);
+            self.new_item_error = tr("Name is required").to_string();
             return false;
         }
+        // A request saved as collection.bru or folder.bru would be read as
+        // the collection's or folder's own settings file.
+        if matches!(
+            self.new_item_filename.trim().to_ascii_lowercase().as_str(),
+            "collection" | "folder"
+        ) {
+            self.new_item_error =
+                tr("The file names \"collection\" and \"folder\" are reserved").to_string();
+            return false;
+        }
+        let stem = self.new_item_filename.trim();
+        let file_stem = (!stem.is_empty()).then_some(stem);
+        let method = METHODS[self.new_item_method.min(METHODS.len() - 1)];
         let result = match self.new_item_kind {
-            1 => create_folder(&self.new_item_parent, &name),
-            2 => create_websocket_request(&self.new_item_parent, &name),
-            _ => create_request(&self.new_item_parent, &name),
+            1 => create_folder_with(&self.new_item_parent, &name, file_stem),
+            2 => create_websocket_request_with(
+                &self.new_item_parent,
+                &name,
+                self.new_item_url.trim(),
+                file_stem,
+            ),
+            3 => {
+                if self.new_item_command.trim().is_empty() {
+                    self.new_item_error = tr("Paste a cURL command").to_string();
+                    return false;
+                }
+                match create_request_from_curl(
+                    &self.new_item_parent,
+                    &name,
+                    &self.new_item_command,
+                    file_stem,
+                ) {
+                    Ok(path) => Ok(path),
+                    Err(_) => {
+                        self.new_item_error = tr("Invalid cURL command").to_string();
+                        return false;
+                    }
+                }
+            }
+            _ => create_request_with(
+                &self.new_item_parent,
+                &name,
+                method,
+                self.new_item_url.trim(),
+                file_stem,
+            ),
         };
         match result {
             Ok(path) => {

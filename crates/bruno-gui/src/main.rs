@@ -14,11 +14,11 @@ use std::sync::Arc;
 
 use bruno_core::collection::{
     all_requests, collection_file, create_collection, create_collection_with_format,
-    create_environment, create_folder, create_request, create_websocket_request,
-    delete_environment, delete_folder, delete_request, duplicate_item, folder_file, load_collection,
-    move_item, paste_item, read_request, rename_collection, rename_environment, rename_folder,
-    rename_request, sanitize_file_name, save_collection_config, save_defaults, save_environment,
-    save_request, InsertPosition,
+    create_environment, create_folder_with, create_request_from_curl, create_request_with,
+    create_websocket_request_with, delete_environment, delete_folder, delete_request,
+    duplicate_item, folder_file, load_collection, move_item, paste_item, read_request,
+    rename_collection, rename_environment, rename_folder, rename_request, sanitize_file_name,
+    save_collection_config, save_defaults, save_environment, save_request, InsertPosition,
 };
 use bruno_core::cookies;
 use bruno_core::docs::{
@@ -490,6 +490,21 @@ struct BrunoApp {
     new_item_kind: usize,
     new_item_name: String,
     new_item_parent: PathBuf,
+    /// The URL and method the new-request dialog starts with.
+    new_item_url: String,
+    new_item_method: usize,
+    /// The pasted command of a From cURL request.
+    new_item_command: String,
+    /// The file or folder name on disk, which may differ from the display
+    /// name, as in the official dialog; the dialog keeps it in step with the
+    /// name until the user writes one of their own.
+    new_item_filename: String,
+    new_item_filename_custom: bool,
+    new_item_show_filename: bool,
+    /// A validation problem to show under the name field.
+    new_item_error: String,
+    /// Focuses the name input on the first frame the dialog is shown.
+    new_item_focus: bool,
     new_collection_name: String,
     new_collection_parent: String,
     /// Whether the new collection uses the OpenCollection YAML format.
@@ -671,6 +686,14 @@ impl BrunoApp {
             new_item_kind: 0,
             new_item_name: String::new(),
             new_item_parent: PathBuf::from("."),
+            new_item_url: String::new(),
+            new_item_method: 0,
+            new_item_command: String::new(),
+            new_item_filename: String::new(),
+            new_item_filename_custom: false,
+            new_item_show_filename: false,
+            new_item_error: String::new(),
+            new_item_focus: false,
             new_collection_name: "My API".to_string(),
             new_collection_parent: std::env::current_dir()
                 .unwrap_or_default()

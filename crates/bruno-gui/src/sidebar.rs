@@ -467,21 +467,15 @@ impl BrunoApp {
     fn apply_sidebar_action(&mut self, ui: &mut Ui<'_>, action: SidebarAction) {
         match action {
             SidebarAction::NewRequest(parent) => {
-                self.new_item_parent = parent;
-                self.new_item_kind = 0;
-                self.new_item_name.clear();
+                self.reset_new_item(parent, 0);
                 ui.open_dialog("new-item");
             }
             SidebarAction::NewWebSocket(parent) => {
-                self.new_item_parent = parent;
-                self.new_item_kind = 2;
-                self.new_item_name.clear();
+                self.reset_new_item(parent, 2);
                 ui.open_dialog("new-item");
             }
             SidebarAction::NewFolder(parent) => {
-                self.new_item_parent = parent;
-                self.new_item_kind = 1;
-                self.new_item_name.clear();
+                self.reset_new_item(parent, 1);
                 ui.open_dialog("new-item");
             }
             SidebarAction::Toggle(path) => {

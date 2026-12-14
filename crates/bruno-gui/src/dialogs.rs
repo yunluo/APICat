@@ -1146,42 +1146,206 @@ impl BrunoApp {
         }
     }
 
+    /// The footer of the new-item dialogs: the official Options menu with
+    /// the filesystem name toggle on the left, Cancel and Create on the
+    /// right. Returns whether either button was pressed.
+    fn new_item_footer(&mut self, ui: &mut Ui<'_>) -> (bool, bool) {
+        let mut create = false;
+        let mut cancel = false;
+        ui.row().w_fill().mt(8).items_center().children(|ui| {
+            let options = ui.button(tr("Options")).ghost().small().response();
+            ui.dropdown_menu(&options).children(|ui| {
+                let label = if self.new_item_show_filename {
+                    tr("Hide Filesystem Name")
+                } else {
+                    tr("Show Filesystem Name")
+                };
+                if ui.menu_item(label).clicked() {
+                    self.new_item_show_filename = !self.new_item_show_filename;
+                    if self.new_item_show_filename && self.new_item_filename.trim().is_empty() {
+                        self.new_item_filename = self.synced_file_name();
+                    }
+                }
+            });
+            ui.spacer();
+            if ui.button(tr("Cancel")).outline().clicked() {
+                cancel = true;
+            }
+            if ui.button(tr("Create")).primary().clicked() {
+                create = true;
+            }
+        });
+        (create, cancel)
+    }
+
+    /// The new-request and new-folder dialogs, laid out as in the official
+    /// app: a type choice, the name, its URL with the method, and the
+    /// optional file name, with Options, Cancel and Create in the footer.
     pub(crate) fn new_item_dialog(&mut self, ui: &mut Ui<'_>) {
         if !ui.is_dialog_open("new-item") {
             return;
         }
         let mut create = false;
         let mut cancel = false;
-        let title = if self.new_item_kind == 1 {
-            tr("New folder")
-        } else if self.new_item_kind == 2 {
-            tr("New WebSocket")
+        if self.new_item_kind == 1 {
+            ui.dialog("new-item")
+                .title(tr("New Folder"))
+                .children(|ui| {
+                    let name = ui
+                        .field(tr("Folder Name"))
+                        .when(!self.new_item_error.is_empty(), |field| {
+                            field.error(self.new_item_error.clone())
+                        })
+                        .children(|ui| {
+                            ui.text_input(&mut self.new_item_name)
+                                .placeholder(tr("Folder Name"))
+                                .w_fill()
+                                .response()
+                        });
+                    if name.changed() {
+                        self.new_item_error.clear();
+                        if !self.new_item_filename_custom {
+                            self.new_item_filename = self.synced_file_name();
+                        }
+                    }
+                    if name.submitted() {
+                        create = true;
+                    }
+                    if self.new_item_focus {
+                        ui.focus(&name);
+                        self.new_item_focus = false;
+                    }
+                    if self.new_item_show_filename {
+                        let directory = ui
+                            .field(tr("Folder Name (on filesystem)"))
+                            .children(|ui| {
+                                ui.text_input(&mut self.new_item_filename).w_fill().response()
+                            });
+                        if directory.changed() {
+                            self.new_item_filename_custom = true;
+                            self.new_item_error.clear();
+                        }
+                    }
+                    let (footer_create, footer_cancel) = self.new_item_footer(ui);
+                    create |= footer_create;
+                    cancel = footer_cancel;
+                });
         } else {
-            tr("New request")
-        };
-        ui.dialog("new-item").title(title).children(|ui| {
-            ui.tabs(
-                &mut self.new_item_kind,
-                &[
-                    (0usize, tr("Request")),
-                    (1, tr("Folder")),
-                    (2, tr("WebSocket")),
-                ],
-            );
-            ui.text_input(&mut self.new_item_name)
-                .placeholder(tr("Name"));
-            ui.text(tr("in {}").replace("{}", &self.new_item_parent.display().to_string()))
-                .text_sm()
-                .muted();
-            ui.row().justify_end().gap(8).children(|ui| {
-                if ui.button(tr("Cancel")).outline().clicked() {
-                    cancel = true;
-                }
-                if ui.button(tr("Create")).primary().clicked() {
-                    create = true;
-                }
-            });
-        });
+                ui.dialog("new-item")
+                .title(tr("New Request"))
+                .children(|ui| {
+                    let t = ui.theme();
+                    let type_changed = ui.field(tr("Type")).children(|ui| {
+                        ui.radio_group(&mut self.new_item_kind)
+                            .horizontal()
+                            .children(|group| {
+                                group.item(0usize, "HTTP");
+                                group.item(2, "WebSocket");
+                                group.item(3, tr("From cURL"));
+                            })
+                    });
+                    if type_changed {
+                        self.new_item_error.clear();
+                    }
+                    let name = ui
+                        .field(tr("Request Name"))
+                        .when(!self.new_item_error.is_empty(), |field| {
+                            field.error(self.new_item_error.clone())
+                        })
+                        .children(|ui| {
+                            ui.text_input(&mut self.new_item_name)
+                                .placeholder(tr("Request Name"))
+                                .w_fill()
+                                .response()
+                        });
+                    if name.changed() {
+                        self.new_item_error.clear();
+                        if !self.new_item_filename_custom {
+                            self.new_item_filename = self.synced_file_name();
+                        }
+                    }
+                    if name.submitted() {
+                        create = true;
+                    }
+                    if self.new_item_focus {
+                        ui.focus(&name);
+                        self.new_item_focus = false;
+                    }
+                    if self.new_item_show_filename {
+                        let file = ui
+                            .field(tr("File Name (on filesystem)"))
+                            .children(|ui| {
+                                ui.text_input(&mut self.new_item_filename).w_fill().response()
+                            });
+                        if file.changed() {
+                            self.new_item_filename_custom = true;
+                            self.new_item_error.clear();
+                        }
+                    }
+                    let ws = self.new_item_kind == 2;
+                    let from_curl = self.new_item_kind == 3;
+                    if from_curl {
+                        // The pasted command replaces the URL row, as in the
+                        // official From cURL dialog.
+                        ui.field(tr("cURL Command")).children(|ui| {
+                            ui.text_input(&mut self.new_item_command)
+                                .placeholder("curl https://api.example.com/users")
+                                .multiline(6)
+                                .w_fill();
+                        });
+                    } else {
+                        let method = METHODS[self.new_item_method.min(METHODS.len() - 1)];
+                        ui.field(tr("URL")).children(|ui| {
+                            ui.row().w_fill().gap(6).items_center().children(|ui| {
+                                if !ws {
+                                    let (_, trigger) = ui
+                                        .row()
+                                        .px(8)
+                                        .h(28)
+                                        .gap(4)
+                                        .items_center()
+                                        .rounded(t.radius_sm)
+                                        .border(1, t.border)
+                                        .hover(|style| style.bg(t.muted))
+                                        .children_with_response(|ui| {
+                                            ui.text(method)
+                                                .mono()
+                                                .font_bold()
+                                                .text_color(method_color(&t, method));
+                                            ui.icon(IconName::ChevronDown)
+                                                .size(12)
+                                                .text_color(t.muted_foreground);
+                                        });
+                                    ui.dropdown_menu(&trigger).children(|ui| {
+                                        for (index, option) in METHODS.iter().enumerate() {
+                                            let marker = if index == self.new_item_method {
+                                                "✓  "
+                                            } else {
+                                                ""
+                                            };
+                                            if ui.menu_item(format_args!("{marker}{option}"))
+                                                .clicked()
+                                            {
+                                                self.new_item_method = index;
+                                            }
+                                        }
+                                    });
+                                }
+                                let url = ui
+                                    .text_input(&mut self.new_item_url)
+                                    .placeholder(tr("Request URL"))
+                                    .w_fill();
+                                if url.submitted() {
+                                    create = true;
+                                }
+                            });
+                        });
+                    }
+                    let (footer_create, footer_cancel) = self.new_item_footer(ui);
+                    create |= footer_create;
+                    cancel = footer_cancel;
+                });
+        }
         if cancel {
             ui.close_dialog("new-item");
         }

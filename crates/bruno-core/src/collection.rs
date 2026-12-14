@@ -584,14 +584,68 @@ fn unique_path(dir: &Path, stem: &str, extension: &str) -> PathBuf {
     candidate
 }
 
-pub fn create_request(dir: &Path, name: &str) -> Result<PathBuf> {
+/// The file or folder name of a new item: the one the dialog showed, when
+/// there is one, or the display name otherwise.
+fn file_stem_or_name(file_stem: Option<&str>, name: &str) -> String {
+    file_stem
+        .map(str::trim)
+        .filter(|stem| !stem.is_empty())
+        .map(sanitize_file_name)
+        .unwrap_or_else(|| sanitize_file_name(name))
+}
+
+/// Creates an HTTP request with the method, URL and, optionally, the file
+/// name the new-request dialog took, as the official app does.
+pub fn create_request_with(
+    dir: &Path,
+    name: &str,
+    method: &str,
+    url: &str,
+    file_stem: Option<&str>,
+) -> Result<PathBuf> {
     fs::create_dir_all(dir)?;
     let yaml = is_yaml_collection(dir)
         || find_collection_root(dir).is_some_and(|root| is_yaml_collection(&root));
-    let (stem, extension) = (sanitize_file_name(name), if yaml { "yml" } else { "bru" });
+    let stem = file_stem_or_name(file_stem, name);
+    let extension = if yaml { "yml" } else { "bru" };
     let path = unique_path(dir, &stem, extension);
-    let mut request = Request::new(name.trim(), "GET");
-    request.url = "https://jsonplaceholder.typicode.com/todos/1".to_string();
+    let mut request = Request::new(name.trim(), method);
+    request.url = url.trim().to_string();
+    request.seq = next_seq(dir);
+    save_request(&path, &request)?;
+    Ok(path)
+}
+
+pub fn create_request(dir: &Path, name: &str) -> Result<PathBuf> {
+    create_request_with(dir, name, "GET", "", None)
+}
+
+/// Creates a request from a pasted cURL command, as the official From cURL
+/// dialog does: the parsed method, URL, headers, body and auth go into the
+/// new file. Fails when the command holds no URL.
+pub fn create_request_from_curl(
+    dir: &Path,
+    name: &str,
+    command: &str,
+    file_stem: Option<&str>,
+) -> Result<PathBuf> {
+    let Some(parsed) = crate::curl::parse_curl(command) else {
+        bail!("the command is not a cURL request with a URL");
+    };
+    fs::create_dir_all(dir)?;
+    let yaml = is_yaml_collection(dir)
+        || find_collection_root(dir).is_some_and(|root| is_yaml_collection(&root));
+    let stem = file_stem_or_name(file_stem, name);
+    let extension = if yaml { "yml" } else { "bru" };
+    let path = unique_path(dir, &stem, extension);
+    let mut request = Request::new(name.trim(), &parsed.method);
+    request.url = parsed.url;
+    request.headers = parsed.headers;
+    request.body_kind = parsed.body_kind;
+    request.body_text = parsed.body_text;
+    request.body_form = parsed.body_form;
+    request.auth_mode = parsed.auth_mode;
+    request.auth_fields = parsed.auth_fields;
     request.seq = next_seq(dir);
     save_request(&path, &request)?;
     Ok(path)
@@ -599,21 +653,38 @@ pub fn create_request(dir: &Path, name: &str) -> Result<PathBuf> {
 
 /// Creates a WebSocket request file in the collection's format, with one
 /// empty starter message as the official new-request action does.
-pub fn create_websocket_request(dir: &Path, name: &str) -> Result<PathBuf> {
+pub fn create_websocket_request_with(
+    dir: &Path,
+    name: &str,
+    url: &str,
+    file_stem: Option<&str>,
+) -> Result<PathBuf> {
     fs::create_dir_all(dir)?;
     let yaml = is_yaml_collection(dir)
         || find_collection_root(dir).is_some_and(|root| is_yaml_collection(&root));
-    let (stem, extension) = (sanitize_file_name(name), if yaml { "yml" } else { "bru" });
+    let stem = file_stem_or_name(file_stem, name);
+    let extension = if yaml { "yml" } else { "bru" };
     let path = unique_path(dir, &stem, extension);
     let mut request = Request::new_websocket(name.trim());
+    request.url = url.trim().to_string();
     request.seq = next_seq(dir);
     request.ws_messages = vec![WsMessage::new("message 1", "")];
     save_request(&path, &request)?;
     Ok(path)
 }
 
-pub fn create_folder(dir: &Path, name: &str) -> Result<PathBuf> {
-    let stem = sanitize_file_name(name);
+pub fn create_websocket_request(dir: &Path, name: &str) -> Result<PathBuf> {
+    create_websocket_request_with(dir, name, "", None)
+}
+
+/// Creates a folder, whose directory may differ from the name shown in the
+/// sidebar, as the official new-folder dialog allows.
+pub fn create_folder_with(
+    dir: &Path,
+    name: &str,
+    directory_name: Option<&str>,
+) -> Result<PathBuf> {
+    let stem = file_stem_or_name(directory_name, name);
     let mut path = dir.join(&stem);
     let mut index = 2;
     while path.exists() {
@@ -630,6 +701,11 @@ pub fn create_folder(dir: &Path, name: &str) -> Result<PathBuf> {
     save_defaults(&folder_file(&path), &defaults, false)?;
     Ok(path)
 }
+
+pub fn create_folder(dir: &Path, name: &str) -> Result<PathBuf> {
+    create_folder_with(dir, name, None)
+}
+
 
 /// Creates a collection folder with bruno.json, collection.bru, an environment and a sample.
 pub fn create_collection(root: &Path, name: &str) -> Result<()> {
@@ -1161,6 +1237,82 @@ mod manage_tests {
         assert_eq!(sanitize_file_name("con.json"), "_con.json");
         assert_eq!(sanitize_file_name("COM1.request"), "_COM1.request");
         assert_eq!(sanitize_file_name("console"), "console");
+    }
+
+    #[test]
+    fn a_new_request_keeps_the_method_url_and_file_name_from_the_dialog() {
+        let root = temp_collection();
+        let path = create_request_with(
+            &root,
+            "Create order",
+            "post",
+            " https://api.example.com/orders ",
+            Some("create-order"),
+        )
+        .expect("create request");
+        assert_eq!(
+            path.file_name().and_then(|name| name.to_str()),
+            Some("create-order.bru")
+        );
+        let request = read_request(&path).expect("read");
+        assert_eq!(request.name, "Create order");
+        assert_eq!(request.method, "POST");
+        assert_eq!(request.url, "https://api.example.com/orders");
+
+        // Without a file name of its own the request is saved under its name.
+        let plain = create_request_with(&root, "Plain", "GET", "", None).expect("create plain");
+        assert_eq!(
+            plain.file_name().and_then(|name| name.to_str()),
+            Some("Plain.bru")
+        );
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn a_new_websocket_takes_the_url_and_file_name_from_the_dialog() {
+        let root = temp_collection();
+        let path =
+            create_websocket_request_with(&root, "Echo socket", "ws://localhost:8080/echo", None)
+                .expect("create websocket");
+        let request = read_request(&path).expect("read");
+        assert!(request.is_websocket());
+        assert_eq!(request.url, "ws://localhost:8080/echo");
+        assert_eq!(request.ws_messages.len(), 1);
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn a_new_folder_can_have_a_different_directory_name() {
+        let root = temp_collection();
+        let path = create_folder_with(&root, "Orders API", Some("orders-api")).expect("folder");
+        assert_eq!(path, root.join("orders-api"));
+        assert!(path.join("folder.bru").is_file());
+        let defaults = read_defaults(&path.join("folder.bru")).expect("read defaults");
+        assert_eq!(defaults.name, "Orders API");
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn a_pasted_curl_command_becomes_a_request_file() {
+        let root = temp_collection();
+        let path = create_request_from_curl(
+            &root,
+            "Create order",
+            "curl -X POST 'https://api.example.com/orders' \
+             -H 'Content-Type: application/json' -u cat:meow \
+             -d '{\"name\":\"cat\"}'",
+            None,
+        )
+        .expect("create from curl");
+        let request = read_request(&path).expect("read");
+        assert_eq!(request.method, "POST");
+        assert_eq!(request.url, "https://api.example.com/orders");
+        assert_eq!(request.auth_mode, AuthMode::Basic);
+        assert_eq!(request.body_kind, BodyKind::Json);
+        assert_eq!(request.headers.len(), 1);
+
+        assert!(create_request_from_curl(&root, "Broken", "curl -X POST", None).is_err());
+        fs::remove_dir_all(&root).ok();
     }
 
     #[test]
