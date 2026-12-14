@@ -24,7 +24,6 @@ pub struct CurlRequest {
 #[derive(Debug, Default)]
 struct Parts {
     data: String,
-    data_raw: bool,
     data_binary: bool,
     multipart: Vec<(String, String, bool)>,
     credentials: Option<(String, String)>,
@@ -69,7 +68,10 @@ pub fn parse_curl(command: &str) -> Option<CurlRequest> {
             }
             request.url.push_str(&token);
         } else if !request.url.is_empty() && query_fragment(&token) {
-            request.url.push('&');
+            // The piece the shell kept apart joins the query with the mark
+            // the URL lacks: `?` for the first pair, `&` afterwards.
+            let joiner = if request.url.contains('?') { '&' } else { '?' };
+            request.url.push(joiner);
             request.url.push_str(&token);
         }
     }
@@ -92,9 +94,7 @@ fn flag_action(
     match token {
         "-A" | "--user-agent" => Some(Some("user-agent")),
         "-H" | "--header" => Some(Some("header")),
-        "-d" | "--data" | "--data-ascii" | "--data-urlencode" => Some(Some("data")),
-        "--data-raw" => {
-            parts.data_raw = true;
+        "-d" | "--data" | "--data-ascii" | "--data-urlencode" | "--data-raw" => {
             Some(Some("data"))
         }
         "--data-binary" => {
@@ -269,18 +269,15 @@ fn dispatch_body(
     content_type: &Option<String>,
 ) {
     let kind = content_type.as_deref().unwrap_or("");
-    // A structured type keeps the payload as the body text.
-    if kind.contains("json") || kind.contains("xml") || kind.contains("graphql") {
-        if kind.contains("xml") {
-            request.body_kind = BodyKind::Xml;
-            request.body_text = data.to_string();
-        } else {
-            request.body_kind = BodyKind::Json;
-            request.body_text = pretty_json(data);
-        }
+    // NDJSON stays raw text, ahead of the JSON check, as the official
+    // importer reads it.
+    if kind.contains("application/x-ndjson") || kind.contains("application/ndjson") {
+        request.body_kind = BodyKind::Text;
+        request.body_text = data.to_string();
         return;
     }
-    // A binary upload of a file path sends the file itself.
+    // A binary upload of a file path sends the file itself, even when a
+    // structured Content-Type rides along.
     if parts.data_binary && data.starts_with('@') {
         let path = data[1..].to_string();
         let mut value = format!("@file({path})");
@@ -293,23 +290,46 @@ fn dispatch_body(
         request.body_form = vec![row];
         return;
     }
-    // Anything else reads as form fields: `a=1&b=2` becomes rows, a payload
-    // without an `=` becomes one nameless row, as the official importer does.
-    request.body_kind = BodyKind::FormUrlEncoded;
-    if parts.data_raw || !data.contains('=') {
-        request.body_form = vec![KeyValue::new(data.to_string(), "")];
+    // A JSON payload is prettified; XML and plain text stay verbatim.
+    if kind.contains("application/json") || kind.contains("+json") {
+        request.body_kind = BodyKind::Json;
+        request.body_text = pretty_json(data);
         return;
     }
-    request.body_form = data
-        .split('&')
-        .filter(|part| !part.is_empty())
-        .map(|part| match part.split_once('=') {
-            Some((name, value)) => {
-                KeyValue::new(percent_decode(name), percent_decode(value))
-            }
-            None => KeyValue::new(percent_decode(part), ""),
-        })
-        .collect();
+    if kind.contains("xml") {
+        request.body_kind = BodyKind::Xml;
+        request.body_text = data.to_string();
+        return;
+    }
+    if kind.contains("text/plain") {
+        request.body_kind = BodyKind::Text;
+        request.body_text = data.to_string();
+        return;
+    }
+    // Without a structured type the payload reads as form fields: `a=1&b=2`
+    // becomes rows, while `--data-binary` or a payload without an `=` stays
+    // one nameless row, as the official importer does.
+    if kind.is_empty() || kind.contains("x-www-form-urlencoded") {
+        request.body_kind = BodyKind::FormUrlEncoded;
+        if parts.data_binary || !data.contains('=') {
+            request.body_form = vec![KeyValue::new(data.to_string(), "")];
+            return;
+        }
+        request.body_form = data
+            .split('&')
+            .filter(|part| !part.is_empty())
+            .map(|part| match part.split_once('=') {
+                Some((name, value)) => {
+                    KeyValue::new(percent_decode(name), percent_decode(value))
+                }
+                None => KeyValue::new(percent_decode(part), ""),
+            })
+            .collect();
+        return;
+    }
+    // Any other typed payload keeps its text verbatim.
+    request.body_kind = BodyKind::Text;
+    request.body_text = data.to_string();
 }
 
 /// Prettifies a JSON payload, keeping the raw text when it does not parse.
@@ -355,11 +375,12 @@ fn query_fragment(token: &str) -> bool {
     }
 }
 
-/// Decodes `%XX` escapes and `+` as space, keeping bad escapes as they are.
+/// Decodes `%XX` escapes, keeping bad escapes and `+` as they are, the way
+/// the official importer's `query-string` parse does.
 fn percent_decode(text: &str) -> String {
     percent_encoding::percent_decode_str(text)
         .decode_utf8_lossy()
-        .replace('+', " ")
+        .into_owned()
 }
 
 /// Splits a command into tokens the way a shell would: whitespace between
@@ -417,15 +438,24 @@ fn tokenize(command: &str) -> Vec<String> {
                     }
                 }
             }
-            '\\' => match chars.next() {
-                // A continuation joins the lines without a space.
-                Some('\n') => {}
-                Some(escaped) => {
-                    started = true;
-                    token.push(escaped);
+            '\\' => {
+                let escaped = chars.next();
+                match escaped {
+                    // A continuation joins the lines without a space, over a
+                    // bare newline or a Windows `\r\n`.
+                    Some('\n') => {}
+                    Some('\r') => {
+                        if chars.peek() == Some(&'\n') {
+                            chars.next();
+                        }
+                    }
+                    Some(escaped) => {
+                        started = true;
+                        token.push(escaped);
+                    }
+                    None => {}
                 }
-                None => {}
-            },
+            }
             c if c.is_whitespace() => {
                 if started {
                     tokens.push(std::mem::take(&mut token));
@@ -625,6 +655,76 @@ mod tests {
     fn a_command_without_a_url_is_rejected() {
         assert!(parse_curl("").is_none());
         assert!(parse_curl("curl -X POST").is_none());
+    }
+
+    #[test]
+    fn a_windows_line_continuation_joins_the_tokens() {
+        let parsed = parse_curl(
+            "curl https://example.com \\\r\n  -X POST \\\r\n  -d 'a=1&b=%202'",
+        )
+        .expect("parse");
+        assert_eq!(parsed.method, "POST");
+        assert_eq!(parsed.body_kind, BodyKind::FormUrlEncoded);
+        assert_eq!(parsed.body_form[0].key, "a");
+        assert_eq!(parsed.body_form[0].value, "1");
+        assert_eq!(parsed.body_form[1].value, " 2");
+    }
+
+    #[test]
+    fn a_url_fragment_joins_with_the_mark_the_url_lacks() {
+        let bare = parse_curl("curl https://example.com/search 'q=cats'").expect("parse");
+        assert_eq!(bare.url, "https://example.com/search?q=cats");
+
+        let joined =
+            parse_curl("curl 'https://example.com/search?lang=en' 'q=cats'").expect("parse");
+        assert_eq!(joined.url, "https://example.com/search?lang=en&q=cats");
+    }
+
+    #[test]
+    fn a_form_plus_sign_stays_a_plus_sign() {
+        let parsed = parse_curl("curl -d 'q=a+b' https://example.com").expect("parse");
+        assert_eq!(parsed.body_form[0].value, "a+b");
+    }
+
+    #[test]
+    fn typed_payloads_keep_their_text() {
+        let ndjson = parse_curl(
+            "curl -H 'Content-Type: application/x-ndjson' -d '{\"a\":1}\n{\"a\":2}' https://example.com",
+        )
+        .expect("parse");
+        assert_eq!(ndjson.body_kind, BodyKind::Text);
+        assert_eq!(ndjson.body_text, "{\"a\":1}\n{\"a\":2}");
+
+        let plain = parse_curl(
+            "curl -H 'Content-Type: text/plain' -d 'just text' https://example.com",
+        )
+        .expect("parse");
+        assert_eq!(plain.body_kind, BodyKind::Text);
+        assert_eq!(plain.body_text, "just text");
+
+        let other = parse_curl(
+            "curl -H 'Content-Type: application/custom' -d 'payload' https://example.com",
+        )
+        .expect("parse");
+        assert_eq!(other.body_kind, BodyKind::Text);
+
+        let binary = parse_curl("curl --data-binary 'a=1&b=2' https://example.com").expect("parse");
+        assert_eq!(binary.body_kind, BodyKind::FormUrlEncoded);
+        assert_eq!(binary.body_form.len(), 1);
+        assert_eq!(binary.body_form[0].key, "a=1&b=2");
+    }
+
+    #[test]
+    fn a_binary_upload_wins_over_a_json_content_type() {
+        let parsed = parse_curl(
+            "curl --data-binary '@/tmp/a.json' -H 'Content-Type: application/json' https://example.com",
+        )
+        .expect("parse");
+        assert_eq!(parsed.body_kind, BodyKind::File);
+        assert_eq!(
+            parsed.body_form[0].value,
+            "@file(/tmp/a.json) @contentType(application/json)"
+        );
     }
 
     impl CurlRequest {

@@ -1193,9 +1193,11 @@ impl BrunoApp {
                 .children(|ui| {
                     let name = ui
                         .field(tr("Folder Name"))
-                        .when(!self.new_item_error.is_empty(), |field| {
-                            field.error(self.new_item_error.clone())
-                        })
+                        .when(
+                            !self.new_item_error.is_empty()
+                                && self.new_item_error_field == FIELD_NAME,
+                            |field| field.error(self.new_item_error.clone()),
+                        )
                         .children(|ui| {
                             ui.text_input(&mut self.new_item_name)
                                 .placeholder(tr("Folder Name"))
@@ -1203,7 +1205,9 @@ impl BrunoApp {
                                 .response()
                         });
                     if name.changed() {
-                        self.new_item_error.clear();
+                        if self.new_item_error_field == FIELD_NAME {
+                            self.new_item_error.clear();
+                        }
                         if !self.new_item_filename_custom {
                             self.new_item_filename = self.synced_file_name();
                         }
@@ -1218,12 +1222,19 @@ impl BrunoApp {
                     if self.new_item_show_filename {
                         let directory = ui
                             .field(tr("Folder Name (on filesystem)"))
+                            .when(
+                                !self.new_item_error.is_empty()
+                                    && self.new_item_error_field == FIELD_FILE_NAME,
+                                |field| field.error(self.new_item_error.clone()),
+                            )
                             .children(|ui| {
                                 ui.text_input(&mut self.new_item_filename).w_fill().response()
                             });
                         if directory.changed() {
                             self.new_item_filename_custom = true;
-                            self.new_item_error.clear();
+                            if self.new_item_error_field == FIELD_FILE_NAME {
+                                self.new_item_error.clear();
+                            }
                         }
                     }
                     let (footer_create, footer_cancel) = self.new_item_footer(ui);
@@ -1249,9 +1260,11 @@ impl BrunoApp {
                     }
                     let name = ui
                         .field(tr("Request Name"))
-                        .when(!self.new_item_error.is_empty(), |field| {
-                            field.error(self.new_item_error.clone())
-                        })
+                        .when(
+                            !self.new_item_error.is_empty()
+                                && self.new_item_error_field == FIELD_NAME,
+                            |field| field.error(self.new_item_error.clone()),
+                        )
                         .children(|ui| {
                             ui.text_input(&mut self.new_item_name)
                                 .placeholder(tr("Request Name"))
@@ -1259,7 +1272,9 @@ impl BrunoApp {
                                 .response()
                         });
                     if name.changed() {
-                        self.new_item_error.clear();
+                        if self.new_item_error_field == FIELD_NAME {
+                            self.new_item_error.clear();
+                        }
                         if !self.new_item_filename_custom {
                             self.new_item_filename = self.synced_file_name();
                         }
@@ -1274,12 +1289,19 @@ impl BrunoApp {
                     if self.new_item_show_filename {
                         let file = ui
                             .field(tr("File Name (on filesystem)"))
+                            .when(
+                                !self.new_item_error.is_empty()
+                                    && self.new_item_error_field == FIELD_FILE_NAME,
+                                |field| field.error(self.new_item_error.clone()),
+                            )
                             .children(|ui| {
                                 ui.text_input(&mut self.new_item_filename).w_fill().response()
                             });
                         if file.changed() {
                             self.new_item_filename_custom = true;
-                            self.new_item_error.clear();
+                            if self.new_item_error_field == FIELD_FILE_NAME {
+                                self.new_item_error.clear();
+                            }
                         }
                     }
                     let ws = self.new_item_kind == 2;
@@ -1287,12 +1309,23 @@ impl BrunoApp {
                     if from_curl {
                         // The pasted command replaces the URL row, as in the
                         // official From cURL dialog.
-                        ui.field(tr("cURL Command")).children(|ui| {
-                            ui.text_input(&mut self.new_item_command)
-                                .placeholder("curl https://api.example.com/users")
-                                .multiline(6)
-                                .w_fill();
-                        });
+                        let command = ui
+                            .field(tr("cURL Command"))
+                            .when(
+                                !self.new_item_error.is_empty()
+                                    && self.new_item_error_field == FIELD_COMMAND,
+                                |field| field.error(self.new_item_error.clone()),
+                            )
+                            .children(|ui| {
+                                ui.text_input(&mut self.new_item_command)
+                                    .placeholder("curl https://api.example.com/users")
+                                    .multiline(6)
+                                    .w_fill()
+                                    .response()
+                            });
+                        if command.changed() && self.new_item_error_field == FIELD_COMMAND {
+                            self.new_item_error.clear();
+                        }
                     } else {
                         let method = METHODS[self.new_item_method.min(METHODS.len() - 1)];
                         ui.field(tr("URL")).children(|ui| {
@@ -1334,7 +1367,17 @@ impl BrunoApp {
                                 let url = ui
                                     .text_input(&mut self.new_item_url)
                                     .placeholder(tr("Request URL"))
-                                    .w_fill();
+                                    .w_fill()
+                                    .response();
+                                // A pasted cURL command switches the dialog to
+                                // the From cURL type, as the official one does.
+                                if url.pasted()
+                                    && self.new_item_url.trim_start().starts_with("curl")
+                                {
+                                    self.new_item_command = std::mem::take(&mut self.new_item_url);
+                                    self.new_item_kind = 3;
+                                    self.new_item_error.clear();
+                                }
                                 if url.submitted() {
                                     create = true;
                                 }

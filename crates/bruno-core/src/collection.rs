@@ -351,19 +351,16 @@ pub fn save_environment(env: &Environment) -> Result<()> {
 }
 
 /// Creates an empty environment file named `name` in `<root>/environments`.
+/// The file takes the sanitized name, the way an imported one does; the
+/// display name inside stays as typed.
 pub fn create_environment(root: &Path, name: &str) -> Result<PathBuf> {
     let name = name.trim();
     ensure!(!name.is_empty(), "the environment name is empty");
-    ensure!(
-        !name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
-            && name != "."
-            && name != "..",
-        "the environment name contains invalid characters"
-    );
+    let stem = sanitize_file_name(name);
     let dir = root.join("environments");
     fs::create_dir_all(&dir)?;
     let extension = if is_yaml_collection(root) { "yml" } else { "bru" };
-    let path = dir.join(format!("{name}.{extension}"));
+    let path = dir.join(format!("{stem}.{extension}"));
     ensure!(!path.exists(), "an environment named {name} already exists");
     let env = Environment {
         name: name.to_string(),
@@ -418,16 +415,12 @@ pub fn save_imported_environment(
     Ok(path)
 }
 
-/// Renames an environment: the name inside the file and the file itself.
+/// Renames an environment: the name inside the file and the file itself,
+/// the file taking the sanitized stem the way creating one does.
 pub fn rename_environment(path: &Path, new_name: &str) -> Result<PathBuf> {
     let new_name = new_name.trim();
     ensure!(!new_name.is_empty(), "the environment name is empty");
-    ensure!(
-        !new_name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
-            && new_name != "."
-            && new_name != "..",
-        "the environment name contains invalid characters"
-    );
+    let stem = sanitize_file_name(new_name);
     let text = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     let mut env = if is_yaml_path(path) {
         opencollection::parse_environment(new_name, &text)
@@ -438,7 +431,7 @@ pub fn rename_environment(path: &Path, new_name: &str) -> Result<PathBuf> {
         .extension()
         .and_then(|ext| ext.to_str())
         .unwrap_or("bru");
-    let new_path = path.with_file_name(format!("{new_name}.{extension}"));
+    let new_path = path.with_file_name(format!("{stem}.{extension}"));
     ensure!(
         !new_path.exists(),
         "an environment named {new_name} already exists"
@@ -594,6 +587,18 @@ fn file_stem_or_name(file_stem: Option<&str>, name: &str) -> String {
         .unwrap_or_else(|| sanitize_file_name(name))
 }
 
+/// The names a request file or folder directory must not take: a stem of
+/// `collection` or `folder` would be read back as the collection's or a
+/// folder's own settings file. The dialog rejects them in place; this is
+/// the same guard under the create paths the importers call.
+fn ensure_not_reserved(stem: &str) -> Result<()> {
+    ensure!(
+        !stem.eq_ignore_ascii_case("collection") && !stem.eq_ignore_ascii_case("folder"),
+        "the file names \"collection\" and \"folder\" are reserved"
+    );
+    Ok(())
+}
+
 /// Creates an HTTP request with the method, URL and, optionally, the file
 /// name the new-request dialog took, as the official app does.
 pub fn create_request_with(
@@ -607,6 +612,7 @@ pub fn create_request_with(
     let yaml = is_yaml_collection(dir)
         || find_collection_root(dir).is_some_and(|root| is_yaml_collection(&root));
     let stem = file_stem_or_name(file_stem, name);
+    ensure_not_reserved(&stem)?;
     let extension = if yaml { "yml" } else { "bru" };
     let path = unique_path(dir, &stem, extension);
     let mut request = Request::new(name.trim(), method);
@@ -636,6 +642,7 @@ pub fn create_request_from_curl(
     let yaml = is_yaml_collection(dir)
         || find_collection_root(dir).is_some_and(|root| is_yaml_collection(&root));
     let stem = file_stem_or_name(file_stem, name);
+    ensure_not_reserved(&stem)?;
     let extension = if yaml { "yml" } else { "bru" };
     let path = unique_path(dir, &stem, extension);
     let mut request = Request::new(name.trim(), &parsed.method);
@@ -663,6 +670,7 @@ pub fn create_websocket_request_with(
     let yaml = is_yaml_collection(dir)
         || find_collection_root(dir).is_some_and(|root| is_yaml_collection(&root));
     let stem = file_stem_or_name(file_stem, name);
+    ensure_not_reserved(&stem)?;
     let extension = if yaml { "yml" } else { "bru" };
     let path = unique_path(dir, &stem, extension);
     let mut request = Request::new_websocket(name.trim());
@@ -685,6 +693,7 @@ pub fn create_folder_with(
     directory_name: Option<&str>,
 ) -> Result<PathBuf> {
     let stem = file_stem_or_name(directory_name, name);
+    ensure_not_reserved(&stem)?;
     let mut path = dir.join(&stem);
     let mut index = 2;
     while path.exists() {
@@ -1289,6 +1298,35 @@ mod manage_tests {
         assert!(path.join("folder.bru").is_file());
         let defaults = read_defaults(&path.join("folder.bru")).expect("read defaults");
         assert_eq!(defaults.name, "Orders API");
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn the_create_paths_refuse_the_reserved_names() {
+        let root = temp_collection();
+        assert!(create_request_with(&root, "collection", "GET", "", None).is_err());
+        assert!(create_request_with(&root, "FOLDER", "GET", "", None).is_err());
+        // A display name of its own does not rescue a reserved file name.
+        assert!(create_request_with(&root, "Keep", "GET", "", Some("folder")).is_err());
+        assert!(create_websocket_request_with(&root, "folder", "ws://localhost", None).is_err());
+        assert!(create_folder_with(&root, "Collection", None).is_err());
+        assert!(create_request_from_curl(&root, "folder", "curl https://example.com", None).is_err());
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn an_environment_file_takes_the_sanitized_name() {
+        let root = temp_collection();
+        let path = create_environment(&root, "Staging?").expect("create environment");
+        assert_eq!(
+            path.file_name().and_then(|name| name.to_str()),
+            Some("Staging-.bru")
+        );
+        let renamed = rename_environment(&path, "prod/backup").expect("rename environment");
+        assert_eq!(
+            renamed.file_name().and_then(|name| name.to_str()),
+            Some("prod-backup.bru")
+        );
         fs::remove_dir_all(&root).ok();
     }
 

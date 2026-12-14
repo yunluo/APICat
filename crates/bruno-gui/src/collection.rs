@@ -209,6 +209,7 @@ impl BrunoApp {
         self.new_item_filename_custom = false;
         self.new_item_show_filename = false;
         self.new_item_error.clear();
+        self.new_item_error_field = FIELD_NAME;
         self.new_item_focus = true;
     }
 
@@ -247,15 +248,18 @@ impl BrunoApp {
     pub(crate) fn create_new_item(&mut self) -> bool {
         let name = self.new_item_name.trim().to_string();
         if name.is_empty() {
+            self.new_item_error_field = FIELD_NAME;
             self.new_item_error = tr("Name is required").to_string();
             return false;
         }
         // A request saved as collection.bru or folder.bru would be read as
-        // the collection's or folder's own settings file.
+        // the collection's or folder's own settings file; the create paths
+        // refuse the same names for the importers' sake.
         if matches!(
             self.new_item_filename.trim().to_ascii_lowercase().as_str(),
             "collection" | "folder"
         ) {
+            self.new_item_error_field = FIELD_FILE_NAME;
             self.new_item_error =
                 tr("The file names \"collection\" and \"folder\" are reserved").to_string();
             return false;
@@ -273,21 +277,24 @@ impl BrunoApp {
             ),
             3 => {
                 if self.new_item_command.trim().is_empty() {
+                    self.new_item_error_field = FIELD_COMMAND;
                     self.new_item_error = tr("Paste a cURL command").to_string();
                     return false;
                 }
-                match create_request_from_curl(
+                // A command without a URL is a parsing problem the dialog
+                // can fix; the errors past it are file system problems the
+                // status bar reports.
+                if parse_curl(&self.new_item_command).is_none() {
+                    self.new_item_error_field = FIELD_COMMAND;
+                    self.new_item_error = tr("Invalid cURL command").to_string();
+                    return false;
+                }
+                create_request_from_curl(
                     &self.new_item_parent,
                     &name,
                     &self.new_item_command,
                     file_stem,
-                ) {
-                    Ok(path) => Ok(path),
-                    Err(_) => {
-                        self.new_item_error = tr("Invalid cURL command").to_string();
-                        return false;
-                    }
-                }
+                )
             }
             _ => create_request_with(
                 &self.new_item_parent,

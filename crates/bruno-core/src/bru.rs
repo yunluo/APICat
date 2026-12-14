@@ -109,6 +109,13 @@ pub fn parse_doc(text: &str) -> BruDoc {
             i += 1;
             continue;
         }
+        // A section header only stands at column zero. An indented line is
+        // content of the section above it, so a body line such as
+        // `  body:json {` can never come back as a section of its own.
+        if line.starts_with([' ', '\t']) {
+            i += 1;
+            continue;
+        }
         let Some((name, brace)) = header(line) else {
             i += 1;
             continue;
@@ -116,7 +123,7 @@ pub fn parse_doc(text: &str) -> BruDoc {
         i += 1;
         if brace {
             let start = i;
-            while i < lines.len() && lines[i].trim_end() != "}" {
+            while i < lines.len() && !closes_block(lines[i], "}") {
                 i += 1;
             }
             let body = &lines[start..i.min(lines.len())];
@@ -141,7 +148,7 @@ pub fn parse_doc(text: &str) -> BruDoc {
             doc.sections.push(section);
         } else {
             let start = i;
-            while i < lines.len() && lines[i].trim_end() != "]" {
+            while i < lines.len() && !closes_block(lines[i], "]") {
                 i += 1;
             }
             let body = &lines[start..i.min(lines.len())];
@@ -274,7 +281,7 @@ fn parse_entries(lines: &[&str]) -> Vec<BruEntry> {
             if i < lines.len() {
                 trailing = lines[i].trim_start()[3..].trim();
             }
-            value = dedent(&body);
+            value = unescape_multiline_description(&dedent(&body));
             if !trailing.is_empty() {
                 value = format!("{value} {trailing}");
             }
@@ -303,6 +310,13 @@ fn closes_multiline(line: &str) -> bool {
     line.trim_start()
         .strip_prefix("'''")
         .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+}
+
+/// Whether a line closes a top-level block: the marker stands at column zero
+/// with at most trailing whitespace after it, the way the writers emit it.
+/// An indented marker belongs to the block above it.
+fn closes_block(line: &str, marker: &str) -> bool {
+    !line.starts_with([' ', '\t']) && line.trim_end() == marker
 }
 
 /// Marks the rows of a `body:multipart-form` or `body:file` block the way the
@@ -1548,7 +1562,10 @@ fn format_entry_line(entry: &KeyValue) -> String {
     out.push_str(": ");
     if entry.value.contains('\n') {
         out.push_str("'''\n");
-        for line in entry.value.lines() {
+        // A value carrying its own triple quotes is escaped, the way
+        // descriptions are, so it cannot close the block early.
+        let escaped = escape_multiline_description(&entry.value);
+        for line in escaped.lines() {
             out.push_str("    ");
             out.push_str(line);
             out.push('\n');
@@ -1825,6 +1842,38 @@ tests {
         assert_eq!(again.auth_mode, req.auth_mode);
         assert_eq!(again.query.len(), req.query.len());
         assert_eq!(again.tests.trim(), req.tests.trim());
+    }
+
+    #[test]
+    fn an_indented_line_never_opens_a_top_level_section() {
+        // A crafted body line that looks like a section header stays body
+        // text: it must not come back as a section of its own on reload.
+        let input = concat!(
+            "meta {\n  name: Hooked\n  type: http\n}\n\n",
+            "script:pre-request {\n  body:json {\n    injected\n  }\n}\n",
+        );
+        let doc = parse_doc(input);
+        assert!(doc.section("body:json").is_none());
+        let req = parse_request(input);
+        assert!(req.script_pre.contains("body:json {"), "{:?}", req.script_pre);
+        let again = parse_request(&write_request(&req));
+        assert_eq!(again.script_pre, req.script_pre);
+    }
+
+    #[test]
+    fn a_multiline_value_escapes_its_triple_quotes() {
+        let input = concat!(
+            "meta {\n  name: Quotes\n  type: http\n}\n\n",
+            "headers {\n  note: '''\n    a\n    b\n  '''\n}\n",
+        );
+        let mut req = parse_request(input);
+        req.headers[0].value = "a\n''' quoted '''\nb".to_string();
+        let text = write_request(&req);
+        // The inner quotes are escaped, so the block does not close early.
+        assert!(text.contains("    \\'\\'\\' quoted \\'\\'\\'\n"), "{text}");
+        let again = parse_request(&text);
+        assert_eq!(again.headers[0].value, "a\n''' quoted '''\nb");
+        assert_eq!(again.headers.len(), 1);
     }
 
     #[test]

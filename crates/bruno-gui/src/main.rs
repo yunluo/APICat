@@ -21,6 +21,7 @@ use bruno_core::collection::{
     save_collection_config, save_defaults, save_environment, save_request, InsertPosition,
 };
 use bruno_core::cookies;
+use bruno_core::curl::parse_curl;
 use bruno_core::docs::{
     collection_markdown_with, export_status, exportable_requests, folder_export_collection,
     request_export_collection, request_markdown, request_markdown_with, swagger_html,
@@ -72,6 +73,12 @@ use cpui::{
     Shortcut, Theme, Ui, Waker,
 };
 use i18n::tr;
+
+/// Which field a new-item dialog error belongs to, so it shows and clears
+/// with the input it is about.
+const FIELD_NAME: usize = 0;
+const FIELD_FILE_NAME: usize = 1;
+const FIELD_COMMAND: usize = 2;
 
 const METHODS: [&str; 8] = [
     "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE",
@@ -501,8 +508,10 @@ struct BrunoApp {
     new_item_filename: String,
     new_item_filename_custom: bool,
     new_item_show_filename: bool,
-    /// A validation problem to show under the name field.
+    /// A validation problem to show under the field `new_item_error_field`
+    /// names, cleared as soon as that input changes again.
     new_item_error: String,
+    new_item_error_field: usize,
     /// Focuses the name input on the first frame the dialog is shown.
     new_item_focus: bool,
     new_collection_name: String,
@@ -693,6 +702,7 @@ impl BrunoApp {
             new_item_filename_custom: false,
             new_item_show_filename: false,
             new_item_error: String::new(),
+            new_item_error_field: FIELD_NAME,
             new_item_focus: false,
             new_collection_name: "My API".to_string(),
             new_collection_parent: std::env::current_dir()
