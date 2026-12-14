@@ -22,8 +22,9 @@ use bruno_core::collection::{
 };
 use bruno_core::cookies;
 use bruno_core::docs::{
-    collection_markdown, export_status, exportable_requests, folder_export_collection,
-    request_export_collection, request_markdown, swagger_html,
+    collection_markdown_with, export_status, exportable_requests, folder_export_collection,
+    request_export_collection, request_markdown, request_markdown_with, swagger_html,
+    with_environment, ExportContext,
 };
 use bruno_core::git;
 use bruno_core::insomnia::import_insomnia;
@@ -1267,11 +1268,12 @@ impl App for BrunoApp {
         // over the window below.
         if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("export-docs") {
             if let Some(path) = paths.first() {
-                if let Some(collection) = &self.collection {
-                    let markdown = collection_markdown(collection);
+                if let Some(collection) = self.export_collection() {
+                    let context = ExportContext::of_collection(&collection);
+                    let markdown = collection_markdown_with(&collection, &context);
                     match std::fs::write(path, markdown) {
                         Ok(()) => self.set_status(
-                            export_status(exportable_requests(collection), path),
+                            export_status(exportable_requests(&collection), path),
                             false,
                         ),
                         Err(error) => {
@@ -1283,11 +1285,11 @@ impl App for BrunoApp {
         }
         if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("export-docs-html") {
             if let Some(path) = paths.first() {
-                if let Some(collection) = &self.collection {
-                    let html = swagger_html(collection);
+                if let Some(collection) = self.export_collection() {
+                    let html = swagger_html(&collection);
                     match std::fs::write(path, html) {
                         Ok(()) => self.set_status(
-                            export_status(exportable_requests(collection), path),
+                            export_status(exportable_requests(&collection), path),
                             false,
                         ),
                         Err(error) => self.set_status(

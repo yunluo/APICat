@@ -9,8 +9,9 @@
 //! folder-level and single-request exports render through a synthesized
 //! collection, so all entries share one implementation.
 
-use crate::model::{BodyKind, Collection, Item, ItemKind, KeyValue, Request};
+use crate::model::{AuthMode, BodyKind, Collection, Item, ItemKind, KeyValue, Request};
 use crate::openapi::{export_openapi_value, inferred_type};
+use std::collections::HashMap;
 
 // The swagger-ui-dist 5.36.0 build output, vendored under
 // assets/swagger-ui/ (its README names the source tarball and the upgrade
@@ -106,10 +107,154 @@ pub fn export_status(count: usize, path: &std::path::Path) -> String {
     format!("Exported {count} {noun} to {}", path.display())
 }
 
+/// What the exports need beyond the request itself: the variables the URLs
+/// interpolate, and the base URL the collection is served from.
+#[derive(Clone, Default)]
+pub struct ExportContext {
+    /// The variable values the exports interpolate into URLs and bodies.
+    pub vars: HashMap<String, String>,
+    /// The origin every request of the collection shares, if any.
+    pub base_url: Option<String>,
+}
+
+impl ExportContext {
+    /// The context of a collection on its own: its collection-level
+    /// variables and the origin of its requests.
+    pub fn of_collection(collection: &Collection) -> Self {
+        let mut vars = crate::vars::Vars::new();
+        for row in &collection.defaults.vars_pre {
+            if row.enabled && !row.key.trim().is_empty() {
+                vars.insert(row.key.clone(), row.value.clone());
+            }
+        }
+        let base_url = base_url_of(collection, &vars);
+        Self {
+            vars: vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+            base_url,
+        }
+    }
+
+    /// The context with the values of one more scope added on top, as the
+    /// official spec builder does: the later scope wins.
+    pub fn with_vars(mut self, rows: &[KeyValue]) -> Self {
+        for row in rows {
+            if row.enabled && !row.key.trim().is_empty() {
+                self.vars.insert(row.key.clone(), row.value.clone());
+            }
+        }
+        self
+    }
+
+    /// The values as the interpolator takes them.
+    pub fn vars(&self) -> crate::vars::Vars {
+        let mut vars = crate::vars::Vars::new();
+        for (key, value) in &self.vars {
+            vars.insert(key.clone(), value.clone());
+        }
+        vars
+    }
+}
+
+/// A copy of the collection whose collection-level variables carry the
+/// values of the named environment, as the official spec builder does: the
+/// environment wins over the collection, and a secret keeps its placeholder
+/// because its value is not on disk.
+pub fn with_environment(collection: &Collection, environment: Option<&str>) -> Collection {
+    let Some(name) = environment else {
+        return collection.clone();
+    };
+    let Some(env) = collection.environment(name) else {
+        return collection.clone();
+    };
+    let secrets: Vec<String> = env
+        .secrets
+        .iter()
+        .filter(|secret| secret.enabled)
+        .map(|secret| secret.name.trim().to_string())
+        .filter(|name| !name.is_empty())
+        .collect();
+    let mut defaults = collection.defaults.clone();
+    // A secret wins at runtime, so the plain value of the same name goes.
+    defaults.vars_pre.retain(|row| {
+        !secrets.iter().any(|secret| secret == row.key.trim())
+    });
+    for row in &env.vars {
+        if !row.enabled || row.key.trim().is_empty() {
+            continue;
+        }
+        if secrets.iter().any(|secret| secret == row.key.trim()) {
+            continue;
+        }
+        // The environment wins over the collection, so a variable of the
+        // same name takes its place instead of joining it.
+        match defaults
+            .vars_pre
+            .iter_mut()
+            .find(|existing| existing.key == row.key)
+        {
+            Some(existing) => existing.value = row.value.clone(),
+            None => defaults.vars_pre.push(row.clone()),
+        }
+    }
+    Collection {
+        defaults,
+        ..collection.clone()
+    }
+}
+
+/// The origin the collection's requests share, if they share one: the
+/// origin most of the requests point at names the base URL. The URLs are
+/// read with their variables resolved, so a `{{host}}/todos` request counts
+/// for the host the environment names.
+fn base_url_of(collection: &Collection, vars: &crate::vars::Vars) -> Option<String> {
+    fn origins(items: &[Item], vars: &crate::vars::Vars, out: &mut Vec<String>) {
+        for item in items {
+            if item.name.starts_with('.') {
+                continue;
+            }
+            if item.kind == ItemKind::Folder {
+                origins(&item.children, vars, out);
+                continue;
+            }
+            let Some(request) = &item.request else {
+                continue;
+            };
+            let url = crate::vars::interpolate(request.url.trim(), vars);
+            let Some(rest) = url.strip_prefix("http://").or_else(|| url.strip_prefix("https://"))
+            else {
+                continue;
+            };
+            let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+            let scheme = if url.starts_with("https://") { "https" } else { "http" };
+            out.push(format!("{scheme}://{}", &rest[..end]));
+        }
+    }
+    let mut found: Vec<String> = Vec::new();
+    origins(&collection.items, vars, &mut found);
+    let mut best: Option<(String, usize)> = None;
+    for origin in &found {
+        let count = found.iter().filter(|other| *other == origin).count();
+        let better = match &best {
+            Some((_, best_count)) => count > *best_count,
+            None => true,
+        };
+        if better {
+            best = Some((origin.clone(), count));
+        }
+    }
+    best.map(|(origin, _)| origin)
+}
+
 /// Renders the collection's docs as one Markdown document: the collection is
 /// the top heading, folders nest below it and every request contributes its
 /// parameter tables, body and saved responses.
 pub fn collection_markdown(collection: &Collection) -> String {
+    collection_markdown_with(collection, &ExportContext::of_collection(collection))
+}
+
+/// The collection's Markdown with the variables and base URL the caller
+/// resolved, so the URLs and the cURL examples read as they are served.
+pub fn collection_markdown_with(collection: &Collection, context: &ExportContext) -> String {
     let name = collection.name().trim();
     let mut sections = Vec::new();
     let mut title = format!("# {}", if name.is_empty() { "Collection" } else { name });
@@ -118,14 +263,31 @@ pub fn collection_markdown(collection: &Collection) -> String {
         title.push_str("\n\n");
         title.push_str(docs);
     }
+    if let Some(base_url) = &context.base_url {
+        title.push_str(&format!("\n\nBase URL: `{base_url}`"));
+    }
     sections.push(title);
+    let inherited = (
+        collection.defaults.auth_mode,
+        collection.defaults.auth_fields.clone(),
+    );
     for item in &collection.items {
-        write_item(item, 2, &mut sections);
+        write_item(item, 2, &mut sections, context, &inherited);
     }
     format!("{}\n", sections.join("\n\n"))
 }
 
-fn write_item(item: &Item, level: usize, sections: &mut Vec<String>) {
+/// The authentication a request inherits: the mode and its fields, taken
+/// from the nearest folder or collection that sets them.
+type InheritedAuth = (AuthMode, Vec<KeyValue>);
+
+fn write_item(
+    item: &Item,
+    level: usize,
+    sections: &mut Vec<String>,
+    context: &ExportContext,
+    inherited: &InheritedAuth,
+) {
     // Housekeeping folders such as `.bruno` are not part of the API docs.
     if item.name.starts_with('.') {
         return;
@@ -138,8 +300,15 @@ fn write_item(item: &Item, level: usize, sections: &mut Vec<String>) {
             section.push_str(docs);
         }
         sections.push(section);
+        // The folder's own authentication replaces the inherited one; an
+        // inheriting folder passes it on.
+        let folder_auth = if item.defaults.auth_mode == AuthMode::Inherit {
+            inherited.clone()
+        } else {
+            (item.defaults.auth_mode, item.defaults.auth_fields.clone())
+        };
         for child in &item.children {
-            write_item(child, level + 1, sections);
+            write_item(child, level + 1, sections, context, &folder_auth);
         }
         return;
     }
@@ -151,9 +320,14 @@ fn write_item(item: &Item, level: usize, sections: &mut Vec<String>) {
     } else {
         item.name.trim()
     };
+    let auth = if request.auth_mode == AuthMode::Inherit {
+        inherited.clone()
+    } else {
+        (request.auth_mode, request.auth_fields.clone())
+    };
     // The saved messages belong to the socket's own export; the collection
     // file describes the HTTP API only.
-    sections.push(request_section(title, request, level, false));
+    sections.push(request_section(title, request, level, false, context, &auth));
 }
 
 fn heading(level: usize) -> String {
@@ -164,16 +338,34 @@ fn heading(level: usize) -> String {
 /// and URL, its docs, the parameter tables, the body, the saved responses
 /// and the saved socket messages.
 pub fn request_markdown(title: &str, request: &Request) -> String {
+    request_markdown_with(title, request, &ExportContext::default())
+}
+
+/// The request's Markdown with the variables and base URL the caller
+/// resolved, so the URLs and the cURL examples read as they are served.
+pub fn request_markdown_with(
+    title: &str,
+    request: &Request,
+    context: &ExportContext,
+) -> String {
+    let auth = (request.auth_mode, request.auth_fields.clone());
     format!(
         "{}\n",
-        request_section(title, request, 1, true)
+        request_section(title, request, 1, true, context, &auth)
     )
 }
 
 /// One request's Markdown at `level`: its headings run from there, so the
 /// same section serves the standalone export and a nested spot in the
 /// collection file.
-fn request_section(title: &str, request: &Request, level: usize, messages: bool) -> String {
+fn request_section(
+    title: &str,
+    request: &Request,
+    level: usize,
+    messages: bool,
+    context: &ExportContext,
+    auth: &InheritedAuth,
+) -> String {
     let mut sections = Vec::new();
     let mut head = format!(
         "{} {}",
@@ -195,20 +387,26 @@ fn request_section(title: &str, request: &Request, level: usize, messages: bool)
     }
     sections.push(head);
     let level = level + 1;
-    if let Some(table) = params_markdown("Query parameters", &request.query, level) {
+    if let Some(table) = params_markdown("Query parameters", &request.query, level, false) {
         sections.push(table);
     }
-    if let Some(table) = params_markdown("Path parameters", &request.path_params, level) {
+    if let Some(table) = params_markdown("Path parameters", &request.path_params, level, true) {
         sections.push(table);
     }
-    if let Some(table) = params_markdown("Headers", &request.headers, level) {
+    if let Some(table) = params_markdown("Headers", &request.headers, level, false) {
         sections.push(table);
+    }
+    if let Some(auth) = auth_markdown(auth, level) {
+        sections.push(auth);
     }
     if let Some(body) = body_markdown(request, level) {
         sections.push(body);
     }
     if let Some(responses) = responses_markdown(request, level) {
         sections.push(responses);
+    }
+    if let Some(curl) = curl_markdown(request, level, context) {
+        sections.push(curl);
     }
     if messages {
         if let Some(list) = ws_messages_markdown(request, level) {
@@ -219,26 +417,148 @@ fn request_section(title: &str, request: &Request, level: usize, messages: bool)
 }
 
 /// A `## title` table of the enabled rows with an inferred type per row, or
-/// `None` when there is none.
-fn params_markdown(title: &str, rows: &[KeyValue], level: usize) -> Option<String> {
+/// `None` when there is none. A path parameter is required by the contract;
+/// the others are optional.
+fn params_markdown(
+    title: &str,
+    rows: &[KeyValue],
+    level: usize,
+    required: bool,
+) -> Option<String> {
     let rows: Vec<&KeyValue> = enabled_rows(rows);
     if rows.is_empty() {
         return None;
     }
     let mut table = format!(
-        "{} {title}\n\n| Name | Type | Example | Description |\n| --- | --- | --- | --- |\n",
+        "{} {title}\n\n| Name | Type | Required | Example | Description |\n| --- | --- | --- | --- | --- |\n",
         heading(level)
     );
     for row in rows {
         table.push_str(&format!(
-            "| {} | {} | {} | {} |\n",
+            "| {} | {} | {} | {} | {} |\n",
             md_cell(&row.key),
             inferred_type(&row.value),
+            if required { "yes" } else { "no" },
             md_cell(&row.value),
             md_cell(row.description.as_deref().unwrap_or("")),
         ));
     }
     Some(table.trim_end().to_string())
+}
+
+/// The `## Authentication` section: the mode and the fields it uses. A
+/// secret's value is masked: the documentation travels to people.
+fn auth_markdown(auth: &InheritedAuth, level: usize) -> Option<String> {
+    let (mode, fields) = auth;
+    match mode {
+        // Nothing to say: the request asks for no authentication.
+        AuthMode::None | AuthMode::Inherit => None,
+        mode => {
+            let rows = auth_fields_of(mode, fields);
+            if rows.is_empty() {
+                return Some(format!(
+                    "{} Authentication\n\n{}",
+                    heading(level),
+                    mode.label()
+                ));
+            }
+            let mut section = format!(
+                "{} Authentication\n\n{}\n\n| Name | Value |\n| --- | --- |",
+                heading(level),
+                mode.label()
+            );
+            for (name, value) in rows {
+                section.push_str(&format!(
+                    "\n| {} | {} |",
+                    md_cell(&name),
+                    md_cell(&value)
+                ));
+            }
+            Some(section)
+        }
+    }
+}
+
+/// The fields an authentication mode uses, with the secret ones masked.
+fn auth_fields_of(mode: &AuthMode, fields: &[KeyValue]) -> Vec<(String, String)> {
+    let secret = |value: &str| {
+        if value.trim().is_empty() {
+            "not set".to_string()
+        } else {
+            "\u{2022}".repeat(8)
+        }
+    };
+    let field = |key: &str| {
+        fields
+            .iter()
+            .find(|row| row.key.eq_ignore_ascii_case(key))
+            .map(|row| row.value.clone())
+            .unwrap_or_default()
+    };
+    match mode {
+        AuthMode::Basic => vec![
+            ("username".to_string(), field("username")),
+            ("password".to_string(), secret(&field("password"))),
+        ],
+        AuthMode::Bearer => vec![("token".to_string(), secret(&field("token")))],
+        AuthMode::ApiKey => vec![
+            ("key".to_string(), field("key")),
+            ("value".to_string(), secret(&field("value"))),
+            (
+                "placement".to_string(),
+                if field("placement").eq_ignore_ascii_case("queryparams") {
+                    "query".to_string()
+                } else {
+                    "header".to_string()
+                },
+            ),
+        ],
+        AuthMode::OAuth2 => vec![
+            ("grant_type".to_string(), field("grant_type")),
+            ("access_token_url".to_string(), field("access_token_url")),
+            ("client_id".to_string(), field("client_id")),
+            ("client_secret".to_string(), secret(&field("client_secret"))),
+            ("scope".to_string(), field("scope")),
+        ],
+        AuthMode::Oauth1 => vec![
+            ("username".to_string(), field("username")),
+            ("consumer_key".to_string(), field("consumer_key")),
+            ("consumer_secret".to_string(), secret(&field("consumer_secret"))),
+            ("access_token".to_string(), secret(&field("access_token"))),
+            ("token_secret".to_string(), secret(&field("token_secret"))),
+            ("signature_method".to_string(), field("signature_method")),
+        ],
+        AuthMode::AwsV4 => vec![
+            ("accessKeyId".to_string(), field("accessKeyId")),
+            ("secretAccessKey".to_string(), secret(&field("secretAccessKey"))),
+            ("sessionToken".to_string(), secret(&field("sessionToken"))),
+            ("service".to_string(), field("service")),
+            ("region".to_string(), field("region")),
+        ],
+        AuthMode::Wsse => vec![
+            ("username".to_string(), field("username")),
+            ("password".to_string(), secret(&field("password"))),
+            ("nonce".to_string(), field("nonce")),
+            ("timestamp".to_string(), field("timestamp")),
+        ],
+        AuthMode::EdgeGrid => vec![
+            ("clientToken".to_string(), secret(&field("clientToken"))),
+            ("accessToken".to_string(), secret(&field("accessToken"))),
+            ("clientSecret".to_string(), secret(&field("clientSecret"))),
+            ("nonce".to_string(), field("nonce")),
+            ("timestamp".to_string(), field("timestamp")),
+        ],
+        AuthMode::Digest => vec![
+            ("username".to_string(), field("username")),
+            ("password".to_string(), secret(&field("password"))),
+        ],
+        AuthMode::Ntlm => vec![
+            ("username".to_string(), field("username")),
+            ("password".to_string(), secret(&field("password"))),
+            ("domain".to_string(), field("domain")),
+        ],
+        AuthMode::None | AuthMode::Inherit => Vec::new(),
+    }
 }
 
 fn enabled_rows(rows: &[KeyValue]) -> Vec<&KeyValue> {
@@ -272,10 +592,19 @@ fn body_markdown(request: &Request, level: usize) -> Option<String> {
                 BodyKind::Text => "text",
                 _ => "sparql",
             };
-            Some(format!(
+            let mut section = format!(
                 "{}\n\n```{language}\n{text}\n```",
                 head(language)
-            ))
+            );
+            // A JSON body also gets its fields listed, the way an interface
+            // document names them.
+            if request.body_kind == BodyKind::Json {
+                if let Some(fields) = json_fields_markdown(text, level + 1) {
+                    section.push_str("\n\n");
+                    section.push_str(&fields);
+                }
+            }
+            Some(section)
         }
         BodyKind::FormUrlEncoded => {
             if enabled_rows(&request.body_form).is_empty() {
@@ -313,6 +642,165 @@ fn body_markdown(request: &Request, level: usize) -> Option<String> {
             })
         }
     }
+}
+
+/// The fields of a JSON body or response, one row per field: the path into
+/// the document, the type and the value as the example. A nested object
+/// gets a row per leaf, so the table names what the body holds.
+fn json_fields_markdown(text: &str, level: usize) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    let mut rows: Vec<(String, String, String)> = Vec::new();
+    json_field_rows(&value, "", &mut rows);
+    if rows.is_empty() {
+        return None;
+    }
+    let mut table = format!(
+        "{} Fields\n\n| Field | Type | Example |\n| --- | --- | --- |\n",
+        heading(level)
+    );
+    for (path, kind, example) in rows {
+        table.push_str(&format!(
+            "| {} | {} | {} |\n",
+            md_cell(&path),
+            kind,
+            md_cell(&example)
+        ));
+    }
+    Some(table.trim_end().to_string())
+}
+
+/// The leaves of a JSON document: every scalar gets a row, and an object or
+/// an array gets a row of its own before its members.
+fn json_field_rows(
+    value: &serde_json::Value,
+    prefix: &str,
+    rows: &mut Vec<(String, String, String)>,
+) {
+    match value {
+        serde_json::Value::Object(map) => {
+            if !prefix.is_empty() {
+                rows.push((prefix.to_string(), "object".to_string(), String::new()));
+            }
+            for (key, child) in map {
+                let path = if prefix.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{prefix}.{key}")
+                };
+                json_field_rows(child, &path, rows);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            rows.push((
+                prefix.to_string(),
+                "array".to_string(),
+                format!("{} items", items.len()),
+            ));
+            if let Some(first) = items.first() {
+                if first.is_object() || first.is_array() {
+                    json_field_rows(first, &format!("{prefix}[0]"), rows);
+                }
+            }
+        }
+        scalar => {
+            let kind = match scalar {
+                serde_json::Value::Bool(_) => "boolean",
+                serde_json::Value::Number(_) => "number",
+                serde_json::Value::Null => "null",
+                _ => "string",
+            };
+            let example = match scalar {
+                serde_json::Value::String(text) => text.clone(),
+                other => other.to_string(),
+            };
+            rows.push((prefix.to_string(), kind.to_string(), example));
+        }
+    }
+}
+
+/// The `## cURL` section: the request as a command line a reader can run.
+/// The URL carries the resolved variables, and the secrets stay placeholders.
+fn curl_markdown(request: &Request, level: usize, context: &ExportContext) -> Option<String> {
+    let url = request.url.trim();
+    if url.is_empty() {
+        return None;
+    }
+    let method = request.method.trim().to_uppercase();
+    let vars = context.vars();
+    let url = crate::vars::interpolate(url, &vars);
+    let mut parts = vec![format!("curl -X {method} {}", shell_quote(&url))];
+    for row in enabled_rows(&request.headers) {
+        let value = crate::vars::interpolate(&row.value, &vars);
+        parts.push(format!(
+            "  -H {}",
+            shell_quote(&format!("{}: {}", row.key, value))
+        ));
+    }
+    for (name, value) in auth_header_of(request) {
+        parts.push(format!("  -H {}", shell_quote(&format!("{name}: {value}"))));
+    }
+    let body = match request.body_kind {
+        BodyKind::None => String::new(),
+        BodyKind::FormUrlEncoded => {
+            let rows: Vec<String> = enabled_rows(&request.body_form)
+                .iter()
+                .map(|row| {
+                    format!(
+                        "{}={}",
+                        row.key,
+                        crate::vars::interpolate(&row.value, &vars)
+                    )
+                })
+                .collect();
+            rows.join("&")
+        }
+        BodyKind::MultipartForm | BodyKind::File => {
+            let rows: Vec<String> = enabled_rows(&request.body_form)
+                .iter()
+                .map(|row| format!("{}=@{}", row.key, row.value))
+                .collect();
+            rows.join("&")
+        }
+        _ => crate::vars::interpolate(request.body_text.trim(), &vars),
+    };
+    if !body.is_empty() {
+        parts.push(format!("  -d {}", shell_quote(&body)));
+    }
+    let command = parts.join(" \\\n");
+    Some(format!("{} cURL\n\n```bash\n{command}\n```", heading(level)))
+}
+
+/// The header a request's authentication adds. The secret stays a
+/// placeholder: the documentation travels to people.
+fn auth_header_of(request: &Request) -> Vec<(String, String)> {
+    match request.auth_mode {
+        AuthMode::None | AuthMode::Inherit => Vec::new(),
+        AuthMode::Basic => vec![(
+            "Authorization".to_string(),
+            "Basic <credentials>".to_string(),
+        )],
+        AuthMode::Bearer => vec![(
+            "Authorization".to_string(),
+            "Bearer <token>".to_string(),
+        )],
+        AuthMode::ApiKey => {
+            let key = request.auth_field("key");
+            if request.auth_field("placement").eq_ignore_ascii_case("queryparams") {
+                // A query key travels in the URL, not in a header.
+                Vec::new()
+            } else if key.trim().is_empty() {
+                Vec::new()
+            } else {
+                vec![(key, "<api-key>".to_string())]
+            }
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// A value quoted for a POSIX shell, with the single quotes escaped.
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
 }
 
 /// The saved examples as a `## Responses` section: one summary table row per
@@ -367,6 +855,14 @@ fn responses_markdown(request: &Request, level: usize) -> Option<String> {
                 _ => "text",
             };
             out.push_str(&format!("\n\n```{language}\n{body}\n```"));
+            // A JSON response also gets its fields listed, the way an
+            // interface document names them.
+            if language == "json" {
+                if let Some(fields) = json_fields_markdown(body, level + 1) {
+                    out.push_str("\n\n");
+                    out.push_str(&fields);
+                }
+            }
         }
     }
     Some(out)
@@ -606,16 +1102,115 @@ mod tests {
     fn exports_one_request_as_markdown() {
         let markdown = request_markdown("Create todo", &sample_request());
         assert!(markdown.starts_with("# Create todo\n\n`POST` `{{host}}/todos?dry=<run>`\n\nCreates one todo.\n"));
-        assert!(markdown.contains("## Query parameters\n\n| Name | Type | Example | Description |\n| --- | --- | --- | --- |\n| dry | string | <run> |  |"));
+        assert!(markdown.contains("## Query parameters\n\n| Name | Type | Required | Example | Description |\n| --- | --- | --- | --- | --- |\n| dry | string | no | <run> |  |"));
         assert!(!markdown.contains("not sent"), "disabled rows stay out");
-        assert!(markdown.contains("## Headers\n\n| Name | Type | Example | Description |\n| --- | --- | --- | --- |\n| X-Trace | string | a\\|b | tracing |"));
-        assert!(markdown.contains("## Path parameters\n\n| Name | Type | Example | Description |\n| --- | --- | --- | --- |\n| id | integer | 42 |  |"));
+        assert!(markdown.contains("## Headers\n\n| Name | Type | Required | Example | Description |\n| --- | --- | --- | --- | --- |\n| X-Trace | string | no | a\\|b | tracing |"));
+        assert!(markdown.contains("## Path parameters\n\n| Name | Type | Required | Example | Description |\n| --- | --- | --- | --- | --- |\n| id | integer | yes | 42 |  |"));
         assert!(markdown.contains("## Request body (json)\n\n```json\n{\n  \"title\": \"milk\"\n}\n```"));
         assert!(markdown.ends_with('\n'));
 
         // An empty title falls back to Request.
         let request = Request::new("", "GET");
         assert!(request_markdown("", &request).starts_with("# Request\n"));
+    }
+
+    #[test]
+    fn names_the_authentication_and_masks_its_secrets() {
+        let mut request = sample_request();
+        request.auth_mode = AuthMode::Bearer;
+        request.set_auth_field("token", "s3cret-token");
+        let markdown = request_markdown("Create todo", &request);
+        assert!(markdown.contains("## Authentication\n\nBearer Token\n\n| Name | Value |\n| --- | --- |\n| token | \u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022} |"));
+        assert!(!markdown.contains("s3cret-token"), "the secret stays out");
+
+        // A request without authentication says nothing about it.
+        let plain = sample_request();
+        assert!(!request_markdown("Plain", &plain).contains("Authentication"));
+    }
+
+    #[test]
+    fn writes_a_curl_example_with_the_resolved_url() {
+        let mut request = sample_request();
+        request.url = "{{host}}/todos".to_string();
+        let context = ExportContext {
+            vars: HashMap::from([("host".to_string(), "https://api.example.com".to_string())]),
+            base_url: Some("https://api.example.com".to_string()),
+        };
+        let markdown = request_markdown_with("Create todo", &request, &context);
+        assert!(markdown.contains("## cURL\n\n```bash\ncurl -X POST 'https://api.example.com/todos'"));
+        assert!(markdown.contains("-H 'X-Trace: a|b'"), "{}", markdown);
+        assert!(markdown.contains("-d '{\n  \"title\": \"milk\"\n}'"), "{}", markdown);
+    }
+
+    #[test]
+    fn lists_the_fields_of_a_json_body() {
+        let mut request = sample_request();
+        request.body_text =
+            "{\"title\": \"milk\", \"done\": false, \"user\": {\"id\": 7}, \"tags\": [1, 2]}"
+                .to_string();
+        let markdown = request_markdown("Create todo", &request);
+        assert!(markdown.contains("### Fields\n\n| Field | Type | Example |\n| --- | --- | --- |\n| title | string | milk |\n| done | boolean | false |\n| user | object |  |\n| user.id | number | 7 |\n| tags | array | 2 items |"), "{}", markdown);
+    }
+
+    #[test]
+    fn names_the_base_url_of_the_collection() {
+        let mut request = Request::new("List", "GET");
+        request.url = "{{host}}/todos".to_string();
+        let mut vars = KeyValue::new("host", "https://api.example.com");
+        vars.enabled = true;
+        let mut collection = collection(vec![request_item("List", request)], "");
+        collection.defaults.vars_pre = vec![vars];
+        let context = ExportContext::of_collection(&collection);
+        assert_eq!(context.base_url.as_deref(), Some("https://api.example.com"));
+        let markdown = collection_markdown_with(&collection, &context);
+        assert!(markdown.starts_with("# Todo API\n\nBase URL: `https://api.example.com`\n"));
+    }
+
+    #[test]
+    fn the_environment_wins_over_the_collection_variables() {
+        let mut request = Request::new("List", "GET");
+        request.url = "{{host}}/todos".to_string();
+        let mut collection = collection(vec![request_item("List", request)], "");
+        let mut host = KeyValue::new("host", "https://collection.example.com");
+        host.enabled = true;
+        collection.defaults.vars_pre = vec![host];
+        let mut environment = crate::model::Environment {
+            name: "Local".to_string(),
+            ..Default::default()
+        };
+        let mut env_host = KeyValue::new("host", "https://local.example.com");
+        env_host.enabled = true;
+        environment.vars = vec![env_host];
+        collection.environments = vec![environment];
+
+        let resolved = with_environment(&collection, Some("Local"));
+        assert_eq!(
+            resolved.defaults.vars_pre[0].value,
+            "https://local.example.com",
+            "the environment wins"
+        );
+        // A secret keeps its placeholder, so its value never leaves the app.
+        let mut secret = crate::model::SecretVar {
+            name: "token".to_string(),
+            enabled: true,
+        };
+        secret.enabled = true;
+        let mut with_secret = resolved.clone();
+        let mut secret_env = crate::model::Environment {
+            name: "Prod".to_string(),
+            ..Default::default()
+        };
+        secret_env.secrets = vec![secret];
+        with_secret.environments = vec![secret_env];
+        let mut plain = KeyValue::new("token", "plain-token");
+        plain.enabled = true;
+        with_secret.defaults.vars_pre.push(plain);
+        let resolved = with_environment(&with_secret, Some("Prod"));
+        assert!(!resolved
+            .defaults
+            .vars_pre
+            .iter()
+            .any(|row| row.key == "token" && row.value == "plain-token"));
     }
 
     #[test]

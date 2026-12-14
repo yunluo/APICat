@@ -715,6 +715,14 @@ impl BrunoApp {
         }
     }
 
+    /// The collection as the documentation exports see it: the active
+    /// environment's variables resolved, so the URLs, the base URL and the
+    /// cURL examples read as they are served.
+    pub(crate) fn export_collection(&self) -> Option<bruno_core::model::Collection> {
+        let collection = self.collection.as_ref()?;
+        Some(with_environment(collection, self.environment.as_deref()))
+    }
+
     /// Writes the request a per-request export was started for to `path`.
     /// The status names the file that failed, so a read error on the source
     /// is not mistaken for a write error on the target.
@@ -723,12 +731,14 @@ impl BrunoApp {
             return;
         };
         let name = self.display_name(&source);
+        let collection = self.export_collection();
         let written = read_request(&source)
             .map_err(|error| format!("could not read {}: {error}", source.display()))
             .and_then(|request| {
-                let text = match (html, self.collection.as_ref()) {
+                let text = match (html, collection.as_ref()) {
                     (true, Some(collection)) => {
-                        swagger_html(&request_export_collection(&name, &request, collection))
+                        let single = request_export_collection(&name, &request, collection);
+                        swagger_html(&single)
                     }
                     (true, None) => {
                         // No open collection to take the variables from; the
@@ -742,7 +752,11 @@ impl BrunoApp {
                         };
                         swagger_html(&request_export_collection(&name, &request, &empty))
                     }
-                    (false, _) => request_markdown(&name, &request),
+                    (false, Some(collection)) => {
+                        let context = ExportContext::of_collection(collection);
+                        request_markdown_with(&name, &request, &context)
+                    }
+                    (false, None) => request_markdown(&name, &request),
                 };
                 std::fs::write(path, text)
                     .map_err(|error| format!("could not write {}: {error}", path.display()))
@@ -763,9 +777,8 @@ impl BrunoApp {
             return;
         }
         let Some(docs) = self
-            .collection
-            .as_ref()
-            .and_then(|collection| folder_export_collection(collection, &source))
+            .export_collection()
+            .and_then(|collection| folder_export_collection(&collection, &source))
         else {
             self.set_status(
                 format!("Could not export: could not read {}", source.display()),
@@ -776,7 +789,8 @@ impl BrunoApp {
         let text = if html {
             swagger_html(&docs)
         } else {
-            collection_markdown(&docs)
+            let context = ExportContext::of_collection(&docs);
+            collection_markdown_with(&docs, &context)
         };
         match std::fs::write(path, text) {
             Ok(()) => self.set_status(export_status(exportable_requests(&docs), path), false),

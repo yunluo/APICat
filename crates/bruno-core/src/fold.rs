@@ -473,8 +473,8 @@ mod tests {
     #[test]
     fn a_folded_json_block_shows_how_many_members_it_hides() {
         let text = "{\n  \"headers\": {\n    \"a\": \"x,y\",\n    \"b\": [1, 2, 3],\n    \"c\": {}\n  },\n  \"method\": \"POST\"\n}";
-        let folds = folds(text);
-        let (outer, headers) = (&folds[0], &folds[1]);
+        let blocks = folds(text);
+        let (outer, headers) = (&blocks[0], &blocks[1]);
         assert_eq!((headers.start, headers.end), (2, 6));
         // The commas of the string, the array and the nested object do not count.
         assert_eq!(

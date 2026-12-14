@@ -2344,7 +2344,8 @@ settings:
         assert_eq!(request.asserts[0].key, "res.status");
         assert_eq!(request.asserts[0].value, "eq 200");
         assert_eq!(request.max_redirects, Some(5));
-        assert_eq!(request.timeout_ms, None);
+        // A timeout of zero means no timeout, so it is kept.
+        assert_eq!(request.timeout_ms, Some(0));
     }
 
     #[test]

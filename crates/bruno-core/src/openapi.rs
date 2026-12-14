@@ -95,6 +95,12 @@ pub fn import_openapi_text(text: &str, source_name: &str, output_dir: &Path) -> 
                     continue;
                 };
                 let operation = resolve_ref(&root, operation);
+                // A request that shared a method and path was exported under a
+                // path of its own so a reader of the specification sees it;
+                // it comes back through the vendor variants of the first one.
+                if operation.get("x-bruno-variant-of").is_some() {
+                    continue;
+                }
                 create_imported_operation(
                     &target,
                     &mut made_folders,
@@ -947,26 +953,48 @@ fn export_openapi_items(
                 map.insert("servers".to_string(), Value::Array(vec![server]));
             }
         }
-        let path_item = paths.entry(path).or_insert_with(|| json!({}));
+        let path_item = paths.entry(path.clone()).or_insert_with(|| json!({}));
+        let mut variant_path = None;
         if let Value::Object(map) = path_item {
             if let Some(existing) = map.get_mut(method.as_str()) {
-                // Requests sharing a method and path become vendor variants
-                // instead of being dropped.
+                // OpenAPI allows one operation per path and method, so a
+                // request that shares both with an earlier one gets a path of
+                // its own; the vendor extension keeps the pair together for
+                // the round trip back into Bruno.
                 let mut variants = existing
                     .get("x-bruno-variants")
                     .and_then(Value::as_array)
                     .cloned()
                     .unwrap_or_default();
-                variants.push(operation);
+                variants.push(operation.clone());
                 if let Value::Object(existing) = existing {
                     existing.insert(
                         "x-bruno-variants".to_string(),
                         Value::Array(variants),
                     );
                 }
+                let mut index = 2;
+                loop {
+                    let candidate = format!("{path}-{index}");
+                    if !paths.contains_key(&candidate) {
+                        variant_path = Some(candidate);
+                        break;
+                    }
+                    index += 1;
+                }
             } else {
-                map.insert(method, operation);
+                map.insert(method.clone(), operation.clone());
             }
+        }
+        if let Some(variant_path) = variant_path {
+            // The variant leaves the way the first request took, so a reader
+            // of the specification sees both. The marker tells the importer
+            // that this path repeats a vendor variant.
+            let mut variant = operation;
+            if let Value::Object(map) = &mut variant {
+                map.insert("x-bruno-variant-of".to_string(), json!(path));
+            }
+            paths.insert(variant_path, json!({ method: variant }));
         }
     }
 }
@@ -1967,6 +1995,12 @@ components:
         assert_eq!(operation["summary"], "First");
         assert_eq!(operation["x-bruno-variants"].as_array().expect("variants").len(), 2);
         assert_eq!(operation["x-bruno-variants"][0]["servers"][0]["url"], "https://two.example.com");
+        // A request that shares a method and path also gets a path of its
+        // own, so a reader of the specification sees all of them.
+        let variant = &value["paths"]["/items-2"]["get"];
+        assert_eq!(variant["summary"], "Second");
+        assert_eq!(variant["x-bruno-variant-of"], "/items");
+        assert_eq!(value["paths"]["/items-3"]["get"]["summary"], "Third");
 
         let output = env::temp_dir().join(format!("bruno-openapi-hosts-out-{}", std::process::id()));
         fs::remove_dir_all(&output).ok();
@@ -1986,6 +2020,24 @@ components:
         assert_eq!(find("Second").url, "https://two.example.com/items");
         assert_eq!(find("Second").query[0].value, "2");
         assert_eq!(find("Third").query[0].value, "3");
+        // A variant carries a path of its own so a reader sees it, but it
+        // comes back through the vendor variants, so it lands once.
+        fn count_requests(items: &[crate::model::Item]) -> usize {
+            items
+                .iter()
+                .map(|item| match item.kind {
+                    crate::model::ItemKind::Folder => count_requests(&item.children),
+                    crate::model::ItemKind::Request => {
+                        usize::from(item.request.is_some())
+                    }
+                })
+                .sum()
+        }
+        assert_eq!(
+            count_requests(&imported.items),
+            3,
+            "no request comes back twice"
+        );
         fs::remove_dir_all(&root).ok();
         fs::remove_dir_all(&output).ok();
     }

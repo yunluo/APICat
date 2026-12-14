@@ -2442,6 +2442,7 @@ fn resolve_value_expression(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::http::ResponseTimeline;
 
     fn actual_number(text: &str) -> Actual {
         Actual::value(text.to_string(), JsonKind::Number)
@@ -2920,6 +2921,12 @@ mod tests {
             final_url: String::new(),
             events: Vec::new(),
             truncated: false,
+            timeline: ResponseTimeline {
+                dns_ms: 0,
+                tcp_ms: 0,
+                wait_ms: 0,
+                download_ms: 0,
+            },
         };
         let actual = resolve_response_value("res.body.missing.deep", &response, None);
         let (passed, _) = evaluate_check(&actual, Operator::IsUndefined, "");

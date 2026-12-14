@@ -145,7 +145,7 @@
 | 集合格式迁移（.bru ↔ YAML） | ✅ | 按需求不做 | ❌ | — |
 | `bruno.json` 元数据编辑 | ✅ | ✅ 集合设置 Overview：名称可编辑；格式（bruno.json / opencollection.yml）、version、type 就地展示 | ✅ | S |
 | 集合级 headers/auth/scripts | ✅ | ✅ 设置界面可编辑 | ✅ | — |
-| 生成集合文档 | ✅ | ✅ 每个入口（集合/文件夹/请求）都有 Markdown 与 HTML 两种导出：Markdown 含参数表（Name/Type/Example/Description）、请求体、响应示例汇总与响应体；HTML 为内嵌 swagger-ui-dist 5.36.0 与 OpenAPI 3 spec 的单文件 Swagger UI 页面（离线可用、deepLinking、Try it out） | ✅ | — |
+| 生成集合文档 | ✅ | ✅ 每个入口（集合/文件夹/请求）都有 Markdown 与 HTML 两种导出：Markdown 含 Base URL、参数表（Name/Type/Required/Example/Description）、认证小节（密钥打码）、请求体与 JSON 字段表、响应示例汇总与响应体、cURL 示例；HTML 为内嵌 swagger-ui-dist 5.36.0 与 OpenAPI 3 spec 的单文件 Swagger UI 页面（离线可用、deepLinking、Try it out；导出时按当前环境解析 base URL，同路径同方法的多个接口各占一条 path） | ✅ | — |
 
 ## 八、GUI 运行器
 
@@ -174,7 +174,7 @@
 | 导入 Bruno 集合 ZIP / 工作区 | ✅ | 无 | ❌ | M |
 | 导出集合（Postman/OpenAPI 格式） | ✅ | ✅ Postman v2.1（请求/文件夹/变量/Basic、Bearer、API Key/体/多部分文件/示例含示例请求体）与 OpenAPI 3 YAML（服务器、参数、各体类型、认证、示例响应；禁用行用 `x-bruno-disabled`、多主机用 operation `servers`、重复方法/路径用 `x-bruno-variants` 保留） | 🟡 | M |
 | 分享集合（ShareCollection） | ✅ 2.x | 无 | ❌ | S |
-| 生成 HTML 文档站 | ✅ | ✅ 单文件 Swagger UI：内嵌 swagger-ui-dist 5.36.0 的 JS/CSS 与整份 OpenAPI 3 spec，无外部资源、离线可用；deepLinking 锚点、Try it out、参数类型列、请求体字段表、按状态码分组的响应示例下拉 | ✅ | — |
+| 生成 HTML 文档站 | ✅ | ✅ 单文件 Swagger UI：内嵌 swagger-ui-dist 5.36.0 的 JS/CSS 与整份 OpenAPI 3 spec，无外部资源、离线可用；deepLinking 锚点、Try it out（base URL 按当前环境解析）、参数类型列、请求体字段表、按状态码分组的响应示例下拉；同路径同方法的接口各自成条，不会互相吞掉 | ✅ | — |
 
 ## 十一、Git 集成
 

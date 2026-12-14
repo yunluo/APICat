@@ -737,6 +737,14 @@ fn probe_timeline(url: &str, options: &HttpOptions) -> ResponseTimeline {
     let Some(host) = url.host_str() else {
         return timeline;
     };
+    // A loopback target resolves and connects in microseconds; probing it
+    // would only spend one more connection on the local server.
+    if host.eq_ignore_ascii_case("localhost")
+        || host.eq_ignore_ascii_case("::1")
+        || host.split('.').all(|part| part.parse::<u8>().is_ok())
+    {
+        return timeline;
+    }
     let port = url
         .port_or_known_default()
         .unwrap_or(if url.scheme() == "https" { 443 } else { 80 });

@@ -618,9 +618,9 @@ req.setBody({ grant_type: "client_credentials" });
 "#;
         let out =
             run(script, &request(), None, &Vars::new(), &ScriptGlobals::default(), ".").unwrap();
-        let request = out.request.expect("the script's request is returned");
+        let body = out.request.expect("the script's request is returned");
         assert_eq!(
-            request.body,
+            body.body,
             ScriptBody::Json(serde_json::json!({ "grant_type": "client_credentials" }))
         );
         // Clearing the body counts as setting it, even to nothing.
