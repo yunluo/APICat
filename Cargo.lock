@@ -619,7 +619,7 @@ dependencies = [
 
 [[package]]
 name = "bruno-core"
-version = "0.1.46"
+version = "0.1.47"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -650,7 +650,7 @@ dependencies = [
 
 [[package]]
 name = "bruno-gui"
-version = "0.1.46"
+version = "0.1.47"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -662,7 +662,6 @@ dependencies = [
  "embed-resource",
  "serde",
  "serde_json",
- "uuid",
 ]
 
 [[package]]

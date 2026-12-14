@@ -337,7 +337,7 @@ pub fn save_request(path: &Path, request: &Request) -> Result<()> {
     } else {
         bru::write_request(request)
     };
-    fs::write(path, text).with_context(|| format!("writing {}", path.display()))
+    crate::fsutil::write_atomic(path, text).with_context(|| format!("writing {}", path.display()))
 }
 
 pub fn save_environment(env: &Environment) -> Result<()> {
@@ -346,7 +346,8 @@ pub fn save_environment(env: &Environment) -> Result<()> {
     } else {
         bru::write_environment(env)
     };
-    fs::write(&env.path, text).with_context(|| format!("writing {}", env.path.display()))
+    crate::fsutil::write_atomic(&env.path, text)
+        .with_context(|| format!("writing {}", env.path.display()))
 }
 
 /// Creates an empty environment file named `name` in `<root>/environments`.
@@ -463,17 +464,17 @@ pub fn save_defaults(path: &Path, defaults: &RequestDefaults, is_collection: boo
     } else {
         bru::write_defaults(defaults, is_collection)
     };
-    fs::write(path, text).with_context(|| format!("writing {}", path.display()))
+    crate::fsutil::write_atomic(path, text).with_context(|| format!("writing {}", path.display()))
 }
 
 pub fn save_collection_config(root: &Path, config: &CollectionConfig) -> Result<()> {
     if let Some(path) = yaml_collection_file(root) {
         let existing = fs::read_to_string(&path).unwrap_or_default();
-        fs::write(&path, opencollection::write_collection_config(&existing, config))
+        crate::fsutil::write_atomic(&path, opencollection::write_collection_config(&existing, config))
             .with_context(|| format!("writing {}", path.display()))?;
     } else {
-        fs::write(
-            root.join("bruno.json"),
+        crate::fsutil::write_atomic(
+            &root.join("bruno.json"),
             bru::write_collection_config(config),
         )?;
     }
@@ -659,7 +660,7 @@ const DEFAULT_GITIGNORE: &str =
 fn write_default_gitignore(root: &Path) -> Result<()> {
     let path = root.join(".gitignore");
     if !path.exists() {
-        fs::write(&path, DEFAULT_GITIGNORE)
+        crate::fsutil::write_atomic(&path, DEFAULT_GITIGNORE)
             .with_context(|| format!("writing {}", path.display()))?;
     }
     Ok(())
@@ -1098,7 +1099,7 @@ pub fn rename_collection(root: &Path, new_name: &str) -> Result<()> {
     if let Some(path) = yaml_collection_file(root) {
         let existing = fs::read_to_string(&path)
             .with_context(|| format!("reading {}", path.display()))?;
-        fs::write(&path, opencollection::rename_collection(&existing, new_name))
+        crate::fsutil::write_atomic(&path, opencollection::rename_collection(&existing, new_name))
             .with_context(|| format!("writing {}", path.display()))?;
         return Ok(());
     }

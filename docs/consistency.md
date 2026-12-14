@@ -15,18 +15,17 @@
 | `vars:pre-request / post-response`（`~` 禁用、`@` 本地） | ✅ |
 | `assert` 段 | ✅ |
 | `script / tests / docs` 文本块与三引号多行 | ✅ |
-| `settings` 段：`timeout`、`followRedirects`、`verifyTls`、`encodeUrl`、**`maxRedirects`** | ✅ 已补 `maxRedirects`（并应用于 reqwest 重定向策略） |
-| **`@description("...")` 行注解** | ✅ 已修复：不再被误解析为变量 |
+| `settings` 段：`timeout`、`followRedirects`、`verifyTls`、`encodeUrl`、**`maxRedirects`** | ✅ 已补 `maxRedirects`（并应用于 reqwest 重定向策略）；`timeout: 0` 按官方语义保留为“不超时” |
+| **`@description("...")` 行注解** | ✅ 已修复：不再被误解析为变量；query/headers/vars/assert 各行写回时都会带出 |
 | 自定义方法（`http { method: FETCH }`） | ✅ |
 | 集合级 `collection.bru`（headers/auth 选择器/vars/scripts） | ✅ |
 | 写回（round-trip）后再次解析字段一致 | ✅ |
 
 ## 已知的剩余差异
 
-- **响应示例（`examples` 段，2.0 新增）**：解析时忽略、写回时丢弃。需要在模型中保留原文才能零损耗。
 - **v1 旧格式**（`body(type=json)` 平铺语法）：不支持，官方 2.0 亦以 v2 为主。
 - **多个 auth 段的激活规则**：无 `auth:` 选择器时我们激活第一个块（上游行为待进一步确认）。
-- 变量行的 `@description` 注解在写回时不保留（解析时丢弃）。
+- 响应示例（`example { }` 块，2.0 新增）：已按官方格式解析与写回（请求/响应、状态、头、体），不再丢弃。
 
 ## 功能批次核对记录
 

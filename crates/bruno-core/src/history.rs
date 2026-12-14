@@ -99,7 +99,8 @@ impl History {
             fs::create_dir_all(parent)?;
         }
         let text = serde_json::to_string_pretty(self)?;
-        fs::write(path, text).with_context(|| format!("writing {}", path.display()))
+        crate::fsutil::write_atomic(path, text)
+            .with_context(|| format!("writing {}", path.display()))
     }
 
     pub fn push(&mut self, entry: HistoryEntry) {

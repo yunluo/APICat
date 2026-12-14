@@ -111,7 +111,8 @@ impl GlobalEnvironments {
             fs::create_dir_all(parent)?;
         }
         let text = toml::to_string_pretty(self).context("serializing global environments")?;
-        fs::write(path, text).with_context(|| format!("writing {}", path.display()))
+        crate::fsutil::write_atomic(path, text)
+            .with_context(|| format!("writing {}", path.display()))
     }
 
     /// The active global environment, when a name is selected and exists.

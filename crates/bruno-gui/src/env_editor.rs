@@ -248,7 +248,7 @@ impl BrunoApp {
                         .gap(4)
                         .items_center()
                         .children(|ui| {
-                            ui.text(tr("ENVIROMENTS")).text_sm().muted().font_bold();
+                            ui.text(tr("ENVIRONMENTS")).text_sm().muted().font_bold();
                             ui.spacer();
                             if ui
                                 .button("")

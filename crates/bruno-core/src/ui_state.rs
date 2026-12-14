@@ -69,7 +69,8 @@ impl UiState {
             fs::create_dir_all(parent)?;
         }
         let text = toml::to_string_pretty(self).context("serializing ui state")?;
-        fs::write(path, text).with_context(|| format!("writing {}", path.display()))
+        crate::fsutil::write_atomic(path, text)
+            .with_context(|| format!("writing {}", path.display()))
     }
 
     /// The stored state for a collection root, if any.

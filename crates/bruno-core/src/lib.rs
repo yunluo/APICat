@@ -14,6 +14,7 @@ pub mod cookies;
 pub mod dotenv;
 pub mod docs;
 pub mod fold;
+pub mod fsutil;
 pub mod git;
 pub mod globals;
 pub mod highlight;
