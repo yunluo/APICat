@@ -302,27 +302,34 @@ pub(crate) fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool
             } else {
                 // Empty state with the paper-plane icon and shortcut list,
                 // centered as one group, as in the official response pane.
+                // The labels and the shortcuts form two columns, so that both
+                // edges stay straight whichever key an action has.
+                let hints = [
+                    (tr("Send Request"), "Ctrl + Enter"),
+                    (tr("New Request"), "Ctrl + N"),
+                    (tr("Edit Environments"), "Ctrl + E"),
+                ];
                 ui.column()
                     .w_fill()
                     .h_fill()
                     .items_center()
                     .justify_center()
-                    .gap(36)
+                    .gap(24)
                     .children(|ui| {
-                        ui.icon(IconName::Send).size(72).text_color(t.border_strong);
-                        ui.column().gap(12).children(|ui| {
-                            for (label, shortcut) in [
-                                (tr("Send Request"), "Ctrl + Enter"),
-                                (tr("New Request"), "Ctrl + N"),
-                                (tr("Edit Environments"), "Ctrl + E"),
-                            ] {
-                                ui.row().w(320).justify_end().gap(20).children(|ui| {
+                        ui.icon(IconName::Send).size(150).text_color(t.border_strong);
+                        ui.row().gap(20).children(|ui| {
+                            ui.column().gap(10).items_end().children(|ui| {
+                                for (label, _) in hints {
                                     ui.text(label).text_color(t.muted_foreground);
+                                }
+                            });
+                            ui.column().gap(10).items_start().children(|ui| {
+                                for (_, shortcut) in hints {
                                     ui.text(shortcut)
                                         .mono()
                                         .text_color(t.muted_foreground);
-                                });
-                            }
+                                }
+                            });
                         });
                     });
             }
