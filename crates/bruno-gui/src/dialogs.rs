@@ -1066,6 +1066,10 @@ impl BrunoApp {
             }
         });
         ui.row().gap(6).items_center().children(|ui| {
+            ui.text(tr("Developer")).text_sm().muted().w(110.0);
+            ui.text("Pein").mono().text_sm();
+        });
+        ui.row().gap(6).items_center().children(|ui| {
             ui.text(tr("License")).text_sm().muted().w(110.0);
             ui.text("MIT").mono().text_sm();
         });
