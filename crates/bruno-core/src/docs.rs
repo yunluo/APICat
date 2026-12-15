@@ -567,6 +567,15 @@ fn enabled_rows(rows: &[KeyValue]) -> Vec<&KeyValue> {
         .collect()
 }
 
+/// Prettifies a JSON payload for the documentation, keeping the text as it
+/// is when it does not parse. A saved response body is whatever the server
+/// sent, usually one long line, which reads terribly in a document.
+fn pretty_json_text(text: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(text)
+        .map(|value| serde_json::to_string_pretty(&value).unwrap_or_else(|_| text.to_string()))
+        .unwrap_or_else(|_| text.to_string())
+}
+
 /// A Markdown table cell: a carriage return or a line break would end the
 /// row, and a pipe would break the table.
 fn md_cell(text: &str) -> String {
@@ -592,6 +601,11 @@ fn body_markdown(request: &Request, level: usize) -> Option<String> {
                 BodyKind::Text => "text",
                 _ => "sparql",
             };
+            let text = if request.body_kind == BodyKind::Json {
+                pretty_json_text(text)
+            } else {
+                text.to_string()
+            };
             let mut section = format!(
                 "{}\n\n```{language}\n{text}\n```",
                 head(language)
@@ -599,7 +613,7 @@ fn body_markdown(request: &Request, level: usize) -> Option<String> {
             // A JSON body also gets its fields listed, the way an interface
             // document names them.
             if request.body_kind == BodyKind::Json {
-                if let Some(fields) = json_fields_markdown(text, level + 1) {
+                if let Some(fields) = json_fields_markdown(&text, level + 1) {
                     section.push_str("\n\n");
                     section.push_str(&fields);
                 }
@@ -761,7 +775,16 @@ fn curl_markdown(request: &Request, level: usize, context: &ExportContext) -> Op
                 .collect();
             rows.join("&")
         }
-        _ => crate::vars::interpolate(request.body_text.trim(), &vars),
+        // The command shows the body the way the document does: a JSON
+        // payload reads formatted, the rest stays as it is.
+        _ => {
+            let text = if request.body_kind == BodyKind::Json {
+                pretty_json_text(request.body_text.trim())
+            } else {
+                request.body_text.trim().to_string()
+            };
+            crate::vars::interpolate(&text, &vars)
+        }
     };
     if !body.is_empty() {
         parts.push(format!("  -d {}", shell_quote(&body)));
@@ -854,7 +877,12 @@ fn responses_markdown(request: &Request, level: usize) -> Option<String> {
                 "xml" => "xml",
                 _ => "text",
             };
-            out.push_str(&format!("\n\n```{language}\n{body}\n```"));
+            let shown = if language == "json" {
+                pretty_json_text(body)
+            } else {
+                body.to_string()
+            };
+            out.push_str(&format!("\n\n```{language}\n{shown}\n```"));
             // A JSON response also gets its fields listed, the way an
             // interface document names them.
             if language == "json" {
@@ -891,11 +919,16 @@ fn ws_messages_markdown(request: &Request, level: usize) -> Option<String> {
             "xml" => "xml",
             _ => "text",
         };
+        let content = message.content.trim_end();
+        let shown = if language == "json" {
+            pretty_json_text(content)
+        } else {
+            content.to_string()
+        };
         out.push_str(&format!(
-            "\n\n**{}** ({})\n\n```{language}\n{}\n```",
+            "\n\n**{}** ({})\n\n```{language}\n{shown}\n```",
             message.label(index),
             message.kind,
-            message.content.trim_end()
         ));
     }
     Some(out)
@@ -1234,7 +1267,7 @@ mod tests {
         let markdown = request_markdown("Create todo", &request);
         assert!(markdown.contains("## Responses\n\n| Name | Status | Body type | Description |\n| --- | --- | --- | --- |\n| ok | 200 OK | text |  |\n| denied | 403 Forbidden | json | no session |"));
         assert!(markdown.contains("**ok**\n\n```text\ncreated\n```"));
-        assert!(markdown.contains("**denied**\n\n| Header | Value |\n| --- | --- |\n| Content-Type | application/json |\n\n```json\n{\"error\": \"denied\"}\n```"));
+        assert!(markdown.contains("**denied**\n\n| Header | Value |\n| --- | --- |\n| Content-Type | application/json |\n\n```json\n{\n  \"error\": \"denied\"\n}\n```"));
 
         // The spec export groups the same examples by status code.
         let doc = export_openapi_value(&request_export_collection("Todo", &request, &collection(Vec::new(), "")));
@@ -1368,5 +1401,43 @@ mod tests {
 
         // The sockets stay out of the count that names the export.
         assert_eq!(exportable_requests(&outer), 1);
+    }
+
+    #[test]
+    fn a_minified_json_pretty_prints_in_the_docs() {
+        let mut request = Request::new("Create order", "post");
+        request.url = "https://api.example.com/orders".to_string();
+        request.body_kind = BodyKind::Json;
+        // The body as a user pasted it, in one line.
+        request.body_text = "{\"title\":\"milk\"}".to_string();
+        let mut example = RequestExample::default();
+        example.name = "created".to_string();
+        example.response.status = 201;
+        example.response.body_type = "json".to_string();
+        // A saved response body is whatever the server sent, usually one
+        // long line.
+        example.response.body = "{\"id\":1,\"title\":\"milk\"}".to_string();
+        request.examples.push(example);
+
+        let md = request_markdown("Create order", &request);
+        assert!(
+            md.contains("```json\n{\n  \"title\": \"milk\"\n}\n```"),
+            "{md}"
+        );
+        assert!(
+            md.contains("```json\n{\n  \"id\": 1,\n  \"title\": \"milk\"\n}\n```"),
+            "{md}"
+        );
+        // The curl example shows the same formatted payload.
+        assert!(
+            md.contains("curl -X POST 'https://api.example.com/orders' \\\n  -d '{\n  \"title\": \"milk\"\n}'"),
+            "{md}"
+        );
+        // A payload that is not JSON keeps its text as it is.
+        let mut text_request = Request::new("Note", "post");
+        text_request.body_kind = BodyKind::Text;
+        text_request.body_text = "one two  three".to_string();
+        let md = request_markdown("Note", &text_request);
+        assert!(md.contains("```text\none two  three\n```"), "{md}");
     }
 }
