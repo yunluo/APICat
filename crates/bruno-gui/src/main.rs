@@ -320,8 +320,6 @@ enum GitJob {
             String,
         >,
     ),
-    /// The diff of one file.
-    Diff(Result<String, String>),
     /// A mutating operation such as stage, commit, pull or push.
     Action {
         kind: &'static str,
@@ -457,10 +455,6 @@ struct BrunoApp {
     git_busy: bool,
     git_loaded: bool,
     git_rx: Option<Receiver<GitJob>>,
-    /// The file whose changes the git panel shows.
-    git_diff_file: Option<String>,
-    /// The diff of that file.
-    git_diff: String,
     /// The file whose changes the user is about to throw away.
     pending_discard: Option<String>,
     /// The files with an unresolved merge conflict.
@@ -671,8 +665,6 @@ impl BrunoApp {
             git_busy: false,
             git_loaded: false,
             git_rx: None,
-            git_diff_file: None,
-            git_diff: String::new(),
             pending_discard: None,
             git_conflicts: Vec::new(),
             code_fonts: None,

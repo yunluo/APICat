@@ -37,28 +37,6 @@ impl BrunoApp {
         });
     }
 
-    /// Loads the diff of one file into the git panel.
-    fn load_git_diff(&mut self, waker: Waker, path: &str) {
-        let Some(root) = self
-            .collection
-            .as_ref()
-            .map(|collection| collection.root.clone())
-        else {
-            return;
-        };
-        let path = path.to_string();
-        self.git_diff_file = Some(path.clone());
-        self.git_diff = String::new();
-        let (sender, receiver) = mpsc::channel();
-        self.git_rx = Some(receiver);
-        self.git_busy = true;
-        std::thread::spawn(move || {
-            let result = git::diff_file(&root, &path, false).map_err(|error| error.to_string());
-            let _ = sender.send(GitJob::Diff(result));
-            waker.wake();
-        });
-    }
-
     /// Runs a git operation on a background thread; poll_git picks it up.
     pub(crate) fn start_git_job<F>(&mut self, waker: Waker, kind: &'static str, job: F)
     where
@@ -101,17 +79,6 @@ impl BrunoApp {
                     }
                 }
                 self.git_loaded = true;
-            }
-            Ok(GitJob::Diff(result)) => {
-                self.git_rx = None;
-                self.git_busy = false;
-                match result {
-                    Ok(diff) => self.git_diff = diff,
-                    Err(error) => {
-                        self.git_diff = String::new();
-                        self.set_status(format!("Could not read the diff: {error}"), true);
-                    }
-                }
             }
             Ok(GitJob::Action { kind, result }) => {
                 self.git_rx = None;
@@ -227,8 +194,9 @@ impl BrunoApp {
                         });
                         ui.separator();
                     }
-                    // The changed files: each row stages or unstages it, and
-                    // clicking it shows the diff.
+                    // The changed files: the checkbox is the staging area,
+                    // and the commit takes exactly what it picked.
+                    let mut staged_count = 0usize;
                     ui.scroll().h_fill().children(|ui| {
                         if status.entries.is_empty() {
                             ui.text(tr("Working tree clean.")).muted().text_sm();
@@ -247,60 +215,42 @@ impl BrunoApp {
                                 t.warning
                             };
                             let path = entry.path.clone();
+                            let origin = entry.orig_path.clone();
                             let staged = staged_code != ' ' && staged_code != '?';
-                            let is_open = self.git_diff_file.as_deref() == Some(path.as_str());
                             ui.row().w_fill().gap(8).items_center().children(|ui| {
+                                let mut checked = staged;
+                                ui.checkbox(&mut checked, "").disabled(self.git_busy);
+                                if checked != staged {
+                                    let root = root.clone();
+                                    let path = path.clone();
+                                    if checked {
+                                        self.start_git_job(ui.waker(), "stage", move || {
+                                            git::stage_file(&root, &path)
+                                                .map(|_| String::new())
+                                                .map_err(|e| e.to_string())
+                                        });
+                                    } else {
+                                        // A rename stages the deletion of its
+                                        // old name too, so both are restored.
+                                        let origin = origin.clone();
+                                        self.start_git_job(ui.waker(), "unstage", move || {
+                                            let mut names = vec![path.as_str()];
+                                            if let Some(origin) = &origin {
+                                                names.push(origin.as_str());
+                                            }
+                                            git::unstage_paths(&root, &names)
+                                                .map(|_| String::new())
+                                                .map_err(|e| e.to_string())
+                                        });
+                                    }
+                                }
                                 ui.text(format_args!("{staged_code}{worktree_code}"))
                                     .mono()
                                     .text_sm()
                                     .font_bold()
                                     .text_color(color)
                                     .w(28);
-                                if ui
-                                    .button(path.clone())
-                                    .ghost()
-                                    .small()
-                                    .w_fill()
-                                    .clicked()
-                                {
-                                    if is_open {
-                                        self.git_diff_file = None;
-                                        self.git_diff.clear();
-                                    } else {
-                                        self.load_git_diff(ui.waker(), &path);
-                                    }
-                                }
-                                if staged {
-                                    if ui
-                                        .button(tr("Unstage"))
-                                        .small()
-                                        .outline()
-                                        .disabled(self.git_busy)
-                                        .clicked()
-                                    {
-                                        let root = root.clone();
-                                        let path = path.clone();
-                                        self.start_git_job(ui.waker(), "unstage", move || {
-                                            git::unstage_file(&root, &path)
-                                                .map(|_| String::new())
-                                                .map_err(|e| e.to_string())
-                                        });
-                                    }
-                                } else if ui
-                                    .button(tr("Stage"))
-                                    .small()
-                                    .outline()
-                                    .disabled(self.git_busy)
-                                    .clicked()
-                                {
-                                    let root = root.clone();
-                                    let path = path.clone();
-                                    self.start_git_job(ui.waker(), "stage", move || {
-                                        git::stage_file(&root, &path)
-                                            .map(|_| String::new())
-                                            .map_err(|e| e.to_string())
-                                    });
-                                }
+                                ui.text(path.clone()).mono().text_sm().w_fill();
                                 // Throwing the changes away needs a
                                 // confirmation, so it goes through the
                                 // discard dialog.
@@ -316,28 +266,8 @@ impl BrunoApp {
                                     ui.open_dialog("discard-changes");
                                 }
                             });
-                            if is_open {
-                                // The diff of the file, with the added and
-                                // removed lines in colour.
-                                let diff = self.git_diff.clone();
-                                ui.column().w_fill().gap(0).children(|ui| {
-                                    for line in diff.lines() {
-                                        let (color, text) = if let Some(rest) =
-                                            line.strip_prefix('+')
-                                        {
-                                            (t.success, format!("+{rest}"))
-                                        } else if let Some(rest) = line.strip_prefix('-') {
-                                            (t.danger, format!("-{rest}"))
-                                        } else {
-                                            (t.muted_foreground, line.to_string())
-                                        };
-                                        ui.text(text)
-                                            .mono()
-                                            .text_sm()
-                                            .text_color(color)
-                                            .w_fill();
-                                    }
-                                });
+                            if staged {
+                                staged_count += 1;
                             }
                         }
                     });
@@ -367,7 +297,12 @@ impl BrunoApp {
                             .small()
                             .primary()
                             .icon(IconName::Commit)
-                            .disabled(self.git_busy || self.git_message.trim().is_empty())
+                            .disabled(
+                                self.git_busy
+                                    || self.git_message.trim().is_empty()
+                                    || staged_count == 0,
+                            )
+                            .tooltip(tr("Tick the files to commit"))
                             .clicked()
                         {
                             let message = self.git_message.trim().to_string();

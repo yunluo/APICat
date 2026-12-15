@@ -19,10 +19,13 @@ use anyhow::{anyhow, Context, Result};
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// A git command that never opens a console window of its own.
+/// A git command that never opens a console window of its own. The quoted
+/// path option is turned off, so a file the status names in Chinese or
+/// another script comes out readable instead of `"\346\226\207"`.
 fn git_command() -> Command {
     #[cfg_attr(not(windows), allow(unused_mut))]
     let mut command = Command::new("git");
+    command.arg("-c").arg("core.quotepath=false");
     #[cfg(windows)]
     command.creation_flags(CREATE_NO_WINDOW);
     command
@@ -35,6 +38,9 @@ pub struct GitEntry {
     /// The porcelain status code: `M`, `??`, `D` and friends.
     pub status: String,
     pub path: String,
+    /// The old name of a renamed or copied file (`R  old -> new`), which
+    /// unchecking the box also has to restore.
+    pub orig_path: Option<String>,
 }
 
 /// The state of the repository that owns `root`.
@@ -84,11 +90,25 @@ pub fn status(root: &Path) -> Result<GitStatus> {
         if line.len() < 3 {
             continue;
         }
+        let code = line[..2].to_string();
+        let mut rest = line[3..].trim().to_string();
+        // A rename or copy row carries both names, `R  old -> new`; the
+        // staged column leads, so renames always sit there. Only the new
+        // path is shown and staged, while unchecking restores both.
+        let mut origin = None;
+        if code.starts_with('R') || code.starts_with('C') {
+            if let Some((old, new)) = rest.split_once(" -> ") {
+                origin = Some(unquote(old.trim()));
+                rest = new.trim().to_string();
+            }
+        }
+        let path = unquote(&rest);
         entries.push(GitEntry {
             // The two porcelain columns are kept apart: the first is the
             // staged state, the second the working tree one.
-            status: line[..2].to_string(),
-            path: line[3..].trim().to_string(),
+            status: code,
+            path,
+            orig_path: origin,
         });
     }
     Ok(GitStatus {
@@ -184,9 +204,28 @@ pub fn stage_file(root: &Path, path: &str) -> Result<()> {
     run(root, &["add", "--", path]).map(|_| ())
 }
 
-/// Removes a file from the index, keeping the changes in the working tree.
+/// Removes files from the index, keeping the changes in the working tree.
+/// A rename needs both names, or the deletion side stays staged.
+pub fn unstage_paths(root: &Path, paths: &[&str]) -> Result<()> {
+    let mut args = vec!["restore", "--staged", "--"];
+    args.extend(paths.iter().copied());
+    run(root, &args).map(|_| ())
+}
+
+/// Removes one file from the index, keeping the changes in the working tree.
 pub fn unstage_file(root: &Path, path: &str) -> Result<()> {
-    run(root, &["restore", "--staged", "--", path]).map(|_| ())
+    unstage_paths(root, &[path])
+}
+
+/// Strips the quotes git wraps a path in. With `core.quotepath=false` this
+/// only happens for names carrying a literal `"` or control characters,
+/// whose backslash escapes are left as git printed them.
+fn unquote(path: &str) -> String {
+    if path.len() >= 2 && path.starts_with('"') && path.ends_with('"') {
+        path[1..path.len() - 1].to_string()
+    } else {
+        path.to_string()
+    }
 }
 
 /// Throws the changes of a file away, both in the index and the working
@@ -324,6 +363,50 @@ mod tests {
 
         discard_file(&dir, "notes.txt").expect("discard");
         assert_eq!(std::fs::read_to_string(&file).expect("read"), "hello");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_chinese_file_name_stays_readable() {
+        if !git_available() {
+            return;
+        }
+        let dir = temp_repo();
+        // The name stays escaped in the source, so no editor can mangle it.
+        let name = "\u{63a5}\u{53e3}.bru";
+        std::fs::write(dir.join(name), "hello").expect("write");
+        let st = status(&dir).expect("status");
+        assert_eq!(st.entries.len(), 1);
+        assert_eq!(st.entries[0].path, name);
+        stage_file(&dir, name).expect("stage");
+        let st = status(&dir).expect("staged status");
+        assert_eq!(st.entries[0].path, name);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_rename_names_both_sides() {
+        if !git_available() {
+            return;
+        }
+        let dir = temp_repo();
+        let old = dir.join("notes.txt");
+        std::fs::write(&old, "hello").expect("write");
+        stage_all(&dir).expect("stage");
+        commit(&dir, "first commit").expect("commit");
+
+        std::fs::rename(&old, dir.join("notes-renamed.txt")).expect("rename");
+        stage_all(&dir).expect("stage the rename");
+        let st = status(&dir).expect("status");
+        assert_eq!(st.entries.len(), 1);
+        assert!(st.entries[0].status.starts_with('R'));
+        assert_eq!(st.entries[0].path, "notes-renamed.txt");
+        assert_eq!(st.entries[0].orig_path.as_deref(), Some("notes.txt"));
+
+        // Letting go of the box restores both names.
+        unstage_paths(&dir, &["notes-renamed.txt", "notes.txt"]).expect("unstage");
+        let st = status(&dir).expect("unstaged status");
+        assert_eq!(st.entries.len(), 2);
         std::fs::remove_dir_all(&dir).ok();
     }
 }
