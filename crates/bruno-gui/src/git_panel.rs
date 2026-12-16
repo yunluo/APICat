@@ -247,6 +247,9 @@ impl BrunoApp {
                             let origin = entry.orig_path.clone();
                             let unmerged = is_unmerged(&entry.status);
                             let staged = is_staged(&entry.status);
+                            // An untracked file is not in the index, so
+                            // `git restore` cannot throw it away.
+                            let untracked = staged_code == '?' && worktree_code == '?';
                             ui.row().w_fill().gap(8).items_center().children(|ui| {
                                 // An unresolved conflict shows unchecked:
                                 // ticking it stages the resolved content with
@@ -289,6 +292,7 @@ impl BrunoApp {
                                 // discard dialog.
                                 if !staged
                                     && !unmerged
+                                    && !untracked
                                     && ui
                                         .button(tr("Discard"))
                                         .small()

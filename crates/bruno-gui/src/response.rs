@@ -295,12 +295,12 @@ pub(crate) fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool
                     2 => response_cookies(ui, run),
                     3 => response_timeline(ui, run),
                     4 => response_tests(ui, run),
-                    _ => response_events(ui, &run_events),
-                }
+                    _ => response_events(ui, &run_events, events_total),
+                };
             } else if has_events {
                 let tabs = response_tabs(has_events);
                 overflow_tabs(ui, response_tab, &tabs, 5, |_ui| {});
-                response_events(ui, &live_events);
+                response_events(ui, &live_events, events_total);
             } else {
                 // Empty state with the paper-plane icon and shortcut list,
                 // centered as one group, as in the official response pane.
@@ -340,16 +340,19 @@ pub(crate) fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool
 }
 
 /// The server-sent events received while the response was streamed.
-pub(crate) fn response_events(ui: &mut Ui<'_>, events: &[SseEvent]) {
+/// `total` is the true number received: the list may hold only the newest
+/// `events.len()` of them, so the numbering starts after the dropped ones.
+pub(crate) fn response_events(ui: &mut Ui<'_>, events: &[SseEvent], total: usize) {
     let t = ui.theme();
     if events.is_empty() {
         ui.text(tr("No server-sent events yet.")).text_sm().muted();
         return;
     }
+    let dropped = total.saturating_sub(events.len());
     ui.scroll().h_fill().children(|ui| {
         for (index, event) in events.iter().enumerate() {
             ui.row().w_fill().gap(8).items_center().children(|ui| {
-                ui.text(format!("#{}", index + 1)).text_sm().muted().w(32);
+                ui.text(format!("#{}", dropped + index + 1)).text_sm().muted().w(32);
                 ui.text(event.event.as_str())
                     .text_sm()
                     .font_bold()

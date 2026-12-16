@@ -48,11 +48,12 @@ pub(crate) struct EditState {
     dragging: bool,
     /// How many clicks in a row the last press completed: 1 for a single
     /// click, 2 for a double click (which selects a word) and 3 for a
-    /// triple click (which selects a line).
+    /// triple click (which selects a line). Stays at 3 for further clicks
+    /// in the same run, so a fourth click selects the line again.
     clicks: u32,
-    /// When and where the last press landed, for telling a double click
-    /// from two separate clicks.
-    last_press: Option<(std::time::Instant, f32, f32)>,
+    /// When and where the last press landed, as the frame clock's elapsed
+    /// time, for telling a double click from two separate clicks.
+    last_press: Option<(std::time::Duration, f32, f32)>,
     /// The states an undo steps back to, newest last.
     undo: Vec<UndoStep>,
     /// The states a redo steps forward to, newest last.
@@ -72,17 +73,22 @@ impl EditState {
     }
 
     /// Applies a press at byte offset `at`, at the pointer `(x, y)` and
-    /// given time `now`. Consecutive presses at nearly the same spot count as
-    /// a double (select the word) or triple click (select its line).
-    fn press(&mut self, code: &str, at: usize, x: f32, y: f32, now: std::time::Instant) {
+    /// given the frame clock's elapsed time `now`. Consecutive presses at
+    /// nearly the same spot count as a double (select the word) or triple
+    /// click (select its line).
+    fn press(&mut self, code: &str, at: usize, x: f32, y: f32, now: std::time::Duration) {
         self.preferred = None;
         self.dragging = true;
         let near = self.last_press.is_some_and(|(then, px, py)| {
-            now.saturating_duration_since(then) <= DOUBLE_CLICK_TIME
+            now.saturating_sub(then) <= DOUBLE_CLICK_TIME
                 && (x - px).abs() <= DOUBLE_CLICK_DISTANCE
                 && (y - py).abs() <= DOUBLE_CLICK_DISTANCE
         });
-        self.clicks = if near { self.clicks + 1 } else { 1 };
+        self.clicks = if near {
+            self.clicks.saturating_add(1).min(3)
+        } else {
+            1
+        };
         self.last_press = Some((now, x, y));
         match self.clicks {
             2 => {
@@ -815,21 +821,31 @@ pub(crate) fn code_editor(
     }
     // The find bar floats over the editor's top right corner, so opening it
     // never moves the code. Declared after the canvas, it sits above it.
+    let mut find_bar_rect = None;
     if find.as_ref().is_some_and(|state| state.key == key) {
         let rect = response.rect();
         let x = (rect.x + rect.w - FIND_BAR_W - 8.0).max(rect.x + 8.0);
-        ui.overlay(Place::At(x, rect.y + 8.0))
+        let (_, bar) = ui
+            .overlay(Place::At(x, rect.y + 8.0))
             .w(FIND_BAR_W)
             .p(6.0)
             .rounded(t.radius)
             .bg(t.surface)
             .border(1, t.border)
             .shadow(12, 2, Color::hex(0x000000).alpha(0.14))
-            .children(|ui| find_bar(ui, find));
+            .children_with_response(|ui| find_bar(ui, find));
+        find_bar_rect = Some(bar.rect());
     }
     let rect = response.rect();
-    let local = ui.input().pointer.map(|(x, y)| (x - rect.x, y - rect.y));
-    let inside = local.is_some_and(|(x, y)| x >= 0.0 && y >= 0.0 && x <= rect.w && y <= rect.h);
+    let pointer = ui.input().pointer;
+    let local = pointer.map(|(x, y)| (x - rect.x, y - rect.y));
+    // The find bar lies inside the editor's rectangle but takes its own
+    // presses; a click on it must not move the caret or start a selection.
+    let over_find_bar = pointer
+        .zip(find_bar_rect)
+        .is_some_and(|((x, y), bar)| bar.w > 0.0 && bar.h > 0.0 && bar.contains(x, y));
+    let inside = local.is_some_and(|(x, y)| x >= 0.0 && y >= 0.0 && x <= rect.w && y <= rect.h)
+        && !over_find_bar;
 
     // Input arrives after the paint, so the next frame shows it; the input
     // event already requested that frame.
@@ -859,7 +875,9 @@ pub(crate) fn code_editor(
         let press_now = ui.input().pressed && inside;
         if press_now {
             let at = hit(x, y);
-            state.press(code, at, x, y, std::time::Instant::now());
+            // Read the frame clock: CPUI's own click counting uses it too,
+            // and tests can fix it through the input.
+            state.press(code, at, x, y, ui.elapsed());
         } else if ui.input().down && state.dragging {
             // Past the edge the pointer still aims at the nearest character,
             // so a drag over a long line selects to its end.
@@ -1276,8 +1294,7 @@ mod tests {
     #[test]
     fn a_press_selects_a_word_on_the_second_click_and_a_line_on_the_third() {
         let code = "let name = \"hello_world\";\nlet other = 2;";
-        let base = std::time::Instant::now();
-        let at = |offset: u64| base + std::time::Duration::from_millis(offset);
+        let at = |offset: u64| std::time::Duration::from_millis(offset);
         let mut state = EditState::default();
 
         // First click places the caret and starts a drag.
@@ -1307,8 +1324,7 @@ mod tests {
     #[test]
     fn slow_or_distant_presses_do_not_count_as_a_double_click() {
         let code = "hello world";
-        let base = std::time::Instant::now();
-        let at = |offset: u64| base + std::time::Duration::from_millis(offset);
+        let at = |offset: u64| std::time::Duration::from_millis(offset);
         let mut state = EditState::default();
 
         // Too slow.
@@ -1377,51 +1393,107 @@ mod tests {
         }
         let (text_x, top, char_w, advance) = page.layout.expect("editor laid out");
         let at = |col: usize| (text_x + (col as f32 + 0.5) * char_w, top + advance * 0.5);
+        let base = std::time::Instant::now();
+        let mut clock = 0u64;
 
         let press = |ctx: &mut Context,
                      target: &mut Offscreen,
                      page: &mut EditorPage,
-                     at: (f32, f32)| {
+                     at: (f32, f32),
+                     clock: &mut u64| {
             let input = &mut ctx.input;
+            input.time = Some(base + std::time::Duration::from_millis(*clock));
             (input.pointer, input.pressed, input.down, input.released) =
                 (Some(at), true, true, false);
             let _ = ctx.frame(target, page);
+            *clock += 100;
         };
         let release = |ctx: &mut Context,
                        target: &mut Offscreen,
                        page: &mut EditorPage,
-                       at: (f32, f32)| {
+                       at: (f32, f32),
+                       clock: &mut u64| {
             let input = &mut ctx.input;
+            input.time = Some(base + std::time::Duration::from_millis(*clock));
             (input.pointer, input.pressed, input.down, input.released) =
                 (Some(at), false, false, true);
             let _ = ctx.frame(target, page);
+            *clock += 100;
         };
 
         // Clicking 'a' of "name" (column 5): first click places the caret.
         let point = at(5);
-        press(&mut ctx, &mut target, &mut page, point);
+        press(&mut ctx, &mut target, &mut page, point, &mut clock);
         assert_eq!(page.states["body"].selection(), None);
         assert_eq!(page.states["body"].caret, 5);
-        release(&mut ctx, &mut target, &mut page, point);
+        release(&mut ctx, &mut target, &mut page, point, &mut clock);
 
         // The second click selects "name".
-        press(&mut ctx, &mut target, &mut page, point);
+        press(&mut ctx, &mut target, &mut page, point, &mut clock);
         assert_eq!(page.states["body"].selection(), Some(4..8));
-        release(&mut ctx, &mut target, &mut page, point);
+        release(&mut ctx, &mut target, &mut page, point, &mut clock);
 
         // The third selects the line.
-        press(&mut ctx, &mut target, &mut page, point);
+        press(&mut ctx, &mut target, &mut page, point, &mut clock);
         assert_eq!(page.states["body"].selection(), Some(0..25));
-        release(&mut ctx, &mut target, &mut page, point);
+        release(&mut ctx, &mut target, &mut page, point, &mut clock);
 
         // A press outside the editor ends the run, so clicking the text
         // again is a single click that places the caret.
         let outside = (1.0, top + advance * 15.0);
-        press(&mut ctx, &mut target, &mut page, outside);
-        release(&mut ctx, &mut target, &mut page, outside);
-        press(&mut ctx, &mut target, &mut page, point);
+        press(&mut ctx, &mut target, &mut page, outside, &mut clock);
+        release(&mut ctx, &mut target, &mut page, outside, &mut clock);
+        clock += 200;
+        press(&mut ctx, &mut target, &mut page, point, &mut clock);
         assert_eq!(page.states["body"].selection(), None);
         assert_eq!(page.states["body"].caret, 5);
+    }
+
+    #[test]
+    fn a_press_on_the_find_bar_leaves_the_caret_alone() {
+        use cpui::{Context, Offscreen};
+
+        let mut page = EditorPage {
+            code: "let name = \"hello_world\";".to_string(),
+            states: std::collections::HashMap::new(),
+            find: Some(FindState {
+                key: "body",
+                query: String::new(),
+                matches: Vec::new(),
+                current: 0,
+                jump: false,
+            }),
+            layout: None,
+        };
+        let mut ctx = Context::new(Theme::light());
+        let mut target = Offscreen::new(500.0, 300.0, 1.0).expect("offscreen target");
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, &mut page);
+        }
+        let (text_x, top, char_w, advance) = page.layout.expect("editor laid out");
+        let press = |ctx: &mut Context,
+                     target: &mut Offscreen,
+                     page: &mut EditorPage,
+                     at: (f32, f32),
+                     pressed: bool| {
+            let input = &mut ctx.input;
+            (input.pointer, input.pressed, input.down, input.released) =
+                (Some(at), pressed, pressed, !pressed);
+            let _ = ctx.frame(target, page);
+        };
+        // Put the caret in the code first.
+        let start = (text_x + 4.5 * char_w, top + advance * 0.5);
+        press(&mut ctx, &mut target, &mut page, start, true);
+        press(&mut ctx, &mut target, &mut page, start, false);
+        assert_eq!(page.states["body"].caret, 4);
+        assert!(page.states["body"].selection().is_none());
+        // The find bar floats at the editor's top right: its press belongs
+        // to the bar and must leave the caret where it was.
+        let over_bar = (380.0, top + 20.0);
+        press(&mut ctx, &mut target, &mut page, over_bar, true);
+        press(&mut ctx, &mut target, &mut page, over_bar, false);
+        assert_eq!(page.states["body"].caret, 4);
+        assert_eq!(page.states["body"].selection(), None);
     }
 
     #[test]

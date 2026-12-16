@@ -38,8 +38,9 @@ pub struct GitEntry {
     /// The porcelain status code: `M`, `??`, `D` and friends.
     pub status: String,
     pub path: String,
-    /// The old name of a renamed or copied file (`R  old -> new`), which
-    /// unchecking the box also has to restore.
+    /// The old name of a renamed or copied file. The `-z` output carries
+    /// the new name first and the old name as the next NUL-separated field
+    /// (`R  new\0old\0`), which unchecking the box also has to restore.
     pub orig_path: Option<String>,
 }
 
@@ -94,23 +95,32 @@ pub fn status(root: &Path) -> Result<GitStatus> {
         }
     }
     while let Some(field) = fields.next() {
-        if field.len() < 3 {
+        let bytes = field.as_bytes();
+        // The two status columns are ASCII and the third byte is the
+        // separating space, so slicing the path at byte 3 lands on a
+        // character boundary. Anything else is not an entry: skip it
+        // rather than slice through a character.
+        if bytes.len() < 3 || !bytes[0].is_ascii() || !bytes[1].is_ascii() || bytes[2] != b' ' {
             continue;
         }
-        let code = field[..2].to_string();
-        let path = field[3..].to_string();
+        let code = String::from_utf8_lossy(&bytes[..2]).into_owned();
+        let Some(path) = field.get(3..) else {
+            continue;
+        };
         // A rename or copy row is followed by its old name as its own
-        // field. Only the new path is shown and staged, while unchecking
-        // restores both.
+        // field, with the R or C in either column: staged renames lead
+        // with it (`R  new\0old\0`), worktree renames carry it second
+        // (` R new\0old\0`). Only the new path is shown and staged, while
+        // unchecking restores both.
         let mut origin = None;
-        if code.starts_with('R') || code.starts_with('C') {
+        if code.bytes().any(|byte| byte == b'R' || byte == b'C') {
             origin = fields.next().map(str::to_string);
         }
         entries.push(GitEntry {
             // The two porcelain columns are kept apart: the first is the
             // staged state, the second the working tree one.
             status: code,
-            path,
+            path: path.to_string(),
             orig_path: origin,
         });
     }
@@ -381,6 +391,56 @@ mod tests {
         unstage_paths(&dir, &["notes renamed.txt", "notes.txt"]).expect("unstage");
         let st = status(&dir).expect("unstaged status");
         assert_eq!(st.entries.len(), 2);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_worktree_rename_keeps_its_old_name_apart() {
+        if !git_available() {
+            return;
+        }
+        let dir = temp_repo();
+        let old = dir.join("old.txt");
+        std::fs::write(&old, "hello").expect("write");
+        stage_all(&dir).expect("stage");
+        commit(&dir, "first commit").expect("commit");
+
+        // An intent-to-add new file plus a deleted old one is a rename in
+        // the second (worktree) column: ` R new\0old\0`. The old field must
+        // be consumed with it instead of being read as another entry.
+        let new = dir.join("new.txt");
+        std::fs::write(&new, "hello").expect("write");
+        run(&dir, &["add", "-N", "new.txt"]).expect("intent to add");
+        std::fs::remove_file(&old).expect("remove old");
+        let st = status(&dir).expect("status");
+        assert_eq!(st.entries.len(), 1);
+        assert_eq!(st.entries[0].status, " R");
+        assert_eq!(st.entries[0].path, "new.txt");
+        assert_eq!(st.entries[0].orig_path.as_deref(), Some("old.txt"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_worktree_rename_with_a_chinese_old_name_does_not_panic() {
+        if !git_available() {
+            return;
+        }
+        let dir = temp_repo();
+        let old_name = "\u{65e7}\u{6587}\u{4ef6}.txt";
+        let new_name = "\u{65b0}\u{6587}\u{4ef6}.txt";
+        let old = dir.join(old_name);
+        std::fs::write(&old, "hello").expect("write");
+        stage_all(&dir).expect("stage");
+        commit(&dir, "first commit").expect("commit");
+
+        let new = dir.join(new_name);
+        std::fs::write(&new, "hello").expect("write");
+        run(&dir, &["add", "-N", new_name]).expect("intent to add");
+        std::fs::remove_file(&old).expect("remove old");
+        let st = status(&dir).expect("status");
+        assert_eq!(st.entries.len(), 1);
+        assert_eq!(st.entries[0].path, new_name);
+        assert_eq!(st.entries[0].orig_path.as_deref(), Some(old_name));
         std::fs::remove_dir_all(&dir).ok();
     }
 }
