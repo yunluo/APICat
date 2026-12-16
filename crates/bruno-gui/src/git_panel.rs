@@ -197,7 +197,12 @@ impl BrunoApp {
                     // The changed files: the checkbox is the staging area,
                     // and the commit takes exactly what it picked.
                     let mut staged_count = 0usize;
-                    ui.scroll().h_fill().children(|ui| {
+                    // A dialog is as tall as its content, so h_fill would
+                    // collapse the list to nothing; a fixed height per row
+                    // keeps a short list snug and a long one scrolling.
+                    let rows = status.entries.len().clamp(1, 6) as f32;
+                    let list_height = rows * 30.0 + 8.0;
+                    ui.scroll().w_fill().h(list_height).children(|ui| {
                         if status.entries.is_empty() {
                             ui.text(tr("Working tree clean.")).muted().text_sm();
                         }
