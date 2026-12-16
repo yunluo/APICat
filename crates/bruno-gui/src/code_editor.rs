@@ -46,6 +46,13 @@ pub(crate) struct EditState {
     /// Set while a drag that began on the canvas is extending the selection,
     /// which keeps working past the canvas edge.
     dragging: bool,
+    /// How many clicks in a row the last press completed: 1 for a single
+    /// click, 2 for a double click (which selects a word) and 3 for a
+    /// triple click (which selects a line).
+    clicks: u32,
+    /// When and where the last press landed, for telling a double click
+    /// from two separate clicks.
+    last_press: Option<(std::time::Instant, f32, f32)>,
     /// The states an undo steps back to, newest last.
     undo: Vec<UndoStep>,
     /// The states a redo steps forward to, newest last.
@@ -62,6 +69,48 @@ impl EditState {
     fn clamp(&mut self, len: usize) {
         self.caret = self.caret.min(len);
         self.anchor = self.anchor.min(len);
+    }
+
+    /// Applies a press at byte offset `at`, at the pointer `(x, y)` and
+    /// given time `now`. Consecutive presses at nearly the same spot count as
+    /// a double (select the word) or triple click (select its line).
+    fn press(&mut self, code: &str, at: usize, x: f32, y: f32, now: std::time::Instant) {
+        self.preferred = None;
+        self.dragging = true;
+        let near = self.last_press.is_some_and(|(then, px, py)| {
+            now.saturating_duration_since(then) <= DOUBLE_CLICK_TIME
+                && (x - px).abs() <= DOUBLE_CLICK_DISTANCE
+                && (y - py).abs() <= DOUBLE_CLICK_DISTANCE
+        });
+        self.clicks = if near { self.clicks + 1 } else { 1 };
+        self.last_press = Some((now, x, y));
+        match self.clicks {
+            2 => {
+                let word = word_at(code, at);
+                self.anchor = word.start;
+                self.caret = word.end;
+                // The button is still down, but the double click set the
+                // selection itself; a drag would shrink it to the
+                // character under the pointer.
+                self.dragging = false;
+            }
+            n if n >= 3 => {
+                self.anchor = line_start(code, at);
+                self.caret = line_end(code, at);
+                self.dragging = false;
+            }
+            _ => {
+                self.caret = at;
+                self.anchor = at;
+            }
+        }
+    }
+
+    /// Forgets the run of clicks in progress, so the next press counts as a
+    /// single click.
+    fn forget_clicks(&mut self) {
+        self.clicks = 0;
+        self.last_press = None;
     }
 
     /// Records the state an undo returns to, keeping the history short.
@@ -112,6 +161,11 @@ impl EditState {
 
 /// How many undos one editor keeps.
 const UNDO_STEPS: usize = 100;
+
+/// How fast and how close two presses have to be to count as a double
+/// click, the same window CPUI's own text fields use.
+const DOUBLE_CLICK_TIME: std::time::Duration = std::time::Duration::from_millis(500);
+const DOUBLE_CLICK_DISTANCE: f32 = 4.0;
 
 /// The width of the find bar, which floats over the editor's top right
 /// corner.
@@ -794,6 +848,10 @@ pub(crate) fn code_editor(
             tab,
         )
     };
+    // A press outside the editor ends any run of clicks in it.
+    if ui.input().pressed && !inside {
+        state.forget_clicks();
+    }
     if let Some((x, y)) = local {
         // `input.pressed` is the moment of the press; the canvas's own
         // `pressed` stays set while the button is held, which would move the
@@ -801,10 +859,7 @@ pub(crate) fn code_editor(
         let press_now = ui.input().pressed && inside;
         if press_now {
             let at = hit(x, y);
-            state.caret = at;
-            state.anchor = at;
-            state.preferred = None;
-            state.dragging = true;
+            state.press(code, at, x, y, std::time::Instant::now());
         } else if ui.input().down && state.dragging {
             // Past the edge the pointer still aims at the nearest character,
             // so a drag over a long line selects to its end.
@@ -1040,6 +1095,67 @@ fn next_boundary(text: &str, at: usize) -> usize {
         .unwrap_or(text.len())
 }
 
+/// Whether a character belongs to a word a double click selects:
+/// letters and digits (CJK included) and the underscore.
+fn is_word_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+
+/// The character class a double click groups runs of: word characters,
+/// whitespace, or punctuation.
+fn char_class(ch: char) -> u8 {
+    if is_word_char(ch) {
+        1
+    } else if ch.is_whitespace() {
+        2
+    } else {
+        3
+    }
+}
+
+/// The run of one character class holding the byte offset `at`, for a
+/// double click: a word, a run of spaces or a run of punctuation, kept
+/// inside the line. A click past the end of a line takes the run that ends
+/// there.
+fn word_at(text: &str, at: usize) -> std::ops::Range<usize> {
+    let at = at.min(text.len());
+    let start_line = line_start(text, at);
+    let end_line = line_end(text, at);
+    let mut inside = at;
+    if inside >= end_line {
+        if end_line == start_line {
+            return at..at;
+        }
+        inside = prev_boundary(text, end_line);
+    }
+    let Some(ch) = text[inside..].chars().next() else {
+        return at..at;
+    };
+    let class = char_class(ch);
+    let mut start = inside;
+    while start > start_line {
+        let prev = prev_boundary(text, start);
+        let Some(before) = text[prev..].chars().next() else {
+            break;
+        };
+        if char_class(before) != class {
+            break;
+        }
+        start = prev;
+    }
+    let mut end = next_boundary(text, inside);
+    while end < end_line {
+        let Some(after) = text[end..].chars().next() else {
+            break;
+        };
+        if char_class(after) != class {
+            break;
+        }
+        end = next_boundary(text, end);
+    }
+    start..end
+}
+
 /// The byte offset where the line holding `at` starts.
 fn line_start(text: &str, at: usize) -> usize {
     text[..at].rfind('\n').map_or(0, |index| index + 1)
@@ -1135,4 +1251,186 @@ fn refresh_matches_text(find: &mut Option<FindState>, code: &str) {
         state.current = 0;
     }
     state.matches = matches;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_double_click_selects_the_word_holding_the_pointer() {
+        let text = "{\"name\": \"hello_world\", \"count\": 3}";
+        assert_eq!(word_at(text, 3), 2..6);
+        assert_eq!(word_at(text, 12), 10..21);
+        assert_eq!(word_at(text, 15), 10..21);
+        assert_eq!(word_at(text, 33), 33..34);
+        // Spaces and punctuation select their own run.
+        assert_eq!(word_at(text, 8), 8..9);
+        // A click past the end of a line takes the run that ends there.
+        let lines = "first line\nsecond line";
+        assert_eq!(word_at(lines, 10), 6..10);
+        assert_eq!(word_at(lines, lines.len()), 18..22);
+        assert_eq!(word_at("", 0), 0..0);
+    }
+
+    #[test]
+    fn a_press_selects_a_word_on_the_second_click_and_a_line_on_the_third() {
+        let code = "let name = \"hello_world\";\nlet other = 2;";
+        let base = std::time::Instant::now();
+        let at = |offset: u64| base + std::time::Duration::from_millis(offset);
+        let mut state = EditState::default();
+
+        // First click places the caret and starts a drag.
+        state.press(code, 4, 10.0, 5.0, at(0));
+        assert_eq!(state.caret, 4);
+        assert_eq!(state.anchor, 4);
+        assert!(state.dragging);
+
+        // Second click nearby and soon selects the word under it.
+        state.press(code, 4, 12.0, 6.0, at(100));
+        assert_eq!(state.selection(), Some(4..8));
+        assert!(!state.dragging);
+
+        // Third click selects the line.
+        state.press(code, 4, 11.0, 5.0, at(200));
+        assert_eq!(state.selection(), Some(0..25));
+        assert!(!state.dragging);
+
+        // Pressing elsewhere forgets the run, so the next click is single.
+        state.forget_clicks();
+        state.press(code, 30, 400.0, 80.0, at(250));
+        assert_eq!(state.selection(), None);
+        assert_eq!(state.caret, 30);
+        assert!(state.dragging);
+    }
+
+    #[test]
+    fn slow_or_distant_presses_do_not_count_as_a_double_click() {
+        let code = "hello world";
+        let base = std::time::Instant::now();
+        let at = |offset: u64| base + std::time::Duration::from_millis(offset);
+        let mut state = EditState::default();
+
+        // Too slow.
+        state.press(code, 2, 10.0, 5.0, at(0));
+        state.press(code, 2, 10.0, 5.0, at(600));
+        assert_eq!(state.caret, 2);
+        assert_eq!(state.selection(), None);
+        assert_eq!(state.clicks, 1);
+
+        // Too far.
+        state.press(code, 8, 80.0, 5.0, at(700));
+        assert_eq!(state.caret, 8);
+        assert_eq!(state.selection(), None);
+        assert_eq!(state.clicks, 1);
+    }
+
+    struct EditorPage {
+        code: String,
+        states: std::collections::HashMap<&'static str, EditState>,
+        find: Option<FindState>,
+        /// Where column 0 of row 0 starts on screen, its row pitch and a
+        /// character's advance, measured while the page is laid out.
+        layout: Option<(f32, f32, f32, f32)>,
+    }
+
+    impl App for EditorPage {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            let t = ui.theme();
+            let (_, advance) = line_metrics(ui);
+            let font = Font::mono(t.font_size);
+            let char_w = ui.font_system().measure(font, "M").max(1.0);
+            let (_, container) = ui.column().w_fill().h_fill().children_with_response(|ui| {
+                code_editor(
+                    ui,
+                    &mut self.code,
+                    10,
+                    HighlightKind::Json,
+                    "body",
+                    &mut self.states,
+                    &mut self.find,
+                    false,
+                );
+            });
+            let rect = container.rect();
+            let total_lines = self.code.split('\n').count();
+            let digits = total_lines.max(1).to_string().len() as f32;
+            let gutter_width = (digits * char_w + 12.0).max(26.0);
+            self.layout = Some((rect.x + gutter_width + 8.0, rect.y, char_w, advance));
+        }
+    }
+
+    #[test]
+    fn pointer_presses_drive_word_and_line_selection_in_the_editor() {
+        use cpui::{Context, Offscreen};
+
+        let mut page = EditorPage {
+            code: "let name = \"hello_world\";\nlet other = 2;".to_string(),
+            states: std::collections::HashMap::new(),
+            find: None,
+            layout: None,
+        };
+        let mut ctx = Context::new(Theme::light());
+        let mut target = Offscreen::new(500.0, 300.0, 1.0).expect("offscreen target");
+        for _ in 0..2 {
+            let _ = ctx.frame(&mut target, &mut page);
+        }
+        let (text_x, top, char_w, advance) = page.layout.expect("editor laid out");
+        let at = |col: usize| (text_x + (col as f32 + 0.5) * char_w, top + advance * 0.5);
+
+        let press = |ctx: &mut Context,
+                     target: &mut Offscreen,
+                     page: &mut EditorPage,
+                     at: (f32, f32)| {
+            let input = &mut ctx.input;
+            (input.pointer, input.pressed, input.down, input.released) =
+                (Some(at), true, true, false);
+            let _ = ctx.frame(target, page);
+        };
+        let release = |ctx: &mut Context,
+                       target: &mut Offscreen,
+                       page: &mut EditorPage,
+                       at: (f32, f32)| {
+            let input = &mut ctx.input;
+            (input.pointer, input.pressed, input.down, input.released) =
+                (Some(at), false, false, true);
+            let _ = ctx.frame(target, page);
+        };
+
+        // Clicking 'a' of "name" (column 5): first click places the caret.
+        let point = at(5);
+        press(&mut ctx, &mut target, &mut page, point);
+        assert_eq!(page.states["body"].selection(), None);
+        assert_eq!(page.states["body"].caret, 5);
+        release(&mut ctx, &mut target, &mut page, point);
+
+        // The second click selects "name".
+        press(&mut ctx, &mut target, &mut page, point);
+        assert_eq!(page.states["body"].selection(), Some(4..8));
+        release(&mut ctx, &mut target, &mut page, point);
+
+        // The third selects the line.
+        press(&mut ctx, &mut target, &mut page, point);
+        assert_eq!(page.states["body"].selection(), Some(0..25));
+        release(&mut ctx, &mut target, &mut page, point);
+
+        // A press outside the editor ends the run, so clicking the text
+        // again is a single click that places the caret.
+        let outside = (1.0, top + advance * 15.0);
+        press(&mut ctx, &mut target, &mut page, outside);
+        release(&mut ctx, &mut target, &mut page, outside);
+        press(&mut ctx, &mut target, &mut page, point);
+        assert_eq!(page.states["body"].selection(), None);
+        assert_eq!(page.states["body"].caret, 5);
+    }
+
+    #[test]
+    fn a_double_click_on_chinese_selects_the_run() {
+        let text = "请求体里面，支持选词。";
+        // Each character is three bytes; the comma is punctuation.
+        assert_eq!(word_at(text, 3), 0..15);
+        assert_eq!(word_at(text, 15), 15..18);
+        assert_eq!(word_at(text, 18), 18..30);
+        assert_eq!(word_at(text, 30), 30..33);
+    }
 }
