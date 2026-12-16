@@ -159,6 +159,7 @@ pub(crate) fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool
     let t = ui.theme();
     let mut action = ResponseAction::None;
     let live_events = editor.events.clone();
+    let events_total = editor.events_total;
     let run_events = editor
         .response
         .as_ref()
@@ -192,7 +193,8 @@ pub(crate) fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool
                     ui.text(tr("Sending...")).text_sm().muted();
                 }
                 if !live_events.is_empty() {
-                    ui.text(format_args!("{} events", live_events.len()))
+                    // The log is capped; the counter keeps the true total.
+                    ui.text(format_args!("{events_total} events"))
                         .text_sm()
                         .muted();
                 }

@@ -2,6 +2,24 @@
 
 use super::*;
 
+/// Whether a porcelain status is an unresolved merge conflict.
+fn is_unmerged(status: &str) -> bool {
+    matches!(status, "DD" | "AU" | "UD" | "UA" | "DU" | "AA" | "UU")
+}
+
+/// Whether a porcelain status is ready to commit: the first column says
+/// staged and the file is not an unresolved conflict. A conflicted file
+/// must never be treated as staged, or unticking it would run
+/// `restore --staged`, quietly clearing the conflict in the index while
+/// the markers stay in the working tree.
+fn is_staged(status: &str) -> bool {
+    if is_unmerged(status) {
+        return false;
+    }
+    let staged_code = status.chars().next().unwrap_or(' ');
+    staged_code != ' ' && staged_code != '?'
+}
+
 impl BrunoApp {
     /// Loads (or reloads) the git status and recent log on a background
     /// thread, so a slow repository never freezes the window.
@@ -195,8 +213,14 @@ impl BrunoApp {
                         ui.separator();
                     }
                     // The changed files: the checkbox is the staging area,
-                    // and the commit takes exactly what it picked.
-                    let mut staged_count = 0usize;
+                    // and the commit takes exactly what it picked. Count
+                    // every entry, not only the rows drawn below, so a long
+                    // list still enables the commit button.
+                    let staged_count = status
+                        .entries
+                        .iter()
+                        .filter(|entry| is_staged(&entry.status))
+                        .count();
                     // A dialog is as tall as its content, so h_fill would
                     // collapse the list to nothing; a fixed height per row
                     // keeps a short list snug and a long one scrolling.
@@ -221,8 +245,12 @@ impl BrunoApp {
                             };
                             let path = entry.path.clone();
                             let origin = entry.orig_path.clone();
-                            let staged = staged_code != ' ' && staged_code != '?';
+                            let unmerged = is_unmerged(&entry.status);
+                            let staged = is_staged(&entry.status);
                             ui.row().w_fill().gap(8).items_center().children(|ui| {
+                                // An unresolved conflict shows unchecked:
+                                // ticking it stages the resolved content with
+                                // `git add`, and it never offers an unstage.
                                 let mut checked = staged;
                                 ui.checkbox(&mut checked, "").disabled(self.git_busy);
                                 if checked != staged {
@@ -260,6 +288,7 @@ impl BrunoApp {
                                 // confirmation, so it goes through the
                                 // discard dialog.
                                 if !staged
+                                    && !unmerged
                                     && ui
                                         .button(tr("Discard"))
                                         .small()
@@ -271,9 +300,6 @@ impl BrunoApp {
                                     ui.open_dialog("discard-changes");
                                 }
                             });
-                            if staged {
-                                staged_count += 1;
-                            }
                         }
                     });
                     ui.separator();
