@@ -1,0 +1,8 @@
+info:
+  name: Overview
+  type: folder
+  seq: 1
+  tags:
+    - httpbin
+    - overview
+docs: 'Start here: the httpbin home page and its HTML form example.'

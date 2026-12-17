@@ -1,0 +1,28 @@
+info:
+  name: Brotli
+  type: http
+  seq: 9
+http:
+  method: GET
+  url: '{{host}}/brotli'
+  auth: inherit
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("returns the brotli encoded response", function() {
+          expect(res.getHeader("content-encoding")).to.equal("br");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: '200'
+    - expression: res.headers.content-encoding
+      operator: eq
+      value: br
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: true
+  maxRedirects: 5
+docs: httpbin always answers `/brotli` with Brotli. APICat does not bundle a Brotli decoder, so the raw encoded body is shown.

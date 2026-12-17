@@ -1,0 +1,8 @@
+info:
+  name: Request Bodies
+  type: folder
+  seq: 3
+  tags:
+    - httpbin
+    - bodies
+docs: 'Body types accepted by APICat: XML, text, form URL-encoded, multipart with a file, and raw file upload.'

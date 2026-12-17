@@ -1,0 +1,28 @@
+info:
+  name: Status 301
+  type: http
+  seq: 4
+http:
+  method: GET
+  url: '{{host}}/status/301'
+  auth: inherit
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("returns HTTP 301", function() {
+          expect(res.getStatus()).to.equal(301);
+        });
+        test("includes a Location header", function() {
+          expect(res.getHeader("location")).to.be.ok;
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: '301'
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: false
+  maxRedirects: 5
+docs: Returns HTTP 301 Moved Permanently.

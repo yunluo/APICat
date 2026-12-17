@@ -1,0 +1,27 @@
+info:
+  name: XML
+  type: http
+  seq: 2
+http:
+  method: GET
+  url: '{{host}}/xml'
+  auth: inherit
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("returns the sample XML document", function() {
+          expect(res.getBody()).to.include("<slideshow");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: '200'
+    - expression: res.headers.content-type
+      operator: eq
+      value: application/xml
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: true
+  maxRedirects: 5

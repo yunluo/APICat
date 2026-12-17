@@ -1,0 +1,8 @@
+info:
+  name: Cookies
+  type: folder
+  seq: 7
+  tags:
+    - httpbin
+    - cookies
+docs: 'Run in order: set a cookie, read the jar, set a cookie by path, delete it. Cookies persist in `.bruno/cookies.json`.'

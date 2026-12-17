@@ -1,0 +1,28 @@
+info:
+  name: Request headers
+  type: http
+  seq: 1
+http:
+  method: GET
+  url: '{{host}}/headers'
+  headers:
+    - name: X-Demo
+      value: apicat
+  auth: inherit
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("echoes the custom header", function() {
+          const headers = res.getBody().headers;
+          expect(headers["X-Demo"] || headers["x-demo"]).to.equal("apicat");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: '200'
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: true
+  maxRedirects: 5

@@ -1,0 +1,8 @@
+info:
+  name: Anything
+  type: folder
+  seq: 4
+  tags:
+    - httpbin
+    - anything
+docs: httpbin's catch-all echo endpoint in every method, plus a path parameter sample.

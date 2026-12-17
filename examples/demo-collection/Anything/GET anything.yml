@@ -1,0 +1,38 @@
+info:
+  name: GET /anything
+  type: http
+  seq: 1
+http:
+  method: GET
+  url: '{{host}}/anything'
+  params:
+    - name: q
+      value: apicat
+      type: query
+  headers:
+    - name: X-Demo
+      value: anything
+  auth: inherit
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("echoes the request", function() {
+          const headers = res.getBody().headers;
+          expect(headers["X-Demo"] || headers["x-demo"]).to.equal("anything");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: '200'
+    - expression: res.body.method
+      operator: eq
+      value: GET
+    - expression: res.body.args.q
+      operator: eq
+      value: apicat
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: true
+  maxRedirects: 5

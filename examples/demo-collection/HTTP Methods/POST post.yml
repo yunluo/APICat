@@ -1,0 +1,58 @@
+info:
+  name: POST /post
+  type: http
+  seq: 2
+http:
+  method: POST
+  url: '{{host}}/post'
+  headers:
+    - name: content-type
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {
+        "title": "{{title}}",
+        "completed": false,
+        "userId": 1
+      }
+  auth: inherit
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        // Send the title along as a header as well.
+        req.setHeader("X-Demo-Title", bru.getVar("title"));
+    - type: after-response
+      code: console.log("Echoed title:", res.getBody().json.title);
+    - type: tests
+      code: |-
+        test("echoes the posted json", function() {
+          expect(res.getBody().method).to.equal("POST");
+          expect(res.getBody().json.title).to.equal(bru.getVar("title"));
+          expect(res.getBody().json.completed).to.equal(false);
+        });
+        test("echoes the header set by the pre-request script", function() {
+          const headers = res.getBody().headers;
+          const value = headers["X-Demo-Title"] || headers["x-demo-title"];
+          expect(value).to.equal(bru.getVar("title"));
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: '200'
+    - expression: res.body.json.title
+      operator: eq
+      value: '{{title}}'
+    - expression: res.body.json.completed
+      operator: eq
+      value: 'false'
+    - expression: res.body.json.userId
+      operator: eq
+      value: '1'
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: true
+  maxRedirects: 5
+docs: Posts JSON, adds a header in a pre-request script and logs the echo in an after-response script.

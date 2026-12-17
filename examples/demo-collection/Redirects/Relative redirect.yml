@@ -1,0 +1,27 @@
+info:
+  name: Relative redirect
+  type: http
+  seq: 3
+http:
+  method: GET
+  url: '{{host}}/relative-redirect/2'
+  auth: inherit
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("returns a relative Location", function() {
+          expect(res.getHeader("location")).to.equal("/relative-redirect/1");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: '302'
+    - expression: res.headers.location
+      operator: eq
+      value: /relative-redirect/1
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: false
+  maxRedirects: 5

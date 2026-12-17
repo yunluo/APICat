@@ -1,0 +1,34 @@
+info:
+  name: Redirect to follow
+  type: http
+  seq: 6
+http:
+  method: GET
+  url: '{{host}}/redirect-to'
+  params:
+    - name: url
+      value: '{{host}}/get'
+      type: query
+    - name: status_code
+      value: '302'
+      type: query
+  auth: inherit
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("follows to the target", function() {
+          expect(res.getBody().url).to.include("/get");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: '200'
+    - expression: res.body.url
+      operator: contains
+      value: /get
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: true
+  maxRedirects: 5

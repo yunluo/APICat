@@ -1,0 +1,40 @@
+info:
+  name: Drip
+  type: http
+  seq: 6
+http:
+  method: GET
+  url: '{{host}}/drip'
+  params:
+    - name: duration
+      value: '1'
+      type: query
+    - name: numbytes
+      value: '4'
+      type: query
+    - name: code
+      value: '200'
+      type: query
+    - name: delay
+      value: '0'
+      type: query
+  auth: inherit
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("drips four bytes", function() {
+          expect(res.getSize()).to.equal(4);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: '200'
+    - expression: res.headers.content-type
+      operator: eq
+      value: application/octet-stream
+settings:
+  encodeUrl: true
+  timeout: 20000
+  followRedirects: true
+  maxRedirects: 5

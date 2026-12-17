@@ -1,0 +1,35 @@
+info:
+  name: DELETE /anything
+  type: http
+  seq: 5
+http:
+  method: DELETE
+  url: '{{host}}/anything'
+  params:
+    - name: id
+      value: '1'
+      type: query
+  auth: inherit
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("echoes the delete parameters", function() {
+          expect(res.getBody().method).to.equal("DELETE");
+          expect(res.getBody().args.id).to.equal("1");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: '200'
+    - expression: res.body.method
+      operator: eq
+      value: DELETE
+    - expression: res.body.args.id
+      operator: eq
+      value: '1'
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: true
+  maxRedirects: 5

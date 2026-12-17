@@ -1,0 +1,32 @@
+info:
+  name: Home
+  type: http
+  seq: 1
+http:
+  method: GET
+  url: '{{host}}/'
+  headers:
+    - name: accept
+      value: text/html
+  auth: inherit
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("serves the httpbin home page", function() {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody()).to.include("httpbin.org");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: '200'
+    - expression: res.headers.content-type
+      operator: startsWith
+      value: text/html
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: true
+  maxRedirects: 5
+docs: Fetches the httpbin.org landing page as HTML.

@@ -4,9 +4,7 @@
 //! binary the user already has, with `-C <root>` so commands run inside the
 //! collection folder.
 
-use std::path::Path;
-#[cfg(test)]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 #[cfg(windows)]
@@ -166,7 +164,8 @@ fn parse_branch_line(rest: &str) -> (String, u32, u32) {
 
 /// Stages everything (`git add -A`).
 pub fn stage_all(root: &Path) -> Result<()> {
-    run(root, &["add", "-A"]).map(|_| ())
+    let top = worktree_top(root)?;
+    run(&top, &["add", "-A"]).map(|_| ())
 }
 
 /// Commits the staged changes.
@@ -202,15 +201,17 @@ pub fn recent_log(root: &Path, count: usize) -> Result<Vec<String>> {
 
 /// Stages one file.
 pub fn stage_file(root: &Path, path: &str) -> Result<()> {
-    run(root, &["add", "--", path]).map(|_| ())
+    let top = worktree_top(root)?;
+    run(&top, &["add", "--", path]).map(|_| ())
 }
 
 /// Removes files from the index, keeping the changes in the working tree.
 /// A rename needs both names, or the deletion side stays staged.
 pub fn unstage_paths(root: &Path, paths: &[&str]) -> Result<()> {
+    let top = worktree_top(root)?;
     let mut args = vec!["restore", "--staged", "--"];
     args.extend(paths.iter().copied());
-    run(root, &args).map(|_| ())
+    run(&top, &args).map(|_| ())
 }
 
 /// Removes one file from the index, keeping the changes in the working tree.
@@ -221,7 +222,21 @@ pub fn unstage_file(root: &Path, path: &str) -> Result<()> {
 /// Throws the changes of a file away, both in the index and the working
 /// tree.
 pub fn discard_file(root: &Path, path: &str) -> Result<()> {
-    run(root, &["restore", "--staged", "--worktree", "--", path]).map(|_| ())
+    let top = worktree_top(root)?;
+    run(&top, &["restore", "--staged", "--worktree", "--", path]).map(|_| ())
+}
+
+/// The top of the work tree holding `root`. Git prints status paths relative
+/// to the top, and reads pathspecs relative to the working directory, so
+/// commands taking a path from status must run at the top: a collection can
+/// live in a subfolder of a larger repository.
+fn worktree_top(root: &Path) -> Result<PathBuf> {
+    let top = run(root, &["rev-parse", "--show-toplevel"])?;
+    let top = top.trim();
+    if top.is_empty() {
+        return Err(anyhow!("git did not report a working tree"));
+    }
+    Ok(PathBuf::from(top))
 }
 
 /// The files with an unresolved merge conflict.
@@ -365,6 +380,37 @@ mod tests {
         stage_file(&dir, name).expect("stage");
         let st = status(&dir).expect("staged status");
         assert_eq!(st.entries[0].path, name);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_collection_inside_a_larger_repo_stages_repo_paths() {
+        if !git_available() {
+            return;
+        }
+        let dir = temp_repo();
+        let collection = dir.join("collection");
+        std::fs::create_dir_all(&collection).expect("collection dir");
+        std::fs::write(dir.join("README.md"), "root").expect("root file");
+        std::fs::write(collection.join("request.bru"), "meta").expect("collection file");
+
+        // Status prints paths from the repository top, as the panel shows.
+        let st = status(&collection).expect("status from subfolder");
+        assert!(st.entries.iter().any(|entry| entry.path == "README.md"));
+        assert!(st
+            .entries
+            .iter()
+            .any(|entry| entry.path == "collection/request.bru"));
+
+        // Staging and unstaging run from the top, so both paths match.
+        stage_file(&collection, "README.md").expect("stage root file");
+        stage_file(&collection, "collection/request.bru").expect("stage nested file");
+        let st = status(&collection).expect("staged status");
+        assert!(st.entries.iter().all(|entry| entry.status == "A "));
+        unstage_paths(&collection, &["README.md", "collection/request.bru"])
+            .expect("unstage from subfolder");
+        let st = status(&collection).expect("unstaged status");
+        assert!(st.entries.iter().all(|entry| entry.status == "??"));
         std::fs::remove_dir_all(&dir).ok();
     }
 

@@ -2,4 +2,12 @@ variables:
   - name: host
     value: https://httpbin.org
   - name: title
-    value: A post from Bruno Rust
+    value: Hello from APICat
+  - name: basic_user
+    value: demo
+  - name: basic_pass
+    value: demo-pass
+  - name: bearer_token
+    value: apicat-demo-token
+  - name: api_key
+    value: apicat-api-key

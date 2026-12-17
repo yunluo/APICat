@@ -1,0 +1,38 @@
+info:
+  name: Form URL-encoded
+  type: http
+  seq: 3
+http:
+  method: POST
+  url: '{{host}}/post'
+  body:
+    type: form-urlencoded
+    data:
+      - name: title
+        value: '{{title}}'
+      - name: note
+        value: from form
+  auth: inherit
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("sends the form fields", function() {
+          expect(res.getBody().form.title).to.equal(bru.getVar("title"));
+          expect(res.getBody().form.note).to.equal("from form");
+          const headers = res.getBody().headers;
+          const type = headers["Content-Type"] || headers["content-type"];
+          expect(type).to.include("application/x-www-form-urlencoded");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: '200'
+    - expression: res.body.form.note
+      operator: eq
+      value: from form
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: true
+  maxRedirects: 5

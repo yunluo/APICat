@@ -1,0 +1,8 @@
+info:
+  name: Response Inspection
+  type: folder
+  seq: 10
+  tags:
+    - httpbin
+    - response-inspection
+docs: Response headers, cache headers and conditional ETag requests.

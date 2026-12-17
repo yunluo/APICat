@@ -1,0 +1,30 @@
+info:
+  name: ETag match
+  type: http
+  seq: 5
+http:
+  method: GET
+  url: '{{host}}/etag/abc'
+  headers:
+    - name: If-Match
+      value: '"abc"'
+  auth: inherit
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("serves the matching representation", function() {
+          expect(res.getBody().url).to.include("/etag/abc");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: '200'
+    - expression: res.headers.etag
+      operator: eq
+      value: abc
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: true
+  maxRedirects: 5

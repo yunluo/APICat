@@ -1,0 +1,34 @@
+info:
+  name: Digest auth
+  type: http
+  seq: 6
+http:
+  method: GET
+  url: '{{host}}/digest-auth/auth/{{basic_user}}/{{basic_pass}}'
+  auth:
+    type: digest
+    username: '{{basic_user}}'
+    password: '{{basic_pass}}'
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("answers the default digest challenge", function() {
+          expect(res.getBody().authenticated).to.equal(true);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: '200'
+    - expression: res.body.authenticated
+      operator: eq
+      value: 'true'
+    - expression: res.body.user
+      operator: eq
+      value: '{{basic_user}}'
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: true
+  maxRedirects: 5
+docs: Digest auth without an explicit algorithm; httpbin defaults to MD5.

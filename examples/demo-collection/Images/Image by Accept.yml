@@ -1,0 +1,31 @@
+info:
+  name: Image by Accept
+  type: http
+  seq: 1
+http:
+  method: GET
+  url: '{{host}}/image'
+  headers:
+    - name: accept
+      value: image/png
+  auth: inherit
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("returns a PNG image", function() {
+          expect(res.getSize()).to.be.atLeast(100);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: '200'
+    - expression: res.headers.content-type
+      operator: eq
+      value: image/png
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: true
+  maxRedirects: 5
+docs: '`Accept: image/png` selects the PNG variant of `/image`.'

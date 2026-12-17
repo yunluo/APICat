@@ -1,0 +1,47 @@
+info:
+  name: GET /get
+  type: http
+  seq: 1
+http:
+  method: GET
+  url: '{{host}}/get'
+  params:
+    - name: demo
+      value: hello
+      type: query
+    - name: lang
+      value: zh
+      type: query
+  headers:
+    - name: X-Demo
+      value: apicat
+  auth: inherit
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("echoes the method and headers", function() {
+          const headers = res.getBody().headers;
+          const xDemo = headers["X-Demo"] || headers["x-demo"];
+          expect(res.getBody().method).to.equal("GET");
+          expect(xDemo).to.equal("apicat");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: '200'
+    - expression: res.body.args.demo
+      operator: eq
+      value: hello
+    - expression: res.body.args.lang
+      operator: eq
+      value: zh
+    - expression: res.body.method
+      operator: eq
+      value: GET
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: true
+  maxRedirects: 5
+docs: Sends query parameters and a custom header, echoed in `args` and `headers`.

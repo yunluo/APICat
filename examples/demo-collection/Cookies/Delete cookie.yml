@@ -1,0 +1,32 @@
+info:
+  name: Delete cookie
+  type: http
+  seq: 4
+http:
+  method: GET
+  url: '{{host}}/cookies/delete'
+  params:
+    - name: demo
+      value: '1'
+      type: query
+  auth: inherit
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("removes only the requested cookie", function() {
+          expect(res.getBody().cookies.demo).to.be.undefined;
+          expect(res.getBody().cookies.theme).to.equal("dark");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: '200'
+    - expression: res.body.cookies.theme
+      operator: eq
+      value: dark
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: true
+  maxRedirects: 5

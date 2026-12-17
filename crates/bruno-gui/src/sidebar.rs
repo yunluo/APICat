@@ -56,7 +56,7 @@ impl BrunoApp {
             .as_ref()
             .map(|collection| collection.root.clone())
             .unwrap_or_default();
-        // The rows' menu buttons show while the row was hovered last frame;
+        // The rows' `⋮` buttons show while the row was hovered last frame;
         // this frame's hovered rows feed the set for the next one. The row
         // with an open menu keeps its button and menu until the menu closes.
         let shown_dots = std::mem::take(&mut self.sidebar_dots);
@@ -132,13 +132,11 @@ impl BrunoApp {
                                 self.new_collection_name = "My API".to_string();
                                 ui.open_dialog("new-collection");
                             }
-                            // CPUI's More icon draws tiny circles that vanish at
-                            // button size, so the trigger uses the same chevron
-                            // as the other menus.
+                            // CPUI's More icon draws tiny circles that vanish in
+                            // icon-only buttons; a literal vertical ellipsis
+                            // matches the official sidebar.
                             let more = ui
-                                .button("")
-                                .icon(IconName::ChevronDown)
-                                .icon_only()
+                                .button("⋮")
                                 .ghost()
                                 .small()
                                 .tooltip(tr("More actions"))
@@ -869,7 +867,7 @@ pub(crate) fn render_level(
     }
 }
 
-/// The menu of a folder row, shared by its right-click menu and the
+/// The menu of a folder row, shared by its right-click menu and the `⋮`
 /// button at the end of the row.
 fn folder_menu(
     ui: &mut Ui<'_>,
@@ -927,7 +925,7 @@ fn folder_menu(
     }
 }
 
-/// The menu of a request row, shared by its right-click menu and its
+/// The menu of a request row, shared by its right-click menu and its `⋮`
 /// button.
 fn request_menu(
     ui: &mut Ui<'_>,
@@ -1001,7 +999,7 @@ pub(crate) fn render_row(
 ) {
     let t = ui.theme();
     let is_selected = selected.as_ref() == Some(&item.path);
-    // The row's menu button shows while the pointer rests on the row; the set written
+    // The row's `⋮` shows while the pointer rests on the row; the set written
     // here feeds the next frame. While the row's menu is open the button stays
     // put: a menu whose trigger stops being declared would close at once, so
     // moving the pointer onto the menu itself must not hide it.
@@ -1038,9 +1036,7 @@ pub(crate) fn render_row(
                         ui.spacer();
                         if show_dots {
                             let trigger = ui
-                                .button("")
-                                .icon(IconName::ChevronDown)
-                                .icon_only()
+                                .button("⋮")
                                 .ghost()
                                 .small()
                                 .tooltip(tr("More actions"))
@@ -1168,9 +1164,7 @@ pub(crate) fn render_row(
                         ui.spacer();
                         if show_dots {
                             let trigger = ui
-                                .button("")
-                                .icon(IconName::ChevronDown)
-                                .icon_only()
+                                .button("⋮")
                                 .ghost()
                                 .small()
                                 .tooltip(tr("More actions"))

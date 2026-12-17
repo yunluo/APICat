@@ -2,4 +2,12 @@ variables:
   - name: host
     value: https://httpbin.org
   - name: title
-    value: A post from the Staging environment
+    value: Hello from Staging
+  - name: basic_user
+    value: staging-user
+  - name: basic_pass
+    value: staging-pass
+  - name: bearer_token
+    value: staging-demo-token
+  - name: api_key
+    value: staging-api-key

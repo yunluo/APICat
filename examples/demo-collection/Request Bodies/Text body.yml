@@ -1,0 +1,33 @@
+info:
+  name: Text body
+  type: http
+  seq: 2
+http:
+  method: POST
+  url: '{{host}}/post'
+  body:
+    type: text
+    data: Hello from APICat plain text
+  auth: inherit
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("sends the plain text body", function() {
+          expect(res.getBody().data).to.equal("Hello from APICat plain text");
+          const headers = res.getBody().headers;
+          const type = headers["Content-Type"] || headers["content-type"];
+          expect(type).to.include("text/plain");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: '200'
+    - expression: res.body.data
+      operator: eq
+      value: Hello from APICat plain text
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: true
+  maxRedirects: 5

@@ -1,0 +1,30 @@
+info:
+  name: ETag not modified
+  type: http
+  seq: 6
+http:
+  method: GET
+  url: '{{host}}/etag/abc'
+  headers:
+    - name: If-None-Match
+      value: '"abc"'
+  auth: inherit
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("answers 304 when the ETag matches", function() {
+          expect(res.getStatus()).to.equal(304);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: '304'
+    - expression: res.headers.etag
+      operator: eq
+      value: abc
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: true
+  maxRedirects: 5

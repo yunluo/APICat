@@ -1,0 +1,31 @@
+info:
+  name: POST response headers
+  type: http
+  seq: 2
+http:
+  method: POST
+  url: '{{host}}/response-headers'
+  params:
+    - name: X-Posted
+      value: 'yes'
+      type: query
+  auth: inherit
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("returns the posted header", function() {
+          expect(res.getBody()["X-Posted"]).to.equal("yes");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: '200'
+    - expression: res.headers.x-posted
+      operator: eq
+      value: 'yes'
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: true
+  maxRedirects: 5

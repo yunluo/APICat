@@ -1,0 +1,31 @@
+info:
+  name: Set cookie
+  type: http
+  seq: 1
+http:
+  method: GET
+  url: '{{host}}/cookies/set'
+  params:
+    - name: demo
+      value: apicat
+      type: query
+  auth: inherit
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("sets the cookie before redirecting to /cookies", function() {
+          expect(res.getBody().cookies.demo).to.equal("apicat");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: '200'
+    - expression: res.body.cookies.demo
+      operator: eq
+      value: apicat
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: true
+  maxRedirects: 5

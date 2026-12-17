@@ -83,10 +83,10 @@ impl BrunoApp {
                     // Explorer all show one cat.
                     let size = t.font_size + 2.0;
                     ui.image(&self.logo).size(size, size);
-                    ui.text("APICat")
+                    ui.text("APICAT")
+                        .text_sm()
                         .font_bold()
-                        .text_size(t.font_size + 1.0)
-                        .text_color(t.foreground);
+                        .text_color(t.muted_foreground);
                 });
                 ui.spacer();
                 // Right: settings, theme, history and window controls.

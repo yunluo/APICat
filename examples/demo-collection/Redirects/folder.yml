@@ -1,0 +1,8 @@
+info:
+  name: Redirects
+  type: folder
+  seq: 11
+  tags:
+    - httpbin
+    - redirects
+docs: Redirect chains with follow on/off. The no-follow cases inspect the 302 Location header.

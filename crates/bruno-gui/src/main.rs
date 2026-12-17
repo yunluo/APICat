@@ -554,9 +554,9 @@ struct BrunoApp {
     auth_visible: HashMap<String, bool>,
     /// The sidebar's width, dragged with the divider between the panes.
     sidebar_width: f32,
-    /// The sidebar rows hovered last frame, which show their menu button.
+    /// The sidebar rows hovered last frame, which show their `⋮` button.
     sidebar_dots: HashSet<PathBuf>,
-    /// The tree row whose menu is open; the row keeps the button (and the
+    /// The tree row whose `⋮` menu is open; the row keeps the button (and the
     /// menu itself) declared until the menu closes, even with the pointer
     /// elsewhere.
     sidebar_menu_open: Option<PathBuf>,

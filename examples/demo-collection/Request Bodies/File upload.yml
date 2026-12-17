@@ -1,0 +1,34 @@
+info:
+  name: File upload
+  type: http
+  seq: 5
+http:
+  method: POST
+  url: '{{host}}/post'
+  body:
+    type: file
+    data:
+      - filePath: assets/sample.txt
+        contentType: text/plain
+        selected: true
+  auth: inherit
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("sends the raw file as the body", function() {
+          expect(res.getBody().data).to.include("Hello from APICat");
+          const headers = res.getBody().headers;
+          const type = headers["Content-Type"] || headers["content-type"];
+          expect(type).to.include("text/plain");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: '200'
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: true
+  maxRedirects: 5
+docs: Sends `assets/sample.txt` as the entire request body.

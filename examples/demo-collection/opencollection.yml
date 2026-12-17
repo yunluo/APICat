@@ -1,11 +1,24 @@
 opencollection: 1.0.0
-
 info:
   name: Bruno Rust Demo
-
 request:
   headers:
     - name: accept
       value: application/json
 bundled: false
 extensions: {}
+docs: |-
+  # httpbin full test suite
+
+  Every folder in this collection covers one group of endpoints from
+  [httpbin.org](https://httpbin.org). Pick the **Local** or **Staging**
+  environment, then send a request or run the whole collection with the Runner.
+
+  - Requests use `{{host}}`, `{{title}}` and the auth variables from the active environment.
+  - Most requests carry both assertions and a `tests` script, so the Runner shows
+    a pass/fail result for every endpoint.
+  - Error-status requests (`Status Codes`) expect their non-2xx code in the assertion,
+    so a full run stays green while still covering 4xx and 5xx responses.
+  - Cookies persist in `.bruno/cookies.json`; run the `Cookies` folder in order.
+  - Image, upload and binary responses need no local setup beyond the bundled
+    `assets/sample.txt` file.

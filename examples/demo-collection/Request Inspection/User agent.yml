@@ -1,0 +1,27 @@
+info:
+  name: User agent
+  type: http
+  seq: 3
+http:
+  method: GET
+  url: '{{host}}/user-agent'
+  headers:
+    - name: User-Agent
+      value: APICat-Demo/1.0
+  auth: inherit
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("echoes the user agent", function() {
+          expect(res.getBody()["user-agent"]).to.equal("APICat-Demo/1.0");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: '200'
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: true
+  maxRedirects: 5

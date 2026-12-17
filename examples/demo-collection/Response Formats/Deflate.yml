@@ -1,0 +1,27 @@
+info:
+  name: Deflate
+  type: http
+  seq: 8
+http:
+  method: GET
+  url: '{{host}}/deflate'
+  auth: inherit
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("decodes the deflate response", function() {
+          expect(res.getBody().deflated).to.equal(true);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: '200'
+    - expression: res.body.deflated
+      operator: eq
+      value: 'true'
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: true
+  maxRedirects: 5

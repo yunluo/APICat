@@ -1,0 +1,25 @@
+info:
+  name: Status 404
+  type: http
+  seq: 8
+http:
+  method: GET
+  url: '{{host}}/status/404'
+  auth: inherit
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("returns HTTP 404", function() {
+          expect(res.getStatus()).to.equal(404);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: '404'
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: true
+  maxRedirects: 5
+docs: Returns HTTP 404 Not Found.

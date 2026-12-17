@@ -376,14 +376,23 @@ pub(crate) fn foldable_code(
                 .line_height(line_height)
                 .w(gutter);
             if let Some(fold) = fold {
+                // A rich-text link is a real hit target: plain text is not
+                // interactive in CPUI, so its clicked() never fires.
                 if ui
-                    .text(if is_collapsed { "\u{25b8}" } else { "\u{25be}" })
-                    .mono()
-                    .text_color(t.muted_foreground)
+                    .rich_text::<usize>(|rt| {
+                        rt.link(
+                            if is_collapsed { "\u{25b8}" } else { "\u{25be}" },
+                            fold.start,
+                        )
+                        .mono()
+                        .text_color(t.muted_foreground);
+                    })
                     .line_height(line_height)
+                    .text_size(t.font_size)
                     .w(14)
                     .text_align(Align::Center)
-                    .clicked()
+                    .clicked_key()
+                    .is_some()
                 {
                     toggled = Some(fold.start);
                 }

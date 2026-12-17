@@ -1,0 +1,25 @@
+info:
+  name: Status 403
+  type: http
+  seq: 7
+http:
+  method: GET
+  url: '{{host}}/status/403'
+  auth: inherit
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("returns HTTP 403", function() {
+          expect(res.getStatus()).to.equal(403);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: '403'
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: true
+  maxRedirects: 5
+docs: Returns HTTP 403 Forbidden.

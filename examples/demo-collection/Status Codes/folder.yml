@@ -1,0 +1,8 @@
+info:
+  name: Status Codes
+  type: folder
+  seq: 8
+  tags:
+    - httpbin
+    - status
+docs: Deliberate error and redirect responses. Each request expects its own status code, so the run stays green.

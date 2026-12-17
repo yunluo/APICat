@@ -1,0 +1,8 @@
+info:
+  name: Auth
+  type: folder
+  seq: 6
+  tags:
+    - httpbin
+    - auth
+docs: Basic, hidden basic, bearer, digest MD5 and digest SHA-256. Credentials come from the active environment.

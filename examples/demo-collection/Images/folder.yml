@@ -1,0 +1,8 @@
+info:
+  name: Images
+  type: folder
+  seq: 12
+  tags:
+    - httpbin
+    - images
+docs: Image endpoints; each request overrides the collection Accept header for its type.

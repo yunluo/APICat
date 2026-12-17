@@ -1,0 +1,8 @@
+info:
+  name: HTTP Methods
+  type: folder
+  seq: 2
+  tags:
+    - httpbin
+    - methods
+docs: The five HTTP methods echoed back by httpbin.

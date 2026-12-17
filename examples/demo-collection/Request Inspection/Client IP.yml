@@ -1,0 +1,25 @@
+info:
+  name: Client IP
+  type: http
+  seq: 2
+http:
+  method: GET
+  url: '{{host}}/ip'
+  auth: inherit
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("reports the client origin", function() {
+          expect(res.getBody().origin).to.be.a("string");
+          expect(res.getBody().origin.length).to.be.above(0);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: '200'
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: true
+  maxRedirects: 5

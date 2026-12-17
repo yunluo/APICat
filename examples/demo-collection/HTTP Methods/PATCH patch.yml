@@ -1,0 +1,34 @@
+info:
+  name: PATCH /patch
+  type: http
+  seq: 4
+http:
+  method: PATCH
+  url: '{{host}}/patch'
+  body:
+    type: json
+    data: '{"title": "Patched by PATCH"}'
+  auth: inherit
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("echoes the patched json", function() {
+          expect(res.getBody().method).to.equal("PATCH");
+          expect(res.getBody().json.title).to.equal("Patched by PATCH");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: '200'
+    - expression: res.body.method
+      operator: eq
+      value: PATCH
+    - expression: res.body.json.title
+      operator: eq
+      value: Patched by PATCH
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: true
+  maxRedirects: 5

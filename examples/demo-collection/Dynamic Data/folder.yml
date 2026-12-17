@@ -1,0 +1,8 @@
+info:
+  name: Dynamic Data
+  type: folder
+  seq: 13
+  tags:
+    - httpbin
+    - dynamic
+docs: UUID, base64, random bytes, streams, drip, delay, range and link pages.

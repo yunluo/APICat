@@ -1,0 +1,25 @@
+info:
+  name: Status 503
+  type: http
+  seq: 11
+http:
+  method: GET
+  url: '{{host}}/status/503'
+  auth: inherit
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("returns HTTP 503", function() {
+          expect(res.getStatus()).to.equal(503);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: '503'
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: true
+  maxRedirects: 5
+docs: Returns HTTP 503 Service Unavailable.

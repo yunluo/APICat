@@ -1,0 +1,8 @@
+info:
+  name: Request Inspection
+  type: folder
+  seq: 5
+  tags:
+    - httpbin
+    - inspection
+docs: Request headers, client IP, User-Agent and API-key header injection.

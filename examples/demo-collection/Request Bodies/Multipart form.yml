@@ -1,0 +1,43 @@
+info:
+  name: Multipart form
+  type: http
+  seq: 4
+http:
+  method: POST
+  url: '{{host}}/post'
+  body:
+    type: multipart-form
+    data:
+      - name: note
+        type: text
+        value: hello multipart
+      - name: upload
+        type: file
+        value:
+          - assets/sample.txt
+        contentType: text/plain
+  auth: inherit
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("sends the text part and the file part", function() {
+          expect(res.getBody().form.note).to.equal("hello multipart");
+          expect(res.getBody().files.upload).to.include("Hello from APICat");
+          const headers = res.getBody().headers;
+          const type = headers["Content-Type"] || headers["content-type"];
+          expect(type).to.include("multipart/form-data");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: '200'
+    - expression: res.body.form.note
+      operator: eq
+      value: hello multipart
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: true
+  maxRedirects: 5
+docs: Uploads `assets/sample.txt` as a multipart file field next to a text field.

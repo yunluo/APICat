@@ -1,0 +1,33 @@
+info:
+  name: Basic auth
+  type: http
+  seq: 1
+http:
+  method: GET
+  url: '{{host}}/basic-auth/{{basic_user}}/{{basic_pass}}'
+  auth:
+    type: basic
+    username: '{{basic_user}}'
+    password: '{{basic_pass}}'
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("authenticates with basic auth", function() {
+          expect(res.getBody().authenticated).to.equal(true);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: '200'
+    - expression: res.body.authenticated
+      operator: eq
+      value: 'true'
+    - expression: res.body.user
+      operator: eq
+      value: '{{basic_user}}'
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: true
+  maxRedirects: 5

@@ -1,0 +1,38 @@
+info:
+  name: PUT /put
+  type: http
+  seq: 3
+http:
+  method: PUT
+  url: '{{host}}/put'
+  body:
+    type: json
+    data: |-
+      {
+        "title": "Updated by PUT",
+        "updated": true
+      }
+  auth: inherit
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("echoes the updated json", function() {
+          expect(res.getBody().method).to.equal("PUT");
+          expect(res.getBody().json.title).to.equal("Updated by PUT");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: '200'
+    - expression: res.body.method
+      operator: eq
+      value: PUT
+    - expression: res.body.json.updated
+      operator: eq
+      value: 'true'
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: true
+  maxRedirects: 5

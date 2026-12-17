@@ -1,0 +1,8 @@
+info:
+  name: Response Formats
+  type: folder
+  seq: 9
+  tags:
+    - httpbin
+    - formats
+docs: JSON, XML, HTML, text and compressed formats. Brotli is returned raw because APICat ships without a Brotli decoder.

@@ -1,0 +1,28 @@
+info:
+  name: Get cookies
+  type: http
+  seq: 2
+http:
+  method: GET
+  url: '{{host}}/cookies'
+  auth: inherit
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("reads the cookie jar", function() {
+          expect(res.getBody().cookies.demo).to.equal("apicat");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: '200'
+    - expression: res.body.cookies.demo
+      operator: eq
+      value: apicat
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: true
+  maxRedirects: 5
+docs: Sends the cookie stored by the previous request through the cookie jar.

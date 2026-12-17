@@ -1,0 +1,32 @@
+info:
+  name: Bearer auth
+  type: http
+  seq: 3
+http:
+  method: GET
+  url: '{{host}}/bearer'
+  auth:
+    type: bearer
+    token: '{{bearer_token}}'
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("sends the bearer token", function() {
+          expect(res.getBody().token).to.equal(bru.getVar("bearer_token"));
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: '200'
+    - expression: res.body.authenticated
+      operator: eq
+      value: 'true'
+    - expression: res.body.token
+      operator: eq
+      value: '{{bearer_token}}'
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: true
+  maxRedirects: 5

@@ -1,0 +1,33 @@
+info:
+  name: Digest auth SHA-256
+  type: http
+  seq: 5
+http:
+  method: GET
+  url: '{{host}}/digest-auth/auth/{{basic_user}}/{{basic_pass}}/SHA-256'
+  auth:
+    type: digest
+    username: '{{basic_user}}'
+    password: '{{basic_pass}}'
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("answers the SHA-256 digest challenge", function() {
+          expect(res.getBody().authenticated).to.equal(true);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: '200'
+    - expression: res.body.authenticated
+      operator: eq
+      value: 'true'
+    - expression: res.body.user
+      operator: eq
+      value: '{{basic_user}}'
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: true
+  maxRedirects: 5
