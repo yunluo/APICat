@@ -393,24 +393,40 @@ mod tests {
         std::fs::create_dir_all(&collection).expect("collection dir");
         std::fs::write(dir.join("README.md"), "root").expect("root file");
         std::fs::write(collection.join("request.bru"), "meta").expect("collection file");
+        stage_all(&dir).expect("initial stage");
+        commit(&dir, "initial commit").expect("initial commit");
+
+        std::fs::write(dir.join("README.md"), "root changed").expect("rewrite root");
+        std::fs::write(collection.join("request.bru"), "meta changed")
+            .expect("rewrite collection file");
 
         // Status prints paths from the repository top, as the panel shows.
         let st = status(&collection).expect("status from subfolder");
-        assert!(st.entries.iter().any(|entry| entry.path == "README.md"));
         assert!(st
             .entries
             .iter()
-            .any(|entry| entry.path == "collection/request.bru"));
+            .any(|entry| entry.path == "README.md" && entry.status == " M"));
+        assert!(st
+            .entries
+            .iter()
+            .any(|entry| entry.path == "collection/request.bru" && entry.status == " M"));
 
         // Staging and unstaging run from the top, so both paths match.
         stage_file(&collection, "README.md").expect("stage root file");
         stage_file(&collection, "collection/request.bru").expect("stage nested file");
         let st = status(&collection).expect("staged status");
-        assert!(st.entries.iter().all(|entry| entry.status == "A "));
+        assert!(st.entries.iter().all(|entry| entry.status == "M "));
         unstage_paths(&collection, &["README.md", "collection/request.bru"])
             .expect("unstage from subfolder");
         let st = status(&collection).expect("unstaged status");
-        assert!(st.entries.iter().all(|entry| entry.status == "??"));
+        assert!(st.entries.iter().all(|entry| entry.status == " M"));
+
+        // Discarding from the subfolder also resolves the repo-relative path.
+        discard_file(&collection, "collection/request.bru").expect("discard nested file");
+        assert_eq!(
+            std::fs::read_to_string(collection.join("request.bru")).expect("read"),
+            "meta"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
