@@ -89,6 +89,7 @@ const METHODS: [&str; 8] = [
 /// is intentionally not included.
 /// Counts folders recursively for the collection overview.
 const LOGO_PNG: &[u8] = include_bytes!("../assets/logo.png");
+const WINDOW_ICON_PNG: &[u8] = include_bytes!("../assets/window-icon.png");
 
 const TITLE_BAR_HEIGHT: f32 = 36.0;
 const SIDEBAR_WIDTH: f32 = 250.0;
@@ -1737,7 +1738,7 @@ fn truncate_chars(text: &str, max: usize) -> String {
 
 fn main() -> Result<(), cpui::Error> {
     let initial = std::env::args().nth(1).map(PathBuf::from);
-    let icon = cpui::Bitmap::from_png(LOGO_PNG).ok();
+    let icon = cpui::Bitmap::from_png(WINDOW_ICON_PNG).ok();
     // The zoom and the code font are read before the first frame: fonts are
     // loaded once, at startup, and the window opens at the saved zoom.
     let settings = Settings::load();
