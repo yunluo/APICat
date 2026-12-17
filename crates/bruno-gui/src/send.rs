@@ -20,7 +20,7 @@ impl BrunoApp {
                 .map(|editor| !editor.request.ws_messages.is_empty())
                 .unwrap_or(false);
             if !has_messages {
-                self.set_status("Add a message before sending", true);
+                self.set_status(tr("Add a message before sending"), true);
                 return;
             }
             let prompts = self
@@ -38,7 +38,7 @@ impl BrunoApp {
             return;
         }
         if self.sending {
-            self.set_status("A request is already running", true);
+            self.set_status(tr("A request is already running"), true);
             return;
         }
         let Some(editor) = self.active_editor() else {
@@ -92,7 +92,7 @@ impl BrunoApp {
             // response that is about to replace this one.
             editor.folded.clear();
         }
-        self.set_status("Sending request...", false);
+        self.set_status(tr("Sending request..."), false);
         std::thread::spawn(move || {
             let event_sender = sender.clone();
             let event_path = path.clone();
@@ -150,7 +150,13 @@ impl BrunoApp {
                 if count > 0 {
                     // Progress that repeats per event must not toast, or the
                     // corner piles up with a toast per event.
-                    self.set_status_quiet(format!("Streaming... {count} events"), false);
+                    self.set_status_quiet(
+                        trf(
+                            "Streaming... {count} events",
+                            &[("count", &count.to_string())],
+                        ),
+                        false,
+                    );
                 }
             }
             Ok(SendMessage::Done {
@@ -221,7 +227,7 @@ impl BrunoApp {
                     self.set_status(
                         run.error
                             .clone()
-                            .unwrap_or_else(|| "Request failed".to_string()),
+                            .unwrap_or_else(|| tr("Request failed").to_string()),
                         true,
                     );
                 }
@@ -231,7 +237,7 @@ impl BrunoApp {
                 self.rx = None;
                 self.sending = false;
                 self.sending_path = None;
-                self.set_status("Request worker stopped", true);
+                self.set_status(tr("Request worker stopped"), true);
             }
         }
     }

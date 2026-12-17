@@ -38,7 +38,13 @@ impl BrunoApp {
 
     pub(crate) fn open_collection_path(&mut self, path: &Path) {
         if !path.exists() {
-            self.set_status(format!("Path not found: {}", path.display()), true);
+            self.set_status(
+                trf(
+                    "Path not found: {path}",
+                    &[("path", &path.display().to_string())],
+                ),
+                true,
+            );
             return;
         }
         match load_collection(path) {
@@ -90,9 +96,15 @@ impl BrunoApp {
                         self.open_request(path);
                     }
                 }
-                self.set_status(format!("Opened {name}"), false);
+                self.set_status(trf("Opened {name}", &[("name", &name)]), false);
             }
-            Err(error) => self.set_status(format!("Could not open collection: {error}"), true),
+            Err(error) => self.set_status(
+                trf(
+                    "Could not open collection: {error}",
+                    &[("error", &error.to_string())],
+                ),
+                true,
+            ),
         }
     }
 
@@ -120,11 +132,20 @@ impl BrunoApp {
                     .and_then(|index| self.collection.as_ref()?.environments.get(index))
                     .map(|env| env.name.clone());
             }
-            Err(error) => self.set_status(format!("Reload failed: {error}"), true),
+            Err(error) => self.set_status(
+                trf("Reload failed: {error}", &[("error", &error.to_string())]),
+                true,
+            ),
         }
     }
 
     pub(crate) fn save_editor_at(&mut self, index: usize) -> bool {
+        self.save_editor_at_with(index, false)
+    }
+
+    /// Saves the request at `index`; `quiet` keeps an automatic save from
+    /// popping a toast, leaving only the status bar note.
+    pub(crate) fn save_editor_at_with(&mut self, index: usize, quiet: bool) -> bool {
         let Some(editor) = self.editors.get_mut(index) else {
             return false;
         };
@@ -140,11 +161,18 @@ impl BrunoApp {
                 editor.edited_at = None;
                 let name = editor.request.name.clone();
                 self.reload_collection();
-                self.set_status(format!("Saved {name}"), false);
+                if quiet {
+                    self.set_status_quiet(tr("Saved automatically"), false);
+                } else {
+                    self.set_status(trf("Saved {name}", &[("name", &name)]), false);
+                }
                 true
             }
             Err(error) => {
-                self.set_status(format!("Save failed: {error}"), true);
+                self.set_status(
+                    trf("Save failed: {error}", &[("error", &error.to_string())]),
+                    true,
+                );
                 false
             }
         }
@@ -310,11 +338,17 @@ impl BrunoApp {
                 if self.new_item_kind != 1 {
                     self.open_request(path);
                 }
-                self.set_status(format!("Created {name}"), false);
+                self.set_status(trf("Created {name}", &[("name", &name)]), false);
                 true
             }
             Err(error) => {
-                self.set_status(format!("Could not create item: {error}"), true);
+                self.set_status(
+                    trf(
+                        "Could not create item: {error}",
+                        &[("error", &error.to_string())],
+                    ),
+                    true,
+                );
                 false
             }
         }
@@ -385,7 +419,13 @@ impl BrunoApp {
         match save_request(&file, &request) {
             Ok(()) => {}
             Err(error) => {
-                self.set_status(format!("Could not create example request: {error}"), true);
+                self.set_status(
+                    trf(
+                        "Could not create example request: {error}",
+                        &[("error", &error.to_string())],
+                    ),
+                    true,
+                );
                 return;
             }
         }
@@ -402,13 +442,16 @@ impl BrunoApp {
     pub(crate) fn create_new_collection(&mut self) -> bool {
         let name = self.new_collection_name.trim().to_string();
         if name.is_empty() {
-            self.set_status("Enter a collection name", true);
+            self.set_status(tr("Enter a collection name"), true);
             return false;
         }
         let parent = PathBuf::from(self.new_collection_parent.trim());
         if !parent.exists() {
             self.set_status(
-                format!("Directory does not exist: {}", parent.display()),
+                trf(
+                    "Directory does not exist: {path}",
+                    &[("path", &parent.display().to_string())],
+                ),
                 true,
             );
             return false;
@@ -425,7 +468,13 @@ impl BrunoApp {
                 true
             }
             Err(error) => {
-                self.set_status(format!("Could not create collection: {error}"), true);
+                self.set_status(
+                    trf(
+                        "Could not create collection: {error}",
+                        &[("error", &error.to_string())],
+                    ),
+                    true,
+                );
                 false
             }
         }
@@ -485,7 +534,13 @@ impl BrunoApp {
                 self.open_collection_path(&root);
             }
             Err(error) => {
-                self.set_status(format!("Could not import {what}: {error}"), true);
+                self.set_status(
+                    trf(
+                        "Could not import {what}: {error}",
+                        &[("what", what), ("error", &error.to_string())],
+                    ),
+                    true,
+                );
             }
         }
     }
@@ -497,7 +552,7 @@ impl BrunoApp {
             .as_ref()
             .map(|collection| collection.root.clone())
         else {
-            self.set_status("Open a collection first", true);
+            self.set_status(tr("Open a collection first"), true);
             return;
         };
         match import_postman_environment(source, &root) {
@@ -508,10 +563,16 @@ impl BrunoApp {
                     .unwrap_or("Environment")
                     .to_string();
                 self.reload_collection();
-                self.set_status(format!("Imported environment {name}"), false);
+                self.set_status(trf("Imported environment {name}", &[("name", &name)]), false);
             }
             Err(error) => {
-                self.set_status(format!("Could not import the environment: {error}"), true)
+                self.set_status(
+                    trf(
+                        "Could not import the environment: {error}",
+                        &[("error", &error.to_string())],
+                    ),
+                    true,
+                )
             }
         }
     }
@@ -530,12 +591,12 @@ impl BrunoApp {
     /// background download.
     pub(crate) fn start_import_url(&mut self, ui: &mut Ui<'_>) {
         if self.import_url_rx.is_some() {
-            self.set_status("An import is already running", false);
+            self.set_status(tr("An import is already running"), false);
             return;
         }
         let url = self.import_url.trim().to_string();
         if !(url.starts_with("http://") || url.starts_with("https://")) {
-            self.set_status("Enter an http:// or https:// URL", true);
+            self.set_status(tr("Enter an http:// or https:// URL"), true);
             return;
         }
         let (tx, rx) = mpsc::channel();
@@ -543,7 +604,7 @@ impl BrunoApp {
         self.import_url_source = url.clone();
         self.import_url_output = self.import_output_dir();
         ui.close_dialog("import-openapi-url");
-        self.set_status("Fetching the specification…", false);
+        self.set_status(tr("Fetching the specification…"), false);
         let waker = ui.waker();
         std::thread::spawn(move || {
             let result =
@@ -563,18 +624,28 @@ impl BrunoApp {
                 let source = self.import_url_source.clone();
                 match bruno_core::openapi::import_openapi_text(&text, &source, &output) {
                     Ok(root) => self.open_collection_path(&root),
-                    Err(error) => {
-                        self.set_status(format!("Could not import the specification: {error}"), true)
-                    }
+                    Err(error) => self.set_status(
+                        trf(
+                            "Could not import the specification: {error}",
+                            &[("error", &error.to_string())],
+                        ),
+                        true,
+                    ),
                 }
             }
             Some(Ok(Err(error))) => {
                 self.import_url_rx = None;
-                self.set_status(format!("Could not fetch the specification: {error}"), true);
+                self.set_status(
+                    trf(
+                        "Could not fetch the specification: {error}",
+                        &[("error", &error)],
+                    ),
+                    true,
+                );
             }
             Some(Err(TryRecvError::Disconnected)) => {
                 self.import_url_rx = None;
-                self.set_status("The specification download stopped unexpectedly", true);
+                self.set_status(tr("The specification download stopped unexpectedly"), true);
             }
             _ => {}
         }
@@ -590,7 +661,7 @@ impl BrunoApp {
         };
         let name = self.rename_name.trim().to_string();
         if name.is_empty() {
-            self.set_status("Enter a new name", true);
+            self.set_status(tr("Enter a new name"), true);
             return false;
         }
         let result = if is_folder {
@@ -617,11 +688,14 @@ impl BrunoApp {
                 if self.selected.as_ref() == Some(&path) {
                     self.selected = Some(new_path);
                 }
-                self.set_status(format!("Renamed to {name}"), false);
+                self.set_status(trf("Renamed to {name}", &[("name", &name)]), false);
                 true
             }
             Err(error) => {
-                self.set_status(format!("Could not rename: {error}"), true);
+                self.set_status(
+                    trf("Could not rename: {error}", &[("error", &error.to_string())]),
+                    true,
+                );
                 false
             }
         }
@@ -652,11 +726,14 @@ impl BrunoApp {
                     }
                 }
                 self.sync_selection();
-                self.set_status("Deleted", false);
+                self.set_status(tr("Deleted"), false);
                 true
             }
             Err(error) => {
-                self.set_status(format!("Could not delete: {error}"), true);
+                self.set_status(
+                    trf("Could not delete: {error}", &[("error", &error.to_string())]),
+                    true,
+                );
                 false
             }
         }

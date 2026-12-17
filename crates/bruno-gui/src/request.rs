@@ -3,8 +3,9 @@
 use super::*;
 use crate::code_editor::code_editor;
 use crate::markdown::{docs_preview, docs_toggle};
-use crate::tabs::request_tabs;
+use crate::tabs::fit_tab_count;
 use crate::tabs::overflow_tabs;
+use crate::tabs::request_tabs;
 use std::collections::HashMap;
 
 /// The saved examples of a request: name, description, status, with Try and
@@ -262,9 +263,15 @@ pub(crate) fn kv_table_with(
             .items_center()
             .children(|ui| {
                 if flags.checkbox {
-                    ui.row().w(28).justify_center().children(|ui| {
-                        ui.checkbox(&mut row.enabled, "");
-                    });
+                    if blank {
+                        // The trailing placeholder row has nothing to enable
+                        // yet, so it shows no checked box.
+                        ui.row().w(28).children(|_| {});
+                    } else {
+                        ui.row().w(28).justify_center().children(|ui| {
+                            ui.checkbox(&mut row.enabled, "");
+                        });
+                    }
                 }
                 ui.text_input(&mut row.key).placeholder(key_hint).w(104);
                 ui.text_input(&mut row.value)
@@ -408,17 +415,54 @@ fn blank_assertion_value(value: &str) -> bool {
 }
 
 
+/// The assertion operators grouped for the dropdown, so the 28 choices do
+/// not form one very long menu.
+const ASSERT_COMPARE: [bruno_core::assertion::Operator; 7] = [
+    bruno_core::assertion::Operator::Eq,
+    bruno_core::assertion::Operator::Neq,
+    bruno_core::assertion::Operator::Gt,
+    bruno_core::assertion::Operator::Gte,
+    bruno_core::assertion::Operator::Lt,
+    bruno_core::assertion::Operator::Lte,
+    bruno_core::assertion::Operator::Between,
+];
+const ASSERT_TEXT: [bruno_core::assertion::Operator; 8] = [
+    bruno_core::assertion::Operator::In,
+    bruno_core::assertion::Operator::NotIn,
+    bruno_core::assertion::Operator::Contains,
+    bruno_core::assertion::Operator::NotContains,
+    bruno_core::assertion::Operator::Matches,
+    bruno_core::assertion::Operator::NotMatches,
+    bruno_core::assertion::Operator::StartsWith,
+    bruno_core::assertion::Operator::EndsWith,
+];
+const ASSERT_TYPE: [bruno_core::assertion::Operator; 13] = [
+    bruno_core::assertion::Operator::Length,
+    bruno_core::assertion::Operator::IsEmpty,
+    bruno_core::assertion::Operator::IsNotEmpty,
+    bruno_core::assertion::Operator::IsNull,
+    bruno_core::assertion::Operator::IsUndefined,
+    bruno_core::assertion::Operator::IsDefined,
+    bruno_core::assertion::Operator::IsTruthy,
+    bruno_core::assertion::Operator::IsFalsy,
+    bruno_core::assertion::Operator::IsJson,
+    bruno_core::assertion::Operator::IsNumber,
+    bruno_core::assertion::Operator::IsString,
+    bruno_core::assertion::Operator::IsBoolean,
+    bruno_core::assertion::Operator::IsArray,
+];
+
 /// The assert table with an Expr / Operator / Value / Description layout,
 /// matching the official tab. The operator lives inside the stored value
 /// (`eq 200`), so it is split for display and rejoined on write.
 pub(crate) fn assert_table(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>) {
-    let operators = bruno_core::assertion::Operator::ALL;
     let t = ui.theme();
     // The official table always keeps one blank row at the bottom.
     let blank = rows.last().map(blank_assertion_row).unwrap_or(false);
     if !blank {
         rows.push(KeyValue::new("", ""));
     }
+    let last_index = rows.len();
     // Header row. Its columns share the widths and the gaps of the row's
     // inputs, so the columns line up with them.
     ui.row()
@@ -446,6 +490,7 @@ pub(crate) fn assert_table(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>) {
         });
     let mut remove = None;
     for (index, row) in rows.iter_mut().enumerate() {
+        let is_blank = index + 1 == last_index;
         // Split "eq 200" into operator and operand; unknown first words and
         // bare values mean "eq", as in the official parser.
         let (current, operand) = {
@@ -463,9 +508,14 @@ pub(crate) fn assert_table(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>) {
             .gap(6)
             .items_center()
             .children(|ui| {
-                ui.row().w(28).justify_center().children(|ui| {
-                    ui.checkbox(&mut row.enabled, "");
-                });
+                if is_blank {
+                    // The trailing placeholder row has nothing to enable yet.
+                    ui.row().w(28).children(|_| {});
+                } else {
+                    ui.row().w(28).justify_center().children(|ui| {
+                        ui.checkbox(&mut row.enabled, "");
+                    });
+                }
                 ui.text_input(&mut row.key).placeholder(tr("Expr")).w(162);
                 let (_, trigger) = ui
                     .row()
@@ -482,15 +532,23 @@ pub(crate) fn assert_table(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>) {
                         ui.icon(IconName::ChevronDown).size(12);
                     });
                 ui.dropdown_menu(&trigger).children(|ui| {
-                    for candidate in operators {
-                        let candidate = candidate.as_str();
-                        let marker = if candidate == operator { "✓  " } else { "" };
-                        if ui
-                            .menu_item(format_args!("{marker}{candidate}"))
-                            .clicked()
-                        {
-                            operator = candidate.to_string();
-                        }
+                    for (label, group) in [
+                        (tr("Comparison"), &ASSERT_COMPARE[..]),
+                        (tr("Text & lists"), &ASSERT_TEXT[..]),
+                        (tr("Type & length"), &ASSERT_TYPE[..]),
+                    ] {
+                        let _ = ui.submenu(label).children(|ui| {
+                            for candidate in group {
+                                let candidate = (*candidate).as_str();
+                                if ui
+                                    .menu_item(candidate)
+                                    .when(candidate == operator, |item| item.icon(IconName::Check))
+                                    .clicked()
+                                {
+                                    operator = candidate.to_string();
+                                }
+                            }
+                        });
                     }
                 });
                 ui.text_input(&mut operand).placeholder(tr("Value")).w_fill();
@@ -584,11 +642,7 @@ pub(crate) fn url_bar(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
                     .icon_only()
                     .ghost()
                     .small()
-                    .tooltip(if editor.dirty() {
-                        tr("Save *")
-                    } else {
-                        tr("Save")
-                    })
+                    .tooltip(tr("Save"))
                     .clicked()
                 {
                     action = EditorAction::Save;
@@ -620,11 +674,7 @@ pub(crate) fn url_bar(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
                     action = next;
                 }
                 if ui
-                    .button(if editor.dirty() {
-                        tr("Send *")
-                    } else {
-                        tr("Send")
-                    })
+                    .button(tr("Send"))
                     .primary()
                     .icon(IconName::Send)
                     .disabled(
@@ -666,12 +716,12 @@ pub(crate) fn url_bar(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
                 });
             ui.dropdown_menu(&method_trigger).children(|ui| {
                 for method in METHODS {
-                    let marker = if method.eq_ignore_ascii_case(&editor.request.method) {
-                        "✓  "
-                    } else {
-                        ""
-                    };
-                    if ui.menu_item(format_args!("{marker}{method}")).clicked() {
+                    let selected = method.eq_ignore_ascii_case(&editor.request.method);
+                    if ui
+                        .menu_item(method)
+                        .when(selected, |item| item.icon(IconName::Check))
+                        .clicked()
+                    {
                         editor.request.method = method.to_string();
                     }
                 }
@@ -699,21 +749,13 @@ pub(crate) fn url_bar(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
                 .icon_only()
                 .ghost()
                 .small()
-                .tooltip(if editor.dirty() {
-                    tr("Save *")
-                } else {
-                    tr("Save")
-                })
+                .tooltip(tr("Save"))
                 .clicked()
             {
                 action = EditorAction::Save;
             }
             if ui
-                .button(if editor.dirty() {
-                    tr("Send *")
-                } else {
-                    tr("Send")
-                })
+                .button(tr("Send"))
                 .primary()
                 .icon(IconName::Send)
                 .clicked()
@@ -763,7 +805,7 @@ pub(crate) fn request_panel(
             let reserve = body_kind.label().chars().count() as f32 * 7.0 + 56.0 + prettify;
             // Fit the inline tabs to the room left beside the mode selector;
             // the rest live under ">>", and the active tab stays in view.
-            let inline = (((available - reserve) / 72.0).floor() as usize).clamp(4, 9);
+            let inline = fit_tab_count(ui, &tabs, reserve);
             ui.row().w_fill().items_center().gap(4).children(|ui| {
                 ui.column()
                     .w((available - reserve).max(200.0))
@@ -782,11 +824,13 @@ pub(crate) fn request_panel(
         } else if editor.tab == 8 {
             // The official Docs tab puts the Edit/Preview switch at the end of
             // the tab row instead of using a sub-tab strip.
-            overflow_tabs(ui, &mut editor.tab, &tabs, 9, |ui| {
+            let inline = fit_tab_count(ui, &tabs, 150.0);
+            overflow_tabs(ui, &mut editor.tab, &tabs, inline, |ui| {
                 docs_toggle(ui, &mut editor.docs_preview)
             });
         } else {
-            overflow_tabs(ui, &mut editor.tab, &tabs, 9, |_ui| {});
+            let inline = fit_tab_count(ui, &tabs, 0.0);
+            overflow_tabs(ui, &mut editor.tab, &tabs, inline, |_ui| {});
         }
         ui.scroll().w_fill().h_fill().children(|ui| match editor.tab {
             0 => {
@@ -1174,7 +1218,7 @@ fn body_kind_dropdown(ui: &mut Ui<'_>, kind: &mut BodyKind) {
         .rounded(t.radius_sm)
         .hover(|style| style.bg(t.muted))
         .children_with_response(|ui| {
-            ui.text(kind.label());
+            ui.text(tr(kind.label()));
             ui.icon(IconName::ChevronDown)
                 .size(12)
                 .text_color(t.muted_foreground);
@@ -1195,9 +1239,10 @@ fn body_kind_dropdown(ui: &mut Ui<'_>, kind: &mut BodyKind) {
             if index == 2 || index == 6 {
                 ui.menu_separator();
             }
-            let marker = if candidate == *kind { "✓  " } else { "" };
+            let selected = candidate == *kind;
             if ui
-                .menu_item(format_args!("{marker}{}", candidate.label()))
+                .menu_item(tr(candidate.label()))
+                .when(selected, |item| item.icon(IconName::Check))
                 .clicked()
             {
                 *kind = candidate;
@@ -1353,16 +1398,17 @@ pub(crate) fn auth_editor(
         .rounded(t.radius_sm)
         .hover(|style| style.bg(t.muted))
         .children_with_response(|ui| {
-            ui.text(mode.label());
+            ui.text(tr(mode.label()));
             ui.icon(IconName::ChevronDown)
                 .size(12)
                 .text_color(t.muted_foreground);
         });
     ui.dropdown_menu(&trigger).children(|ui| {
         for candidate in &modes {
-            let marker = if candidate == mode { "✓  " } else { "" };
+            let selected = candidate == mode;
             if ui
-                .menu_item(format_args!("{marker}{}", candidate.label()))
+                .menu_item(tr(candidate.label()))
+                .when(selected, |item| item.icon(IconName::Check))
                 .clicked()
             {
                 *mode = *candidate;
@@ -1388,7 +1434,7 @@ pub(crate) fn auth_editor(
             // The official tab points at the inherited source with a link.
             // The source and mode names are dynamic, so only the prefix
             // goes through the translation table.
-            let (source, label) = inherited.unwrap_or(("Collection", "No Auth"));
+            let (source, label) = inherited.unwrap_or((tr("Collection"), tr("No Auth")));
             ui.row().gap(6).items_center().children(|ui| {
                 ui.text(format_args!("{}: {source}", tr("Auth inherited from")))
                     .text_sm();
@@ -1859,25 +1905,28 @@ pub(crate) fn settings_tab(
             .muted();
     }
     ui.separator();
-    ui.text(format_args!("File: {}", editor.path.display()))
-        .text_sm()
-        .muted();
-    ui.text(format_args!(
-        "Body kind: {}",
-        editor.request.body_kind.label()
+    ui.text(trf(
+        "File: {path}",
+        &[("path", &editor.path.display().to_string())],
+    ))
+    .text_sm()
+    .muted();
+    ui.text(trf(
+        "Body kind: {kind}",
+        &[("kind", tr(editor.request.body_kind.label()))],
     ))
     .text_sm()
     .muted();
     let auth_label = match editor.request.auth_mode {
         AuthMode::Inherit => match &inherited_auth {
             Some((source, label)) => {
-                format!("Inherit ({source}: {label})")
+                format!("{} ({source}: {label})", tr("Inherit"))
             }
-            None => "Inherit".to_string(),
+            None => tr("Inherit").to_string(),
         },
-        other => other.label().to_string(),
+        other => tr(other.label()).to_string(),
     };
-    ui.text(format_args!("Auth: {auth_label}"))
+    ui.text(trf("Auth: {auth}", &[("auth", &auth_label)]))
         .text_sm()
         .muted()
         .text_color(t.muted_foreground);

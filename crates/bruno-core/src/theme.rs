@@ -163,14 +163,16 @@ macro_rules! builtin_theme {
 /// card = surface0, panel = mantle, and the intents are the theme's
 /// success/warning/danger colors.
 const BUILTIN_THEMES: [BuiltinTheme; 22] = [
-    // Light.
+    // Light. The muted text, semantic colors and borders are darkened from
+    // the original palette so every text pairing reaches 4.5:1 and control
+    // borders reach 3:1 against the frame, panel and card colors.
     builtin_theme!(
         BRUNO_LIGHT, "Light", false,
         frame: 0xffffff, card: 0xf1f1f1, panel: 0xf8f8f8,
-        text: 0x343434, muted: 0x838383,
-        border: 0xe5e5e5, border_strong: 0xcccccc,
-        accent: 0xd37f17, success: 0x2e8a54,
-        danger: 0xce4f3b, warning: 0xc67a10,
+        text: 0x343434, muted: 0x6b6b6b,
+        border: 0x8a8a8a, border_strong: 0x707070,
+        accent: 0x9c5c0d, success: 0x257447,
+        danger: 0xb0402d, warning: 0x8f5908,
     ),
     builtin_theme!(
         "light-monochrome", "Light Monochrome", false,
@@ -236,14 +238,15 @@ const BUILTIN_THEMES: [BuiltinTheme; 22] = [
         accent: 0x008c99, success: 0x008b0c,
         danger: 0xd11500, warning: 0xd17c00,
     ),
-    // Dark.
+    // Dark. Borders are raised to 3:1 and the danger red to 4.5:1 against
+    // the frame, panel and card colors.
     builtin_theme!(
         BRUNO_DARK, "Dark", true,
         frame: 0x1a1a1a, card: 0x26292b, panel: 0x222224,
         text: 0xcccccc, muted: 0xaaaaaa,
-        border: 0x333333, border_strong: 0x444444,
+        border: 0x727277, border_strong: 0x8a8a90,
         accent: 0xe4ae49, success: 0x73e89a,
-        danger: 0xda462f, warning: 0xf6ab79,
+        danger: 0xf06a52, warning: 0xf6ab79,
     ),
     builtin_theme!(
         "dark-monochrome", "Dark Monochrome", true,

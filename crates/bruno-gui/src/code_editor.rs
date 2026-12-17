@@ -16,14 +16,23 @@ use super::*;
 use bruno_core::highlight::{self, HighlightKind, HighlightSpan, HighlightToken};
 use cpui::{Font, Place, Rect};
 
+/// One occurrence found by the find bar: a 1-based line and the byte range
+/// of the text inside that line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FindMatch {
+    pub line: usize,
+    pub start: usize,
+    pub end: usize,
+}
+
 /// The find bar state of one request's code editors. The bar attaches to the
 /// editor whose text area had focus when Ctrl+F opened it.
 pub(crate) struct FindState {
     /// Which editor the bar edits: its `key` in `code_editor`.
     pub key: &'static str,
     pub query: String,
-    /// The 1-based lines holding a match, refreshed every frame.
-    pub matches: Vec<usize>,
+    /// Every occurrence in the text, in order, refreshed every frame.
+    pub matches: Vec<FindMatch>,
     /// Where the navigation is, an index into `matches`.
     pub current: usize,
     /// Set by the navigation buttons; the editor scrolls to the current match
@@ -477,23 +486,53 @@ fn is_wide(ch: char) -> bool {
         | 0x20000..=0x3FFFD)
 }
 
+/// How many columns the leading spaces and tabs of `line` cover.
+fn leading_indent_cols(line: &str, tab: usize) -> usize {
+    line.chars()
+        .take_while(|ch| *ch == ' ' || *ch == '\t')
+        .fold(0, |col, ch| col + char_cols(ch, col, tab))
+}
+
+/// The indentation guide spacing of the document: the greatest common divisor
+/// of its leading indents, kept between two columns and one tab stop. A
+/// document without an indented line falls back to the tab width.
+fn indent_step(lines: &[String], tab: usize) -> usize {
+    let mut step = 0usize;
+    for line in lines {
+        let lead = leading_indent_cols(line, tab);
+        if lead == 0 {
+            continue;
+        }
+        let (mut a, mut b) = (step, lead);
+        while b != 0 {
+            let rest = a % b;
+            a = b;
+            b = rest;
+        }
+        step = a;
+    }
+    if step == 0 {
+        tab
+    } else {
+        step.clamp(2, tab)
+    }
+}
+
 /// Breaks the lines of `text` into display rows of at most `max_cols` columns.
 ///
 /// A break falls after the last blank of the row when there is one, so words
 /// stay whole; a unit longer than the row is cut at the edge, which is what a
-/// long URL or identifier needs. Continuation rows are indented like the
-/// line's own leading spaces, up to half the width.
+/// long URL or identifier needs. Continuation rows hang under the line's own
+/// leading spaces, or by two columns when it has none, up to half the width.
 fn layout_rows(text: &str, max_cols: usize) -> Vec<Row> {
     let max_cols = max_cols.max(1);
     let tab = 4;
     let mut rows = Vec::new();
     let mut base = 0usize;
     for (index, line) in text.split('\n').enumerate() {
-        let lead_cols: usize = line
-            .chars()
-            .take_while(|c| *c == ' ' || *c == '\t')
-            .fold(0, |col, c| col + char_cols(c, col, tab));
-        let indent = if lead_cols * 2 <= max_cols { lead_cols } else { 0 };
+        let lead_cols = leading_indent_cols(line, tab);
+        let hanging = if lead_cols > 0 { lead_cols } else { 2 };
+        let indent = if hanging * 2 <= max_cols { hanging } else { 0 };
         let chars: Vec<(usize, char)> = line.char_indices().collect();
         let mut seg_start = 0usize;
         let mut seg_col = 0usize;
@@ -642,10 +681,10 @@ pub(crate) fn code_editor(
     // A find jump scrolls its line into view.
     if let Some(find) = find.as_mut().filter(|find| find.key == key && find.jump) {
         find.jump = false;
-        if let Some(&target) = find.matches.get(find.current) {
+        if let Some(target) = find.matches.get(find.current) {
             let row = layout
                 .iter()
-                .position(|row| row.line + 1 == target)
+                .position(|row| row.line + 1 == target.line)
                 .unwrap_or(0);
             state.scroll = ((row as f32 * advance) - viewport / 3.0).max(0.0);
         }
@@ -653,14 +692,18 @@ pub(crate) fn code_editor(
     state.scroll = state.scroll.clamp(0.0, (content_h - viewport).max(0.0));
 
     let caret = state.caret;
+    let caret_line = code
+        .get(..caret)
+        .map_or(0, |before| before.matches('\n').count());
+    let guide_step = indent_step(&lines, tab);
     let selection = state.selection();
     let scroll = state.scroll;
     let theme = t;
-    let search_line = find
+    let search_match = find
         .as_ref()
         .filter(|state| state.key == key)
         .and_then(|state| state.matches.get(state.current))
-        .map(|line| line - 1);
+        .copied();
 
     let response = ui
         .canvas(total_w, viewport)
@@ -692,12 +735,46 @@ pub(crate) fn code_editor(
                 }
                 let text = lines.get(row.line).map(String::as_str).unwrap_or("");
                 let x0 = code_x0 + row.indent as f32 * char_w;
-                if let Some(search) = search_line {
-                    if search == row.line {
-                        p.rect(
-                            Rect::new(0.0, y, total_w, advance),
-                            theme.accent.alpha(0.18),
-                        );
+                // The current line's faint band, then the indentation guides.
+                if row.line == caret_line {
+                    p.rect(
+                        Rect::new(0.0, y, total_w, advance),
+                        theme
+                            .foreground
+                            .alpha(if theme.is_dark() { 0.06 } else { 0.045 }),
+                    );
+                }
+                let indent_cols = leading_indent_cols(text, tab);
+                let guide_color = theme
+                    .foreground
+                    .alpha(if theme.is_dark() { 0.14 } else { 0.10 });
+                let mut guide = 0usize;
+                while guide < indent_cols {
+                    p.rect(
+                        Rect::new(code_x0 + guide as f32 * char_w, y, 1.0, advance),
+                        guide_color,
+                    );
+                    guide += guide_step;
+                }
+                // The current find match, highlighted under its own glyphs.
+                if let Some(found) = search_match {
+                    if found.line == row.line + 1 {
+                        let a = found.start.max(row.start);
+                        let b = found.end.min(row.end);
+                        if a < b && a < text.len() && b <= text.len() {
+                            let seg = &text[row.start..row.end];
+                            let start_col = col_of_byte(seg, a - row.start, tab);
+                            let end_col = col_of_byte(seg, b - row.start, tab);
+                            p.rect(
+                                Rect::new(
+                                    code_x0 + (row.indent + start_col) as f32 * char_w,
+                                    y,
+                                    (end_col - start_col) as f32 * char_w,
+                                    advance,
+                                ),
+                                theme.accent.alpha(0.35),
+                            );
+                        }
                     }
                 }
                 // The selection behind this row's glyphs. Columns are counted
@@ -822,10 +899,11 @@ pub(crate) fn code_editor(
     // The find bar floats over the editor's top right corner, so opening it
     // never moves the code. Declared after the canvas, it sits above it.
     let mut find_bar_rect = None;
+    let mut find_input_focused = false;
     if find.as_ref().is_some_and(|state| state.key == key) {
         let rect = response.rect();
         let x = (rect.x + rect.w - FIND_BAR_W - 8.0).max(rect.x + 8.0);
-        let (_, bar) = ui
+        let (focused, bar) = ui
             .overlay(Place::At(x, rect.y + 8.0))
             .w(FIND_BAR_W)
             .p(6.0)
@@ -834,6 +912,7 @@ pub(crate) fn code_editor(
             .border(1, t.border)
             .shadow(12, 2, Color::hex(0x000000).alpha(0.14))
             .children_with_response(|ui| find_bar(ui, find));
+        find_input_focused = focused;
         find_bar_rect = Some(bar.rect());
     }
     let rect = response.rect();
@@ -917,7 +996,13 @@ pub(crate) fn code_editor(
     }
     // CPUI turns the editing shortcuts into keys of their own before the app
     // sees them, so they are read here rather than from `shortcuts`.
-    for key_pressed in ui.input().keys.clone() {
+    // While the find bar's input has the keyboard, those keys belong to it.
+    let pressed_keys = if find_input_focused {
+        Vec::new()
+    } else {
+        ui.input().keys.clone()
+    };
+    for key_pressed in pressed_keys.clone() {
         match key_pressed {
             Key::SelectAll => {
                 state.anchor = 0;
@@ -949,7 +1034,7 @@ pub(crate) fn code_editor(
             _ => {}
         }
     }
-    for key_pressed in ui.input().keys.clone() {
+    for key_pressed in pressed_keys {
         match key_pressed {
             Key::Backspace => {
                 if let Some(range) = state.selection() {
@@ -1187,9 +1272,16 @@ fn line_end(text: &str, at: usize) -> usize {
 }
 
 /// The find bar floating over the code area: the query, the match counter and
-/// the navigation and close buttons.
-fn find_bar(ui: &mut Ui<'_>, find: &mut Option<FindState>) {
+/// the navigation and close buttons. Returns whether the query input has the
+/// keyboard, so the editor leaves the keys to it. Enter jumps to the next
+/// match and Shift+Enter to the previous one; Esc closes the bar.
+fn find_bar(ui: &mut Ui<'_>, find: &mut Option<FindState>) -> bool {
     let t = ui.theme();
+    let mut input_focused = false;
+    let mut submitted = false;
+    let mut close = false;
+    let shift = ui.input().shift;
+    let escape = ui.key_pressed(Key::Escape);
     ui.row().w_fill().gap(6).items_center().children(|ui| {
         ui.icon(IconName::Search)
             .size(14)
@@ -1197,10 +1289,15 @@ fn find_bar(ui: &mut Ui<'_>, find: &mut Option<FindState>) {
         let Some(state) = find.as_mut() else {
             return;
         };
-        ui.text_input(&mut state.query)
+        let input = ui
+            .text_input(&mut state.query)
             .placeholder(tr("Find"))
             .small()
-            .w_fill();
+            .w_fill()
+            .autofocus()
+            .response();
+        input_focused = input.focused();
+        submitted = input.submitted();
         let total = state.matches.len();
         let shown = if total == 0 {
             "0/0".to_string()
@@ -1243,12 +1340,31 @@ fn find_bar(ui: &mut Ui<'_>, find: &mut Option<FindState>) {
             .tooltip(tr("Close"))
             .clicked()
         {
-            *find = None;
+            close = true;
         }
     });
+    if escape {
+        close = true;
+    } else if submitted && input_focused {
+        if let Some(state) = find.as_mut() {
+            let total = state.matches.len();
+            if total > 0 {
+                state.current = if shift {
+                    (state.current + total - 1) % total
+                } else {
+                    (state.current + 1) % total
+                };
+                state.jump = true;
+            }
+        }
+    }
+    if close {
+        *find = None;
+    }
+    input_focused
 }
 
-/// The same match search over plain text, for the editor.
+/// The occurrence search over plain text, for the editor.
 fn refresh_matches_text(find: &mut Option<FindState>, code: &str) {
     let Some(state) = find else {
         return;
@@ -1259,12 +1375,29 @@ fn refresh_matches_text(find: &mut Option<FindState>, code: &str) {
         state.current = 0;
         return;
     }
-    let matches: Vec<usize> = code
-        .lines()
-        .enumerate()
-        .filter(|(_, line)| line.to_lowercase().contains(&query))
-        .map(|(index, _)| index + 1)
-        .collect();
+    let mut matches = Vec::new();
+    for (index, line) in code.lines().enumerate() {
+        let haystack = line.to_lowercase();
+        let mut from = 0;
+        while let Some(rest) = haystack.get(from..) {
+            let Some(found) = rest.find(&query) else {
+                break;
+            };
+            let start = from + found;
+            let end = start + query.len();
+            if line.is_char_boundary(start) && line.is_char_boundary(end) {
+                matches.push(FindMatch {
+                    line: index + 1,
+                    start,
+                    end,
+                });
+            }
+            from = end;
+            if from >= haystack.len() {
+                break;
+            }
+        }
+    }
     if matches != state.matches {
         state.current = 0;
     }
@@ -1494,6 +1627,54 @@ mod tests {
         press(&mut ctx, &mut target, &mut page, over_bar, false);
         assert_eq!(page.states["body"].caret, 4);
         assert_eq!(page.states["body"].selection(), None);
+    }
+
+    #[test]
+    fn wrapped_rows_hang_under_the_line_indent() {
+        let plain = layout_rows("abcdefghij", 4);
+        assert_eq!(plain[1].indent, 2);
+        let indented = layout_rows("    abcdefghij", 8);
+        assert_eq!(indented[1].indent, 4);
+        let lines = vec!["{".to_string(), "  a: 1".to_string(), "    b: 2".to_string()];
+        assert_eq!(indent_step(&lines, 4), 2);
+    }
+
+    #[test]
+    fn find_matches_every_occurrence_not_every_line() {
+        let mut find = Some(FindState {
+            key: "body",
+            query: "foo".to_string(),
+            matches: Vec::new(),
+            current: 0,
+            jump: false,
+        });
+        refresh_matches_text(&mut find, "foo foo\nbar\nFOO");
+        let state = find.expect("find state");
+        assert_eq!(state.matches.len(), 3);
+        assert_eq!(
+            state.matches[0],
+            FindMatch {
+                line: 1,
+                start: 0,
+                end: 3
+            }
+        );
+        assert_eq!(
+            state.matches[1],
+            FindMatch {
+                line: 1,
+                start: 4,
+                end: 7
+            }
+        );
+        assert_eq!(
+            state.matches[2],
+            FindMatch {
+                line: 3,
+                start: 0,
+                end: 3
+            }
+        );
     }
 
     #[test]

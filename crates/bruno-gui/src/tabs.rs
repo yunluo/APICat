@@ -18,6 +18,37 @@ pub(crate) fn scrollable_tabs<'u, 'a, V: PartialEq + Clone, T: Display>(
         });
 }
 
+/// How many tabs of `tabs` fit inline in the current row, leaving `reserve`
+/// pixels for trailing controls and for the ">>" overflow trigger when not
+/// every tab fits. Labels with counts or CJK characters are wider, so the
+/// estimate measures each label instead of assuming a fixed tab width.
+pub(crate) fn fit_tab_count(ui: &mut Ui<'_>, tabs: &[(usize, String)], reserve: f32) -> usize {
+    let label_width = |label: &str| -> f32 {
+        label
+            .chars()
+            .map(|ch| if ch.is_ascii() { 7.0 } else { 12.5 })
+            .sum::<f32>()
+            + 26.0
+    };
+    let available = (ui.available_width() - reserve).max(0.0);
+    let total: f32 = tabs.iter().map(|(_, label)| label_width(label)).sum();
+    if total <= available {
+        return tabs.len();
+    }
+    let available = (available - 36.0).max(0.0);
+    let mut used = 0.0;
+    let mut count = 0;
+    for (_, label) in tabs {
+        let width = label_width(label);
+        if used + width > available && count > 0 {
+            break;
+        }
+        used += width;
+        count += 1;
+    }
+    count.max(1)
+}
+
 /// Tab strip where at most `visible` tabs show inline and the rest live in an
 /// overflow ">>" menu, as in the official tab bars. An overflowing active tab
 /// swaps into the last visible slot so its content stays labelled. `trailing`
@@ -60,9 +91,10 @@ pub(crate) fn overflow_tabs<'u, 'a, V: PartialEq + Clone + 'u, T: Display + Clon
                     .response();
                 ui.dropdown_menu(&trigger).children(|ui| {
                     for index in &overflow {
-                        let marker = if active == Some(*index) { "✓  " } else { "" };
+                        let selected = active == Some(*index);
                         if ui
-                            .menu_item(format_args!("{marker}{}", tabs[*index].1))
+                            .menu_item(&tabs[*index].1)
+                            .when(selected, |item| item.icon(IconName::Check))
                             .clicked()
                         {
                             *value = tabs[*index].0.clone();
@@ -265,7 +297,13 @@ impl BrunoApp {
             .transient_dir
             .join(format!("{}.bru", sanitize_file_name(&name)));
         if let Err(error) = save_request(&file, &request) {
-            self.set_status(format!("Could not create transient request: {error}"), true);
+            self.set_status(
+                trf(
+                    "Could not create transient request: {error}",
+                    &[("error", &error.to_string())],
+                ),
+                true,
+            );
             return;
         }
         let mut editor = Editor::new(file, request);
@@ -347,7 +385,7 @@ impl BrunoApp {
                 }
                 TabAction::CloseRunner => {
                     if self.runner.as_ref().is_some_and(|runner| runner.running) {
-                        self.set_status("A run is in progress; wait for it to finish", true);
+                        self.set_status(tr("A run is in progress; wait for it to finish"), true);
                     } else {
                         // A pending single-request re-run belongs to this
                         // runner; dropping the tab drops it too.
@@ -379,12 +417,13 @@ impl BrunoApp {
                     for (index, editor) in self.editors.iter().enumerate() {
                         let active = self.active_tab == Some(index);
                         let method = editor.request.method.clone();
-                        let name = truncate_chars(&editor.request.name, 22);
+                        let name = truncate_chars(&editor.request.name, 30);
                         let dirty = editor.dirty();
                         let pinned = editor.pinned;
+                        let width = tab_width(&name);
                         let (_, response) = ui
                             .row()
-                            .w(TAB_WIDTH)
+                            .w(width)
                             .h(28)
                             .px(8)
                             .gap(6)
@@ -562,6 +601,17 @@ impl BrunoApp {
         self.apply_tab_actions(ui, actions);
     }
 
+}
+
+/// The width of a request tab: its method badge, name, dirty dot and close
+/// button, growing with the name instead of clipping every tab to one fixed
+/// width. Long names reach the cap and the label truncates inside it.
+pub(crate) fn tab_width(name: &str) -> f32 {
+    let units: f32 = name
+        .chars()
+        .map(|ch| if ch.is_ascii() { 7.2 } else { 13.0 })
+        .sum();
+    (88.0 + units).clamp(140.0, 280.0)
 }
 
 #[cfg(test)]

@@ -106,17 +106,36 @@ impl BrunoApp {
                         if kind == "commit" {
                             self.git_message.clear();
                         }
+                        let kind_label = tr(kind);
                         if !text.trim().is_empty() {
                             self.set_status(
-                                format!("git {kind}: {}", text.trim().lines().next().unwrap_or("")),
+                                trf(
+                                    "git {kind}: {output}",
+                                    &[
+                                        ("kind", kind_label),
+                                        ("output", text.trim().lines().next().unwrap_or("")),
+                                    ],
+                                ),
                                 false,
                             );
                         } else {
-                            self.set_status(format!("git {kind} done"), false);
+                            self.set_status(
+                                trf("git {kind} done", &[("kind", kind_label)]),
+                                false,
+                            );
                         }
                     }
                     Err(error) => {
-                        self.set_status(format!("git {kind} failed: {error}"), true);
+                        self.set_status(
+                            trf(
+                                "git {kind} failed: {error}",
+                                &[
+                                    ("kind", tr(kind)),
+                                    ("error", &error.to_string()),
+                                ],
+                            ),
+                            true,
+                        );
                     }
                 }
                 // The dialog starts the refresh on its next frame, keeping the
@@ -172,12 +191,18 @@ impl BrunoApp {
                             .text_color(t.muted_foreground);
                         ui.text(status.branch.clone()).mono();
                         if status.ahead > 0 {
-                            ui.text(format_args!("↑{}", status.ahead))
+                            ui.icon(IconName::ArrowUp)
+                                .size(12)
+                                .text_color(t.warning);
+                            ui.text(status.ahead)
                                 .text_sm()
                                 .text_color(t.warning);
                         }
                         if status.behind > 0 {
-                            ui.text(format_args!("↓{}", status.behind))
+                            ui.icon(IconName::ArrowDown)
+                                .size(12)
+                                .text_color(t.warning);
+                            ui.text(status.behind)
                                 .text_sm()
                                 .text_color(t.warning);
                         }
@@ -286,7 +311,7 @@ impl BrunoApp {
                                     .font_bold()
                                     .text_color(color)
                                     .w(28);
-                                ui.text(path.clone()).mono().text_sm().w_fill();
+                                ui.text(path.clone()).mono().text_sm().w_fill().truncate();
                                 // Throwing the changes away needs a
                                 // confirmation, so it goes through the
                                 // discard dialog.
@@ -297,6 +322,7 @@ impl BrunoApp {
                                         .button(tr("Discard"))
                                         .small()
                                         .ghost()
+                                        .danger()
                                         .disabled(self.git_busy)
                                         .clicked()
                                 {
@@ -327,6 +353,13 @@ impl BrunoApp {
                                 move || git::stage_all(&root).map(|_| String::new()).map_err(|e| e.to_string())
                             });
                         }
+                        let commit_hint = if staged_count == 0 {
+                            tr("Tick the files to commit")
+                        } else if self.git_message.trim().is_empty() {
+                            tr("Enter a commit message")
+                        } else {
+                            tr("Commit staged changes")
+                        };
                         if ui
                             .button(tr("Commit"))
                             .small()
@@ -337,7 +370,7 @@ impl BrunoApp {
                                     || self.git_message.trim().is_empty()
                                     || staged_count == 0,
                             )
-                            .tooltip(tr("Tick the files to commit"))
+                            .tooltip(commit_hint)
                             .clicked()
                         {
                             let message = self.git_message.trim().to_string();
@@ -367,7 +400,7 @@ impl BrunoApp {
                             .button(tr("Pull"))
                             .small()
                             .outline()
-                            .icon(IconName::ArrowDownLeft)
+                            .icon(IconName::ArrowDown)
                             .disabled(self.git_busy)
                             .clicked()
                         {
@@ -380,7 +413,7 @@ impl BrunoApp {
                             .button(tr("Push"))
                             .small()
                             .outline()
-                            .icon(IconName::ArrowUpRight)
+                            .icon(IconName::ArrowUp)
                             .disabled(self.git_busy)
                             .clicked()
                         {
@@ -403,7 +436,7 @@ impl BrunoApp {
                 }
                 None => {
                     ui.text(tr("This folder is not a git repository yet.")).muted();
-                    ui.text("Initializing adds a .git folder here; you still need a remote (git remote add origin ...) before Push works.")
+                    ui.text(tr("Initializing adds a .git folder here; you still need a remote (git remote add origin ...) before Push works."))
                         .text_sm()
                         .muted();
                     if ui

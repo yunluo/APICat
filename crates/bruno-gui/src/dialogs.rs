@@ -131,11 +131,17 @@ impl BrunoApp {
         match result {
             Ok(()) => {
                 self.reload_collection();
-                self.set_status("Settings saved", false);
+                self.set_status(tr("Settings saved"), false);
                 true
             }
             Err(error) => {
-                self.set_status(format!("Could not save settings: {error}"), true);
+                self.set_status(
+                    trf(
+                        "Could not save settings: {error}",
+                        &[("error", &error.to_string())],
+                    ),
+                    true,
+                );
                 false
             }
         }
@@ -281,11 +287,14 @@ impl BrunoApp {
             ui.close_dialog("rename-item");
             return;
         };
-        let kind = if is_folder { "folder" } else { "request" };
         let mut rename = false;
         let mut cancel = false;
         ui.dialog("rename-item")
-            .title(format_args!("Rename {kind}"))
+            .title(if is_folder {
+                tr("Rename folder")
+            } else {
+                tr("Rename request")
+            })
             .children(|ui| {
                 ui.text_input(&mut self.rename_name).w_fill();
                 ui.row().justify_end().gap(8).children(|ui| {
@@ -317,11 +326,14 @@ impl BrunoApp {
             return;
         };
         let name = self.display_name(&path);
-        let kind = if is_folder { "folder" } else { "request" };
         let mut delete = false;
         let mut cancel = false;
         ui.dialog("delete-item")
-            .title(format_args!("Delete {kind}"))
+            .title(if is_folder {
+                tr("Delete folder")
+            } else {
+                tr("Delete request")
+            })
             .children(|ui| {
                 if is_folder {
                     ui.text(
@@ -359,16 +371,18 @@ impl BrunoApp {
         }
         let title = match &self.settings_target {
             Some(SettingsTarget::Collection) => tr("Collection settings").to_string(),
-            Some(SettingsTarget::Folder(path)) => {
-                format!("Folder settings: {}", self.display_name(path))
-            }
+            Some(SettingsTarget::Folder(path)) => trf(
+                "Folder settings: {name}",
+                &[("name", &self.display_name(path))],
+            ),
             None => return,
         };
-        let scope_label = if matches!(self.settings_target, Some(SettingsTarget::Collection)) {
-            "collection"
-        } else {
-            "folder"
-        };
+        let scope_settings_note =
+            if matches!(self.settings_target, Some(SettingsTarget::Collection)) {
+                tr("Stored in the collection settings file.")
+            } else {
+                tr("Stored in the folder settings file.")
+            };
         let mut save = false;
         let mut close = false;
         let is_collection = matches!(self.settings_target, Some(SettingsTarget::Collection));
@@ -441,9 +455,7 @@ impl BrunoApp {
                             }
                         });
                     } else {
-                        ui.text(format_args!("Stored in the {scope_label} settings file."))
-                            .text_sm()
-                            .muted();
+                        ui.text(scope_settings_note).text_sm().muted();
                     }
                 }
                 1 => {
@@ -459,9 +471,9 @@ impl BrunoApp {
                         self.collection.as_ref().map(|collection| {
                             let label =
                                 if collection.defaults.auth_mode == AuthMode::Inherit {
-                                    "No Auth"
+                                    tr("No Auth")
                                 } else {
-                                    collection.defaults.auth_mode.label()
+                                    tr(collection.defaults.auth_mode.label())
                                 };
                             (collection.config.name.clone(), label.to_string())
                         })
@@ -570,7 +582,7 @@ impl BrunoApp {
             return;
         }
         let mut close = false;
-        ui.dialog("preferences").title("Preferences").children(|ui| {
+        ui.dialog("preferences").title(tr("Preferences")).children(|ui| {
             let tabs = prefs_tabs();
             ui.tabs(&mut self.prefs_tab, &tabs).line();
             ui.separator();
@@ -703,13 +715,13 @@ impl BrunoApp {
             .parent()
             .map(|path| path.display().to_string())
             .unwrap_or_default();
-        ui.text(format_args!("Stored in {data_dir}"))
+        ui.text(trf("Stored in {path}", &[("path", &data_dir)]))
             .text_sm()
             .muted();
         if ui.button(tr("Clear request history")).danger().clicked() {
             self.history.clear();
             let _ = self.history.save();
-            self.set_status("Request history cleared", false);
+            self.set_status(tr("Request history cleared"), false);
         }
     }
 
@@ -717,7 +729,7 @@ impl BrunoApp {
         ui.text(tr("Appearance")).text_sm().muted().font_bold();
         let options: Vec<(AppearanceMode, &str)> = AppearanceMode::ALL
             .iter()
-            .map(|mode| (*mode, mode.label()))
+            .map(|mode| (*mode, tr(mode.label())))
             .collect();
         if ui
             .select(&mut self.settings.appearance, &options)
@@ -773,7 +785,7 @@ impl BrunoApp {
         };
         let slot_entry = self.theme_set.entry(&slot_id, effective_dark);
         if ui
-            .button("New theme file...")
+            .button(tr("New theme file..."))
             .small()
             .outline()
             .icon(IconName::Plus)
@@ -788,13 +800,22 @@ impl BrunoApp {
                     }
                     let _ = self.settings.save();
                     self.theme_dirty = true;
-                    self.set_status(format!("Created theme file {}", path.display()), false);
+                    self.set_status(
+                        trf(
+                            "Created theme file {path}",
+                            &[("path", &path.display().to_string())],
+                        ),
+                        false,
+                    );
                 }
-                Err(error) => self.set_status(format!("Could not create theme: {error}"), true),
+                Err(error) => self.set_status(
+                    trf("Could not create theme: {error}", &[("error", &error.to_string())]),
+                    true,
+                ),
             }
         }
         if ui
-            .button("Import VS Code theme...")
+            .button(tr("Import VS Code theme..."))
             .small()
             .outline()
             .icon(IconName::FileOpen)
@@ -803,26 +824,29 @@ impl BrunoApp {
             ui.show_file_dialog(
                 "import-theme",
                 FileDialog::open_file()
-                    .title("Import VS Code theme")
+                    .title(tr("Import VS Code theme"))
                     .filter("VS Code theme", &["json"]),
             );
         }
-        ui.text(format_args!("Themes folder: {}", dir.display()))
-            .text_sm()
-            .muted();
-        if ui.button("Copy folder path").small().ghost().clicked() {
+        ui.text(trf(
+            "Themes folder: {path}",
+            &[("path", &dir.display().to_string())],
+        ))
+        .text_sm()
+        .muted();
+        if ui.button(tr("Copy folder path")).small().ghost().clicked() {
             ui.copy_text(dir.display().to_string());
-            self.set_status("Themes folder path copied", false);
+            self.set_status(tr("Themes folder path copied"), false);
         }
     }
 
     pub(crate) fn prefs_display(&mut self, ui: &mut Ui<'_>) {
-        ui.text("Layout").text_sm().muted().font_bold();
+        ui.text(tr("Layout")).text_sm().muted().font_bold();
         let mut horizontal = self.settings.horizontal_layout;
         if ui
             .checkbox(
                 &mut horizontal,
-                "Place the response beside the request (horizontal)",
+                tr("Place the response beside the request (horizontal)"),
             )
             .changed()
         {
@@ -918,7 +942,7 @@ impl BrunoApp {
             self.layout_horizontal = defaults.horizontal_layout;
             self.theme_dirty = true;
             let _ = self.settings.save();
-            self.set_status("Preferences reset to defaults", false);
+            self.set_status(tr("Preferences reset to defaults"), false);
         }
     }
 
@@ -1021,9 +1045,12 @@ impl BrunoApp {
             ui.image(&self.logo).w(56.0).h(56.0);
             ui.column().gap(2).children(|ui| {
                 ui.text("APICat").font_bold().text_size(t.font_size + 4.0);
-                ui.text(format_args!("Version {}", env!("CARGO_PKG_VERSION")))
-                    .text_sm()
-                    .muted();
+                ui.text(trf(
+                    "Version {version}",
+                    &[("version", env!("CARGO_PKG_VERSION"))],
+                ))
+                .text_sm()
+                .muted();
             });
         });
         ui.separator();
@@ -1049,9 +1076,10 @@ impl BrunoApp {
             });
         }
         ui.separator();
+        const REPOSITORY: &str = "https://github.com/yunluo/APICat";
         ui.row().gap(6).items_center().children(|ui| {
             ui.text(tr("Repository")).text_sm().muted().w(110.0);
-            ui.text("https://gitee.com/yunluo/bruno").mono().text_sm();
+            ui.text(REPOSITORY).mono().text_sm();
             if ui
                 .button("")
                 .icon(IconName::Copy)
@@ -1061,7 +1089,7 @@ impl BrunoApp {
                 .tooltip(tr("Copy"))
                 .clicked()
             {
-                ui.copy_text("https://gitee.com/yunluo/bruno");
+                ui.copy_text(REPOSITORY);
                 self.set_status(tr("Copied to clipboard"), false);
             }
         });
@@ -1157,7 +1185,12 @@ impl BrunoApp {
         let mut create = false;
         let mut cancel = false;
         ui.row().w_fill().mt(8).items_center().children(|ui| {
-            let options = ui.button(tr("Options")).ghost().small().response();
+            let options = ui
+                .button(tr("Options"))
+                .outline()
+                .small()
+                .icon_end(IconName::ChevronDown)
+                .response();
             ui.dropdown_menu(&options).children(|ui| {
                 let label = if self.new_item_show_filename {
                     tr("Hide Filesystem Name")
@@ -1250,6 +1283,10 @@ impl BrunoApp {
                 .title(tr("New Request"))
                 .children(|ui| {
                     let t = ui.theme();
+                    // The body keeps one height across the HTTP, WebSocket and
+                    // From cURL types, so switching type does not make the
+                    // dialog jump.
+                    ui.column().w_fill().min_h(240.0).gap(16.0).children(|ui| {
                     let type_changed = ui.field(tr("Type")).children(|ui| {
                         ui.radio_group(&mut self.new_item_kind)
                             .horizontal()
@@ -1323,7 +1360,7 @@ impl BrunoApp {
                             .children(|ui| {
                                 ui.text_input(&mut self.new_item_command)
                                     .placeholder("curl https://api.example.com/users")
-                                    .multiline(6)
+                                    .multiline(3)
                                     .w_fill()
                                     .response()
                             });
@@ -1355,12 +1392,10 @@ impl BrunoApp {
                                         });
                                     ui.dropdown_menu(&trigger).children(|ui| {
                                         for (index, option) in METHODS.iter().enumerate() {
-                                            let marker = if index == self.new_item_method {
-                                                "✓  "
-                                            } else {
-                                                ""
-                                            };
-                                            if ui.menu_item(format_args!("{marker}{option}"))
+                                            let selected = index == self.new_item_method;
+                                            if ui
+                                                .menu_item(option)
+                                                .when(selected, |item| item.icon(IconName::Check))
                                                 .clicked()
                                             {
                                                 self.new_item_method = index;
@@ -1392,6 +1427,7 @@ impl BrunoApp {
                             });
                         });
                     }
+                    });
                     let (footer_create, footer_cancel) = self.new_item_footer(ui);
                     create |= footer_create;
                     cancel = footer_cancel;
@@ -1428,9 +1464,12 @@ impl BrunoApp {
                     start = true;
                 }
                 let target = self.import_output_dir();
-                ui.text(format_args!("Will create a collection in {}", target.display()))
-                    .text_sm()
-                    .muted();
+                ui.text(trf(
+                    "Will create a collection in {path}",
+                    &[("path", &target.display().to_string())],
+                ))
+                .text_sm()
+                .muted();
                 ui.row().justify_end().gap(8).children(|ui| {
                     if ui.button(tr("Cancel")).outline().clicked() {
                         cancel = true;
@@ -1456,7 +1495,7 @@ impl BrunoApp {
         let mut create = false;
         let mut cancel = false;
         ui.dialog("new-collection")
-            .title("New collection")
+            .title(tr("New collection"))
             .children(|ui| {
                 ui.text(tr("Name")).text_sm().muted();
                 ui.text_input(&mut self.new_collection_name).w_fill();
@@ -1468,9 +1507,12 @@ impl BrunoApp {
                 );
                 let target = PathBuf::from(self.new_collection_parent.trim())
                     .join(self.new_collection_name.trim());
-                ui.text(format_args!("Will create {}", target.display()))
-                    .text_sm()
-                    .muted();
+                ui.text(trf(
+                    "Will create {path}",
+                    &[("path", &target.display().to_string())],
+                ))
+                .text_sm()
+                .muted();
                 ui.row().justify_end().gap(8).children(|ui| {
                     if ui.button(tr("Cancel")).outline().clicked() {
                         cancel = true;
@@ -1569,7 +1611,7 @@ impl BrunoApp {
         let entries = &self.history.entries;
         ui.sheet("history").title(tr("History")).children(|ui| {
             if entries.is_empty() {
-                ui.text("No requests sent yet.").muted();
+                ui.text(tr("No requests sent yet.")).muted();
                 return;
             }
             ui.scroll().h_fill().children(|ui| {
@@ -2034,7 +2076,7 @@ impl BrunoApp {
         };
         let name = state.name.trim().to_string();
         if name.is_empty() || name.contains(['{', '}']) {
-            self.set_status("Enter a variable name without braces", true);
+            self.set_status(tr("Enter a variable name without braces"), true);
             return;
         }
         let scopes = self.set_var_scopes();
@@ -2062,7 +2104,7 @@ impl BrunoApp {
                 }
                 // The request scope lives in the open editor: the user saves
                 // it with Ctrl+S, as with every other request edit.
-                self.set_status("Variable added to the request", false);
+                self.set_status(tr("Variable added to the request"), false);
             }
             ScopeTarget::Folder(path) => {
                 let file = folder_file(path);
@@ -2084,7 +2126,13 @@ impl BrunoApp {
                 let defaults = item.defaults.clone();
                 match save_defaults(&file, &defaults, false) {
                     Ok(()) => self.set_status(format!("{}: {}", tr("Saved"), label), false),
-                    Err(error) => self.set_status(format!("Could not save folder: {error}"), true),
+                    Err(error) => self.set_status(
+                        trf(
+                            "Could not save folder: {error}",
+                            &[("error", &error.to_string())],
+                        ),
+                        true,
+                    ),
                 }
             }
             ScopeTarget::Collection => {
@@ -2105,9 +2153,13 @@ impl BrunoApp {
                 let defaults = collection.defaults.clone();
                 match save_defaults(&file, &defaults, true) {
                     Ok(()) => self.set_status(format!("{}: {}", tr("Saved"), label), false),
-                    Err(error) => {
-                        self.set_status(format!("Could not save collection: {error}"), true)
-                    }
+                    Err(error) => self.set_status(
+                        trf(
+                            "Could not save collection: {error}",
+                            &[("error", &error.to_string())],
+                        ),
+                        true,
+                    ),
                 }
             }
             ScopeTarget::Environment => {
@@ -2136,14 +2188,18 @@ impl BrunoApp {
                         self.reload_collection();
                         self.set_status(format!("{}: {}", tr("Saved"), label), false);
                     }
-                    Err(error) => {
-                        self.set_status(format!("Could not save environment: {error}"), true)
-                    }
+                    Err(error) => self.set_status(
+                        trf(
+                            "Could not save environment: {error}",
+                            &[("error", &error.to_string())],
+                        ),
+                        true,
+                    ),
                 }
             }
             ScopeTarget::Global => {
                 if !self.global_envs.set_var(&name, &value) {
-                    self.set_status("No active global environment", true);
+                    self.set_status(tr("No active global environment"), true);
                     return;
                 }
                 if state.secret {
@@ -2374,7 +2430,7 @@ impl BrunoApp {
             })
             .collect();
         self.save_global_envs();
-        self.set_status("Saved global environment", false);
+        self.set_status(tr("Saved global environment"), false);
     }
 
     pub(crate) fn save_transient_dialog(&mut self, ui: &mut Ui<'_>) {
@@ -2439,7 +2495,7 @@ impl BrunoApp {
             .and_then(|run| run.response.as_ref())
             .is_none()
         {
-            self.set_status("Send the request first", true);
+            self.set_status(tr("Send the request first"), true);
             return;
         }
         self.example_name = format!("{} example", editor.request.name);
@@ -2493,7 +2549,7 @@ impl BrunoApp {
     fn confirm_save_example(&mut self, ui: &mut Ui<'_>) {
         let name = self.example_name.trim().to_string();
         if name.is_empty() {
-            self.set_status("Enter an example name", true);
+            self.set_status(tr("Enter an example name"), true);
             return;
         }
         let description = self.example_description.trim().to_string();
@@ -2570,13 +2626,13 @@ impl BrunoApp {
             },
         });
         ui.close_dialog("save-example");
-        self.set_status("Example saved; Ctrl+S writes the request file", false);
+        self.set_status(tr("Example saved; Ctrl+S writes the request file"), false);
     }
 
     fn confirm_save_transient(&mut self) {
         let name = self.save_transient_name.trim().to_string();
         if name.is_empty() {
-            self.set_status("Enter a name for the request", true);
+            self.set_status(tr("Enter a name for the request"), true);
             return;
         }
         let folders = self.folder_options();
@@ -2585,7 +2641,13 @@ impl BrunoApp {
         };
         let path = dir.join(format!("{}.bru", sanitize_file_name(&name)));
         if path.exists() {
-            self.set_status(format!("Already exists: {}", path.display()), true);
+            self.set_status(
+                trf(
+                    "Already exists: {path}",
+                    &[("path", &path.display().to_string())],
+                ),
+                true,
+            );
             return;
         }
         let Some(index) = self.active_tab else {
@@ -2599,9 +2661,15 @@ impl BrunoApp {
                 self.close_tab_now(index);
                 self.reload_collection();
                 self.open_request(path);
-                self.set_status(format!("Saved {name}"), false);
+                self.set_status(trf("Saved {name}", &[("name", &name)]), false);
             }
-            Err(error) => self.set_status(format!("Could not save request: {error}"), true),
+            Err(error) => self.set_status(
+                trf(
+                    "Could not save request: {error}",
+                    &[("error", &error.to_string())],
+                ),
+                true,
+            ),
         }
     }
 }

@@ -8,7 +8,7 @@ impl BrunoApp {
     /// it starts.
     pub(crate) fn open_run_config(&mut self, ui: &mut Ui<'_>, target: PathBuf, label: String) {
         if self.runner.as_ref().is_some_and(|runner| runner.running) {
-            self.set_status("A run is already in progress", true);
+            self.set_status(tr("A run is already in progress"), true);
             return;
         }
         self.run_config = Some(RunConfigState {
@@ -31,7 +31,7 @@ impl BrunoApp {
         waker: Waker,
     ) {
         if self.runner.as_ref().is_some_and(|runner| runner.running) {
-            self.set_status("A run is already in progress", true);
+            self.set_status(tr("A run is already in progress"), true);
             return;
         }
         // A single-request re-run still in flight belongs to the finished
@@ -61,7 +61,7 @@ impl BrunoApp {
         self.env_editor_active = false;
         let (sender, receiver) = mpsc::channel();
         self.runner_rx = Some(receiver);
-        self.set_status("Running...", false);
+        self.set_status(tr("Running..."), false);
         std::thread::spawn(move || {
             let options = RunOptions {
                 environment: environment.clone(),
@@ -101,19 +101,22 @@ impl BrunoApp {
             return;
         };
         let Ok(request) = read_request(&path) else {
-            self.set_status("Could not read the request to run it again", true);
+            self.set_status(tr("Could not read the request to run it again"), true);
             return;
         };
         if !bruno_core::vars::prompt_variables_of_request(&request).is_empty() {
             self.set_status(
-                "This request asks for prompt variables; send it from its tab",
+                tr("This request asks for prompt variables; send it from its tab"),
                 true,
             );
             return;
         }
         let (sender, receiver) = mpsc::channel();
         self.rerun_rx = Some(receiver);
-        self.set_status(format!("Running {}...", request.name), false);
+        self.set_status(
+            trf("Running {name}...", &[("name", &request.name)]),
+            false,
+        );
         std::thread::spawn(move || {
             let options = RunOptions {
                 environment: environment.clone(),
@@ -161,9 +164,15 @@ impl BrunoApp {
                     })
                     .is_some();
                 if replaced {
-                    self.set_status(format!("Re-ran {name}"), false);
+                    self.set_status(trf("Re-ran {name}", &[("name", &name)]), false);
                 } else {
-                    self.set_status(format!("{name} ran again, but its result is gone"), false);
+                    self.set_status(
+                        trf(
+                            "{name} ran again, but its result is gone",
+                            &[("name", &name)],
+                        ),
+                        false,
+                    );
                 }
             }
             Err(TryRecvError::Empty) => {}
@@ -200,7 +209,7 @@ impl BrunoApp {
                     runner.cancel_flag = None;
                     runner.summary = Some(summary);
                 }
-                self.set_status("Run finished", false);
+                self.set_status(tr("Run finished"), false);
             }
             Ok(Err(error)) => {
                 self.runner_rx = None;
@@ -208,7 +217,7 @@ impl BrunoApp {
                     runner.running = false;
                     runner.error = Some(error.clone());
                 }
-                self.set_status(format!("Run failed: {error}"), true);
+                self.set_status(trf("Run failed: {error}", &[("error", &error)]), true);
             }
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => {
@@ -308,7 +317,7 @@ impl BrunoApp {
                         ui.show_file_dialog(
                             "run-data-file",
                             FileDialog::open_file()
-                                .title("Choose a data file")
+                                .title(tr("Choose a data file"))
                                 .filter("Data file", &["csv", "json"]),
                         );
                     }
@@ -364,7 +373,7 @@ impl BrunoApp {
             Ok(count) if count > 0 => count,
             _ => {
                 if !state.iterations.trim().is_empty() {
-                    self.set_status("Invalid iteration count; running once", true);
+                    self.set_status(tr("Invalid iteration count; running once"), true);
                 }
                 1
             }
@@ -373,7 +382,7 @@ impl BrunoApp {
             Ok(delay) => delay,
             _ => {
                 if !state.delay_ms.trim().is_empty() {
-                    self.set_status("Invalid delay; running without pauses", true);
+                    self.set_status(tr("Invalid delay; running without pauses"), true);
                 }
                 0
             }
@@ -427,7 +436,7 @@ impl BrunoApp {
                     ui.text(tr("Runner")).font_bold();
                     ui.text(runner.label.clone()).muted().truncate();
                     if runner.running {
-                        ui.text("Running...").text_sm().muted();
+                        ui.text(tr("Running...")).text_sm().muted();
                     }
                     if let Some(environment) = &runner.environment {
                         ui.text(environment).text_sm().muted();
@@ -450,19 +459,28 @@ impl BrunoApp {
                     .gap(12)
                     .items_center()
                     .children(|ui| {
-                        ui.text(format_args!("Passed {}", summary.passed()))
-                            .text_sm()
-                            .text_color(t.success);
-                        ui.text(format_args!("Failed {}", summary.failed()))
-                            .text_sm()
-                            .text_color(if summary.failed() > 0 {
-                                t.danger
-                            } else {
-                                t.muted_foreground
-                            });
-                        ui.text(format_args!("Skipped {}", summary.skipped()))
-                            .text_sm()
-                            .muted();
+                        ui.text(trf(
+                            "Passed {count}",
+                            &[("count", &summary.passed().to_string())],
+                        ))
+                        .text_sm()
+                        .text_color(t.success);
+                        ui.text(trf(
+                            "Failed {count}",
+                            &[("count", &summary.failed().to_string())],
+                        ))
+                        .text_sm()
+                        .text_color(if summary.failed() > 0 {
+                            t.danger
+                        } else {
+                            t.muted_foreground
+                        });
+                        ui.text(trf(
+                            "Skipped {count}",
+                            &[("count", &summary.skipped().to_string())],
+                        ))
+                        .text_sm()
+                        .muted();
                         ui.text(format_args!("{} ms", summary.duration_ms))
                             .text_sm()
                             .muted();
@@ -530,9 +548,12 @@ impl BrunoApp {
                                 ui.text(run.name.clone()).truncate();
                                 ui.spacer();
                                 if failures > 0 {
-                                    ui.text(format_args!("{failures} failed"))
-                                        .text_sm()
-                                        .text_color(t.danger);
+                                    ui.text(trf(
+                                        "{count} failed",
+                                        &[("count", &failures.to_string())],
+                                    ))
+                                    .text_sm()
+                                    .text_color(t.danger);
                                 }
                                 ui.text(status_label)
                                     .text_sm()
@@ -570,7 +591,7 @@ impl BrunoApp {
                 });
             } else if running {
                 ui.spacer();
-                ui.text("Running the requests. Results appear when the run finishes.")
+                ui.text(tr("Running the requests. Results appear when the run finishes."))
                     .muted()
                     .text_sm();
                 ui.spacer();
@@ -601,7 +622,7 @@ impl BrunoApp {
             {
                 flag.store(true, Ordering::Relaxed);
             }
-            self.set_status("Cancelling the run...", false);
+            self.set_status(tr("Cancelling the run..."), false);
         }
         if rerun {
             if let Some(runner) = self.runner.as_ref() {

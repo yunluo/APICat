@@ -145,9 +145,16 @@ impl WsState {
                 self.push(
                     WsDirection::Info,
                     "INFO",
-                    format!("connected to {url} ({status}) in {duration_ms} ms"),
+                    trf(
+                        "connected to {url} ({status}) in {duration_ms} ms",
+                        &[
+                            ("url", &url),
+                            ("status", &status.to_string()),
+                            ("duration_ms", &duration_ms.to_string()),
+                        ],
+                    ),
                 );
-                self.status = Some((format!("Connected to {url}"), false));
+                self.status = Some((trf("Connected to {url}", &[("url", &url)]), false));
             }
             WsEvent::Message(incoming) => {
                 let kind = match &incoming {
@@ -170,7 +177,7 @@ impl WsState {
                     (None, false) => format!("disconnected: {reason}"),
                 };
                 self.push(WsDirection::Info, "INFO", detail.clone());
-                self.status = Some((format!("WebSocket {detail}"), false));
+                self.status = Some((trf("WebSocket {detail}", &[("detail", &detail)]), false));
             }
             WsEvent::Failed(error) => {
                 self.connecting = false;
@@ -273,10 +280,13 @@ impl BrunoApp {
                     editor.ws.push(
                         WsDirection::Info,
                         "INFO",
-                        format!("connecting to {}", connect.url),
+                        trf("connecting to {url}", &[("url", &connect.url)]),
                     );
                 }
-                self.set_status(format!("Connecting to {}", connect.url), false);
+                self.set_status(
+                    trf("Connecting to {url}", &[("url", &connect.url)]),
+                    false,
+                );
             }
             Err(error) => {
                 if let Some(editor) = self.editors.get_mut(index) {
@@ -298,11 +308,11 @@ impl BrunoApp {
                 closing = Some(editor.ws.connected_url.clone());
                 editor
                     .ws
-                    .push(WsDirection::Info, "INFO", "disconnecting".to_string());
+                    .push(WsDirection::Info, "INFO", tr("disconnecting").to_string());
             }
         }
         if let Some(url) = closing {
-            self.set_status(format!("Disconnecting {url}"), false);
+            self.set_status(trf("Disconnecting {url}", &[("url", &url)]), false);
         }
     }
 
@@ -316,7 +326,7 @@ impl BrunoApp {
             return;
         };
         if editor.request.ws_messages.is_empty() {
-            self.set_status("Add a message before sending", true);
+            self.set_status(tr("Add a message before sending"), true);
             return;
         }
         let message = selected_message_index(&editor.request);
@@ -425,7 +435,7 @@ impl BrunoApp {
                 editor.ws.connecting = false;
                 editor
                     .ws
-                    .push(WsDirection::Info, "INFO", "URL changed; closing".to_string());
+                    .push(WsDirection::Info, "INFO", tr("URL changed; closing").to_string());
             }
             // The receiver is taken out so applying an event can mutably
             // borrow the same state; it goes back unless the thread ended.
@@ -505,7 +515,7 @@ impl BrunoApp {
             return;
         };
         if editor.request.ws_messages.is_empty() {
-            self.set_status("Add a message before sending", true);
+            self.set_status(tr("Add a message before sending"), true);
             return;
         }
         let message = selected_message_index(&editor.request);
@@ -640,8 +650,12 @@ pub(crate) fn ws_messages_tab(
         let trigger = ui.button(label).small().ghost().response();
         ui.dropdown_menu(&trigger).children(|ui| {
             for kind in ["json", "xml", "text"] {
-                let marker = if label == kind { "✓  " } else { "" };
-                if ui.menu_item(format_args!("{marker}{kind}")).clicked() {
+                let selected = label == kind;
+                if ui
+                    .menu_item(kind)
+                    .when(selected, |item| item.icon(IconName::Check))
+                    .clicked()
+                {
                     message.kind = kind.to_string();
                 }
             }
@@ -847,15 +861,15 @@ fn ws_headers_tab(ui: &mut Ui<'_>, headers: &[(String, String)], status: u16) {
 /// the payload.
 fn ws_entry(ui: &mut Ui<'_>, entry: &WsEntry) {
     let t = ui.theme();
-    let (arrow, color) = match entry.direction {
-        WsDirection::Sent => ("↑", t.accent),
-        WsDirection::Received => ("↓", t.success),
-        WsDirection::Info => ("•", t.muted_foreground),
-        WsDirection::Error => ("!", t.danger),
+    let (icon, color) = match entry.direction {
+        WsDirection::Sent => (IconName::ArrowUp, t.accent),
+        WsDirection::Received => (IconName::ArrowDown, t.success),
+        WsDirection::Info => (IconName::Info, t.muted_foreground),
+        WsDirection::Error => (IconName::Error, t.danger),
     };
     ui.column().w_fill().gap(2).py(3).children(|ui| {
         ui.row().w_fill().gap(8).items_center().children(|ui| {
-            ui.text(arrow).mono().font_bold().text_color(color).w(12.0);
+            ui.icon(icon).size(12).text_color(color);
             ui.text(entry.at.clone()).text_sm().mono().muted();
             ui.text(entry.kind)
                 .text_sm()

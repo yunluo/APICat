@@ -71,6 +71,15 @@ pub fn tr(key: &'static str) -> &'static str {
     }
 }
 
+/// Translates `key` and substitutes `{name}` placeholders with `args`.
+pub fn trf(key: &'static str, args: &[(&str, &str)]) -> String {
+    let mut text = tr(key).to_string();
+    for (name, value) in args {
+        text = text.replace(&format!("{{{name}}}"), value);
+    }
+    text
+}
+
 fn hans(key: &str) -> Option<&'static str> {
     Some(match key {
         // Title bar and menus
@@ -499,8 +508,6 @@ fn hans(key: &str) -> Option<&'static str> {
         "Use YAML (OpenCollection) format" => "使用 YAML（OpenCollection）格式",
         "Will create" => "将创建",
         "in" => "位于",
-        "Save *" => "保存 *",
-        "Send *" => "发送 *",
         "Request" => "请求",
         "Folder" => "文件夹",
         "Add row" => "添加一行",
@@ -581,6 +588,237 @@ fn hans(key: &str) -> Option<&'static str> {
         "Show values" => "显示值",
         "Secrets" => "密钥",
         "Tags" => "标签",
+        // Welcome, empty states and title bar
+        "Preferences" => "偏好设置",
+        "Open collection" => "打开集合",
+        "Recent collections" => "最近的集合",
+        "No collections opened yet." => "还没有打开过集合。",
+        "You can also start the app with a path: apicat <collection>" => {
+            "也可以在启动时附带路径：apicat <collection>"
+        }
+        "No request open" => "没有打开的请求",
+        "Select a request from the sidebar, or create one with the + button." => {
+            "从侧栏选择一个请求，或点击 + 按钮新建。"
+        }
+        "A fast, offline-first API client. Your collection stays plain text." => {
+            "快速、离线优先的 API 客户端，集合始终以纯文本保存。"
+        }
+        // Status messages
+        "Could not save settings: {error}" => "无法保存设置：{error}",
+        "Request history cleared" => "请求历史已清空",
+        "Created theme file {path}" => "已创建主题文件 {path}",
+        "Could not create theme: {error}" => "无法创建主题：{error}",
+        "Themes folder path copied" => "已复制主题文件夹路径",
+        "Preferences reset to defaults" => "偏好设置已恢复默认",
+        "Enter a variable name without braces" => "请输入不含花括号的变量名",
+        "Variable added to the request" => "变量已添加到请求",
+        "Could not save folder: {error}" => "无法保存文件夹：{error}",
+        "Could not save collection: {error}" => "无法保存集合：{error}",
+        "Could not save environment: {error}" => "无法保存环境：{error}",
+        "No active global environment" => "没有激活的全局环境",
+        "Send the request first" => "请先发送请求",
+        "Enter an example name" => "请输入示例名称",
+        "Example saved; Ctrl+S writes the request file" => {
+            "示例已保存；Ctrl+S 会写入请求文件"
+        }
+        "Enter a name for the request" => "请输入请求名称",
+        "Already exists: {path}" => "已存在：{path}",
+        "Saved {name}" => "已保存 {name}",
+        "Could not save request: {error}" => "无法保存请求：{error}",
+        "Saved environment {name}" => "已保存环境 {name}",
+        ".env already exists in the collection root" => "集合根目录已存在 .env",
+        "Created .env in the collection root" => "已在集合根目录创建 .env",
+        "Could not create .env: {error}" => "无法创建 .env：{error}",
+        "Enter a name for the environment" => "请输入环境名称",
+        "Environment {name} created" => "已创建环境 {name}",
+        "Could not create the environment: {error}" => "无法创建环境：{error}",
+        "Enter the new environment name" => "请输入新的环境名称",
+        "Environment renamed to {name}" => "环境已重命名为 {name}",
+        "Could not rename the environment: {error}" => "无法重命名环境：{error}",
+        "Environment deleted" => "环境已删除",
+        "Could not delete the environment: {error}" => "无法删除环境：{error}",
+        "Path not found: {path}" => "找不到路径：{path}",
+        "Opened {name}" => "已打开 {name}",
+        "Could not open collection: {error}" => "无法打开集合：{error}",
+        "Reload failed: {error}" => "重新加载失败：{error}",
+        "Save failed: {error}" => "保存失败：{error}",
+        "Created {name}" => "已创建 {name}",
+        "Could not create item: {error}" => "无法创建条目：{error}",
+        "Could not create example request: {error}" => "无法创建示例请求：{error}",
+        "Directory does not exist: {path}" => "目录不存在：{path}",
+        "Could not create collection: {error}" => "无法创建集合：{error}",
+        "Could not import {what}: {error}" => "无法导入{what}：{error}",
+        "Postman collection" => "Postman 集合",
+        "OpenAPI document" => "OpenAPI 文档",
+        "Insomnia collection" => "Insomnia 集合",
+        "Open a collection first" => "请先打开一个集合",
+        "Imported environment {name}" => "已导入环境 {name}",
+        "Could not import the environment: {error}" => "无法导入环境：{error}",
+        "An import is already running" => "已有导入在进行中",
+        "Enter an http:// or https:// URL" => "请输入 http:// 或 https:// 地址",
+        "Fetching the specification…" => "正在获取规范…",
+        "Could not import the specification: {error}" => "无法导入规范：{error}",
+        "Could not fetch the specification: {error}" => "无法获取规范：{error}",
+        "The specification download stopped unexpectedly" => "规范下载意外中断",
+        "Renamed to {name}" => "已重命名为 {name}",
+        "Could not rename: {error}" => "无法重命名：{error}",
+        "Could not delete: {error}" => "无法删除：{error}",
+        "Saved automatically" => "已自动保存",
+        // Git
+        "stage" => "暂存",
+        "unstage" => "取消暂存",
+        "commit" => "提交",
+        "fetch" => "获取",
+        "pull" => "拉取",
+        "push" => "推送",
+        "init" => "初始化",
+        "discard" => "丢弃",
+        "git {kind}: {output}" => "git {kind}：{output}",
+        "git {kind} done" => "git {kind} 完成",
+        "git {kind} failed: {error}" => "git {kind} 失败：{error}",
+        "Initializing adds a .git folder here; you still need a remote (git remote add origin ...) before Push works." => {
+            "初始化会在此处创建 .git 文件夹；推送前仍需配置远程仓库（git remote add origin ...）。"
+        }
+        "Enter a commit message" => "请输入提交信息",
+        "Commit staged changes" => "提交已暂存的更改",
+        // Exports, imports and file dialogs
+        "Could not export docs: {error}" => "无法导出文档：{error}",
+        "Could not export the HTML documentation: {error}" => "无法导出 HTML 文档：{error}",
+        "Postman collection exported to {path}" => "Postman 集合已导出到 {path}",
+        "Could not export the Postman collection: {error}" => "无法导出 Postman 集合：{error}",
+        "OpenAPI document exported to {path}" => "OpenAPI 文档已导出到 {path}",
+        "Could not export the OpenAPI document: {error}" => "无法导出 OpenAPI 文档：{error}",
+        "System file dialog is not available on this platform" => {
+            "此平台不支持系统文件对话框"
+        }
+        "Response saved to {path}" => "响应已保存到 {path}",
+        "Could not save response: {error}" => "无法保存响应：{error}",
+        "Imported theme “{name}”" => "已导入主题“{name}”",
+        "Imported theme “{name}” ({count} keys skipped)" => {
+            "已导入主题“{name}”（跳过 {count} 个键）"
+        }
+        "Import failed: {error}" => "导入失败：{error}",
+        "Exported 1 request to {path}" => "已导出 1 个请求到 {path}",
+        "Exported {count} requests to {path}" => "已导出 {count} 个请求到 {path}",
+        "Copied" => "已复制",
+        "Nothing to paste; copy an item first" => "没有可粘贴的内容，请先复制条目",
+        "Pasted" => "已粘贴",
+        "Item cloned" => "已克隆条目",
+        "Moved" => "已移动",
+        "Request URL copied" => "已复制请求 URL",
+        "Could not paste: {error}" => "无法粘贴：{error}",
+        "Could not clone: {error}" => "无法克隆：{error}",
+        "Could not move: {error}" => "无法移动：{error}",
+        "Could not export: {error}" => "无法导出：{error}",
+        "Could not export: could not read {path}" => "无法导出：无法读取 {path}",
+        "Import Postman collection" => "导入 Postman 集合",
+        "Import OpenAPI document" => "导入 OpenAPI 文档",
+        "Import Insomnia collection" => "导入 Insomnia 集合",
+        "Import Postman environment" => "导入 Postman 环境",
+        "Export documentation" => "导出文档",
+        "Export HTML documentation" => "导出 HTML 文档",
+        "Export Postman collection" => "导出 Postman 集合",
+        "Export OpenAPI document" => "导出 OpenAPI 文档",
+        "Export request as HTML" => "导出请求为 HTML",
+        "Export request as Markdown" => "导出请求为 Markdown",
+        "Save response" => "保存响应",
+        "Choose a data file" => "选择数据文件",
+        // Send and WebSocket
+        "Add a message before sending" => "发送前请先添加消息",
+        "A request is already running" => "已有请求正在运行",
+        "Streaming... {count} events" => "流式接收中… {count} 个事件",
+        "Request failed" => "请求失败",
+        "Request worker stopped" => "请求工作线程已停止",
+        "Connecting to {url}" => "正在连接到 {url}",
+        "Disconnecting {url}" => "正在断开 {url}",
+        "connecting to {url}" => "正在连接 {url}",
+        "connected to {url} ({status}) in {duration_ms} ms" => {
+            "已连接 {url}（{status}），耗时 {duration_ms} ms"
+        }
+        "Connected to {url}" => "已连接到 {url}",
+        "disconnecting" => "正在断开",
+        "URL changed; closing" => "URL 已更改，正在关闭",
+        "WebSocket {detail}" => "WebSocket {detail}",
+        // Runner
+        "Running..." => "正在运行…",
+        "Could not read the request to run it again" => "无法读取请求以再次运行",
+        "This request asks for prompt variables; send it from its tab" => {
+            "此请求需要输入变量，请在标签页中发送"
+        }
+        "Running {name}..." => "正在运行 {name}…",
+        "Re-ran {name}" => "已重新运行 {name}",
+        "{name} ran again, but its result is gone" => {
+            "{name} 已重新运行，但结果已不存在"
+        }
+        "Run finished" => "运行结束",
+        "Run failed: {error}" => "运行失败：{error}",
+        "Invalid iteration count; running once" => "迭代次数无效，将只运行一次",
+        "Invalid delay; running without pauses" => "间隔无效，将不暂停运行",
+        "Cancelling the run..." => "正在取消运行…",
+        "Passed {count}" => "通过 {count}",
+        "Failed {count}" => "失败 {count}",
+        "Skipped {count}" => "跳过 {count}",
+        "{count} failed" => "{count} 个失败",
+        "Could not create transient request: {error}" => "无法创建临时请求：{error}",
+        "Could not save global environments: {error}" => "无法保存全局环境：{error}",
+        // Preferences and dialogs added strings
+        "New theme file..." => "新建主题文件…",
+        "Import VS Code theme..." => "导入 VS Code 主题…",
+        "Import VS Code theme" => "导入 VS Code 主题",
+        "Copy folder path" => "复制文件夹路径",
+        "Themes folder: {path}" => "主题文件夹：{path}",
+        "Layout" => "布局",
+        "Place the response beside the request (horizontal)" => {
+            "响应显示在请求右侧（水平布局）"
+        }
+        "Stored in {path}" => "保存在 {path}",
+        "Stored in the collection settings file." => "保存在集合设置文件中。",
+        "Stored in the folder settings file." => "保存在文件夹设置文件中。",
+        "No requests sent yet." => "还没有发送过请求。",
+        "Will create {path}" => "将创建 {path}",
+        "Will create a collection in {path}" => "将在 {path} 创建集合",
+        "Version {version}" => "版本 {version}",
+        "Secret values stay in the environment file; the official app masks them here too." => {
+            "密钥值保存在环境文件中；此处与官方应用一样以掩码显示。"
+        }
+        // Request settings summary and response pane
+        "File: {path}" => "文件：{path}",
+        "Body kind: {kind}" => "请求体类型：{kind}",
+        "Auth: {auth}" => "认证：{auth}",
+        "events" => "个事件",
+        "no response" => "无响应",
+        "… and {count} more lines" => "……还有 {count} 行",
+        "{count}/{total} lines match “{query}”" => "匹配 {count}/{total} 行：“{query}”",
+        // Environment selector groups
+        "Collection environments" => "集合环境",
+        "Global environments (app-wide)" => "全局环境（应用级）",
+        "Export" => "导出",
+        "Comparison" => "比较",
+        "Text & lists" => "文本与列表",
+        "Type & length" => "类型与长度",
+        "Folder settings: {name}" => "文件夹设置：{name}",
+        "Could not open the folder: {error}" => "无法打开文件夹：{error}",
+        "could not read {path}: {error}" => "无法读取 {path}：{error}",
+        "could not write {path}: {error}" => "无法写入 {path}：{error}",
+        // Auth modes, body kinds and environment editor labels
+        "No Auth" => "无认证",
+        "Inherit" => "继承",
+        "Basic Auth" => "Basic 认证",
+        "Bearer Token" => "Bearer 令牌",
+        "API Key" => "API Key",
+        "Digest Auth" => "Digest 认证",
+        "OAuth 2.0" => "OAuth 2.0",
+        "AWS Signature v4" => "AWS Signature v4",
+        "WSSE" => "WSSE",
+        "NTLM" => "NTLM",
+        "OAuth 1.0" => "OAuth 1.0",
+        "Akamai EdgeGrid" => "Akamai EdgeGrid",
+        "TEXT" => "文本",
+        "Form URL Encoded" => "表单 URL 编码",
+        "Multipart Form" => "多部分表单",
+        "File / Binary" => "文件 / 二进制",
+        ".ENV FILES" => ".env 文件",
+        "ENVIRONMENTS" => "环境",
         _ => return None,
     })
 }
@@ -997,8 +1235,6 @@ fn hant(key: &str) -> Option<&'static str> {
         "Use YAML (OpenCollection) format" => "使用 YAML（OpenCollection）格式",
         "Will create" => "將建立",
         "in" => "位於",
-        "Save *" => "儲存 *",
-        "Send *" => "發送 *",
         "Request" => "請求",
         "Folder" => "資料夾",
         "Add row" => "新增一行",
@@ -1079,6 +1315,240 @@ fn hant(key: &str) -> Option<&'static str> {
         "Show values" => "顯示值",
         "Secrets" => "密鑰",
         "Tags" => "標籤",
+        // Welcome, empty states and title bar
+        "Preferences" => "偏好設定",
+        "Open collection" => "開啟集合",
+        "Recent collections" => "最近的集合",
+        "No collections opened yet." => "還沒有開啟過集合。",
+        "You can also start the app with a path: apicat <collection>" => {
+            "也可以在啟動時附帶路徑：apicat <collection>"
+        }
+        "No request open" => "沒有開啟的請求",
+        "Select a request from the sidebar, or create one with the + button." => {
+            "從側欄選擇一個請求，或點擊 + 按鈕新增。"
+        }
+        "A fast, offline-first API client. Your collection stays plain text." => {
+            "快速、離線優先的 API 用戶端，集合始終以純文字儲存。"
+        }
+        // Status messages
+        "Could not save settings: {error}" => "無法儲存設定：{error}",
+        "Request history cleared" => "請求歷史已清空",
+        "Created theme file {path}" => "已建立主題檔案 {path}",
+        "Could not create theme: {error}" => "無法建立主題：{error}",
+        "Themes folder path copied" => "已複製主題資料夾路徑",
+        "Preferences reset to defaults" => "偏好設定已還原預設",
+        "Enter a variable name without braces" => "請輸入不含大括號的變數名稱",
+        "Variable added to the request" => "變數已新增至請求",
+        "Could not save folder: {error}" => "無法儲存資料夾：{error}",
+        "Could not save collection: {error}" => "無法儲存集合：{error}",
+        "Could not save environment: {error}" => "無法儲存環境：{error}",
+        "No active global environment" => "沒有啟用的全域環境",
+        "Send the request first" => "請先傳送請求",
+        "Enter an example name" => "請輸入範例名稱",
+        "Example saved; Ctrl+S writes the request file" => {
+            "範例已儲存；Ctrl+S 會寫入請求檔案"
+        }
+        "Enter a name for the request" => "請輸入請求名稱",
+        "Already exists: {path}" => "已存在：{path}",
+        "Saved {name}" => "已儲存 {name}",
+        "Could not save request: {error}" => "無法儲存請求：{error}",
+        "Saved environment {name}" => "已儲存環境 {name}",
+        ".env already exists in the collection root" => "集合根目錄已存在 .env",
+        "Created .env in the collection root" => "已在集合根目錄建立 .env",
+        "Could not create .env: {error}" => "無法建立 .env：{error}",
+        "Enter a name for the environment" => "請輸入環境名稱",
+        "Environment {name} created" => "已建立環境 {name}",
+        "Could not create the environment: {error}" => "無法建立環境：{error}",
+        "Enter the new environment name" => "請輸入新的環境名稱",
+        "Environment renamed to {name}" => "環境已重新命名為 {name}",
+        "Could not rename the environment: {error}" => "無法重新命名環境：{error}",
+        "Environment deleted" => "環境已刪除",
+        "Could not delete the environment: {error}" => "無法刪除環境：{error}",
+        "Path not found: {path}" => "找不到路徑：{path}",
+        "Opened {name}" => "已開啟 {name}",
+        "Could not open collection: {error}" => "無法開啟集合：{error}",
+        "Reload failed: {error}" => "重新整理失敗：{error}",
+        "Save failed: {error}" => "儲存失敗：{error}",
+        "Created {name}" => "已建立 {name}",
+        "Could not create item: {error}" => "無法建立項目：{error}",
+        "Could not create example request: {error}" => "無法建立範例請求：{error}",
+        "Directory does not exist: {path}" => "目錄不存在：{path}",
+        "Could not create collection: {error}" => "無法建立集合：{error}",
+        "Could not import {what}: {error}" => "無法匯入{what}：{error}",
+        "Postman collection" => "Postman 集合",
+        "OpenAPI document" => "OpenAPI 文件",
+        "Insomnia collection" => "Insomnia 集合",
+        "Open a collection first" => "請先開啟一個集合",
+        "Imported environment {name}" => "已匯入環境 {name}",
+        "Could not import the environment: {error}" => "無法匯入環境：{error}",
+        "An import is already running" => "已有匯入進行中",
+        "Enter an http:// or https:// URL" => "請輸入 http:// 或 https:// 位址",
+        "Fetching the specification…" => "正在取得規範…",
+        "Could not import the specification: {error}" => "無法匯入規範：{error}",
+        "Could not fetch the specification: {error}" => "無法取得規範：{error}",
+        "The specification download stopped unexpectedly" => "規範下載意外中斷",
+        "Renamed to {name}" => "已重新命名為 {name}",
+        "Could not rename: {error}" => "無法重新命名：{error}",
+        "Could not delete: {error}" => "無法刪除：{error}",
+        "Saved automatically" => "已自動儲存",
+        // Git
+        "stage" => "暫存",
+        "unstage" => "取消暫存",
+        "commit" => "提交",
+        "fetch" => "取得",
+        "pull" => "拉取",
+        "push" => "推送",
+        "init" => "初始化",
+        "discard" => "捨棄",
+        "git {kind}: {output}" => "git {kind}：{output}",
+        "git {kind} done" => "git {kind} 完成",
+        "git {kind} failed: {error}" => "git {kind} 失敗：{error}",
+        "Initializing adds a .git folder here; you still need a remote (git remote add origin ...) before Push works." => {
+            "初始化會在此處建立 .git 資料夾；推送前仍需設定遠端儲存庫（git remote add origin ...）。"
+        }
+        "Enter a commit message" => "請輸入提交訊息",
+        "Commit staged changes" => "提交已暫存的變更",
+        // Exports, imports and file dialogs
+        "Could not export docs: {error}" => "無法匯出文件：{error}",
+        "Could not export the HTML documentation: {error}" => "無法匯出 HTML 文件：{error}",
+        "Postman collection exported to {path}" => "Postman 集合已匯出至 {path}",
+        "Could not export the Postman collection: {error}" => "無法匯出 Postman 集合：{error}",
+        "OpenAPI document exported to {path}" => "OpenAPI 文件已匯出至 {path}",
+        "Could not export the OpenAPI document: {error}" => "無法匯出 OpenAPI 文件：{error}",
+        "System file dialog is not available on this platform" => {
+            "此平台不支援系統檔案對話框"
+        }
+        "Response saved to {path}" => "回應已儲存至 {path}",
+        "Could not save response: {error}" => "無法儲存回應：{error}",
+        "Imported theme “{name}”" => "已匯入主題「{name}」",
+        "Imported theme “{name}” ({count} keys skipped)" => {
+            "已匯入主題「{name}」（略過 {count} 個鍵）"
+        }
+        "Import failed: {error}" => "匯入失敗：{error}",
+        "Exported 1 request to {path}" => "已匯出 1 個請求至 {path}",
+        "Exported {count} requests to {path}" => "已匯出 {count} 個請求至 {path}",
+        "Copied" => "已複製",
+        "Nothing to paste; copy an item first" => "沒有可貼上的內容，請先複製項目",
+        "Pasted" => "已貼上",
+        "Item cloned" => "已複製項目",
+        "Moved" => "已移動",
+        "Request URL copied" => "已複製請求 URL",
+        "Could not paste: {error}" => "無法貼上：{error}",
+        "Could not clone: {error}" => "無法複製：{error}",
+        "Could not move: {error}" => "無法移動：{error}",
+        "Could not export: {error}" => "無法匯出：{error}",
+        "Could not export: could not read {path}" => "無法匯出：無法讀取 {path}",
+        "Import Postman collection" => "匯入 Postman 集合",
+        "Import OpenAPI document" => "匯入 OpenAPI 文件",
+        "Import Insomnia collection" => "匯入 Insomnia 集合",
+        "Import Postman environment" => "匯入 Postman 環境",
+        "Export documentation" => "匯出文件",
+        "Export HTML documentation" => "匯出 HTML 文件",
+        "Export Postman collection" => "匯出 Postman 集合",
+        "Export OpenAPI document" => "匯出 OpenAPI 文件",
+        "Export request as HTML" => "匯出請求為 HTML",
+        "Export request as Markdown" => "匯出請求為 Markdown",
+        "Save response" => "儲存回應",
+        "Choose a data file" => "選擇資料檔案",
+        // Send and WebSocket
+        "Add a message before sending" => "傳送前請先新增訊息",
+        "A request is already running" => "已有請求正在執行",
+        "Streaming... {count} events" => "串流接收中… {count} 個事件",
+        "Request failed" => "請求失敗",
+        "Request worker stopped" => "請求工作執行緒已停止",
+        "Connecting to {url}" => "正在連線至 {url}",
+        "Disconnecting {url}" => "正在中斷連線 {url}",
+        "connecting to {url}" => "正在連線 {url}",
+        "connected to {url} ({status}) in {duration_ms} ms" => {
+            "已連線 {url}（{status}），耗時 {duration_ms} ms"
+        }
+        "Connected to {url}" => "已連線至 {url}",
+        "disconnecting" => "正在中斷連線",
+        "URL changed; closing" => "URL 已變更，正在關閉",
+        "WebSocket {detail}" => "WebSocket {detail}",
+        // Runner
+        "Running..." => "正在執行…",
+        "Could not read the request to run it again" => "無法讀取請求以再次執行",
+        "This request asks for prompt variables; send it from its tab" => {
+            "此請求需要輸入變數，請在分頁中傳送"
+        }
+        "Running {name}..." => "正在執行 {name}…",
+        "Re-ran {name}" => "已重新執行 {name}",
+        "{name} ran again, but its result is gone" => {
+            "{name} 已重新執行，但結果已不存在"
+        }
+        "Run finished" => "執行結束",
+        "Run failed: {error}" => "執行失敗：{error}",
+        "Invalid iteration count; running once" => "迭代次數無效，將只執行一次",
+        "Invalid delay; running without pauses" => "間隔無效，將不暫停執行",
+        "Cancelling the run..." => "正在取消執行…",
+        "Passed {count}" => "通過 {count}",
+        "Failed {count}" => "失敗 {count}",
+        "Skipped {count}" => "略過 {count}",
+        "{count} failed" => "{count} 個失敗",
+        "Could not create transient request: {error}" => "無法建立臨時請求：{error}",
+        "Could not save global environments: {error}" => "無法儲存全域環境：{error}",
+        // Preferences and dialogs added strings
+        "New theme file..." => "新增主題檔案…",
+        "Import VS Code theme..." => "匯入 VS Code 主題…",
+        "Import VS Code theme" => "匯入 VS Code 主題",
+        "Copy folder path" => "複製資料夾路徑",
+        "Themes folder: {path}" => "主題資料夾：{path}",
+        "Layout" => "版面",
+        "Place the response beside the request (horizontal)" => {
+            "回應顯示在請求右側（水平版面）"
+        }
+        "Stored in {path}" => "儲存在 {path}",
+        "Stored in the collection settings file." => "儲存在集合設定檔案中。",
+        "Stored in the folder settings file." => "儲存在資料夾設定檔案中。",
+        "No requests sent yet." => "還沒有傳送過請求。",
+        "Will create {path}" => "將建立 {path}",
+        "Will create a collection in {path}" => "將在 {path} 建立集合",
+        "Version {version}" => "版本 {version}",
+        "Secret values stay in the environment file; the official app masks them here too." => {
+            "密鑰值儲存在環境檔案中；此處與官方應用一樣以遮罩顯示。"
+        }
+        // Request settings summary and response pane
+        "File: {path}" => "檔案：{path}",
+        "Body kind: {kind}" => "主體類型：{kind}",
+        "Auth: {auth}" => "驗證：{auth}",
+        "events" => "個事件",
+        "no response" => "無回應",
+        "… and {count} more lines" => "……還有 {count} 行",
+        "{count}/{total} lines match “{query}”" => "符合 {count}/{total} 行：「{query}」",
+        // Environment selector groups
+        "Collection environments" => "集合環境",
+        "Global environments (app-wide)" => "全域環境（應用層級）",
+        "Export" => "匯出",
+        "Comparison" => "比較",
+        "Text & lists" => "文字與清單",
+        "Type & length" => "類型與長度",
+        "Folder settings: {name}" => "資料夾設定：{name}",
+        "Could not open the folder: {error}" => "無法開啟資料夾：{error}",
+        "could not read {path}: {error}" => "無法讀取 {path}：{error}",
+        "could not write {path}: {error}" => "無法寫入 {path}：{error}",
+        // Auth modes, body kinds and environment editor labels
+        "No Auth" => "無認證",
+        "Inherit" => "繼承",
+        "Basic Auth" => "Basic 認證",
+        "Bearer Token" => "Bearer 權杖",
+        "API Key" => "API Key",
+        "Digest Auth" => "Digest 認證",
+        "OAuth 2.0" => "OAuth 2.0",
+        "AWS Signature v4" => "AWS Signature v4",
+        "WSSE" => "WSSE",
+        "NTLM" => "NTLM",
+        "OAuth 1.0" => "OAuth 1.0",
+        "Akamai EdgeGrid" => "Akamai EdgeGrid",
+        "TEXT" => "文字",
+        "Form URL Encoded" => "表單 URL 編碼",
+        "Multipart Form" => "多部分表單",
+        "File / Binary" => "檔案 / 二進位",
+        ".ENV FILES" => ".env 檔案",
+        "ENVIRONMENTS" => "環境",
+        "English" => "English",
+        "简体中文" => "简体中文",
+        "繁體中文" => "繁體中文",
         _ => return None,
     })
 }

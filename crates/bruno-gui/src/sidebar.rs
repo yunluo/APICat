@@ -56,7 +56,7 @@ impl BrunoApp {
             .as_ref()
             .map(|collection| collection.root.clone())
             .unwrap_or_default();
-        // The rows' `⋮` buttons show while the row was hovered last frame;
+        // The rows' menu buttons show while the row was hovered last frame;
         // this frame's hovered rows feed the set for the next one. The row
         // with an open menu keeps its button and menu until the menu closes.
         let shown_dots = std::mem::take(&mut self.sidebar_dots);
@@ -132,11 +132,13 @@ impl BrunoApp {
                                 self.new_collection_name = "My API".to_string();
                                 ui.open_dialog("new-collection");
                             }
-                            // The More icon renders empty in icon-only buttons;
-                            // a literal vertical ellipsis matches the official
-                            // sidebar.
+                            // CPUI's More icon draws tiny circles that vanish at
+                            // button size, so the trigger uses the same chevron
+                            // as the other menus.
                             let more = ui
-                                .button("⋮")
+                                .button("")
+                                .icon(IconName::ChevronDown)
+                                .icon_only()
                                 .ghost()
                                 .small()
                                 .tooltip(tr("More actions"))
@@ -145,7 +147,7 @@ impl BrunoApp {
                                 if ui.menu_item(tr("Open collection...")).clicked() {
                                     ui.show_file_dialog(
                                         "open-collection",
-                                        FileDialog::open_folder().title("Open collection"),
+                                        FileDialog::open_folder().title(tr("Open collection")),
                                     );
                                 }
                                 if ui.menu_item(tr("New folder")).clicked() {
@@ -171,7 +173,7 @@ impl BrunoApp {
                                     ui.show_file_dialog(
                                         "import-postman",
                                         FileDialog::open_file()
-                                            .title("Import Postman collection")
+                                            .title(tr("Import Postman collection"))
                                             .filter("Postman collection", &["json"]),
                                     );
                                 }
@@ -179,7 +181,7 @@ impl BrunoApp {
                                     ui.show_file_dialog(
                                         "import-openapi",
                                         FileDialog::open_file()
-                                            .title("Import OpenAPI document")
+                                            .title(tr("Import OpenAPI document"))
                                             .filter("OpenAPI document", &["json", "yaml", "yml"]),
                                     );
                                 }
@@ -191,7 +193,7 @@ impl BrunoApp {
                                     ui.show_file_dialog(
                                         "import-insomnia",
                                         FileDialog::open_file()
-                                            .title("Import Insomnia collection")
+                                            .title(tr("Import Insomnia collection"))
                                             .filter("Insomnia collection", &["json", "yaml", "yml"]),
                                     );
                                 }
@@ -201,7 +203,7 @@ impl BrunoApp {
                                     ui.show_file_dialog(
                                         "import-postman-env",
                                         FileDialog::open_file()
-                                            .title("Import Postman environment")
+                                            .title(tr("Import Postman environment"))
                                             .filter("Postman environment", &["json"]),
                                     );
                                 }
@@ -419,13 +421,13 @@ impl BrunoApp {
     /// Copies the selected item to the clipboard, so it can be pasted.
     pub(crate) fn copy_selected_item(&mut self, path: PathBuf, is_folder: bool) {
         self.item_clipboard = Some((path, is_folder));
-        self.set_status("Copied", false);
+        self.set_status(tr("Copied"), false);
     }
 
     /// Pastes the copied item into a folder.
     pub(crate) fn paste_item_into(&mut self, target_dir: PathBuf) {
         let Some((source, _)) = self.item_clipboard.clone() else {
-            self.set_status("Nothing to paste; copy an item first", true);
+            self.set_status(tr("Nothing to paste; copy an item first"), true);
             return;
         };
         match paste_item(&source, &target_dir) {
@@ -435,9 +437,12 @@ impl BrunoApp {
                 if new_path.is_file() {
                     self.open_request(new_path);
                 }
-                self.set_status("Pasted", false);
+                self.set_status(tr("Pasted"), false);
             }
-            Err(error) => self.set_status(format!("Could not paste: {error}"), true),
+            Err(error) => self.set_status(
+                trf("Could not paste: {error}", &[("error", &error.to_string())]),
+                true,
+            ),
         }
     }
 
@@ -450,9 +455,12 @@ impl BrunoApp {
                 if new_path.is_file() {
                     self.open_request(new_path);
                 }
-                self.set_status("Item cloned", false);
+                self.set_status(tr("Item cloned"), false);
             }
-            Err(error) => self.set_status(format!("Could not clone: {error}"), true),
+            Err(error) => self.set_status(
+                trf("Could not clone: {error}", &[("error", &error.to_string())]),
+                true,
+            ),
         }
     }
 
@@ -531,9 +539,12 @@ impl BrunoApp {
                     self.remap_paths(&source, &new_path, is_folder);
                     self.collapsed.clear();
                     self.collapsed.remove(&target_dir);
-                    self.set_status("Moved", false);
+                    self.set_status(tr("Moved"), false);
                 }
-                Err(error) => self.set_status(format!("Could not move: {error}"), true),
+                Err(error) => self.set_status(
+                    trf("Could not move: {error}", &[("error", &error.to_string())]),
+                    true,
+                ),
             },
             SidebarAction::Copy(path, is_folder) => {
                 self.copy_selected_item(path, is_folder);
@@ -550,7 +561,7 @@ impl BrunoApp {
                 {
                     let url = request.url.clone();
                     ui.copy_text(url);
-                    self.set_status("Request URL copied", false);
+                    self.set_status(tr("Request URL copied"), false);
                 }
             }
             SidebarAction::ExportRequestMarkdown(path) => self.export_request_md(ui, path),
@@ -575,7 +586,7 @@ impl BrunoApp {
         ui.show_file_dialog(
             "export-docs",
             FileDialog::save_file()
-                .title("Export documentation")
+                .title(tr("Export documentation"))
                 .filter("Markdown", &["md"])
                 .directory(collection.root.clone())
                 .file_name(format!("{name}.md")),
@@ -591,7 +602,7 @@ impl BrunoApp {
         ui.show_file_dialog(
             "export-docs-html",
             FileDialog::save_file()
-                .title("Export HTML documentation")
+                .title(tr("Export HTML documentation"))
                 .filter("HTML", &["html"])
                 .directory(collection.root.clone())
                 .file_name(format!("{name}.html")),
@@ -607,7 +618,7 @@ impl BrunoApp {
         ui.show_file_dialog(
             "export-postman",
             FileDialog::save_file()
-                .title("Export Postman collection")
+                .title(tr("Export Postman collection"))
                 .filter("Postman collection", &["json"])
                 .directory(collection.root.clone())
                 .file_name(format!("{name}.postman_collection.json")),
@@ -623,7 +634,7 @@ impl BrunoApp {
         ui.show_file_dialog(
             "export-openapi",
             FileDialog::save_file()
-                .title("Export OpenAPI document")
+                .title(tr("Export OpenAPI document"))
                 .filter("OpenAPI document", &["yaml", "yml"])
                 .directory(collection.root.clone())
                 .file_name(format!("{name}.openapi.yaml")),
@@ -655,7 +666,7 @@ impl BrunoApp {
         let (dialog, title, filter, extension, file_name) = if html {
             (
                 "export-folder-html",
-                "Export HTML documentation",
+                tr("Export HTML documentation"),
                 "HTML",
                 "html",
                 format!("{name}.html"),
@@ -663,7 +674,7 @@ impl BrunoApp {
         } else {
             (
                 "export-folder-md",
-                "Export documentation",
+                tr("Export documentation"),
                 "Markdown",
                 "md",
                 format!("{name}.md"),
@@ -692,7 +703,7 @@ impl BrunoApp {
             ui.show_file_dialog(
                 "export-request-html",
                 FileDialog::save_file()
-                    .title("Export request as HTML")
+                    .title(tr("Export request as HTML"))
                     .filter("HTML", &["html"])
                     .directory(directory)
                     .file_name(format!("{name}.html")),
@@ -701,7 +712,7 @@ impl BrunoApp {
             ui.show_file_dialog(
                 "export-request-md",
                 FileDialog::save_file()
-                    .title("Export request as Markdown")
+                    .title(tr("Export request as Markdown"))
                     .filter("Markdown", &["md"])
                     .directory(directory)
                     .file_name(format!("{name}.md")),
@@ -727,7 +738,15 @@ impl BrunoApp {
         let name = self.display_name(&source);
         let collection = self.export_collection();
         let written = read_request(&source)
-            .map_err(|error| format!("could not read {}: {error}", source.display()))
+            .map_err(|error| {
+                trf(
+                    "could not read {path}: {error}",
+                    &[
+                        ("path", &source.display().to_string()),
+                        ("error", &error.to_string()),
+                    ],
+                )
+            })
             .and_then(|request| {
                 let text = match (html, collection.as_ref()) {
                     (true, Some(collection)) => {
@@ -752,12 +771,22 @@ impl BrunoApp {
                     }
                     (false, None) => request_markdown(&name, &request),
                 };
-                std::fs::write(path, text)
-                    .map_err(|error| format!("could not write {}: {error}", path.display()))
+                std::fs::write(path, text).map_err(|error| {
+                    trf(
+                        "could not write {path}: {error}",
+                        &[
+                            ("path", &path.display().to_string()),
+                            ("error", &error.to_string()),
+                        ],
+                    )
+                })
             });
         match written {
-            Ok(()) => self.set_status(export_status(1, path), false),
-            Err(error) => self.set_status(format!("Could not export: {error}"), true),
+            Ok(()) => self.set_status(export_status_text(1, path), false),
+            Err(error) => self.set_status(
+                trf("Could not export: {error}", &[("error", &error)]),
+                true,
+            ),
         }
     }
 
@@ -775,7 +804,10 @@ impl BrunoApp {
             .and_then(|collection| folder_export_collection(&collection, &source))
         else {
             self.set_status(
-                format!("Could not export: could not read {}", source.display()),
+                trf(
+                    "Could not export: could not read {path}",
+                    &[("path", &source.display().to_string())],
+                ),
                 true,
             );
             return;
@@ -787,8 +819,11 @@ impl BrunoApp {
             collection_markdown_with(&docs, &context)
         };
         match std::fs::write(path, text) {
-            Ok(()) => self.set_status(export_status(exportable_requests(&docs), path), false),
-            Err(error) => self.set_status(format!("Could not export: {error}"), true),
+            Ok(()) => self.set_status(export_status_text(exportable_requests(&docs), path), false),
+            Err(error) => self.set_status(
+                trf("Could not export: {error}", &[("error", &error.to_string())]),
+                true,
+            ),
         }
     }
 }
@@ -834,7 +869,7 @@ pub(crate) fn render_level(
     }
 }
 
-/// The menu of a folder row, shared by its right-click menu and the `⋮`
+/// The menu of a folder row, shared by its right-click menu and the
 /// button at the end of the row.
 fn folder_menu(
     ui: &mut Ui<'_>,
@@ -892,7 +927,7 @@ fn folder_menu(
     }
 }
 
-/// The menu of a request row, shared by its right-click menu and its `⋮`
+/// The menu of a request row, shared by its right-click menu and its
 /// button.
 fn request_menu(
     ui: &mut Ui<'_>,
@@ -966,7 +1001,7 @@ pub(crate) fn render_row(
 ) {
     let t = ui.theme();
     let is_selected = selected.as_ref() == Some(&item.path);
-    // The row's `⋮` shows while the pointer rests on the row; the set written
+    // The row's menu button shows while the pointer rests on the row; the set written
     // here feeds the next frame. While the row's menu is open the button stays
     // put: a menu whose trigger stops being declared would close at once, so
     // moving the pointer onto the menu itself must not hide it.
@@ -1003,7 +1038,9 @@ pub(crate) fn render_row(
                         ui.spacer();
                         if show_dots {
                             let trigger = ui
-                                .button("⋮")
+                                .button("")
+                                .icon(IconName::ChevronDown)
+                                .icon_only()
                                 .ghost()
                                 .small()
                                 .tooltip(tr("More actions"))
@@ -1131,7 +1168,9 @@ pub(crate) fn render_row(
                         ui.spacer();
                         if show_dots {
                             let trigger = ui
-                                .button("⋮")
+                                .button("")
+                                .icon(IconName::ChevronDown)
+                                .icon_only()
                                 .ghost()
                                 .small()
                                 .tooltip(tr("More actions"))
@@ -1227,5 +1266,10 @@ pub(crate) fn reveal_in_folder(path: &Path) -> Result<(), String> {
     command
         .spawn()
         .map(|_| ())
-        .map_err(|error| format!("Could not open the folder: {error}"))
+        .map_err(|error| {
+            trf(
+                "Could not open the folder: {error}",
+                &[("error", &error.to_string())],
+            )
+        })
 }

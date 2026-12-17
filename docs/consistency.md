@@ -17,7 +17,7 @@ Method: `crates/bruno-core/tests/consistency_official.rs` parses the official fi
 | `vars:pre-request / post-response` (`~` disabled, `@` local) | ✅ |
 | `assert` section | ✅ |
 | `script / tests / docs` text blocks and triple-quote multiline | ✅ |
-| `settings`: `timeout`, `followRedirects`, `verifyTls`, `encodeUrl`, `maxRedirects` | ✅ `maxRedirects` is parsed and applied to the reqwest redirect policy; `timeout: 0` keeps "no timeout" as in the official semantics |
+| `settings`: `timeout`, `followRedirects`, `verifyTls`, `encodeUrl`, `maxRedirects` | ✅ `maxRedirects` is parsed, applied to the reqwest redirect policy and written back for both `.bru` and YAML collections; `timeout: 0` keeps "no timeout" as in the official semantics |
 | `@description("...")` row annotation | ✅ fixed: no longer parsed as a variable; written back on query/header/var/assert rows |
 | custom methods (`http { method: FETCH }`) | ✅ |
 | collection-level `collection.bru` (headers / auth selector / vars / scripts) | ✅ |
@@ -28,7 +28,6 @@ Method: `crates/bruno-core/tests/consistency_official.rs` parses the official fi
 
 - **v1 old format** (`body(type=json)` flat syntax): not supported; official 2.0 also treats v2 as primary.
 - **Activation rule for multiple auth sections**: without an `auth:` selector we activate the first block (upstream behaviour still to be confirmed).
-- **`maxRedirects` round-trip in `.bru` files**: the setting is parsed and applied, but the `.bru` writer does not emit it yet (YAML collections do write it back).
 
 ## Feature batch records
 

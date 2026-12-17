@@ -482,7 +482,13 @@ impl BrunoApp {
                 row.value = value;
                 let defaults = item.defaults.clone();
                 if let Err(error) = save_defaults(&file, &defaults, false) {
-                    self.set_status(format!("Could not save folder: {error}"), true);
+                    self.set_status(
+                        trf(
+                            "Could not save folder: {error}",
+                            &[("error", &error.to_string())],
+                        ),
+                        true,
+                    );
                 }
             }
             SectionKind::Environment => {
@@ -509,7 +515,13 @@ impl BrunoApp {
                     slot.vars = env.vars.clone();
                 }
                 if let Err(error) = save_environment(&env) {
-                    self.set_status(format!("Could not save environment: {error}"), true);
+                    self.set_status(
+                        trf(
+                            "Could not save environment: {error}",
+                            &[("error", &error.to_string())],
+                        ),
+                        true,
+                    );
                 }
             }
             SectionKind::Collection => {
@@ -527,7 +539,13 @@ impl BrunoApp {
                 let root = collection.root.clone();
                 let defaults = collection.defaults.clone();
                 if let Err(error) = save_defaults(&collection_file(&root), &defaults, true) {
-                    self.set_status(format!("Could not save collection: {error}"), true);
+                    self.set_status(
+                        trf(
+                            "Could not save collection: {error}",
+                            &[("error", &error.to_string())],
+                        ),
+                        true,
+                    );
                 }
             }
             SectionKind::Global => {
@@ -544,7 +562,13 @@ impl BrunoApp {
         let store = self.global_envs.clone();
         bruno_core::globals::set_shared(store.clone());
         if let Err(error) = store.save() {
-            self.set_status(format!("Could not save global environments: {error}"), true);
+            self.set_status(
+                trf(
+                    "Could not save global environments: {error}",
+                    &[("error", &error.to_string())],
+                ),
+                true,
+            );
         }
     }
 }

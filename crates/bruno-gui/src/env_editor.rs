@@ -76,11 +76,20 @@ impl BrunoApp {
             Ok(()) => {
                 let name = env.name.clone();
                 self.reload_collection();
-                self.set_status(format!("Saved environment {name}"), false);
+                self.set_status(
+                    trf("Saved environment {name}", &[("name", &name)]),
+                    false,
+                );
                 true
             }
             Err(error) => {
-                self.set_status(format!("Could not save environment: {error}"), true);
+                self.set_status(
+                    trf(
+                        "Could not save environment: {error}",
+                        &[("error", &error.to_string())],
+                    ),
+                    true,
+                );
                 false
             }
         }
@@ -529,15 +538,21 @@ impl BrunoApp {
         };
         let path = root.join(".env");
         if path.exists() {
-            self.set_status(".env already exists in the collection root", true);
+            self.set_status(tr(".env already exists in the collection root"), true);
             return;
         }
         match std::fs::write(&path, "# KEY=VALUE pairs, read into {{process.env.KEY}}\n") {
             Ok(()) => {
-                self.set_status("Created .env in the collection root", false);
+                self.set_status(tr("Created .env in the collection root"), false);
                 bruno_core::vars::set_dotenv(bruno_core::dotenv::load_dotenv_files(&root));
             }
-            Err(error) => self.set_status(format!("Could not create .env: {error}"), true),
+            Err(error) => self.set_status(
+                trf(
+                    "Could not create .env: {error}",
+                    &[("error", &error.to_string())],
+                ),
+                true,
+            ),
         }
     }
 
@@ -548,7 +563,7 @@ impl BrunoApp {
         let root = collection.root.clone();
         let name = self.env_manage_name.trim().to_string();
         if name.is_empty() {
-            self.set_status("Enter a name for the environment", true);
+            self.set_status(tr("Enter a name for the environment"), true);
             return false;
         }
         match create_environment(&root, &name) {
@@ -565,11 +580,20 @@ impl BrunoApp {
                     }
                 }
                 self.load_env_edit_vars();
-                self.set_status(format!("Environment {name} created"), false);
+                self.set_status(
+                    trf("Environment {name} created", &[("name", &name)]),
+                    false,
+                );
                 true
             }
             Err(error) => {
-                self.set_status(format!("Could not create the environment: {error}"), true);
+                self.set_status(
+                    trf(
+                        "Could not create the environment: {error}",
+                        &[("error", &error.to_string())],
+                    ),
+                    true,
+                );
                 false
             }
         }
@@ -581,7 +605,7 @@ impl BrunoApp {
         };
         let name = self.env_rename_name.trim().to_string();
         if name.is_empty() {
-            self.set_status("Enter the new environment name", true);
+            self.set_status(tr("Enter the new environment name"), true);
             return false;
         }
         match rename_environment(&path, &name) {
@@ -598,11 +622,20 @@ impl BrunoApp {
                     }
                 }
                 self.load_env_edit_vars();
-                self.set_status(format!("Environment renamed to {name}"), false);
+                self.set_status(
+                    trf("Environment renamed to {name}", &[("name", &name)]),
+                    false,
+                );
                 true
             }
             Err(error) => {
-                self.set_status(format!("Could not rename the environment: {error}"), true);
+                self.set_status(
+                    trf(
+                        "Could not rename the environment: {error}",
+                        &[("error", &error.to_string())],
+                    ),
+                    true,
+                );
                 false
             }
         }
@@ -617,11 +650,17 @@ impl BrunoApp {
                 self.reload_collection();
                 self.env_edit_index = 0;
                 self.load_env_edit_vars();
-                self.set_status("Environment deleted", false);
+                self.set_status(tr("Environment deleted"), false);
                 true
             }
             Err(error) => {
-                self.set_status(format!("Could not delete the environment: {error}"), true);
+                self.set_status(
+                    trf(
+                        "Could not delete the environment: {error}",
+                        &[("error", &error.to_string())],
+                    ),
+                    true,
+                );
                 false
             }
         }

@@ -152,9 +152,9 @@ fn load_items(dir: &Path, yaml: bool) -> Result<Vec<Item>> {
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
-        // Dot folders are housekeeping, except the collection's own .bruno
-        // folder, which the official sidebar shows in the tree.
-        if name.starts_with('.') && name != ".bruno" {
+        // Dot entries are housekeeping (`.bruno`, `.env`, `.git`, ...) and
+        // stay out of the tree.
+        if name.starts_with('.') {
             continue;
         }
         let file_type = match entry.file_type() {
@@ -220,7 +220,7 @@ fn load_yaml_items(dir: &Path) -> Result<Vec<Item>> {
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
-        if name.starts_with('.') && name != ".bruno" {
+        if name.starts_with('.') {
             continue;
         }
         let file_type = match entry.file_type() {
@@ -1243,12 +1243,12 @@ mod manage_tests {
     }
 
     #[test]
-    fn shows_the_bruno_folder_and_lists_folders_first() {
+    fn hides_the_bruno_folder_and_lists_folders_first() {
         let root = temp_collection();
         fs::create_dir_all(root.join(".bruno")).expect("dot folder");
         let collection = load_collection(&root).expect("load");
         let names: Vec<&str> = collection.items.iter().map(|item| item.name.as_str()).collect();
-        assert_eq!(names, vec![".bruno", "Group", "Get todo", "First"]);
+        assert_eq!(names, vec!["Group", "Get todo", "First"]);
         fs::remove_dir_all(&root).ok();
     }
 

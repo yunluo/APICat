@@ -28,7 +28,7 @@ impl BrunoApp {
                         if ui.menu_item(tr("Open collection...")).clicked() {
                             ui.show_file_dialog(
                                 "open-collection",
-                                FileDialog::open_folder().title("Open collection"),
+                                FileDialog::open_folder().title(tr("Open collection")),
                             );
                         }
                         if ui.menu_item(tr("New collection...")).clicked() {
@@ -83,10 +83,10 @@ impl BrunoApp {
                     // Explorer all show one cat.
                     let size = t.font_size + 2.0;
                     ui.image(&self.logo).size(size, size);
-                    ui.text("APICAT")
-                        .text_sm()
+                    ui.text("APICat")
                         .font_bold()
-                        .text_color(t.muted_foreground);
+                        .text_size(t.font_size + 1.0)
+                        .text_color(t.foreground);
                 });
                 ui.spacer();
                 // Right: settings, theme, history and window controls.
@@ -97,7 +97,7 @@ impl BrunoApp {
                         .icon_only()
                         .ghost()
                         .small()
-                        .tooltip("Preferences")
+                        .tooltip(tr("Preferences"))
                         .clicked()
                     {
                         ui.open_dialog("preferences");
@@ -134,6 +134,9 @@ impl BrunoApp {
                     {
                         ui.open_dialog("history");
                     }
+                    // A hairline keeps the window controls apart from the app
+                    // actions beside them.
+                    ui.row().w(1).h(16).ml(4).mr(2).bg(t.border).children(|_| {});
                     if ui
                         .button("")
                         .icon(IconName::Minus)
@@ -221,42 +224,61 @@ impl BrunoApp {
                     if ui.menu_item(tr("Collection settings")).clicked() {
                         self.open_settings(SettingsTarget::Collection);
                     }
-                    if ui.menu_item(tr("Import Postman collection...")).clicked() {
-                        ui.show_file_dialog(
-                            "import-postman",
-                            FileDialog::open_file()
-                                .title("Import Postman collection")
-                                .filter("Postman collection", &["json"]),
-                        );
-                    }
-                    if ui.menu_item(tr("Import OpenAPI document...")).clicked() {
-                        ui.show_file_dialog(
-                            "import-openapi",
-                            FileDialog::open_file()
-                                .title("Import OpenAPI document")
-                                .filter("OpenAPI document", &["json", "yaml", "yml"]),
-                        );
-                    }
-                    if ui.menu_item(tr("Import OpenAPI from URL...")).clicked() {
-                        self.import_url.clear();
-                        ui.open_dialog("import-openapi-url");
-                    }
-                    if ui.menu_item(tr("Import Insomnia collection...")).clicked() {
-                        ui.show_file_dialog(
-                            "import-insomnia",
-                            FileDialog::open_file()
-                                .title("Import Insomnia collection")
-                                .filter("Insomnia collection", &["json", "yaml", "yml"]),
-                        );
-                    }
-                    if ui.menu_item(tr("Import Postman environment...")).clicked() {
-                        ui.show_file_dialog(
-                            "import-postman-env",
-                            FileDialog::open_file()
-                                .title("Import Postman environment")
-                                .filter("Postman environment", &["json"]),
-                        );
-                    }
+                    ui.menu_separator();
+                    // Imports and exports live in submenus, so the collection
+                    // menu stays a short list instead of sixteen flat rows.
+                    let _ = ui.submenu(tr("Import")).children(|ui| {
+                        if ui.menu_item(tr("Import Postman collection...")).clicked() {
+                            ui.show_file_dialog(
+                                "import-postman",
+                                FileDialog::open_file()
+                                    .title(tr("Import Postman collection"))
+                                    .filter("Postman collection", &["json"]),
+                            );
+                        }
+                        if ui.menu_item(tr("Import OpenAPI document...")).clicked() {
+                            ui.show_file_dialog(
+                                "import-openapi",
+                                FileDialog::open_file()
+                                    .title(tr("Import OpenAPI document"))
+                                    .filter("OpenAPI document", &["json", "yaml", "yml"]),
+                            );
+                        }
+                        if ui.menu_item(tr("Import OpenAPI from URL...")).clicked() {
+                            self.import_url.clear();
+                            ui.open_dialog("import-openapi-url");
+                        }
+                        if ui.menu_item(tr("Import Insomnia collection...")).clicked() {
+                            ui.show_file_dialog(
+                                "import-insomnia",
+                                FileDialog::open_file()
+                                    .title(tr("Import Insomnia collection"))
+                                    .filter("Insomnia collection", &["json", "yaml", "yml"]),
+                            );
+                        }
+                        if ui.menu_item(tr("Import Postman environment...")).clicked() {
+                            ui.show_file_dialog(
+                                "import-postman-env",
+                                FileDialog::open_file()
+                                    .title(tr("Import Postman environment"))
+                                    .filter("Postman environment", &["json"]),
+                            );
+                        }
+                    });
+                    let _ = ui.submenu(tr("Export")).children(|ui| {
+                        if ui.menu_item(tr("Export documentation...")).clicked() {
+                            self.export_docs(ui);
+                        }
+                        if ui.menu_item(tr("Export HTML documentation...")).clicked() {
+                            self.export_docs_html(ui);
+                        }
+                        if ui.menu_item(tr("Export Postman collection...")).clicked() {
+                            self.export_postman(ui);
+                        }
+                        if ui.menu_item(tr("Export OpenAPI spec...")).clicked() {
+                            self.export_openapi(ui);
+                        }
+                    });
                     ui.menu_separator();
                     if ui.menu_item(tr("Run collection")).clicked() {
                         let target = self
@@ -271,18 +293,6 @@ impl BrunoApp {
                                 .unwrap_or_else(|| "Collection".to_string());
                             self.open_run_config(ui, target, label);
                         }
-                    }
-                    if ui.menu_item(tr("Export documentation...")).clicked() {
-                        self.export_docs(ui);
-                    }
-                    if ui.menu_item(tr("Export HTML documentation...")).clicked() {
-                        self.export_docs_html(ui);
-                    }
-                    if ui.menu_item(tr("Export Postman collection...")).clicked() {
-                        self.export_postman(ui);
-                    }
-                    if ui.menu_item(tr("Export OpenAPI spec...")).clicked() {
-                        self.export_openapi(ui);
                     }
                     if ui.menu_item(tr("History")).clicked() {
                         ui.open_dialog("history");
@@ -309,7 +319,6 @@ impl BrunoApp {
             .icon(IconName::Braces)
             .icon_only()
             .ghost()
-            .small()
             .tooltip(tr("Variables"))
             .clicked()
         {
@@ -318,7 +327,6 @@ impl BrunoApp {
         if ui
             .button(tr("Runner"))
             .ghost()
-            .small()
             .icon(IconName::Play)
             .clicked()
         {
@@ -340,7 +348,6 @@ impl BrunoApp {
             .icon(IconName::GitBranch)
             .icon_only()
             .ghost()
-            .small()
             .tooltip(tr("Git..."))
             .clicked()
         {
@@ -362,8 +369,9 @@ impl BrunoApp {
         let env_trigger = ui
             .button(truncate_chars(&env_label, 24))
             .ghost()
-            .small()
+            .icon(IconName::Layers)
             .icon_end(IconName::ChevronDown)
+            .tooltip(tr("Environment"))
             .response();
         ui.dropdown_menu(&env_trigger).children(|ui| {
             let mut options: Vec<(usize, String)> = vec![(0, tr("No environment").to_string())];
@@ -372,10 +380,12 @@ impl BrunoApp {
                     options.push((index + 1, env.name.clone()));
                 }
             }
+            ui.menu_label(tr("Collection environments"));
             for (index, name) in &options {
-                let marker = if self.env_index == *index { "✓  " } else { "" };
+                let selected = self.env_index == *index;
                 if ui
-                    .menu_item(format_args!("{marker}{name}"))
+                    .menu_item(name)
+                    .when(selected, |item| item.icon(IconName::Check))
                     .clicked()
                 {
                     self.env_index = *index;
@@ -385,6 +395,7 @@ impl BrunoApp {
             // The app-wide global environments, as in the official
             // selector's Global tab.
             ui.menu_separator();
+            ui.menu_label(tr("Global environments (app-wide)"));
             if ui.menu_item(tr("No global environment")).clicked() {
                 self.global_envs.active = None;
                 self.save_global_envs();
@@ -397,12 +408,12 @@ impl BrunoApp {
                 .map(|env| env.name.clone())
                 .collect();
             for name in global_names {
-                let marker = if active_global.as_deref() == Some(name.as_str()) {
-                    "✓  "
-                } else {
-                    ""
-                };
-                if ui.menu_item(format_args!("{marker}{name}")).clicked() {
+                let selected = active_global.as_deref() == Some(name.as_str());
+                if ui
+                    .menu_item(&name)
+                    .when(selected, |item| item.icon(IconName::Check))
+                    .clicked()
+                {
                     self.global_envs.active = Some(name);
                     self.save_global_envs();
                 }
@@ -439,24 +450,24 @@ impl BrunoApp {
                             ui.image(&self.logo).w(56).h(56);
                             ui.title("APICat");
                         });
-                        ui.text(
+                        ui.text(tr(
                             "A fast, offline-first API client. Your collection stays plain text.",
-                        )
+                        ))
                         .muted();
                         ui.row().gap(8).children(|ui| {
                             if ui
-                                .button("Open collection")
+                                .button(tr("Open collection"))
                                 .primary()
                                 .icon(IconName::Folder)
                                 .clicked()
                             {
                                 ui.show_file_dialog(
                                     "open-collection",
-                                    FileDialog::open_folder().title("Open collection"),
+                                    FileDialog::open_folder().title(tr("Open collection")),
                                 );
                             }
                             if ui
-                                .button("New collection")
+                                .button(tr("New collection"))
                                 .outline()
                                 .icon(IconName::Plus)
                                 .clicked()
@@ -465,17 +476,26 @@ impl BrunoApp {
                             }
                         });
                         ui.separator();
-                        ui.text("Recent collections").text_sm().muted().font_bold();
+                        ui.text(tr("Recent collections"))
+                            .text_sm()
+                            .muted()
+                            .font_bold();
                         if recent.is_empty() {
-                            ui.text("No collections opened yet.").muted().text_sm();
+                            ui.text(tr("No collections opened yet."))
+                                .muted()
+                                .text_sm();
                         }
                         for path in &recent {
                             let label = path
                                 .file_name()
                                 .and_then(|name| name.to_str())
                                 .unwrap_or("Collection");
+                            let entry = truncate_chars(
+                                &format!("{label}    {}", path.display()),
+                                64,
+                            );
                             if ui
-                                .button(format_args!("{label}    {}", path.display()))
+                                .button(entry)
                                 .outline()
                                 .w_fill()
                                 .clicked()
@@ -483,9 +503,11 @@ impl BrunoApp {
                                 self.open_collection_path(path);
                             }
                         }
-                        ui.text("You can also start the app with a path: bruno <collection>")
-                            .text_sm()
-                            .muted();
+                        ui.text(tr(
+                            "You can also start the app with a path: apicat <collection>",
+                        ))
+                        .text_sm()
+                        .muted();
                     });
             });
     }
@@ -504,8 +526,8 @@ impl BrunoApp {
                 ui.icon(IconName::File)
                     .size(36)
                     .text_color(t.muted_foreground);
-                ui.text("No request open").muted();
-                ui.text("Select a request from the sidebar, or create one with the + button.")
+                ui.text(tr("No request open")).muted();
+                ui.text(tr("Select a request from the sidebar, or create one with the + button."))
                     .text_sm()
                     .muted();
             });
@@ -518,7 +540,11 @@ impl BrunoApp {
         } else {
             t.muted_foreground
         };
-        let status = self.status.clone();
+        let status = if self.status == "Ready" {
+            tr("Ready").to_string()
+        } else {
+            self.status.clone()
+        };
         let count = self
             .collection
             .as_ref()
@@ -537,7 +563,9 @@ impl BrunoApp {
                 if self.collection.is_some() {
                     self.environment_picker(ui);
                 }
-                ui.text(status).text_sm().text_color(color).truncate();
+                if !status.is_empty() {
+                    ui.text(status).text_sm().text_color(color).truncate();
+                }
                 ui.spacer();
                 // The variables sidebar, runner and git, where the collection
                 // toolbar used to hold them.
@@ -548,7 +576,9 @@ impl BrunoApp {
                     ui.text(tr("Sending...")).text_sm().muted();
                 }
                 if count > 0 {
-                    ui.text(format_args!("{count} requests")).text_sm().muted();
+                    ui.text(format_args!("{count} {}", tr("requests")))
+                        .text_sm()
+                        .muted();
                 }
                 let layout_icon = if self.layout_horizontal {
                     IconName::PanelBottom
@@ -560,7 +590,6 @@ impl BrunoApp {
                     .icon(layout_icon)
                     .icon_only()
                     .ghost()
-                    .small()
                     .tooltip(tr("Toggle request/response layout"))
                     .clicked()
                 {
@@ -576,7 +605,6 @@ impl BrunoApp {
                     .icon(IconName::Minus)
                     .icon_only()
                     .ghost()
-                    .small()
                     .tooltip(tr("Zoom out"))
                     .disabled(zoom <= ZOOM_MIN)
                     .clicked()
@@ -586,7 +614,6 @@ impl BrunoApp {
                 if ui
                     .button(format_args!("{:.0}%", zoom * 100.0))
                     .ghost()
-                    .small()
                     .tooltip(tr("Reset zoom"))
                     .clicked()
                 {
@@ -597,7 +624,6 @@ impl BrunoApp {
                     .icon(IconName::Plus)
                     .icon_only()
                     .ghost()
-                    .small()
                     .tooltip(tr("Zoom in"))
                     .disabled(zoom >= ZOOM_MAX)
                     .clicked()

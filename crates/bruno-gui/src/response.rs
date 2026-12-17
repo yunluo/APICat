@@ -150,7 +150,12 @@ fn hex_dump(bytes: &[u8]) -> String {
 }
 
 
-pub(crate) fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool) -> ResponseAction {
+pub(crate) fn response_panel(
+    ui: &mut Ui<'_>,
+    editor: &mut Editor,
+    sending: bool,
+    empty_hints: &[(String, String)],
+) -> ResponseAction {
     // A WebSocket request has no response body: its pane is the message log
     // and the composer.
     if editor.request.is_websocket() {
@@ -194,7 +199,7 @@ pub(crate) fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool
                 }
                 if !live_events.is_empty() {
                     // The log is capped; the counter keeps the true total.
-                    ui.text(format_args!("{events_total} events"))
+                    ui.text(format_args!("{events_total} {}", tr("events")))
                         .text_sm()
                         .muted();
                 }
@@ -264,7 +269,7 @@ pub(crate) fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool
                     }
                     ui.text_input(&mut editor.response_search)
                         .placeholder(tr("Filter lines"))
-                        .w(160);
+                        .w(240);
                 }
             });
             if let Some(run) = response {
@@ -302,32 +307,31 @@ pub(crate) fn response_panel(ui: &mut Ui<'_>, editor: &mut Editor, sending: bool
                 overflow_tabs(ui, response_tab, &tabs, 5, |_ui| {});
                 response_events(ui, &live_events, events_total);
             } else {
-                // Empty state with the paper-plane icon and shortcut list,
-                // centered as one group, as in the official response pane.
-                // The labels and the shortcuts form two columns, so that both
-                // edges stay straight whichever key an action has.
-                let hints = [
-                    (tr("Send Request"), "Ctrl + Enter"),
-                    (tr("New Request"), "Ctrl + N"),
-                    (tr("Edit Environments"), "Ctrl + E"),
-                ];
+                // Empty state with the paper-plane icon, an explanation and
+                // the shortcut list, centered as one group, as in the
+                // official response pane. The shortcuts come from the active
+                // key bindings. The labels and the shortcuts form two
+                // columns, so that both edges stay straight whichever key an
+                // action has.
                 ui.column()
                     .w_fill()
                     .h_fill()
                     .items_center()
                     .justify_center()
-                    .gap(24)
+                    .gap(16)
                     .children(|ui| {
-                        ui.icon(IconName::Send).size(150).text_color(t.border_strong);
+                        ui.icon(IconName::Send).size(110).text_color(t.border_strong);
+                        ui.text(tr("No response yet. Press Send to make a request."))
+                            .muted();
                         ui.row().gap(20).children(|ui| {
                             ui.column().gap(10).items_end().children(|ui| {
-                                for (label, _) in hints {
-                                    ui.text(label).text_color(t.muted_foreground);
+                                for (label, _) in empty_hints {
+                                    ui.text(label.clone()).text_color(t.muted_foreground);
                                 }
                             });
                             ui.column().gap(10).items_start().children(|ui| {
-                                for (_, shortcut) in hints {
-                                    ui.text(shortcut)
+                                for (_, shortcut) in empty_hints {
+                                    ui.text(shortcut.clone())
                                         .mono()
                                         .text_color(t.muted_foreground);
                                 }
@@ -518,11 +522,13 @@ pub(crate) fn response_body(
                     .filter(|(_, line)| line.to_lowercase().contains(&needle))
                     .map(|(index, line)| (index, *line))
                     .collect();
-                ui.text(format_args!(
-                    "{}/{} lines match \u{201c}{}\u{201d}",
-                    matches.len(),
-                    lines.len(),
-                    search.trim()
+                ui.text(trf(
+                    "{count}/{total} lines match “{query}”",
+                    &[
+                        ("count", &matches.len().to_string()),
+                        ("total", &lines.len().to_string()),
+                        ("query", search.trim()),
+                    ],
                 ))
                 .text_sm()
                 .muted();
@@ -536,9 +542,12 @@ pub(crate) fn response_body(
                     numbered_line(ui, index + 1, &spans, &t, gutter, line_height);
                 }
                 if matches.len() > 500 {
-                    ui.text(format_args!("... and {} more lines", matches.len() - 500))
-                        .text_sm()
-                        .muted();
+                    ui.text(trf(
+                        "… and {count} more lines",
+                        &[("count", &(matches.len() - 500).to_string())],
+                    ))
+                    .text_sm()
+                    .muted();
                 }
             });
         });
@@ -691,7 +700,7 @@ pub(crate) fn response_timeline(ui: &mut Ui<'_>, run: &RequestRun) {
                 let label = run
                     .error
                     .clone()
-                    .unwrap_or_else(|| "no response".to_string());
+                    .unwrap_or_else(|| tr("no response").to_string());
                 ui.text(label).text_sm().text_color(t.danger);
             }
         }

@@ -123,6 +123,8 @@ fn parses_the_official_settings_fixture() {
     assert_eq!(req.follow_redirects, Some(false));
     assert_eq!(req.max_redirects, Some(0));
     assert_eq!(req.encode_url, Some(true));
+    let reparsed = parse_request(&write_request(&req));
+    assert_eq!(reparsed.max_redirects, Some(0));
 }
 
 #[test]

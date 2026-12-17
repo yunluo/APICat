@@ -1015,6 +1015,7 @@ pub fn write_request(req: &Request) -> String {
     if req.timeout_ms.is_some()
         || req.keep_alive_ms.is_some()
         || req.follow_redirects.is_some()
+        || req.max_redirects.is_some()
         || req.verify_tls.is_some()
         || req.encode_url.is_some()
     {
@@ -1027,6 +1028,9 @@ pub fn write_request(req: &Request) -> String {
         }
         if let Some(follow) = req.follow_redirects {
             out.push_str(&format!("  followRedirects: {}\n", follow));
+        }
+        if let Some(redirects) = req.max_redirects {
+            out.push_str(&format!("  maxRedirects: {}\n", redirects));
         }
         if let Some(verify) = req.verify_tls {
             out.push_str(&format!("  verifyTls: {}\n", verify));
@@ -1842,6 +1846,24 @@ tests {
         assert_eq!(again.auth_mode, req.auth_mode);
         assert_eq!(again.query.len(), req.query.len());
         assert_eq!(again.tests.trim(), req.tests.trim());
+    }
+
+    #[test]
+    fn settings_round_trip_including_max_redirects() {
+        let input = concat!(
+            "meta {\n  name: Settings\n  type: http\n}\n\n",
+            "get {\n  url: https://example.com/send\n}\n\n",
+            "settings {\n  timeout: 60000\n  followRedirects: false\n",
+            "  maxRedirects: 7\n  verifyTls: false\n  encodeUrl: true\n}\n",
+        );
+        let req = parse_request(input);
+        assert_eq!(req.max_redirects, Some(7));
+        let again = parse_request(&write_request(&req));
+        assert_eq!(again.max_redirects, Some(7));
+        assert_eq!(again.follow_redirects, Some(false));
+        assert_eq!(again.timeout_ms, Some(60000));
+        assert_eq!(again.verify_tls, Some(false));
+        assert_eq!(again.encode_url, Some(true));
     }
 
     #[test]

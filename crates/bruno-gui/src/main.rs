@@ -23,7 +23,7 @@ use bruno_core::collection::{
 use bruno_core::cookies;
 use bruno_core::curl::parse_curl;
 use bruno_core::docs::{
-    collection_markdown_with, export_status, exportable_requests, folder_export_collection,
+    collection_markdown_with, exportable_requests, folder_export_collection,
     request_export_collection, request_markdown, request_markdown_with, swagger_html,
     with_environment, ExportContext,
 };
@@ -72,7 +72,7 @@ use cpui::{
     Align, App, AppControl, Appearance, Color, FileDialog, FileDialogOutcome, IconName, Key, Options,
     Shortcut, Theme, Ui, Waker,
 };
-use i18n::tr;
+use i18n::{tr, trf};
 
 /// Which field a new-item dialog error belongs to, so it shows and clears
 /// with the input it is about.
@@ -93,7 +93,7 @@ const TITLE_BAR_HEIGHT: f32 = 36.0;
 const SIDEBAR_WIDTH: f32 = 250.0;
 const TAB_BAR_HEIGHT: f32 = 36.0;
 const TAB_WIDTH: f32 = 160.0;
-const STATUS_BAR_HEIGHT: f32 = 26.0;
+const STATUS_BAR_HEIGHT: f32 = 32.0;
 
 /// The temp directory holding this session's transient requests, keyed by
 /// process id like the official app. Directories of earlier sessions are
@@ -485,6 +485,9 @@ struct BrunoApp {
     rx: Option<Receiver<SendMessage>>,
     status: String,
     status_error: bool,
+    /// When the status bar message was set; plain messages clear after a
+    /// few seconds and errors after a little longer.
+    status_at: Option<std::time::Instant>,
     pending_close: Option<usize>,
     /// Set while the "close all tabs" shortcut is closing the tabs one by
     /// one, so the answer to the unsaved-changes prompt continues the run.
@@ -551,9 +554,9 @@ struct BrunoApp {
     auth_visible: HashMap<String, bool>,
     /// The sidebar's width, dragged with the divider between the panes.
     sidebar_width: f32,
-    /// The sidebar rows hovered last frame, which show their `⋮` button.
+    /// The sidebar rows hovered last frame, which show their menu button.
     sidebar_dots: HashSet<PathBuf>,
-    /// The tree row whose `⋮` menu is open; the row keeps the button (and the
+    /// The tree row whose menu is open; the row keeps the button (and the
     /// menu itself) declared until the menu closes, even with the pointer
     /// elsewhere.
     sidebar_menu_open: Option<PathBuf>,
@@ -648,6 +651,7 @@ impl BrunoApp {
             rx: None,
             status: "Ready".to_string(),
             status_error: false,
+            status_at: None,
             pending_close: None,
             close_all_pending: false,
             pending_rename: None,
@@ -766,6 +770,7 @@ impl BrunoApp {
         let message = message.into();
         self.status = message.clone();
         self.status_error = error;
+        self.status_at = Some(std::time::Instant::now());
         // Every status also pops as a toast in the corner, so the feedback
         // is not missed when the status bar is out of view. Errors can carry
         // request URLs with token-like query values; keep the toast short.
@@ -800,6 +805,21 @@ impl BrunoApp {
     fn set_status_quiet(&mut self, message: impl Into<String>, error: bool) {
         self.status = message.into();
         self.status_error = error;
+        self.status_at = Some(std::time::Instant::now());
+    }
+
+    /// Clears a status bar message once it has had time to be read, so an
+    /// old "Saved" or "Opened" does not sit there forever.
+    fn expire_status(&mut self) {
+        let Some(at) = self.status_at else {
+            return;
+        };
+        let limit = if self.status_error { 12 } else { 6 };
+        if at.elapsed().as_secs() >= limit {
+            self.status.clear();
+            self.status_error = false;
+            self.status_at = None;
+        }
     }
 
     /// The toasts of the corner, in a column pinned to the bottom right by
@@ -936,14 +956,14 @@ impl BrunoApp {
                 ui.show_file_dialog(
                     "import-postman",
                     FileDialog::open_file()
-                        .title("Import Postman collection")
+                        .title(tr("Import Postman collection"))
                         .filter("Postman collection", &["json"]),
                 );
             }
             Action::OpenCollection => {
                 ui.show_file_dialog(
                     "open-collection",
-                    FileDialog::open_folder().title("Open collection"),
+                    FileDialog::open_folder().title(tr("Open collection")),
                 );
             }
             Action::Prettify => self.prettify_body(),
@@ -1093,9 +1113,27 @@ impl BrunoApp {
         if edited_at.elapsed() < delay {
             return;
         }
-        if self.save_editor_at(index) {
-            self.set_status("Saved automatically", false);
-        }
+        self.save_editor_at_with(index, true);
+    }
+
+    /// The shortcut hints the empty response pane shows, taken from the
+    /// user's key bindings so they stay right after customization.
+    fn response_empty_hints(&self) -> Vec<(String, String)> {
+        use bruno_core::keybindings::Action;
+        [
+            (Action::SendRequest, tr("Send Request")),
+            (Action::NewRequest, tr("New Request")),
+            (Action::EditEnvironment, tr("Edit Environments")),
+        ]
+        .into_iter()
+        .map(|(action, label)| {
+            let binding = self.settings.keybindings.binding(action);
+            let shortcut = crate::keybindings::parse(binding)
+                .map(|shortcut| shortcut.to_string())
+                .unwrap_or_else(|| binding.to_string());
+            (label.to_string(), shortcut)
+        })
+        .collect()
     }
 
     /// The auth a request set to "inherit" actually resolves to:
@@ -1113,9 +1151,9 @@ impl BrunoApp {
             ),
         };
         let label = if mode == AuthMode::Inherit {
-            "No Auth"
+            tr("No Auth")
         } else {
-            mode.label()
+            tr(mode.label())
         };
         Some((source, label.to_string()))
     }
@@ -1140,6 +1178,7 @@ impl BrunoApp {
             .active_editor()
             .map(|editor| self.inherited_auth(&editor.path))
             .unwrap_or(None);
+        let empty_hints = self.response_empty_hints();
         let mut response_action = ResponseAction::None;
         let (action, tab_action) = {
             let BrunoApp {
@@ -1185,7 +1224,7 @@ impl BrunoApp {
                         );
                     })
                     .second(|ui| {
-                        response_action = response_panel(ui, editor, sending_here);
+                        response_action = response_panel(ui, editor, sending_here, &empty_hints);
                     });
             } else {
                 ui.resizable(split_vertical)
@@ -1202,7 +1241,7 @@ impl BrunoApp {
                         );
                     })
                     .second(|ui| {
-                        response_action = response_panel(ui, editor, sending_here);
+                        response_action = response_panel(ui, editor, sending_here, &empty_hints);
                     });
             }
             (url_action, tab_action)
@@ -1273,7 +1312,7 @@ impl BrunoApp {
                 ui.show_file_dialog(
                     "save-response",
                     FileDialog::save_file()
-                        .title("Save response")
+                        .title(tr("Save response"))
                         .file_name("response.txt"),
                 );
             }
@@ -1285,6 +1324,7 @@ impl BrunoApp {
 
 impl App for BrunoApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
+        self.expire_status();
         self.poll_send();
         self.poll_ws();
         self.poll_runner();
@@ -1300,12 +1340,16 @@ impl App for BrunoApp {
                     let markdown = collection_markdown_with(&collection, &context);
                     match std::fs::write(path, markdown) {
                         Ok(()) => self.set_status(
-                            export_status(exportable_requests(&collection), path),
+                            export_status_text(exportable_requests(&collection), path),
                             false,
                         ),
-                        Err(error) => {
-                            self.set_status(format!("Could not export docs: {error}"), true)
-                        }
+                        Err(error) => self.set_status(
+                            trf(
+                                "Could not export docs: {error}",
+                                &[("error", &error.to_string())],
+                            ),
+                            true,
+                        ),
                     }
                 }
             }
@@ -1316,11 +1360,14 @@ impl App for BrunoApp {
                     let html = swagger_html(&collection);
                     match std::fs::write(path, html) {
                         Ok(()) => self.set_status(
-                            export_status(exportable_requests(&collection), path),
+                            export_status_text(exportable_requests(&collection), path),
                             false,
                         ),
                         Err(error) => self.set_status(
-                            format!("Could not export the HTML documentation: {error}"),
+                            trf(
+                                "Could not export the HTML documentation: {error}",
+                                &[("error", &error.to_string())],
+                            ),
                             true,
                         ),
                     }
@@ -1378,11 +1425,17 @@ impl App for BrunoApp {
                     let text = export_postman(collection);
                     match std::fs::write(path, text) {
                         Ok(()) => self.set_status(
-                            format!("Postman collection exported to {}", path.display()),
+                            trf(
+                                "Postman collection exported to {path}",
+                                &[("path", &path.display().to_string())],
+                            ),
                             false,
                         ),
                         Err(error) => self.set_status(
-                            format!("Could not export the Postman collection: {error}"),
+                            trf(
+                                "Could not export the Postman collection: {error}",
+                                &[("error", &error.to_string())],
+                            ),
                             true,
                         ),
                     }
@@ -1395,11 +1448,17 @@ impl App for BrunoApp {
                     let text = export_openapi(collection);
                     match std::fs::write(path, text) {
                         Ok(()) => self.set_status(
-                            format!("OpenAPI document exported to {}", path.display()),
+                            trf(
+                                "OpenAPI document exported to {path}",
+                                &[("path", &path.display().to_string())],
+                            ),
                             false,
                         ),
                         Err(error) => self.set_status(
-                            format!("Could not export the OpenAPI document: {error}"),
+                            trf(
+                                "Could not export the OpenAPI document: {error}",
+                                &[("error", &error.to_string())],
+                            ),
                             true,
                         ),
                     }
@@ -1414,7 +1473,10 @@ impl App for BrunoApp {
                     }
                 }
                 FileDialogOutcome::Unavailable => {
-                    self.set_status("System file dialog is not available on this platform", true);
+                    self.set_status(
+                        tr("System file dialog is not available on this platform"),
+                        true,
+                    );
                 }
                 FileDialogOutcome::Cancelled => {}
                 _ => {}
@@ -1422,17 +1484,17 @@ impl App for BrunoApp {
         }
         if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("import-postman") {
             if let Some(source) = paths.first() {
-                self.run_import(source, import_postman, "Postman collection");
+                self.run_import(source, import_postman, tr("Postman collection"));
             }
         }
         if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("import-openapi") {
             if let Some(source) = paths.first() {
-                self.run_import(source, import_openapi, "OpenAPI document");
+                self.run_import(source, import_openapi, tr("OpenAPI document"));
             }
         }
         if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("import-insomnia") {
             if let Some(source) = paths.first() {
-                self.run_import(source, import_insomnia, "Insomnia collection");
+                self.run_import(source, import_insomnia, tr("Insomnia collection"));
             }
         }
         if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("import-postman-env")
@@ -1445,12 +1507,20 @@ impl App for BrunoApp {
             if let Some(path) = paths.first() {
                 let body = self.save_response_body.take().unwrap_or_default();
                 match std::fs::write(path, &body) {
-                    Ok(()) => {
-                        self.set_status(format!("Response saved to {}", path.display()), false)
-                    }
-                    Err(error) => {
-                        self.set_status(format!("Could not save response: {error}"), true)
-                    }
+                    Ok(()) => self.set_status(
+                        trf(
+                            "Response saved to {path}",
+                            &[("path", &path.display().to_string())],
+                        ),
+                        false,
+                    ),
+                    Err(error) => self.set_status(
+                        trf(
+                            "Could not save response: {error}",
+                            &[("error", &error.to_string())],
+                        ),
+                        true,
+                    ),
                 }
             }
         }
@@ -1465,17 +1535,23 @@ impl App for BrunoApp {
                         }
                         let _ = self.settings.save();
                         self.theme_dirty = true;
-                        let note = if imported.skipped > 0 {
-                            format!(" ({} keys skipped)", imported.skipped)
+                        let message = if imported.skipped > 0 {
+                            trf(
+                                "Imported theme “{name}” ({count} keys skipped)",
+                                &[
+                                    ("name", &imported.name),
+                                    ("count", &imported.skipped.to_string()),
+                                ],
+                            )
                         } else {
-                            String::new()
+                            trf("Imported theme “{name}”", &[("name", &imported.name)])
                         };
-                        self.set_status(
-                            format!("Imported theme \u{201c}{}\u{201d}{note}", imported.name),
-                            false,
-                        );
+                        self.set_status(message, false);
                     }
-                    Err(error) => self.set_status(format!("Import failed: {error}"), true),
+                    Err(error) => self.set_status(
+                        trf("Import failed: {error}", &[("error", &error.to_string())]),
+                        true,
+                    ),
                 }
             }
         }
@@ -1614,6 +1690,11 @@ impl App for BrunoApp {
         }
         // The Ctrl+F wish was offered to this frame's code editors.
         self.find_want = false;
+        // Keep the clock running while a status bar message is up, so it
+        // clears itself even when no input arrives.
+        if self.status_at.is_some() {
+            ui.request_repaint_after(std::time::Duration::from_millis(250));
+        }
     }
 
     fn update(&mut self, app: &mut AppControl<'_>) {
@@ -1625,6 +1706,19 @@ impl App for BrunoApp {
         if app.windows().is_empty() {
             app.quit();
         }
+    }
+}
+
+/// The status line of a documentation export, in the active language.
+pub(crate) fn export_status_text(count: usize, path: &Path) -> String {
+    let path = path.display().to_string();
+    if count == 1 {
+        trf("Exported 1 request to {path}", &[("path", &path)])
+    } else {
+        trf(
+            "Exported {count} requests to {path}",
+            &[("count", &count.to_string()), ("path", &path)],
+        )
     }
 }
 

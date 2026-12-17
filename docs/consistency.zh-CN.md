@@ -17,7 +17,7 @@
 | `vars:pre-request / post-response`（`~` 禁用、`@` 本地） | ✅ |
 | `assert` 段 | ✅ |
 | `script / tests / docs` 文本块与三引号多行 | ✅ |
-| `settings` 段：`timeout`、`followRedirects`、`verifyTls`、`encodeUrl`、`maxRedirects` | ✅ 已补 `maxRedirects`（并应用于 reqwest 重定向策略）；`timeout: 0` 按官方语义保留为“不超时” |
+| `settings` 段：`timeout`、`followRedirects`、`verifyTls`、`encodeUrl`、`maxRedirects` | ✅ 已补 `maxRedirects`（解析、应用于 reqwest 重定向策略，`.bru` 与 YAML 集合都会写回）；`timeout: 0` 按官方语义保留为“不超时” |
 | **`@description("...")` 行注解** | ✅ 已修复：不再被误解析为变量；query/headers/vars/assert 各行写回时都会带出 |
 | 自定义方法（`http { method: FETCH }`） | ✅ |
 | 集合级 `collection.bru`（headers/auth 选择器/vars/scripts） | ✅ |
@@ -28,7 +28,6 @@
 
 - **v1 旧格式**（`body(type=json)` 平铺语法）：不支持，官方 2.0 亦以 v2 为主。
 - **多个 auth 段的激活规则**：无 `auth:` 选择器时我们激活第一个块（上游行为待进一步确认）。
-- **`.bru` 文件的 `maxRedirects` 写回**：该字段可解析并生效，但 `.bru` 写回暂未输出（YAML 集合会写回）。
 
 ## 功能批次核对记录
 
