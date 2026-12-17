@@ -11,7 +11,7 @@
 
 | Feature | Official | Current | Status | Complexity |
 |---|---|---|---|---|
-| Frameless window + custom title bar | ✅ | ✅ frameless custom title bar: left ☰ app menu + collection dropdown (same spot as the official workspace dropdown), center 🐱 emoji and title (emoji font used as the logo, no image), right preferences / theme / history / window buttons; the old collection toolbar is folded into the title bar and status bar | ✅ | — |
+| Frameless window + custom title bar | ✅ | ✅ frameless custom title bar: left ☰ app menu + collection dropdown (open/create, recent collection switching and active collection actions), center 🐱 emoji and title (emoji font used as the logo, no image), right preferences / theme / history / window buttons; the old collection toolbar is folded into the title bar and status bar | ✅ | — |
 | Multi-request tab bar | ✅ | ✅ multi-open, dirty-marker close confirmation, right-click Close/Close others/Close all, pin (closing a pinned tab is skipped), Ctrl+Tab switching, "···" overflow menu | ✅ | S |
 | Request/response layout (side-by-side/stacked, collapsible) | ✅ | ✅ switchable side-by-side or stacked (Preferences + status bar button), split ratio draggable | ✅ | S |
 | Left collection sidebar (tree, search, collapse) | ✅ | ✅ | ✅ | — |
@@ -142,7 +142,7 @@
 | Open in terminal | ✅ | none (built-in terminal removed by request) | ❌ | — |
 | Global environments | ✅ | ✅ see the global environments row under Variables, scripts and tests (app-level multi-env, selector and manage dialog) | ✅ | — |
 | Environment secrets/encrypted storage | ✅ | none | ❌ | M |
-| Multi-collection/local workspace (ManageWorkspace rename/delete) | ✅ 2.x | single collection; recent collections reopen from the welcome page | ❌ | M |
+| Multi-collection/local workspace (ManageWorkspace rename/delete) | ✅ 2.x | 🟡 one active collection at a time; collection menu opens/creates and switches recent collections; unsaved requests can be saved, discarded or kept before switching; no workspace grouping | 🟡 | M |
 | OpenCollection YAML format | ✅ | ✅ reads/writes, preserves unmodeled fields | ✅ | — |
 | Collection format migration (.bru ↔ YAML) | ✅ | not done by request | ❌ | — |
 | `bruno.json` metadata editing | ✅ | ✅ collection settings Overview: name editable; format (bruno.json / opencollection.yml), version, type shown in place | ✅ | S |
@@ -213,6 +213,6 @@ Delivered: UI skeleton (layout/multi-tab/themes/status bar/context menus/prefere
 | ~~R4~~ | ✅ delivered (0.1.24): response examples (`.bru` example blocks + browse/Try/delete), transient requests, tags chips, Runner tag filter; remaining: official example editing tab and sidebar sub-row | align with official 2.x interactions | — |
 | ~~R5~~ | ✅ mostly delivered (0.1.26): Postman environments, OpenAPI URL, Insomnia v4/v5, Postman/OpenAPI export, single-file Swagger UI docs (since 0.1.45); remaining: share collection, Bruno ZIP/workspace import | ecosystem and migration | — |
 | ~~R6~~ | 🟡 mostly delivered (0.1.33–0.1.34): per-file diff, per-file stage/unstage/discard, conflict detection warning, Fetch; branch management not done by request; remaining: conflict auto-resolution and credential management | version-control workflow | — |
-| R7 | Multi-collection / local workspace | official 2.x organisation | 1 week |
+| R7 | 🟡 collection switcher delivered: recent collections, open/create actions and unsaved-change protection; workspace grouping/management remains | multi-collection workflow | — |
 | ~~R8~~ | ✅ delivered: WebSocket requests (connect/disconnect, message log, saved messages, doc export; Runner skips per official behaviour) | protocol coverage | — |
 | Long term | Mock Server, AI, OpenAPI sync, App preview, Devtools | advanced capabilities | long term |

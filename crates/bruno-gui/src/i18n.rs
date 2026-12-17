@@ -106,7 +106,9 @@ fn hans(key: &str) -> Option<&'static str> {
         "Export as Markdown..." => "导出为 Markdown…",
         "Export as HTML..." => "导出为 HTML…",
         "Import OpenAPI from URL" => "从 URL 导入 OpenAPI",
-        "Paste the URL of an OpenAPI or Swagger document." => "粘贴 OpenAPI 或 Swagger 文档的 URL。",
+        "Paste the URL of an OpenAPI or Swagger document." => {
+            "粘贴 OpenAPI 或 Swagger 文档的 URL。"
+        }
         "Import" => "导入",
         "Refresh collection" => "刷新集合",
         "History" => "历史",
@@ -138,22 +140,40 @@ fn hans(key: &str) -> Option<&'static str> {
         "Export documentation..." => "导出文档…",
         "Run folder" => "运行文件夹",
         "Show or hide the value." => "显示或隐藏该值。",
-        "Values accept {{variable}} references; they resolve at request time from the collection, the environment, or process environment variables." => "值支持 {{变量}} 引用；发送请求时从集合变量、环境变量或系统环境变量解析。",
-        "APICat is a desktop API client: requests, folders, environments, scripts, tests and the runner, compatible with the official Bruno .bru format and OpenCollection YAML." => "APICat 是面向桌面的 API 客户端：请求、目录、环境、脚本、测试和运行器，兼容官方 Bruno 的 .bru 格式与 OpenCollection YAML。",
+        "Values accept {{variable}} references; they resolve at request time from the collection, the environment, or process environment variables." => {
+            "值支持 {{变量}} 引用；发送请求时从集合变量、环境变量或系统环境变量解析。"
+        }
+        "APICat is a desktop API client: requests, folders, environments, scripts, tests and the runner, compatible with the official Bruno .bru format and OpenCollection YAML." => {
+            "APICat 是面向桌面的 API 客户端：请求、目录、环境、脚本、测试和运行器，兼容官方 Bruno 的 .bru 格式与 OpenCollection YAML。"
+        }
         "What is inside:" => "内置功能：",
-        "Collections and requests in .bru or YAML, with folders, tags and request defaults" => "以 .bru 或 YAML 存放集合与请求，支持目录、标签和请求默认值",
-        "Environments, variables and {{variable}} interpolation, including system variables" => "环境、变量与 {{变量}} 插值，含系统环境变量",
-        "Scripts and tests in JavaScript, assertions, and the collection runner" => "JavaScript 脚本与测试、断言，以及集合运行器",
-        "Code generation for curl, fetch, axios, Python, Go, Rust, Java, C#, PHP and Ruby" => "生成 curl、fetch、axios、Python、Go、Rust、Java、C#、PHP、Ruby 代码",
-        "Git integration, Markdown documentation export, request history and global search" => "Git 集成、Markdown 文档导出、请求历史与全局搜索",
-        "Themes, dark and light appearance, and English, Simplified and Traditional Chinese" => "主题、深浅色外观，以及英文、简体中文与繁体中文",
+        "Collections and requests in .bru or YAML, with folders, tags and request defaults" => {
+            "以 .bru 或 YAML 存放集合与请求，支持目录、标签和请求默认值"
+        }
+        "Environments, variables and {{variable}} interpolation, including system variables" => {
+            "环境、变量与 {{变量}} 插值，含系统环境变量"
+        }
+        "Scripts and tests in JavaScript, assertions, and the collection runner" => {
+            "JavaScript 脚本与测试、断言，以及集合运行器"
+        }
+        "Code generation for curl, fetch, axios, Python, Go, Rust, Java, C#, PHP and Ruby" => {
+            "生成 curl、fetch、axios、Python、Go、Rust、Java、C#、PHP、Ruby 代码"
+        }
+        "Git integration, Markdown documentation export, request history and global search" => {
+            "Git 集成、Markdown 文档导出、请求历史与全局搜索"
+        }
+        "Themes, dark and light appearance, and English, Simplified and Traditional Chinese" => {
+            "主题、深浅色外观，以及英文、简体中文与繁体中文"
+        }
         "Repository" => "仓库",
         "Developer" => "开发者",
         "License" => "许可",
         "Built with" => "构建于",
         "In the spirit of the official Bruno, usebruno.com." => "致敬官方 Bruno（usebruno.com）。",
         "Show the rendered documentation." => "显示渲染后的文档。",
-        "A program or full command line. pwsh is the default; Windows PowerShell is used when it is not installed." => "程序或完整命令行。默认使用 pwsh；未安装时回退到 Windows PowerShell。",
+        "A program or full command line. pwsh is the default; Windows PowerShell is used when it is not installed." => {
+            "程序或完整命令行。默认使用 pwsh；未安装时回退到 Windows PowerShell。"
+        }
         // Tabs and tooltips
         "Runner" => "运行器",
         "Close runner" => "关闭运行器",
@@ -190,8 +210,12 @@ fn hans(key: &str) -> Option<&'static str> {
         "Clear messages" => "清空消息",
         "New WebSocket" => "新建 WebSocket",
         "Keep-alive (ms)" => "保活间隔 (ms)",
-        "The handshake times out after this; 0 disables the timeout." => "握手超过这个时间即失败；0 表示不设超时。",
-        "Ping the server this often; 0 disables the keep-alive." => "按此间隔向服务器发送 ping；0 表示不保活。",
+        "The handshake times out after this; 0 disables the timeout." => {
+            "握手超过这个时间即失败；0 表示不设超时。"
+        }
+        "Ping the server this often; 0 disables the keep-alive." => {
+            "按此间隔向服务器发送 ping；0 表示不保活。"
+        }
         "Clear response" => "清空响应",
         "No handshake response headers yet" => "暂无握手响应头",
         "Query parameters" => "查询参数",
@@ -214,12 +238,16 @@ fn hans(key: &str) -> Option<&'static str> {
         "Bulk Edit" => "批量编辑",
         "Key/Value Edit" => "键值编辑",
         "No request history yet" => "暂无请求历史",
-        "Requests you send from this request will show up here." => "从此请求发送的记录会显示在这里。",
+        "Requests you send from this request will show up here." => {
+            "从此请求发送的记录会显示在这里。"
+        }
         "error" => "错误",
         "Request settings" => "请求设置",
         "Follow redirects" => "跟随重定向",
         "Verify TLS certificate" => "校验 TLS 证书",
-        "Disabled in this build: HTTPS certificates are accepted without verification." => "此构建已禁用校验：HTTPS 证书不做验证。",
+        "Disabled in this build: HTTPS certificates are accepted without verification." => {
+            "此构建已禁用校验：HTTPS 证书不做验证。"
+        }
         "Encode URL" => "URL 编码",
         "Timeout (ms)" => "超时（毫秒）",
         "Format JSON" => "格式化 JSON",
@@ -392,7 +420,9 @@ fn hans(key: &str) -> Option<&'static str> {
         "Save the open request automatically" => "自动保存当前请求",
         "After" => "等待",
         "milliseconds without changes" => "毫秒无改动后保存",
-        "The request is saved quietly; Ctrl+S still saves at once." => "请求会静默保存；Ctrl+S 仍可立即保存。",
+        "The request is saved quietly; Ctrl+S still saves at once." => {
+            "请求会静默保存；Ctrl+S 仍可立即保存。"
+        }
         "Tick the files to commit" => "勾选要提交的文件",
         "Discard changes" => "丢弃更改",
         "Throw the changes of {path} away?" => "丢弃 {path} 的更改？",
@@ -410,6 +440,11 @@ fn hans(key: &str) -> Option<&'static str> {
         "Cancel" => "取消",
         "Discard" => "放弃",
         "Save and close" => "保存并关闭",
+        "Save and switch" => "保存并切换",
+        "Discard and switch" => "放弃更改并切换",
+        "Save open requests before switching to {name}?" => {
+            "切换到「{name}」前保存已打开请求的更改？"
+        }
         "Unsaved changes" => "未保存的更改",
         "This cannot be undone." => "此操作无法撤销。",
         "Rename request" => "重命名请求",
@@ -421,7 +456,9 @@ fn hans(key: &str) -> Option<&'static str> {
         "Themes" => "主题",
         "Display" => "显示",
         "Key bindings" => "快捷键",
-        "Click a shortcut to record a new combination. Esc cancels, Backspace restores the default." => "点击快捷键即可录制新的组合。Esc 取消，Backspace 恢复默认。",
+        "Click a shortcut to record a new combination. Esc cancels, Backspace restores the default." => {
+            "点击快捷键即可录制新的组合。Esc 取消，Backspace 恢复默认。"
+        }
         "Press the new shortcut..." => "请按下新的快捷键…",
         "Not set" => "未设置",
         "Change" => "修改",
@@ -543,7 +580,9 @@ fn hans(key: &str) -> Option<&'static str> {
         "Save as example" => "保存为示例",
         "Try" => "试试",
         "No examples yet" => "还没有示例",
-        "Send a request and bookmark the response to keep it here." => "发送请求后点击书签按钮，即可把请求与响应对保存在这里。",
+        "Send a request and bookmark the response to keep it here." => {
+            "发送请求后点击书签按钮，即可把请求与响应对保存在这里。"
+        }
         "Add a tag and press Enter" => "输入标签后按回车",
         "Remove tag" => "移除标签",
         "Include tags" => "包含标签",
@@ -551,7 +590,9 @@ fn hans(key: &str) -> Option<&'static str> {
         "comma separated" => "逗号分隔",
         "New transient request" => "新建临时请求",
         "Save transient request" => "保存临时请求",
-        "Pick where to keep this request. The temp copy is deleted." => "选择保存位置，临时副本会被删除。",
+        "Pick where to keep this request. The temp copy is deleted." => {
+            "选择保存位置，临时副本会被删除。"
+        }
         // Labels the earlier sections did not cover
         "Menu" => "菜单",
         "More tabs" => "更多标签页",
@@ -618,9 +659,7 @@ fn hans(key: &str) -> Option<&'static str> {
         "No active global environment" => "没有激活的全局环境",
         "Send the request first" => "请先发送请求",
         "Enter an example name" => "请输入示例名称",
-        "Example saved; Ctrl+S writes the request file" => {
-            "示例已保存；Ctrl+S 会写入请求文件"
-        }
+        "Example saved; Ctrl+S writes the request file" => "示例已保存；Ctrl+S 会写入请求文件",
         "Enter a name for the request" => "请输入请求名称",
         "Already exists: {path}" => "已存在：{path}",
         "Saved {name}" => "已保存 {name}",
@@ -688,9 +727,7 @@ fn hans(key: &str) -> Option<&'static str> {
         "Could not export the Postman collection: {error}" => "无法导出 Postman 集合：{error}",
         "OpenAPI document exported to {path}" => "OpenAPI 文档已导出到 {path}",
         "Could not export the OpenAPI document: {error}" => "无法导出 OpenAPI 文档：{error}",
-        "System file dialog is not available on this platform" => {
-            "此平台不支持系统文件对话框"
-        }
+        "System file dialog is not available on this platform" => "此平台不支持系统文件对话框",
         "Response saved to {path}" => "响应已保存到 {path}",
         "Could not save response: {error}" => "无法保存响应：{error}",
         "Imported theme “{name}”" => "已导入主题“{name}”",
@@ -747,9 +784,7 @@ fn hans(key: &str) -> Option<&'static str> {
         }
         "Running {name}..." => "正在运行 {name}…",
         "Re-ran {name}" => "已重新运行 {name}",
-        "{name} ran again, but its result is gone" => {
-            "{name} 已重新运行，但结果已不存在"
-        }
+        "{name} ran again, but its result is gone" => "{name} 已重新运行，但结果已不存在",
         "Run finished" => "运行结束",
         "Run failed: {error}" => "运行失败：{error}",
         "Invalid iteration count; running once" => "迭代次数无效，将只运行一次",
@@ -768,9 +803,7 @@ fn hans(key: &str) -> Option<&'static str> {
         "Copy folder path" => "复制文件夹路径",
         "Themes folder: {path}" => "主题文件夹：{path}",
         "Layout" => "布局",
-        "Place the response beside the request (horizontal)" => {
-            "响应显示在请求右侧（水平布局）"
-        }
+        "Place the response beside the request (horizontal)" => "响应显示在请求右侧（水平布局）",
         "Stored in {path}" => "保存在 {path}",
         "Stored in the collection settings file." => "保存在集合设置文件中。",
         "Stored in the folder settings file." => "保存在文件夹设置文件中。",
@@ -848,7 +881,9 @@ fn hant(key: &str) -> Option<&'static str> {
         "Export as Markdown..." => "匯出為 Markdown…",
         "Export as HTML..." => "匯出為 HTML…",
         "Import OpenAPI from URL" => "從 URL 匯入 OpenAPI",
-        "Paste the URL of an OpenAPI or Swagger document." => "貼上 OpenAPI 或 Swagger 文件的 URL。",
+        "Paste the URL of an OpenAPI or Swagger document." => {
+            "貼上 OpenAPI 或 Swagger 文件的 URL。"
+        }
         "Import" => "匯入",
         "Refresh collection" => "重新整理集合",
         "History" => "歷史",
@@ -879,15 +914,31 @@ fn hant(key: &str) -> Option<&'static str> {
         "Export documentation..." => "匯出文件…",
         "Run folder" => "執行資料夾",
         "Show or hide the value." => "顯示或隱藏該值。",
-        "Values accept {{variable}} references; they resolve at request time from the collection, the environment, or process environment variables." => "值支援 {{變數}} 引用；發送請求時從集合變數、環境變數或系統環境變數解析。",
-        "APICat is a desktop API client: requests, folders, environments, scripts, tests and the runner, compatible with the official Bruno .bru format and OpenCollection YAML." => "APICat 是面向桌面的 API 用戶端：請求、目錄、環境、腳本、測試與執行器，相容官方 Bruno 的 .bru 格式與 OpenCollection YAML。",
+        "Values accept {{variable}} references; they resolve at request time from the collection, the environment, or process environment variables." => {
+            "值支援 {{變數}} 引用；發送請求時從集合變數、環境變數或系統環境變數解析。"
+        }
+        "APICat is a desktop API client: requests, folders, environments, scripts, tests and the runner, compatible with the official Bruno .bru format and OpenCollection YAML." => {
+            "APICat 是面向桌面的 API 用戶端：請求、目錄、環境、腳本、測試與執行器，相容官方 Bruno 的 .bru 格式與 OpenCollection YAML。"
+        }
         "What is inside:" => "內建功能：",
-        "Collections and requests in .bru or YAML, with folders, tags and request defaults" => "以 .bru 或 YAML 存放集合與請求，支援目錄、標籤與請求預設值",
-        "Environments, variables and {{variable}} interpolation, including system variables" => "環境、變數與 {{變數}} 插值，含系統環境變數",
-        "Scripts and tests in JavaScript, assertions, and the collection runner" => "JavaScript 腳本與測試、斷言，以及集合執行器",
-        "Code generation for curl, fetch, axios, Python, Go, Rust, Java, C#, PHP and Ruby" => "產生 curl、fetch、axios、Python、Go、Rust、Java、C#、PHP、Ruby 程式碼",
-        "Git integration, Markdown documentation export, request history and global search" => "Git 整合、Markdown 文件匯出、請求歷史與全域搜尋",
-        "Themes, dark and light appearance, and English, Simplified and Traditional Chinese" => "主題、深淺色外觀，以及英文、簡體中文與繁體中文",
+        "Collections and requests in .bru or YAML, with folders, tags and request defaults" => {
+            "以 .bru 或 YAML 存放集合與請求，支援目錄、標籤與請求預設值"
+        }
+        "Environments, variables and {{variable}} interpolation, including system variables" => {
+            "環境、變數與 {{變數}} 插值，含系統環境變數"
+        }
+        "Scripts and tests in JavaScript, assertions, and the collection runner" => {
+            "JavaScript 腳本與測試、斷言，以及集合執行器"
+        }
+        "Code generation for curl, fetch, axios, Python, Go, Rust, Java, C#, PHP and Ruby" => {
+            "產生 curl、fetch、axios、Python、Go、Rust、Java、C#、PHP、Ruby 程式碼"
+        }
+        "Git integration, Markdown documentation export, request history and global search" => {
+            "Git 整合、Markdown 文件匯出、請求歷史與全域搜尋"
+        }
+        "Themes, dark and light appearance, and English, Simplified and Traditional Chinese" => {
+            "主題、深淺色外觀，以及英文、簡體中文與繁體中文"
+        }
         "Repository" => "儲存庫",
         "Developer" => "開發者",
         "License" => "授權",
@@ -928,8 +979,12 @@ fn hant(key: &str) -> Option<&'static str> {
         "Clear messages" => "清除訊息",
         "New WebSocket" => "新增 WebSocket",
         "Keep-alive (ms)" => "保活間隔 (ms)",
-        "The handshake times out after this; 0 disables the timeout." => "握手超過這個時間即失敗；0 表示不設逾時。",
-        "Ping the server this often; 0 disables the keep-alive." => "依此間隔向伺服器傳送 ping；0 表示不保活。",
+        "The handshake times out after this; 0 disables the timeout." => {
+            "握手超過這個時間即失敗；0 表示不設逾時。"
+        }
+        "Ping the server this often; 0 disables the keep-alive." => {
+            "依此間隔向伺服器傳送 ping；0 表示不保活。"
+        }
         "Clear response" => "清除回應",
         "No handshake response headers yet" => "尚無握手回應標頭",
         "Query parameters" => "查詢參數",
@@ -952,12 +1007,16 @@ fn hant(key: &str) -> Option<&'static str> {
         "Bulk Edit" => "批次編輯",
         "Key/Value Edit" => "鍵值編輯",
         "No request history yet" => "尚無請求歷史",
-        "Requests you send from this request will show up here." => "從此請求傳送的紀錄會顯示在這裡。",
+        "Requests you send from this request will show up here." => {
+            "從此請求傳送的紀錄會顯示在這裡。"
+        }
         "error" => "錯誤",
         "Request settings" => "請求設定",
         "Follow redirects" => "跟隨重新導向",
         "Verify TLS certificate" => "驗證 TLS 憑證",
-        "Disabled in this build: HTTPS certificates are accepted without verification." => "此建置已停用驗證：HTTPS 憑證不做驗證。",
+        "Disabled in this build: HTTPS certificates are accepted without verification." => {
+            "此建置已停用驗證：HTTPS 憑證不做驗證。"
+        }
         "Encode URL" => "URL 編碼",
         "Timeout (ms)" => "逾時（毫秒）",
         "Format JSON" => "格式化 JSON",
@@ -1126,7 +1185,9 @@ fn hant(key: &str) -> Option<&'static str> {
         "Save the open request automatically" => "自動儲存目前請求",
         "After" => "等待",
         "milliseconds without changes" => "毫秒無改動後儲存",
-        "The request is saved quietly; Ctrl+S still saves at once." => "請求會靜默儲存；Ctrl+S 仍可立即儲存。",
+        "The request is saved quietly; Ctrl+S still saves at once." => {
+            "請求會靜默儲存；Ctrl+S 仍可立即儲存。"
+        }
         "Tick the files to commit" => "勾選要提交的檔案",
         "Discard changes" => "捨棄變更",
         "Throw the changes of {path} away?" => "捨棄 {path} 的變更？",
@@ -1143,6 +1204,11 @@ fn hant(key: &str) -> Option<&'static str> {
         "Cancel" => "取消",
         "Discard" => "捨棄",
         "Save and close" => "儲存並關閉",
+        "Save and switch" => "儲存並切換",
+        "Discard and switch" => "捨棄變更並切換",
+        "Save open requests before switching to {name}?" => {
+            "切換至「{name}」前儲存已開啟請求的變更？"
+        }
         "Unsaved changes" => "未儲存的變更",
         "This cannot be undone." => "此操作無法復原。",
         "Rename request" => "重新命名請求",
@@ -1153,7 +1219,9 @@ fn hant(key: &str) -> Option<&'static str> {
         "Themes" => "主題",
         "Display" => "顯示",
         "Key bindings" => "快速鍵",
-        "Click a shortcut to record a new combination. Esc cancels, Backspace restores the default." => "點擊快速鍵即可錄製新的組合。Esc 取消，Backspace 恢復預設。",
+        "Click a shortcut to record a new combination. Esc cancels, Backspace restores the default." => {
+            "點擊快速鍵即可錄製新的組合。Esc 取消，Backspace 恢復預設。"
+        }
         "Press the new shortcut..." => "請按下新的快速鍵…",
         "Not set" => "未設定",
         "Change" => "修改",
@@ -1270,7 +1338,9 @@ fn hant(key: &str) -> Option<&'static str> {
         "Save as example" => "儲存為範例",
         "Try" => "試試",
         "No examples yet" => "還沒有範例",
-        "Send a request and bookmark the response to keep it here." => "發送請求後點擊書籤按鈕，即可把請求與回應對儲存在這裡。",
+        "Send a request and bookmark the response to keep it here." => {
+            "發送請求後點擊書籤按鈕，即可把請求與回應對儲存在這裡。"
+        }
         "Add a tag and press Enter" => "輸入標籤後按 Enter",
         "Remove tag" => "移除標籤",
         "Include tags" => "包含標籤",
@@ -1278,7 +1348,9 @@ fn hant(key: &str) -> Option<&'static str> {
         "comma separated" => "逗號分隔",
         "New transient request" => "新增臨時請求",
         "Save transient request" => "儲存臨時請求",
-        "Pick where to keep this request. The temp copy is deleted." => "選擇儲存位置，臨時副本會被刪除。",
+        "Pick where to keep this request. The temp copy is deleted." => {
+            "選擇儲存位置，臨時副本會被刪除。"
+        }
         // Labels the earlier sections did not cover
         "Menu" => "選單",
         "More tabs" => "更多分頁",
@@ -1345,9 +1417,7 @@ fn hant(key: &str) -> Option<&'static str> {
         "No active global environment" => "沒有啟用的全域環境",
         "Send the request first" => "請先傳送請求",
         "Enter an example name" => "請輸入範例名稱",
-        "Example saved; Ctrl+S writes the request file" => {
-            "範例已儲存；Ctrl+S 會寫入請求檔案"
-        }
+        "Example saved; Ctrl+S writes the request file" => "範例已儲存；Ctrl+S 會寫入請求檔案",
         "Enter a name for the request" => "請輸入請求名稱",
         "Already exists: {path}" => "已存在：{path}",
         "Saved {name}" => "已儲存 {name}",
@@ -1415,9 +1485,7 @@ fn hant(key: &str) -> Option<&'static str> {
         "Could not export the Postman collection: {error}" => "無法匯出 Postman 集合：{error}",
         "OpenAPI document exported to {path}" => "OpenAPI 文件已匯出至 {path}",
         "Could not export the OpenAPI document: {error}" => "無法匯出 OpenAPI 文件：{error}",
-        "System file dialog is not available on this platform" => {
-            "此平台不支援系統檔案對話框"
-        }
+        "System file dialog is not available on this platform" => "此平台不支援系統檔案對話框",
         "Response saved to {path}" => "回應已儲存至 {path}",
         "Could not save response: {error}" => "無法儲存回應：{error}",
         "Imported theme “{name}”" => "已匯入主題「{name}」",
@@ -1474,9 +1542,7 @@ fn hant(key: &str) -> Option<&'static str> {
         }
         "Running {name}..." => "正在執行 {name}…",
         "Re-ran {name}" => "已重新執行 {name}",
-        "{name} ran again, but its result is gone" => {
-            "{name} 已重新執行，但結果已不存在"
-        }
+        "{name} ran again, but its result is gone" => "{name} 已重新執行，但結果已不存在",
         "Run finished" => "執行結束",
         "Run failed: {error}" => "執行失敗：{error}",
         "Invalid iteration count; running once" => "迭代次數無效，將只執行一次",
@@ -1495,9 +1561,7 @@ fn hant(key: &str) -> Option<&'static str> {
         "Copy folder path" => "複製資料夾路徑",
         "Themes folder: {path}" => "主題資料夾：{path}",
         "Layout" => "版面",
-        "Place the response beside the request (horizontal)" => {
-            "回應顯示在請求右側（水平版面）"
-        }
+        "Place the response beside the request (horizontal)" => "回應顯示在請求右側（水平版面）",
         "Stored in {path}" => "儲存在 {path}",
         "Stored in the collection settings file." => "儲存在集合設定檔案中。",
         "Stored in the folder settings file." => "儲存在資料夾設定檔案中。",

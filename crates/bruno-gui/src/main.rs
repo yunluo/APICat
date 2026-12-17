@@ -8,40 +8,41 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::sync::Arc;
 
+use crate::request::{request_panel, url_bar};
+use crate::response::{ResponseFormat, response_panel};
+use crate::theme::{build_theme, cpui_appearance};
 use bruno_core::collection::{
-    all_requests, collection_file, create_collection, create_collection_with_format,
-    create_environment, create_folder_with, create_request_from_curl, create_request_with,
-    create_websocket_request_with, delete_environment, delete_folder, delete_request,
-    duplicate_item, folder_file, load_collection, move_item, paste_item, read_request,
-    rename_collection, rename_environment, rename_folder, rename_request, sanitize_file_name,
-    save_collection_config, save_defaults, save_environment, save_request, InsertPosition,
+    InsertPosition, all_requests, collection_file, create_collection,
+    create_collection_with_format, create_environment, create_folder_with,
+    create_request_from_curl, create_request_with, create_websocket_request_with,
+    delete_environment, delete_folder, delete_request, duplicate_item, folder_file,
+    load_collection, move_item, paste_item, read_request, rename_collection, rename_environment,
+    rename_folder, rename_request, sanitize_file_name, save_collection_config, save_defaults,
+    save_environment, save_request,
 };
 use bruno_core::cookies;
 use bruno_core::curl::parse_curl;
 use bruno_core::docs::{
-    collection_markdown_with, exportable_requests, folder_export_collection,
+    ExportContext, collection_markdown_with, exportable_requests, folder_export_collection,
     request_export_collection, request_markdown, request_markdown_with, swagger_html,
-    with_environment, ExportContext,
+    with_environment,
 };
 use bruno_core::git;
-use bruno_core::insomnia::import_insomnia;
-use crate::request::{request_panel, url_bar};
-use crate::response::{response_panel, ResponseFormat};
-use crate::theme::{build_theme, cpui_appearance};
 use bruno_core::highlight;
 use bruno_core::history::{History, HistoryEntry};
 use bruno_core::http::HttpResponse;
+use bruno_core::insomnia::import_insomnia;
 use bruno_core::model::{
     AuthMode, BodyKind, ClientCertificate, ClientCertificateSettings, Collection, Item, ItemKind,
     KeyValue, ProxyConfig, Request, RequestDefaults, SecretVar,
 };
 use bruno_core::openapi::{export_openapi, import_openapi};
 use bruno_core::postman::{export_postman, import_postman, import_postman_environment};
-use bruno_core::runner::{run_path, run_single, RequestRun, RunOptions, RunSummary};
+use bruno_core::runner::{RequestRun, RunOptions, RunSummary, run_path, run_single};
 use bruno_core::search::search;
 use bruno_core::settings::{AppearanceMode, Settings, UiLanguage, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP};
 use bruno_core::sse::SseEvent;
@@ -65,12 +66,12 @@ mod theme;
 mod vars_sidebar;
 mod ws;
 use bruno_core::theme::{
-    create_theme_file, entries as theme_entries, import_vscode, themes_dir, ResolvedColors,
-    ThemeSet,
+    ResolvedColors, ThemeSet, create_theme_file, entries as theme_entries, import_vscode,
+    themes_dir,
 };
 use cpui::{
-    Align, App, AppControl, Appearance, Color, FileDialog, FileDialogOutcome, IconName, Key, Options,
-    Shortcut, Theme, Ui, Waker,
+    Align, App, AppControl, Appearance, Color, FileDialog, FileDialogOutcome, IconName, Key,
+    Options, Shortcut, Theme, Ui, Waker,
 };
 use i18n::{tr, trf};
 
@@ -124,7 +125,10 @@ enum EditorAction {
     GenerateCode,
     /// A table's braces button: turn the row's value into a variable.
     /// (row index, table: 0 = query params, 1 = headers)
-    SetAsVariable { row: usize, table: u8 },
+    SetAsVariable {
+        row: usize,
+        table: u8,
+    },
     /// Send a saved example as a transient request.
     TryExample(usize),
     /// The auth tab's Inherit panel link: open the collection settings.
@@ -310,16 +314,7 @@ enum SendMessage {
 enum GitJob {
     /// Status, recent log and conflicts; `None` status means the folder is
     /// not a repo.
-    Refreshed(
-        Result<
-            (
-                Option<git::GitStatus>,
-                Vec<String>,
-                Vec<String>,
-            ),
-            String,
-        >,
-    ),
+    Refreshed(Result<(Option<git::GitStatus>, Vec<String>, Vec<String>), String>),
     /// A mutating operation such as stage, commit, pull or push.
     Action {
         kind: &'static str,
@@ -489,6 +484,10 @@ struct BrunoApp {
     /// few seconds and errors after a little longer.
     status_at: Option<std::time::Instant>,
     pending_close: Option<usize>,
+    /// Collection to activate after the user resolves unsaved request tabs.
+    pending_collection: Option<PathBuf>,
+    /// Request selected from history while its collection switch is pending.
+    pending_request_after_collection: Option<PathBuf>,
     /// Set while the "close all tabs" shortcut is closing the tabs one by
     /// one, so the answer to the unsaved-changes prompt continues the run.
     close_all_pending: bool,
@@ -653,6 +652,8 @@ impl BrunoApp {
             status_error: false,
             status_at: None,
             pending_close: None,
+            pending_collection: None,
+            pending_request_after_collection: None,
             close_all_pending: false,
             pending_rename: None,
             rename_name: String::new(),
@@ -890,11 +891,12 @@ impl BrunoApp {
         if unchanged {
             return;
         }
-        self.ui_state.upsert(bruno_core::ui_state::CollectionUiState {
-            root,
-            collection_collapsed: self.collection_collapsed,
-            collapsed_folders: folders.into_iter().collect(),
-        });
+        self.ui_state
+            .upsert(bruno_core::ui_state::CollectionUiState {
+                root,
+                collection_collapsed: self.collection_collapsed,
+                collapsed_folders: folders.into_iter().collect(),
+            });
         // Sidebar state is a cache; a failed write (read-only profile folder)
         // is not surfaced and simply retries on the next real change.
         let _ = self.ui_state.save();
@@ -1142,7 +1144,10 @@ impl BrunoApp {
     fn inherited_auth(&self, path: &std::path::Path) -> Option<(String, String)> {
         let collection = self.collection.as_ref()?;
         let chain = collection.defaults_for(path);
-        let (source, mode) = match chain.iter().rev().find(|d| d.auth_mode != AuthMode::Inherit)
+        let (source, mode) = match chain
+            .iter()
+            .rev()
+            .find(|d| d.auth_mode != AuthMode::Inherit)
         {
             Some(defaults) => (defaults.name.clone(), defaults.auth_mode),
             None => (
@@ -1822,6 +1827,9 @@ mod editor_tests {
             ..Request::default()
         };
         assert_eq!(Editor::new(PathBuf::from("get.bru"), request("GET")).tab, 0);
-        assert_eq!(Editor::new(PathBuf::from("post.bru"), request("POST")).tab, 1);
+        assert_eq!(
+            Editor::new(PathBuf::from("post.bru"), request("POST")).tab,
+            1
+        );
     }
 }

@@ -8,13 +8,13 @@ impl BrunoApp {
     }
 
     pub(crate) fn active_editor_mut(&mut self) -> Option<&mut Editor> {
-        self.active_tab.and_then(|index| self.editors.get_mut(index))
+        self.active_tab
+            .and_then(|index| self.editors.get_mut(index))
     }
 
     pub(crate) fn sync_selection(&mut self) {
         self.selected = self.active_editor().map(|editor| editor.path.clone());
     }
-
 }
 
 impl BrunoApp {
@@ -49,63 +49,106 @@ impl BrunoApp {
         }
         match load_collection(path) {
             Ok(collection) => {
-                let root = collection.root.clone();
-                let name = collection.name().to_string();
-                // The collection's `.env*` files feed `{{process.env.NAME}}`.
-                bruno_core::vars::set_dotenv(bruno_core::dotenv::load_dotenv_files(&root));
-                let first = all_requests(&collection)
-                    .first()
-                    .map(|item| item.path.clone());
-                let last_env = self.history.last_environment.clone();
-                let env_index = last_env
+                if self
+                    .collection
                     .as_ref()
-                    .and_then(|wanted| {
-                        collection
-                            .environments
-                            .iter()
-                            .position(|env| &env.name == wanted)
-                            .map(|index| index + 1)
-                    })
-                    .unwrap_or(0);
-                self.collection = Some(collection);
-                self.collapsed.clear();
-                // Restore the tree as the user left it: collapsed folders and
-                // the root row state from the last session with this collection.
-                self.collection_collapsed = false;
-                if let Some(entry) = self.ui_state.entry(&root) {
-                    self.collection_collapsed = entry.collection_collapsed;
-                    self.collapsed = entry
-                        .collapsed_folders
-                        .iter()
-                        .map(|rel| bruno_core::ui_state::abs_path(&root, rel))
-                        .collect();
+                    .is_some_and(|active| active.root == collection.root)
+                {
+                    return;
                 }
-                self.editors.clear();
-                self.active_tab = None;
-                self.selected = None;
-                self.env_index = env_index;
-                self.environment = self
-                    .env_index
-                    .checked_sub(1)
-                    .and_then(|index| self.collection.as_ref()?.environments.get(index))
-                    .map(|env| env.name.clone());
-                self.history.remember_collection(root);
-                let _ = self.history.save();
-                if self.settings.open_first_request {
-                    if let Some(path) = first {
-                        self.open_request(path);
-                    }
+                if self.editors.iter().any(Editor::dirty) {
+                    self.pending_collection = Some(collection.root);
+                    return;
                 }
-                self.set_status(trf("Opened {name}", &[("name", &name)]), false);
+                self.activate_collection(collection);
             }
-            Err(error) => self.set_status(
-                trf(
-                    "Could not open collection: {error}",
-                    &[("error", &error.to_string())],
-                ),
-                true,
-            ),
+            Err(error) => {
+                self.pending_request_after_collection = None;
+                self.set_status(
+                    trf(
+                        "Could not open collection: {error}",
+                        &[("error", &error.to_string())],
+                    ),
+                    true,
+                )
+            }
         }
+    }
+
+    fn activate_collection(&mut self, collection: Collection) {
+        let root = collection.root.clone();
+        let name = collection.name().to_string();
+        bruno_core::vars::set_dotenv(bruno_core::dotenv::load_dotenv_files(&root));
+        let first = all_requests(&collection)
+            .first()
+            .map(|item| item.path.clone());
+        let last_env = self.history.last_environment.clone();
+        let env_index = last_env
+            .as_ref()
+            .and_then(|wanted| {
+                collection
+                    .environments
+                    .iter()
+                    .position(|env| &env.name == wanted)
+                    .map(|index| index + 1)
+            })
+            .unwrap_or(0);
+        self.collection = Some(collection);
+        self.collapsed.clear();
+        self.collection_collapsed = false;
+        if let Some(entry) = self.ui_state.entry(&root) {
+            self.collection_collapsed = entry.collection_collapsed;
+            self.collapsed = entry
+                .collapsed_folders
+                .iter()
+                .map(|rel| bruno_core::ui_state::abs_path(&root, rel))
+                .collect();
+        }
+        self.editors.clear();
+        self.active_tab = None;
+        self.selected = None;
+        self.env_index = env_index;
+        self.environment = self
+            .env_index
+            .checked_sub(1)
+            .and_then(|index| self.collection.as_ref()?.environments.get(index))
+            .map(|env| env.name.clone());
+        self.history.remember_collection(root);
+        let _ = self.history.save();
+        if self.settings.open_first_request {
+            if let Some(path) = first {
+                self.open_request(path);
+            }
+        }
+        if let Some(path) = self.pending_request_after_collection.take() {
+            if self
+                .collection
+                .as_ref()
+                .is_some_and(|collection| collection.find(&path).is_some())
+            {
+                self.open_request(path);
+            }
+        }
+        self.set_status(trf("Opened {name}", &[("name", &name)]), false);
+    }
+
+    pub(crate) fn resolve_collection_switch(&mut self, save: bool) {
+        let Some(target) = self.pending_collection.clone() else {
+            return;
+        };
+        if save {
+            for index in 0..self.editors.len() {
+                if self.editors[index].dirty() && !self.save_editor_at(index) {
+                    return;
+                }
+            }
+        } else {
+            self.editors.clear();
+            self.active_tab = None;
+            self.selected = None;
+        }
+        self.pending_collection = None;
+        self.open_collection_path(&target);
     }
 
     pub(crate) fn reload_collection(&mut self) {
@@ -183,7 +226,11 @@ impl BrunoApp {
             Some(index) => {
                 // A transient request has no home yet: saving asks where to
                 // keep it, as in the official app.
-                if self.editors.get(index).is_some_and(|editor| editor.transient) {
+                if self
+                    .editors
+                    .get(index)
+                    .is_some_and(|editor| editor.transient)
+                {
                     self.begin_save_transient(ui);
                     return false;
                 }
@@ -220,7 +267,6 @@ impl BrunoApp {
         }
         options
     }
-
 }
 
 impl BrunoApp {
@@ -479,7 +525,6 @@ impl BrunoApp {
             }
         }
     }
-
 }
 
 impl BrunoApp {
@@ -563,17 +608,18 @@ impl BrunoApp {
                     .unwrap_or("Environment")
                     .to_string();
                 self.reload_collection();
-                self.set_status(trf("Imported environment {name}", &[("name", &name)]), false);
-            }
-            Err(error) => {
                 self.set_status(
-                    trf(
-                        "Could not import the environment: {error}",
-                        &[("error", &error.to_string())],
-                    ),
-                    true,
-                )
+                    trf("Imported environment {name}", &[("name", &name)]),
+                    false,
+                );
             }
+            Err(error) => self.set_status(
+                trf(
+                    "Could not import the environment: {error}",
+                    &[("error", &error.to_string())],
+                ),
+                true,
+            ),
         }
     }
 
@@ -650,7 +696,6 @@ impl BrunoApp {
             _ => {}
         }
     }
-
 }
 
 impl BrunoApp {
@@ -693,7 +738,10 @@ impl BrunoApp {
             }
             Err(error) => {
                 self.set_status(
-                    trf("Could not rename: {error}", &[("error", &error.to_string())]),
+                    trf(
+                        "Could not rename: {error}",
+                        &[("error", &error.to_string())],
+                    ),
                     true,
                 );
                 false
@@ -731,13 +779,14 @@ impl BrunoApp {
             }
             Err(error) => {
                 self.set_status(
-                    trf("Could not delete: {error}", &[("error", &error.to_string())]),
+                    trf(
+                        "Could not delete: {error}",
+                        &[("error", &error.to_string())],
+                    ),
                     true,
                 );
                 false
             }
         }
     }
-
 }
-

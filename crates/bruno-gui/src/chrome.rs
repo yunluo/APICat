@@ -136,7 +136,13 @@ impl BrunoApp {
                     }
                     // A hairline keeps the window controls apart from the app
                     // actions beside them.
-                    ui.row().w(1).h(16).ml(4).mr(2).bg(t.border).children(|_| {});
+                    ui.row()
+                        .w(1)
+                        .h(16)
+                        .ml(4)
+                        .mr(2)
+                        .bg(t.border)
+                        .children(|_| {});
                     if ui
                         .button("")
                         .icon(IconName::Minus)
@@ -202,113 +208,154 @@ impl BrunoApp {
             .unwrap_or_default();
 
         ui.row().items_center().children(|ui| {
-                // The collection's name with a chevron, as the official title
-                // bar shows the workspace.
-                let trigger = ui
-                    .button(truncate_chars(&collection_name, 28))
-                    .ghost()
-                    .small()
-                    .icon_end(IconName::ChevronDown)
-                    .tooltip(collection_root)
-                    .response();
-                ui.dropdown_menu(&trigger).children(|ui| {
-                    if ui.menu_item(tr("New request")).clicked() {
-                        self.begin_new_item(false);
-                        ui.open_dialog("new-item");
+            // The collection's name with a chevron, as the official title
+            // bar shows the workspace.
+            let trigger = ui
+                .button(truncate_chars(&collection_name, 28))
+                .ghost()
+                .small()
+                .icon_end(IconName::ChevronDown)
+                .tooltip(collection_root)
+                .response();
+            ui.dropdown_menu(&trigger).children(|ui| {
+                if ui.menu_item(tr("Open collection...")).clicked() {
+                    ui.show_file_dialog(
+                        "open-collection",
+                        FileDialog::open_folder().title(tr("Open collection")),
+                    );
+                }
+                if ui.menu_item(tr("New collection...")).clicked() {
+                    ui.open_dialog("new-collection");
+                }
+                ui.menu_separator();
+                let recent = self.history.recent_collections.clone();
+                let active_root = self
+                    .collection
+                    .as_ref()
+                    .map(|collection| collection.root.clone());
+                let _ = ui.submenu(tr("Recent collections")).children(|ui| {
+                    if recent.is_empty() {
+                        ui.text(tr("No collections opened yet.")).text_sm().muted();
                     }
-                    if ui.menu_item(tr("New folder")).clicked() {
-                        self.begin_new_item(true);
-                        ui.open_dialog("new-item");
-                    }
-                    ui.menu_separator();
-                    if ui.menu_item(tr("Collection settings")).clicked() {
-                        self.open_settings(SettingsTarget::Collection);
-                    }
-                    ui.menu_separator();
-                    // Imports and exports live in submenus, so the collection
-                    // menu stays a short list instead of sixteen flat rows.
-                    let _ = ui.submenu(tr("Import")).children(|ui| {
-                        if ui.menu_item(tr("Import Postman collection...")).clicked() {
-                            ui.show_file_dialog(
-                                "import-postman",
-                                FileDialog::open_file()
-                                    .title(tr("Import Postman collection"))
-                                    .filter("Postman collection", &["json"]),
-                            );
+                    for path in recent {
+                        let name = path
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .unwrap_or("Collection");
+                        let parent = path
+                            .parent()
+                            .and_then(Path::file_name)
+                            .and_then(|name| name.to_str())
+                            .unwrap_or("");
+                        let entry = truncate_chars(&format!("{name}  —  {parent}"), 48);
+                        let is_active = active_root.as_ref() == Some(&path);
+                        if ui
+                            .menu_item(entry)
+                            .when(is_active, |item| item.icon(IconName::Check))
+                            .clicked()
+                        {
+                            self.open_collection_path(&path);
                         }
-                        if ui.menu_item(tr("Import OpenAPI document...")).clicked() {
-                            ui.show_file_dialog(
-                                "import-openapi",
-                                FileDialog::open_file()
-                                    .title(tr("Import OpenAPI document"))
-                                    .filter("OpenAPI document", &["json", "yaml", "yml"]),
-                            );
-                        }
-                        if ui.menu_item(tr("Import OpenAPI from URL...")).clicked() {
-                            self.import_url.clear();
-                            ui.open_dialog("import-openapi-url");
-                        }
-                        if ui.menu_item(tr("Import Insomnia collection...")).clicked() {
-                            ui.show_file_dialog(
-                                "import-insomnia",
-                                FileDialog::open_file()
-                                    .title(tr("Import Insomnia collection"))
-                                    .filter("Insomnia collection", &["json", "yaml", "yml"]),
-                            );
-                        }
-                        if ui.menu_item(tr("Import Postman environment...")).clicked() {
-                            ui.show_file_dialog(
-                                "import-postman-env",
-                                FileDialog::open_file()
-                                    .title(tr("Import Postman environment"))
-                                    .filter("Postman environment", &["json"]),
-                            );
-                        }
-                    });
-                    let _ = ui.submenu(tr("Export")).children(|ui| {
-                        if ui.menu_item(tr("Export documentation...")).clicked() {
-                            self.export_docs(ui);
-                        }
-                        if ui.menu_item(tr("Export HTML documentation...")).clicked() {
-                            self.export_docs_html(ui);
-                        }
-                        if ui.menu_item(tr("Export Postman collection...")).clicked() {
-                            self.export_postman(ui);
-                        }
-                        if ui.menu_item(tr("Export OpenAPI spec...")).clicked() {
-                            self.export_openapi(ui);
-                        }
-                    });
-                    ui.menu_separator();
-                    if ui.menu_item(tr("Run collection")).clicked() {
-                        let target = self
-                            .collection
-                            .as_ref()
-                            .map(|collection| collection.root.clone());
-                        if let Some(target) = target {
-                            let label = self
-                                .collection
-                                .as_ref()
-                                .map(|collection| collection.name().to_string())
-                                .unwrap_or_else(|| "Collection".to_string());
-                            self.open_run_config(ui, target, label);
-                        }
-                    }
-                    if ui.menu_item(tr("History")).clicked() {
-                        ui.open_dialog("history");
-                    }
-                    if ui.menu_item(tr("Environments")).clicked() {
-                        self.begin_env_edit();
-                    }
-                    ui.menu_separator();
-                    if ui.menu_item(tr("Git...")).clicked() {
-                        self.git_loaded = false;
-                        self.git_error = None;
-                        self.git_status = None;
-                        ui.open_dialog("git");
                     }
                 });
+                ui.menu_separator();
+                if ui.menu_item(tr("New request")).clicked() {
+                    self.begin_new_item(false);
+                    ui.open_dialog("new-item");
+                }
+                if ui.menu_item(tr("New folder")).clicked() {
+                    self.begin_new_item(true);
+                    ui.open_dialog("new-item");
+                }
+                ui.menu_separator();
+                if ui.menu_item(tr("Collection settings")).clicked() {
+                    self.open_settings(SettingsTarget::Collection);
+                }
+                ui.menu_separator();
+                // Imports and exports live in submenus, so the collection
+                // menu stays a short list instead of sixteen flat rows.
+                let _ = ui.submenu(tr("Import")).children(|ui| {
+                    if ui.menu_item(tr("Import Postman collection...")).clicked() {
+                        ui.show_file_dialog(
+                            "import-postman",
+                            FileDialog::open_file()
+                                .title(tr("Import Postman collection"))
+                                .filter("Postman collection", &["json"]),
+                        );
+                    }
+                    if ui.menu_item(tr("Import OpenAPI document...")).clicked() {
+                        ui.show_file_dialog(
+                            "import-openapi",
+                            FileDialog::open_file()
+                                .title(tr("Import OpenAPI document"))
+                                .filter("OpenAPI document", &["json", "yaml", "yml"]),
+                        );
+                    }
+                    if ui.menu_item(tr("Import OpenAPI from URL...")).clicked() {
+                        self.import_url.clear();
+                        ui.open_dialog("import-openapi-url");
+                    }
+                    if ui.menu_item(tr("Import Insomnia collection...")).clicked() {
+                        ui.show_file_dialog(
+                            "import-insomnia",
+                            FileDialog::open_file()
+                                .title(tr("Import Insomnia collection"))
+                                .filter("Insomnia collection", &["json", "yaml", "yml"]),
+                        );
+                    }
+                    if ui.menu_item(tr("Import Postman environment...")).clicked() {
+                        ui.show_file_dialog(
+                            "import-postman-env",
+                            FileDialog::open_file()
+                                .title(tr("Import Postman environment"))
+                                .filter("Postman environment", &["json"]),
+                        );
+                    }
+                });
+                let _ = ui.submenu(tr("Export")).children(|ui| {
+                    if ui.menu_item(tr("Export documentation...")).clicked() {
+                        self.export_docs(ui);
+                    }
+                    if ui.menu_item(tr("Export HTML documentation...")).clicked() {
+                        self.export_docs_html(ui);
+                    }
+                    if ui.menu_item(tr("Export Postman collection...")).clicked() {
+                        self.export_postman(ui);
+                    }
+                    if ui.menu_item(tr("Export OpenAPI spec...")).clicked() {
+                        self.export_openapi(ui);
+                    }
+                });
+                ui.menu_separator();
+                if ui.menu_item(tr("Run collection")).clicked() {
+                    let target = self
+                        .collection
+                        .as_ref()
+                        .map(|collection| collection.root.clone());
+                    if let Some(target) = target {
+                        let label = self
+                            .collection
+                            .as_ref()
+                            .map(|collection| collection.name().to_string())
+                            .unwrap_or_else(|| "Collection".to_string());
+                        self.open_run_config(ui, target, label);
+                    }
+                }
+                if ui.menu_item(tr("History")).clicked() {
+                    ui.open_dialog("history");
+                }
+                if ui.menu_item(tr("Environments")).clicked() {
+                    self.begin_env_edit();
+                }
+                ui.menu_separator();
+                if ui.menu_item(tr("Git...")).clicked() {
+                    self.git_loaded = false;
+                    self.git_error = None;
+                    self.git_status = None;
+                    ui.open_dialog("git");
+                }
             });
+        });
     }
 
     /// The variables sidebar, runner and git buttons, on the right of the
@@ -481,25 +528,16 @@ impl BrunoApp {
                             .muted()
                             .font_bold();
                         if recent.is_empty() {
-                            ui.text(tr("No collections opened yet."))
-                                .muted()
-                                .text_sm();
+                            ui.text(tr("No collections opened yet.")).muted().text_sm();
                         }
                         for path in &recent {
                             let label = path
                                 .file_name()
                                 .and_then(|name| name.to_str())
                                 .unwrap_or("Collection");
-                            let entry = truncate_chars(
-                                &format!("{label}    {}", path.display()),
-                                64,
-                            );
-                            if ui
-                                .button(entry)
-                                .outline()
-                                .w_fill()
-                                .clicked()
-                            {
+                            let entry =
+                                truncate_chars(&format!("{label}    {}", path.display()), 64);
+                            if ui.button(entry).outline().w_fill().clicked() {
                                 self.open_collection_path(path);
                             }
                         }
@@ -511,7 +549,6 @@ impl BrunoApp {
                     });
             });
     }
-
 }
 
 impl BrunoApp {
@@ -527,9 +564,11 @@ impl BrunoApp {
                     .size(36)
                     .text_color(t.muted_foreground);
                 ui.text(tr("No request open")).muted();
-                ui.text(tr("Select a request from the sidebar, or create one with the + button."))
-                    .text_sm()
-                    .muted();
+                ui.text(tr(
+                    "Select a request from the sidebar, or create one with the + button.",
+                ))
+                .text_sm()
+                .muted();
             });
     }
 
@@ -641,6 +680,4 @@ impl BrunoApp {
         self.settings.zoom = Settings::clamp_zoom(zoom);
         let _ = self.settings.save();
     }
-
 }
-

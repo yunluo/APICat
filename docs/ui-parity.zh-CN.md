@@ -8,7 +8,7 @@
 
 | | 官方 | APICat |
 |---|---|---|
-| 顶层模型 | **工作区优先**：My Workspace → Overview / Environments 工作区标签，集合挂在工作区下 | **集合优先**：直接打开集合文件夹，无工作区概念 |
+| 顶层模型 | **工作区优先**：My Workspace → Overview / Environments 工作区标签，集合挂在工作区下 | **集合优先**：一次激活一个集合；标题栏集合菜单可打开/新建并切换最近集合，尚无工作区分组 |
 | 侧栏分区 | Collections 树 + **API Specs** + **Mock Servers**，底部 设置/帮助/通知/Ultimate 图标 | 集合 新建/打开/导入 + 搜索 + 请求树 + 底部环境选择器 |
 | 状态栏 | 全局 Search、Cookies、Dev Tools、版本 | 消息、环境、请求数、布局切换、版本 |
 | 空状态 | 居中图标 + 主行动按钮（Create Environment / Import Environment 等） | 纯文字提示 |
@@ -29,7 +29,7 @@
 | 10 | 分享/迁移 | ShareCollection、MigrateCollectionToYml | 无 | 导出/分享 | 低 |
 | 11 | 安全设置 | SecuritySettings（集合级） | 无 | 安全设置页 | 低 |
 | 12 | Git 面板 | Git 组件（内嵌 Git 视图） | ✅ 已实现：变更文件、逐文件暂存/撤销/丢弃（丢弃需确认）、增删行着色 diff、fetch/pull/push、冲突提示、忙碌提示；按需求不做分支管理 | 已解决（冲突仅提示，手工解决） | 中 |
-| 13 | 工作区 | WorkspaceHome/Sidebar/ManageWorkspace | 无 | 工作区模型（涉及存储结构） | P9/大 |
+| 13 | 工作区 | WorkspaceHome/Sidebar/ManageWorkspace | 🟡 最近集合切换已实现；无工作区分组/重命名/删除 | 工作区模型与存储管理 | 低/中 |
 | 14 | API Specs | ApiSpecPanel/Tab（OpenAPI 管理） | 无 | P9/大 |
 | 15 | Mock Servers | MockServer 组件 | 无 | P9/大 |
 | 16 | AI 请求 | AiChatSidebar/AIAssist | 无 | P9/大（需 API key） |
@@ -44,7 +44,6 @@
 
 ## 建议排期（下一批起）
 
-1. 多集合/本地工作区（R7）
-2. 编辑器补全（CodeMirror 级别）
-3. 冲突自动解决与 Git 凭据管理
-4. 长期：Mock Server、AI、OpenAPI 同步、App 预览、Devtools
+1. 编辑器补全（CodeMirror 级别）
+2. 冲突自动解决与 Git 凭据管理
+3. 长期：工作区分组管理、Mock Server、AI、OpenAPI 同步、App 预览、Devtools

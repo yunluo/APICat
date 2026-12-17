@@ -8,7 +8,7 @@ Method: ran the official executable (`D:\GreenSoftware\bruno\Bruno.exe`, Electro
 
 | | Official | APICat |
 |---|---|---|
-| Top-level model | **workspace first**: My Workspace → Overview / Environments workspace tabs, collections hang under workspaces | **collection first**: open a collection folder directly, no workspace concept |
+| Top-level model | **workspace first**: My Workspace → Overview / Environments workspace tabs, collections hang under workspaces | **collection first**: one active collection at a time; the title-bar collection menu opens/creates and switches recent collections, without workspace grouping |
 | Sidebar sections | Collections tree + **API Specs** + **Mock Servers**, settings/help/notifications/Ultimate icons at the bottom | collection new/open/import + search + request tree + environment picker at the bottom |
 | Status bar | global Search, Cookies, Dev Tools, version | message, environment, request count, layout toggle, version |
 | Empty state | centered icon + primary action buttons (Create Environment / Import Environment etc.) | plain text hint |
@@ -29,7 +29,7 @@ Method: ran the official executable (`D:\GreenSoftware\bruno\Bruno.exe`, Electro
 | 10 | Share / migrate | ShareCollection, MigrateCollectionToYml | none | export/share | low |
 | 11 | Security settings | SecuritySettings (collection-level) | none | security settings page | low |
 | 12 | Git panel | Git component (embedded Git view) | ✅ implemented: changed files, per-file stage/unstage/discard (discard asks confirmation), coloured diff, fetch/pull/push, conflict warning, busy note; branch management intentionally excluded | resolved (conflict resolution is manual) | medium |
-| 13 | Workspace | WorkspaceHome/Sidebar/ManageWorkspace | none | workspace model (involves storage structure) | P9/large |
+| 13 | Workspace | WorkspaceHome/Sidebar/ManageWorkspace | 🟡 recent collection switching implemented; no workspace grouping/rename/delete | workspace grouping and storage management | low/medium |
 | 14 | API Specs | ApiSpecPanel/Tab (OpenAPI management) | none | P9/large |
 | 15 | Mock Servers | MockServer component | none | P9/large |
 | 16 | AI requests | AiChatSidebar/AIAssist | none | P9/large (needs an API key) |
@@ -44,7 +44,6 @@ Method: ran the official executable (`D:\GreenSoftware\bruno\Bruno.exe`, Electro
 
 ## Suggested schedule (next batches)
 
-1. Multi-collection/local workspace (R7)
-2. Editor completion (CodeMirror-level)
-3. Conflict auto-resolution and Git credential management
-4. Long term: Mock Server, AI, OpenAPI sync, App preview, Devtools
+1. Editor completion (CodeMirror-level)
+2. Conflict auto-resolution and Git credential management
+3. Long term: workspace grouping, Mock Server, AI, OpenAPI sync, App preview, Devtools
