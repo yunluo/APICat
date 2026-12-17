@@ -1,49 +1,50 @@
-# 界面一致性对照（官方 v4.4.0 vs APICat）
+# UI parity check (official v4.4.0 vs APICat)
 
-对照方式：并排启动官方可执行版（`D:\GreenSoftware\bruno\Bruno.exe`，Electron）与 `dist\APICat.exe`（打开 `examples/demo-collection`），PrintWindow 截图比对；组件清单取自官方源码 `packages/bruno-app/src/components`。截图存于 `%TEMP%\opencode\ui-compare\`。
+**English** | [简体中文](ui-parity.zh-CN.md)
 
-## 总体架构差异（最大差距）
+Method: ran the official executable (`D:\GreenSoftware\bruno\Bruno.exe`, Electron) and `dist\APICat.exe` (open `examples/demo-collection`) side by side and compared PrintWindow screenshots; the component list comes from official `packages/bruno-app/src/components`. Screenshots live in `%TEMP%\opencode\ui-compare\`.
 
-| | 官方 | APICat |
+## Overall architecture differences (the biggest gap)
+
+| | Official | APICat |
 |---|---|---|
-| 顶层模型 | **工作区优先**：My Workspace → Overview / Environments 工作区标签，集合挂在工作区下 | **集合优先**：直接打开集合文件夹，无工作区概念 |
-| 侧栏分区 | Collections 树 + **API Specs** + **Mock Servers**，底部 设置/帮助/通知/Ultimate 图标 | 集合 新建/打开/导入 + 搜索 + 请求树 + 底部环境选择器 |
-| 状态栏 | 全局 Search、Cookies、Dev Tools、版本 | 消息、环境、请求数、布局切换、版本 |
-| 空状态 | 居中图标 + 主行动按钮（Create Environment / Import Environment 等） | 纯文字提示 |
+| Top-level model | **workspace first**: My Workspace → Overview / Environments workspace tabs, collections hang under workspaces | **collection first**: open a collection folder directly, no workspace concept |
+| Sidebar sections | Collections tree + **API Specs** + **Mock Servers**, settings/help/notifications/Ultimate icons at the bottom | collection new/open/import + search + request tree + environment picker at the bottom |
+| Status bar | global Search, Cookies, Dev Tools, version | message, environment, request count, layout toggle, version |
+| Empty state | centered icon + primary action buttons (Create Environment / Import Environment etc.) | plain text hint |
 
-## 逐页面差距清单
+## Page-by-page gap list
 
-| # | 页面/区域 | 官方 | APICat | 差距 | 优先级 |
+| # | Page / area | Official | APICat | Gap | Priority |
 |---|---|---|---|---|---|
-| 1 | 请求标签条 | 标签适配宽度，无截断 | ✅ 已修复：标签条装入横向滚动容器（`scrollable_tabs`），窄窗口可滚动查看，请求/响应/集合设置标签均适用 | 已解决 | 高 |
-| 2 | 全局搜索 | GlobalSearchModal：跨集合搜内容（URL/头/体） | ✅ 已实现：`Ctrl+Shift+F` / 侧栏搜索按钮打开弹窗，跨请求搜名称/URL/查询参数/头/体/变量/文档，点击结果打开请求 | 已解决（集合名/路径匹配未做） | 高 |
-| 3 | 集合 Overview | 集合信息（Location/Version/请求数/环境数）+ Docs 并排 | ✅ 已实现核心：设置对话框 Overview 页签显示名称、位置（可复制路径）、请求/文件夹/环境统计；文档在独立 Docs 页签 | 基本对齐（无 Version 行、Docs 不并排） | 中 |
-| 4 | 环境管理 | 工作区 Environments 标签：创建/导入/.env 文件区 | ✅ 已实现核心：环境对话框支持新建/重命名/删除 + 变量编辑 | 基本对齐（无 .env 文件区、导入） | 中 |
-| 5 | 响应示例 | ResponseExample（2.0， examples 段） | 无（.bru 解析时丢弃 examples） | 响应示例查看/编辑 | 中 |
-| 6 | 响应体呈现 | CodeMirror 高亮 + 折行控制 + 预览 | ✅ 已实现核心：JSON/XML/HTML 语法高亮（可开关）+ 图片响应内嵌预览（PNG/JPEG/WebP）；无 HTML 渲染（无 webview） | 基本对齐 | 中 |
-| 7 | 表格批量编辑 | BulkEditor（粘贴多行/Excel） | 逐行 KV 编辑器 | 批量粘贴编辑 | 中 |
-| 8 | Cookies 入口 | 状态栏 Cookies 弹窗（全局） | 集合设置→网络里查看/清除 | 状态栏快捷入口（功能已有） | 低 |
-| 9 | 变量提示 | SetAsVariable 菜单、VariableScopeIcon | 无 | 右键设为变量 | 低 |
-| 10 | 分享/迁移 | ShareCollection、MigrateCollectionToYml | 无 | 导出/分享 | 低 |
-| 11 | 安全设置 | SecuritySettings（集合级） | 无 | 安全设置页 | 低 |
-| 12 | Git 面板 | Git 组件（内嵌 Git 视图） | 无（git 命令集成在菜单） | Git 状态/提交面板 | 中 |
-| 13 | 工作区 | WorkspaceHome/Sidebar/ManageWorkspace | 无 | 工作区模型（涉及存储结构） | P9/大 |
-| 14 | API Specs | ApiSpecPanel/Tab（OpenAPI 管理） | 无 | P9/大 |
-| 15 | Mock Servers | MockServer 组件 | 无 | P9/大 |
-| 16 | AI 请求 | AiChatSidebar/AIAssist | 无 | P9/大（需 API key） |
-| 17 | App 预览标签 | AppWebviewPane（webview 渲染) | 「应用」标签占位 | P9/大 |
-| 18 | 编辑器 | CodeMirror：高亮/补全/折叠/查找 | 多行文本框 | 已知核心差距，分批补 |
+| 1 | Request tab strip | tabs fit the width, no truncation | ✅ fixed: the strip sits in a horizontal scroll container (`scrollable_tabs`), narrow windows scroll; applies to request/response/collection settings tabs | resolved | high |
+| 2 | Global search | GlobalSearchModal: search request content across collections (URL/headers/body) | ✅ implemented: `Ctrl+K` / sidebar search button opens the modal; searches name/URL/query/headers/body/vars/docs; click opens the request | resolved (no collection-name/path matching) | high |
+| 3 | Collection Overview | collection info (Location/Version/request count/environment count) + Docs side by side | ✅ core implemented: settings Overview shows name, location (copyable path), request/folder/environment counts; docs live in their own Docs tab | mostly aligned (no Version row, Docs not side by side) | medium |
+| 4 | Environment management | workspace Environments tab: create/import/.env files block | ✅ core implemented: environments dialog supports new/rename/delete + variable/secret editing; the `.env` files block lists and creates `.env*` files in the collection root | mostly aligned (no environment import) | medium |
+| 5 | Response examples | ResponseExample (2.0, examples section) | ✅ implemented: the response bookmark saves the request/response pair (`.bru` `example {}` block / YAML `examples:` array); the Examples tab lists them with Try and Delete | mostly aligned (no example editing tab or sidebar sub-row) | medium |
+| 6 | Response body presentation | CodeMirror highlighting + wrap control + preview | ✅ core implemented: JSON/XML/HTML/JavaScript highlighting + format switch (8 formats incl. YAML/Raw/Hex/Base64) + JSON/XML/YAML folding; source-only view per request (rendered preview removed) | mostly aligned (no HTML rendering/preview) | medium |
+| 7 | Table bulk editing | BulkEditor (paste multiline/Excel) | ✅ implemented: Params/Headers plain-text Bulk Edit (one `name:value` per line, `//` disables a row) | resolved | medium |
+| 8 | Cookies entry | status bar Cookies modal (global) | collection settings → Network view/clear; no status bar shortcut | status bar shortcut (feature exists) | low |
+| 9 | Variable hints | SetAsVariable menu, VariableScopeIcon | ✅ implemented: Params/Headers row `{{}}` button sets a variable (scope dropdown / optional secret / auto `{{name}}` replacement); variables sidebar "Used in request" one-click set as variable | resolved (whole-cell value, no caret-selection menu) | low |
+| 10 | Share / migrate | ShareCollection, MigrateCollectionToYml | none | export/share | low |
+| 11 | Security settings | SecuritySettings (collection-level) | none | security settings page | low |
+| 12 | Git panel | Git component (embedded Git view) | ✅ implemented: changed files, per-file stage/unstage/discard (discard asks confirmation), coloured diff, fetch/pull/push, conflict warning, busy note; branch management intentionally excluded | resolved (conflict resolution is manual) | medium |
+| 13 | Workspace | WorkspaceHome/Sidebar/ManageWorkspace | none | workspace model (involves storage structure) | P9/large |
+| 14 | API Specs | ApiSpecPanel/Tab (OpenAPI management) | none | P9/large |
+| 15 | Mock Servers | MockServer component | none | P9/large |
+| 16 | AI requests | AiChatSidebar/AIAssist | none | P9/large (needs an API key) |
+| 17 | App preview tab | AppWebviewPane (webview rendering) | "App" tab placeholder | P9/large |
+| 18 | Editor | CodeMirror: highlight/completion/folding/find | ✅ core implemented: self-drawn code editor (highlight, line numbers, soft wrap, caret/selection/click alignment, `Ctrl+F` floating find bar, undo/redo, double-click word / triple-click line selection) | roughly aligned (no completion, no editing-side folding) | medium |
 
-## APICat 已有而官方没有/不同的点
+## What APICat has that official does not / differs
 
-- 响应区 **Events**（SSE 流）标签：官方在独立面板，我们收进响应区，功能对应。
-- 主题系统（JSON 主题文件、VS Code 配色导入）、三语界面：官方为英文 + 少量 i18n。
-- 取消发送/取消 Runner 批次：官方 Runner 有停止，单请求取消入口不同。
+- Response pane **Events** (SSE stream) tab: official uses a separate panel; ours keeps it inside the response pane, feature-equivalent.
+- Theme system (JSON theme files, VS Code theme import) and three-language UI: official is English with a little i18n.
+- Runner batch cancel: the runner has a Cancel button; the single-request cancel button was removed by request.
 
-## 建议排期（下一批起）
+## Suggested schedule (next batches)
 
-1. **请求标签条溢出修复**（高，纯 UI）
-2. **全局搜索弹窗**（高，跨请求搜内容）
-3. 集合 Overview 页 + 环境管理页（中）
-4. 响应高亮/预览、BulkEditor（中）
-5. 工作区/API Specs/Mock Servers/AI（P9，需先定存储模型）
+1. Multi-collection/local workspace (R7)
+2. Editor completion (CodeMirror-level)
+3. Conflict auto-resolution and Git credential management
+4. Long term: Mock Server, AI, OpenAPI sync, App preview, Devtools

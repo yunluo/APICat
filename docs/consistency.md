@@ -1,80 +1,83 @@
-# 与官方 Bruno 的一致性核对（2.0.0）
+# Consistency check against official Bruno (2.0.0)
 
-对照基准：`packages/bruno-lang` v2 语法测试样例（`fixtures/request.bru`、`settings-all-options.bru`、`custom-method.bru`、`fixtures/collection.bru`）。
-核对方式：`crates/bruno-core/tests/consistency_official.rs` 直接解析官方样例文件并逐字段断言（路径可用环境变量 `OFFICIAL_BRUNO_HOME` 指向任意官方仓库检出）。
+**English** | [简体中文](consistency.zh-CN.md)
 
-## 核对后已对齐
+Baseline: `packages/bruno-lang` v2 syntax fixtures (`fixtures/request.bru`, `settings-all-options.bru`, `custom-method.bru`, `fixtures/collection.bru`).
+Method: `crates/bruno-core/tests/consistency_official.rs` parses the official fixture files directly and asserts field by field (`OFFICIAL_BRUNO_HOME` can point at any official checkout).
 
-| 项 | 结果 |
+## Aligned after checking
+
+| Item | Result |
 |---|---|
-| meta（name/type/seq/tags） | ✅ |
-| 方法段选择器 + `auth:`/`body:` 子键 | ✅ |
-| query/path/header 表（含 `~` 禁用、引号键、冒号键、`{braces}` 键） | ✅ |
-| **多 auth 段共存**（basic/bearer/digest/wsse/awsv4/oauth2 + `auth { mode }` 选择器） | ✅ 已修复：未激活段保留在 `extra_auth`，写回不再丢失 |
-| `body:file` 的 `@file(path) @contentType(...)` 注解 | ✅（value 内注解；multipart 行尾的 `@contentType(...)` 读成该行的 content-type，写回时补上；`@file(a\|b)` 多文件、多行值 `''' ... ''' @contentType(...)` 均支持；相对路径按集合根解析） |
-| `vars:pre-request / post-response`（`~` 禁用、`@` 本地） | ✅ |
-| `assert` 段 | ✅ |
-| `script / tests / docs` 文本块与三引号多行 | ✅ |
-| `settings` 段：`timeout`、`followRedirects`、`verifyTls`、`encodeUrl`、**`maxRedirects`** | ✅ 已补 `maxRedirects`（并应用于 reqwest 重定向策略）；`timeout: 0` 按官方语义保留为“不超时” |
-| **`@description("...")` 行注解** | ✅ 已修复：不再被误解析为变量；query/headers/vars/assert 各行写回时都会带出 |
-| 自定义方法（`http { method: FETCH }`） | ✅ |
-| 集合级 `collection.bru`（headers/auth 选择器/vars/scripts） | ✅ |
-| 写回（round-trip）后再次解析字段一致 | ✅ |
+| meta (name/type/seq/tags) | ✅ |
+| method section selectors + `auth:` / `body:` sub-keys | ✅ |
+| query/path/header tables (`~` disabled, quoted keys, colon keys, `{braces}` keys) | ✅ |
+| **multiple auth sections** (basic/bearer/digest/wsse/awsv4/oauth2 + `auth { mode }` selector) | ✅ fixed: inactive sections stay in `extra_auth` and survive writing |
+| `body:file` `@file(path) @contentType(...)` annotations | ✅ (annotations in the value; a trailing `@contentType(...)` on a multipart row is read as that row's content type and written back; multi-file `@file(a\|b)` and multiline `''' ... ''' @contentType(...)` values work; relative paths resolve against the collection root) |
+| `vars:pre-request / post-response` (`~` disabled, `@` local) | ✅ |
+| `assert` section | ✅ |
+| `script / tests / docs` text blocks and triple-quote multiline | ✅ |
+| `settings`: `timeout`, `followRedirects`, `verifyTls`, `encodeUrl`, `maxRedirects` | ✅ `maxRedirects` is parsed and applied to the reqwest redirect policy; `timeout: 0` keeps "no timeout" as in the official semantics |
+| `@description("...")` row annotation | ✅ fixed: no longer parsed as a variable; written back on query/header/var/assert rows |
+| custom methods (`http { method: FETCH }`) | ✅ |
+| collection-level `collection.bru` (headers / auth selector / vars / scripts) | ✅ |
+| `example {}` blocks (new in 2.0) | ✅ request/response, status, headers and body parsed and written back |
+| round-trip (write then parse again) | ✅ |
 
-## 已知的剩余差异
+## Known remaining differences
 
-- **v1 旧格式**（`body(type=json)` 平铺语法）：不支持，官方 2.0 亦以 v2 为主。
-- **多个 auth 段的激活规则**：无 `auth:` 选择器时我们激活第一个块（上游行为待进一步确认）。
-- 响应示例（`example { }` 块，2.0 新增）：已按官方格式解析与写回（请求/响应、状态、头、体），不再丢弃。
+- **v1 old format** (`body(type=json)` flat syntax): not supported; official 2.0 also treats v2 as primary.
+- **Activation rule for multiple auth sections**: without an `auth:` selector we activate the first block (upstream behaviour still to be confirmed).
+- **`maxRedirects` round-trip in `.bru` files**: the setting is parsed and applied, but the `.bru` writer does not emit it yet (YAML collections do write it back).
 
-## 功能批次核对记录
+## Feature batch records
 
-### GraphQL Schema 内省（2026-12-09）
+### GraphQL schema introspection (2026-12-09, removed in 0.1.31)
 
-对照官方源码：`bruno-electron/src/ipc/network/prepare-gql-introspection-request.js`、`RequestPane/GraphQLRequestPane`、`GraphQLSchemaActions`。
+> GraphQL support was removed by request in 0.1.31; this table is kept as history only.
 
-| 项 | 官方 | 我们 | 结果 |
+Reference: official `bruno-electron/src/ipc/network/prepare-gql-introspection-request.js`, `RequestPane/GraphQLRequestPane`, `GraphQLSchemaActions`.
+
+| Item | Official | Ours | Result |
 |---|---|---|---|
-| 内省请求 | POST + `Content-Type: application/json`，body 只有 `{ query }` | 同（曾多送 operationName/variables，已修正） | ✅ 已对齐 |
-| Accept 头 | `Accept: application/json` | 同（已补） | ✅ 已对齐 |
-| 认证头 | `setAuthHeaders` 重放认证 | 复用已发送请求的头（内含认证结果，Digest/NTLM 已协商完成） | ✅ 等价 |
-| 端点 | 变量插值后的 endpoint | `run.url`（插值后） | ✅ 等价 |
-| 内省查询 | `getIntrospectionQuery()`（graphql.js 完整版） | 标准精简版（不含废弃字段细节） | 🟡 功能等价 |
-| UI | Docs 面板 + QueryBuilder（CodeMirror，可点击字段插入查询） | 响应区 **Schema** 标签页：Query/Mutation/Subscription 分节 + 类型列表 + 过滤搜索 | 🟡 功能对应（无编辑器增强） |
-| Schema 加载时机 | 发送后自动 | 发送成功后自动 | ✅ 一致 |
+| introspection request | POST + `Content-Type: application/json`, body only `{ query }` | same (previously also sent operationName/variables, fixed) | ✅ aligned |
+| Accept header | `Accept: application/json` | same | ✅ aligned |
+| auth headers | `setAuthHeaders` replays auth | reuses the sent request's headers (already contains auth; Digest/NTLM negotiated) | ✅ equivalent |
+| endpoint | interpolated endpoint | `run.url` (interpolated) | ✅ equivalent |
+| introspection query | `getIntrospectionQuery()` (full graphql.js) | trimmed standard version (no deprecated detail fields) | 🟡 functionally equivalent |
+| UI | Docs pane + QueryBuilder (CodeMirror, clickable fields insert queries) | Response **Schema** tab: Query/Mutation/Subscription sections + type list + filter | 🟡 functionally corresponding (no editor enhancements) |
+| schema load timing | automatic after send | automatic after a successful send | ✅ same |
 
-差异已记入 `feature-parity.md` 的 GraphQL 行。
+### Global search (2026-12-09)
 
-### 全局搜索（2026-12-09）
+Reference: official `GlobalSearchModal/index.js`, `searchUtils.js`, `constants.js`.
 
-对照官方源码：`GlobalSearchModal/index.js`、`searchUtils.js`、`constants.js`。
-
-| 项 | 官方 | 我们 | 结果 |
+| Item | Official | Ours | Result |
 |---|---|---|---|
-| 多词查询 | 每个词都需命中同一字段（AND） | 同（逐字段 AND） | ✅ 一致 |
-| 搜索字段 | 名称、URL、集合名、路径 | 名称、URL、查询参数、请求头、请求体、GraphQL 变量、文档 | 🟡 方向不同：我们字段更全，官方含集合名/路径匹配 |
-| 大小写 | 不敏感 | 不敏感 | ✅ 一致 |
-| UI | 弹窗：输入框 + 结果列表 + 点击打开请求 | 同（方法徽标 + 字段标签 + 匹配行片段） | ✅ 对应 |
-| 入口 | 快捷键 + 图标 | `Ctrl+Shift+F` + 侧栏搜索按钮 | ✅ 对应 |
+| multi-term query | every term must hit the same request (AND) | same (per-field AND) | ✅ aligned |
+| searched fields | name, URL, collection name, path | name, URL, query params, headers, body, vars, docs | 🟡 different emphasis: ours covers more fields; official also matches collection name/path |
+| case sensitivity | insensitive | insensitive | ✅ aligned |
+| UI | modal: input + result list + click to open | same (method badge + field label + matching line snippet) | ✅ corresponding |
+| entry point | shortcut + icon | `Ctrl+K` (rebindable) + sidebar search button | ✅ corresponding |
 
-### 环境管理（2026-12-09）
+### Environment management (2026-12-09)
 
-对照官方源码：`WorkspaceHome` 的 Environments 标签、`Environments` 组件、`EnvironmentVariablesTable`。
+Reference: official `WorkspaceHome` Environments tab, `Environments` component, `EnvironmentVariablesTable`.
 
-| 项 | 官方 | 我们 | 结果 |
+| Item | Official | Ours | Result |
 |---|---|---|---|
-| 创建/重命名/删除 | 工作区 Environments 页 | 环境对话框：新建（名称输入）+ 重命名 + 删除 | ✅ 功能对齐（位置不同：官方在工作区页，我们在环境对话框） |
-| 变量编辑 | EnvironmentVariablesTable | 对话框内 KV 编辑器（已有） | ✅ 功能对齐 |
-| .env 文件区 | .ENV FILES 列表 | 无 | ❌ 记入 ui-parity |
+| create/rename/delete | workspace Environments page | environments dialog: new (name input) + rename + delete | ✅ aligned in function (different location) |
+| variable editing | EnvironmentVariablesTable | KV editor in the dialog (existing) | ✅ aligned in function |
+| `.env` files block | `.ENV FILES` list | environment editor footer lists `.env*` files in the collection root and can create `.env`; files load into `{{process.env.NAME}}` and scripts' `process.env` | ✅ implemented (editing the file content is done in an external editor) |
 
-### 响应高亮与图片预览（2026-12-09）
+### Response highlighting and formats (2026-12-09)
 
-对照官方：ResponsePane 的 CodeMirror 高亮与 Raw/Preview 切换。
+Reference: official ResponsePane's CodeMirror highlighting and Raw/Preview switch.
 
-| 项 | 官方 | 我们 | 结果 |
+| Item | Official | Ours | Result |
 |---|---|---|---|
-| 语法高亮 | CodeMirror 模式（JSON/XML/HTML 全量） | 自研轻量分词器（JSON + Markup），主题色适配 | 🟡 功能对应，规则较简 |
-| 开关 | Raw/Preview 切换 | 「语法高亮」复选框 | ✅ 对应 |
-| 图片预览 | ResponsePane 支持 image | PNG/JPEG/WebP 内嵌显示（cpui Bitmap 解码） | ✅ 对应 |
-| HTML 渲染 | 预览用 iframe | 无 webview，不支持 | ❌ 记入 ui-parity |
-| 行过滤 | 无此功能 | 保留（高亮开启且有过滤时回退纯文本） | ➕ 我们额外 |
+| syntax highlighting | CodeMirror modes (full JSON/XML/HTML) | self-written lightweight tokenizer (JSON, markup, JavaScript) with theme colours | 🟡 functionally corresponding, simpler rules |
+| switch | Raw/Preview toggle | format picker (JSON/XML/HTML/JavaScript/YAML/Raw/Hex/Base64) | ✅ corresponding (source view only) |
+| image preview | ResponsePane renders images | removed by request: image/audio/video/pdf/zip/octet-stream default to the Base64 source view | ❌ by request |
+| HTML rendering | iframe preview | no webview, unsupported | ❌ |
+| line filter | not in official | kept (matches per line) | ➕ our extra |
