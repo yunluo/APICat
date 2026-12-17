@@ -82,7 +82,7 @@ impl BrunoApp {
                     // its icon, so the title bar, the window, the taskbar and
                     // Explorer all show one cat.
                     let size = t.font_size + 2.0;
-                    ui.image(&self.logo).size(size, size);
+                    ui.image(&self.logo).w(size * 1.125).h(size);
                     ui.text("APICAT")
                         .text_sm()
                         .font_bold()
@@ -447,7 +447,7 @@ impl BrunoApp {
                     .rounded(t.radius_lg)
                     .children(|ui| {
                         ui.row().gap(10).items_center().children(|ui| {
-                            ui.image(&self.logo).w(56).h(56);
+                            ui.image(&self.logo).w(63).h(56);
                             ui.title("APICat");
                         });
                         ui.text(tr(

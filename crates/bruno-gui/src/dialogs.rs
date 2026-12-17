@@ -1042,7 +1042,7 @@ impl BrunoApp {
     pub(crate) fn prefs_about(&mut self, ui: &mut Ui<'_>) {
         let t = ui.theme();
         ui.row().gap(14).items_center().children(|ui| {
-            ui.image(&self.logo).w(56.0).h(56.0);
+            ui.image(&self.logo).w(63.0).h(56.0);
             ui.column().gap(2).children(|ui| {
                 ui.text("APICat").font_bold().text_size(t.font_size + 4.0);
                 ui.text(trf(
