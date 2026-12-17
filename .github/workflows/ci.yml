@@ -29,34 +29,91 @@ jobs:
         run: cargo test --workspace --locked
 
   build:
-    name: Release build (Windows x64)
-    runs-on: windows-latest
+    name: Release build (${{ matrix.name }})
     needs: test
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            artifact: APICat-windows-x64
+            asset: APICat-windows-x64.exe
+          - name: Linux x64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            artifact: APICat-linux-x64
+            asset: APICat-linux-x64.tar.gz
+          - name: macOS arm64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            artifact: APICat-macos-arm64
+            asset: APICat-macos-arm64.tar.gz
+          - name: macOS x64
+            os: macos-latest
+            target: x86_64-apple-darwin
+            artifact: APICat-macos-x64
+            asset: APICat-macos-x64.tar.gz
     steps:
       - uses: actions/checkout@v4
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config libssl-dev libfontconfig1-dev \
+            libx11-dev libxcursor-dev libxi-dev libxrandr-dev \
+            libxkbcommon-dev libwayland-dev
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
       - name: Build release
-        run: cargo build --release -p bruno-gui --locked
-      - name: Stage APICat.exe
+        run: cargo build --release -p bruno-gui --locked --target ${{ matrix.target }}
+      - name: Stage artifact (Windows)
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item target/release/apicat.exe dist/APICat.exe -Force
-      - name: Upload APICat.exe artifact
+          Copy-Item "target/${{ matrix.target }}/release/apicat.exe" "dist/${{ matrix.asset }}" -Force
+      - name: Stage artifact (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp "target/${{ matrix.target }}/release/apicat" dist/apicat
+          chmod +x dist/apicat
+          tar -czf "dist/${{ matrix.asset }}" -C dist apicat
+          rm dist/apicat
+      - name: Upload release artifact
         uses: actions/upload-artifact@v4
         with:
-          name: APICat-windows-x64
-          path: dist/APICat.exe
+          name: ${{ matrix.artifact }}
+          path: dist/${{ matrix.asset }}
           if-no-files-found: error
+
+  release:
+    name: Publish GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
       - name: Publish GitHub release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           name: APICat ${{ github.ref_name }}
           target_commitish: ${{ github.sha }}
-          files: dist/APICat.exe
+          files: dist/*
           generate_release_notes: true
           make_latest: true

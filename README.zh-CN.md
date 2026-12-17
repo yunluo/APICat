@@ -54,7 +54,7 @@ APICat 是一个用 Rust 编写的 API 客户端，兼容 [Bruno](https://www.us
 ## 环境要求
 
 - Rust **1.89+**（CPUI 的最低支持版本；本项目在 Rust 1.100 上构建验证）。
-- Windows 10/11 是唯一的目标平台。
+- Windows 10/11 是主要平台；GitHub Actions 也会构建并发布 Linux x64 与 macOS（arm64 / x64）版本。
 - 示例集合会访问 `https://httpbin.org`。
 
 ## 构建
@@ -81,7 +81,7 @@ Copy-Item target\release\apicat.exe dist\APICat.exe -Force
 cargo run -p bruno-gui -- examples\demo-collection
 ```
 
-GitHub Actions 在推送 `v*` 标签时运行：先测试整个工作区，再编译并创建与标签同名的 GitHub Release，附带 `APICat.exe`。
+GitHub Actions 在推送 `v*` 标签时运行：先测试整个工作区，再按矩阵编译（Windows x64、Linux x64、macOS arm64、macOS x64）并创建与标签同名的 GitHub Release，附带各平台产物（`APICat-windows-x64.exe`，以及 Linux / macOS 的 `.tar.gz` 压缩包）。
 
 ## 桌面应用
 
