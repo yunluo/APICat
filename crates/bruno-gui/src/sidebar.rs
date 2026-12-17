@@ -1158,7 +1158,7 @@ pub(crate) fn render_row(
                         ui.text(label)
                             .text_sm()
                             .font_bold()
-                            .w(34.0)
+                            .w(42.0)
                             .text_color(method_color(&t, &method));
                         ui.text(item.name.clone()).truncate();
                         ui.spacer();

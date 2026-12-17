@@ -228,7 +228,7 @@ pub(crate) fn kv_table_with(
             if flags.checkbox {
                 ui.row().w(28).children(|_| {});
             }
-            ui.row().w(104).px(6).children(|ui| {
+            ui.row().w(104).children(|ui| {
                 ui.text(key_hint).text_sm().font_bold();
             });
             ui.row().w_fill().children(|ui| {
@@ -238,11 +238,11 @@ pub(crate) fn kv_table_with(
                 ui.row().w(28).children(|_| {});
             }
             if flags.content_type {
-                ui.row().w(112).px(6).children(|ui| {
+                ui.row().w(112).children(|ui| {
                     ui.text("Content-Type").text_sm().font_bold();
                 });
             }
-            ui.row().w(112).px(6).children(|ui| {
+            ui.row().w(112).children(|ui| {
                 ui.text(tr("Description")).text_sm().font_bold();
             });
             if flags.delete {
@@ -474,16 +474,16 @@ pub(crate) fn assert_table(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>) {
         .rounded(t.radius_sm)
         .children(|ui| {
             ui.row().w(28).children(|_| {});
-            ui.row().w(162).px(6).children(|ui| {
+            ui.row().w(162).children(|ui| {
                 ui.text(tr("Expr")).text_sm().font_bold();
             });
-            ui.row().w(144).px(6).children(|ui| {
+            ui.row().w(144).children(|ui| {
                 ui.text(tr("Operator")).text_sm().font_bold();
             });
             ui.row().w_fill().children(|ui| {
                 ui.text(tr("Value")).text_sm().font_bold();
             });
-            ui.row().w(142).px(6).children(|ui| {
+            ui.row().w(142).children(|ui| {
                 ui.text(tr("Description")).text_sm().font_bold();
             });
             ui.row().w(36).children(|_| {});
