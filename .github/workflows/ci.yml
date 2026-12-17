@@ -34,6 +34,8 @@ jobs:
     runs-on: windows-latest
     needs: test
     timeout-minutes: 60
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -45,9 +47,27 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item target/release/apicat.exe dist/APICat.exe -Force
-      - name: Upload APICat.exe
+      - name: Upload APICat.exe artifact
         uses: actions/upload-artifact@v4
         with:
           name: APICat-windows-x64
           path: dist/APICat.exe
           if-no-files-found: error
+      - name: Read workspace version
+        id: version
+        shell: pwsh
+        run: |
+          $match = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+          if (-not $match) { throw "version not found in Cargo.toml" }
+          $version = $match.Matches[0].Groups[1].Value
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Publish GitHub release
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.version }}
+          name: APICat v${{ steps.version.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          files: dist/APICat.exe
+          generate_release_notes: true
+          make_latest: true
