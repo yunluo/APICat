@@ -2,9 +2,8 @@ name: CI
 
 on:
   push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+    tags:
+      - 'v*'
   workflow_dispatch:
 
 permissions:
@@ -53,20 +52,12 @@ jobs:
           name: APICat-windows-x64
           path: dist/APICat.exe
           if-no-files-found: error
-      - name: Read workspace version
-        id: version
-        shell: pwsh
-        run: |
-          $match = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
-          if (-not $match) { throw "version not found in Cargo.toml" }
-          $version = $match.Matches[0].Groups[1].Value
-          "version=$version" >> $env:GITHUB_OUTPUT
       - name: Publish GitHub release
-        if: github.event_name != 'pull_request'
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ steps.version.outputs.version }}
-          name: APICat v${{ steps.version.outputs.version }}
+          tag_name: ${{ github.ref_name }}
+          name: APICat ${{ github.ref_name }}
           target_commitish: ${{ github.sha }}
           files: dist/APICat.exe
           generate_release_notes: true
