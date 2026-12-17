@@ -420,10 +420,16 @@ impl BrunoApp {
                     }
                 }
             }
-            if self.git_busy {
-                ui.text(tr("Working...")).text_sm().muted();
-            }
-            ui.row().justify_end().gap(8).children(|ui| {
+            // The busy note shares the Close row: the row keeps the
+            // button's height whether the note shows or not, so the dialog
+            // stays the same height and does not jump as jobs come and go.
+            // Before the first status arrives, the body already says
+            // "Loading repository status...", so the note waits for it.
+            ui.row().w_fill().items_center().gap(8).children(|ui| {
+                if self.git_busy && self.git_status.is_some() {
+                    ui.text(tr("Working...")).text_sm().muted();
+                }
+                ui.spacer();
                 if ui.button(tr("Close")).outline().clicked() {
                     close = true;
                 }
