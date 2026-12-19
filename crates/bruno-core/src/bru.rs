@@ -1148,7 +1148,7 @@ pub fn write_collection_config(config: &CollectionConfig) -> String {
 /// The lines of every top-level `example { }` block, balanced across the
 /// nested `request:`/`response:` blocks. Lines inside a `'''` span are never
 /// counted, so JSON bodies with braces stay intact.
-fn example_blocks(lines: &[&str]) -> Vec<Vec<&str>> {
+fn example_blocks<'a>(lines: &[&'a str]) -> Vec<Vec<&'a str>> {
     let mut blocks = Vec::new();
     let mut i = 0usize;
     while i < lines.len() {
@@ -1238,7 +1238,7 @@ pub fn parse_examples(text: &str) -> Vec<crate::model::RequestExample> {
 }
 
 /// The example reader over lines that were split once for the whole file.
-fn parse_example_lines(lines: &[&str]) -> Vec<crate::model::RequestExample> {
+fn parse_example_lines<'a>(lines: &[&'a str]) -> Vec<crate::model::RequestExample> {
     example_blocks(lines)
         .iter()
         .map(|lines| parse_example(lines))

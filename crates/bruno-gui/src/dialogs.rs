@@ -1610,7 +1610,7 @@ impl BrunoApp {
                 .unwrap_or_default();
             self.global_search_hits = Some((self.global_search_query.clone(), hits));
         }
-        let mut hits = self
+        let hits = self
             .global_search_hits
             .take()
             .map(|(_, hits)| hits)

@@ -412,7 +412,7 @@ fn cut_spans(spans: &[HighlightSpan], cut: usize) -> (Vec<HighlightSpan>, Vec<Hi
 pub(crate) fn foldable_code(
     ui: &mut Ui<'_>,
     code: &str,
-    kind: HighlightKind,
+    _kind: HighlightKind,
     fold_kind: bruno_core::fold::FoldKind,
     key: &'static str,
     folded: &mut FoldedBlocks,

@@ -908,7 +908,7 @@ fn execute_request(
     run.sent_headers = prepared.headers.clone();
     run.sent_body = prepared.body.body_text();
     let http_options = http_options_for(collection, request, options);
-    let response =
+    let mut response =
         match http::send_with_events(&prepared, &http_options, options.on_event.as_deref()) {
             Ok(response) => response,
             Err(error) => {

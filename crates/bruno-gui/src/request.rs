@@ -436,7 +436,7 @@ pub(crate) fn same_after_strip(current: &Request, snapshot: &Request) -> bool {
             && kept
                 .iter()
                 .zip(b.iter())
-                .all(|(field, saved)| field == saved)
+                .all(|(field, saved)| *field == saved)
     }
     current.name == snapshot.name
         && current.seq == snapshot.seq
