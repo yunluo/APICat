@@ -85,12 +85,11 @@ impl BrunoApp {
         self.sending_path = Some(path.clone());
         self.rx = Some(receiver);
         if let Some(editor) = self.editors.get_mut(index) {
-            editor.response = None;
+            // The previous response stays on screen while the request runs,
+            // so the pane keeps its layout instead of jumping around; the
+            // header shows the sending note until the new run lands.
             editor.events.clear();
             editor.events_total = 0;
-            // Folds are kept by line number, which says nothing about the
-            // response that is about to replace this one.
-            editor.folded.clear();
         }
         self.set_status(tr("Sending request..."), false);
         std::thread::spawn(move || {
@@ -182,6 +181,9 @@ impl BrunoApp {
                 let run = Arc::new(run);
                 if let Some(editor) = self.editors.iter_mut().find(|editor| editor.path == path) {
                     editor.response = Some(Arc::clone(&run));
+                    // Folds are kept by line number, which says nothing about
+                    // the response that just replaced the old one.
+                    editor.folded.clear();
                     // The sidebar shows the run's runtime variables until the
                     // next send; scripts may also have written the global
                     // environment store.

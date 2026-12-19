@@ -611,9 +611,6 @@ impl BrunoApp {
                 if self.collection.is_some() {
                     self.collection_actions(ui);
                 }
-                if self.sending {
-                    ui.text(tr("Sending...")).text_sm().muted();
-                }
                 if count > 0 {
                     ui.text(format_args!("{count} {}", tr("requests")))
                         .text_sm()

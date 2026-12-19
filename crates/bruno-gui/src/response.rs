@@ -397,6 +397,22 @@ pub(crate) fn response_panel(
                 let tabs = response_tabs(has_events);
                 overflow_tabs(ui, response_tab, &tabs, 5, |_ui| {});
                 response_events(ui, &editor.events, events_total);
+            } else if sending {
+                // While the request runs, a quiet loading note replaces the
+                // empty state: the full paper-plane pane would flash in and
+                // out on every send, sliding the whole layout.
+                ui.column()
+                    .w_fill()
+                    .h_fill()
+                    .items_center()
+                    .justify_center()
+                    .gap(12)
+                    .children(|ui| {
+                        ui.icon(IconName::Loader)
+                            .size(36)
+                            .text_color(t.border_strong);
+                        ui.text(tr("Sending...")).muted();
+                    });
             } else {
                 // Empty state with the paper-plane icon, an explanation and
                 // the shortcut list, centered as one group, as in the
