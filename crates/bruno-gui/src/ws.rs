@@ -870,7 +870,7 @@ fn ws_entry(ui: &mut Ui<'_>, entry: &WsEntry) {
     ui.column().w_fill().gap(2).py(3).children(|ui| {
         ui.row().w_fill().gap(8).items_center().children(|ui| {
             ui.icon(icon).size(12).text_color(color);
-            ui.text(entry.at.clone()).text_sm().mono().muted();
+            ui.text(entry.at.as_str()).text_sm().mono().muted();
             ui.text(entry.kind)
                 .text_sm()
                 .mono()
@@ -879,7 +879,7 @@ fn ws_entry(ui: &mut Ui<'_>, entry: &WsEntry) {
                 .text_sm()
                 .muted();
         });
-        ui.text(entry.text.clone())
+        ui.text(entry.text.as_str())
             .mono()
             .text_sm()
             .text_color(t.foreground);

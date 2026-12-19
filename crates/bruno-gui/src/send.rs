@@ -177,8 +177,11 @@ impl BrunoApp {
                     let excess = run.events.len() - MAX_EVENTS;
                     run.events.drain(..excess);
                 }
+                // Share the finished run through an Arc instead of deep-copying
+                // it: the response pane only reads it.
+                let run = Arc::new(run);
                 if let Some(editor) = self.editors.iter_mut().find(|editor| editor.path == path) {
-                    editor.response = Some(run.clone());
+                    editor.response = Some(Arc::clone(&run));
                     // The sidebar shows the run's runtime variables until the
                     // next send; scripts may also have written the global
                     // environment store.

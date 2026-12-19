@@ -31,13 +31,65 @@ pub(crate) struct FindState {
     /// Which editor the bar edits: its `key` in `code_editor`.
     pub key: &'static str,
     pub query: String,
-    /// Every occurrence in the text, in order, refreshed every frame.
+    /// Every occurrence in the text, in order. Recomputed only when the query
+    /// or the text changed, not on every frame.
     pub matches: Vec<FindMatch>,
+    /// The query `matches` was computed for.
+    pub cached_query: String,
+    /// The text length `matches` was computed for.
+    pub cached_len: usize,
+    /// Set when the text changed so the next frame rescans it.
+    pub dirty: bool,
     /// Where the navigation is, an index into `matches`.
     pub current: usize,
     /// Set by the navigation buttons; the editor scrolls to the current match
     /// once it has painted.
     pub jump: bool,
+}
+
+/// The per-document computations of one code area: the lines, the highlight
+/// spans, the wrapped layout and the indentation step. They are rebuilt only
+/// when the text, the width or the highlight kind changes, not on every frame.
+#[derive(Default)]
+struct LayoutCache {
+    text: String,
+    max_cols: usize,
+    kind: Option<HighlightKind>,
+    lines: Vec<String>,
+    spans: Vec<Vec<HighlightSpan>>,
+    layout: Vec<Row>,
+    guide_step: usize,
+    line_starts: Vec<usize>,
+}
+
+impl LayoutCache {
+    /// Rebuilds the cached lines, spans and layout when the text, the width
+    /// or the highlight kind changed. Returns whether the text itself changed.
+    fn ensure(&mut self, text: &str, max_cols: usize, kind: HighlightKind, tab: usize) -> bool {
+        let text_changed = self.text != text;
+        let geometry_changed = self.kind != Some(kind) || self.max_cols != max_cols;
+        if !text_changed && !geometry_changed {
+            return false;
+        }
+        if text_changed || self.kind != Some(kind) {
+            self.text.clear();
+            self.text.push_str(text);
+            self.kind = Some(kind);
+            self.lines.clear();
+            self.lines.extend(text.split('\n').map(str::to_string));
+            self.spans = highlighted_lines(kind, text);
+            self.guide_step = indent_step(&self.lines, tab);
+            self.line_starts.clear();
+            let mut at = 0usize;
+            for line in &self.lines {
+                self.line_starts.push(at);
+                at += line.len() + 1;
+            }
+        }
+        self.layout = layout_rows(text, max_cols);
+        self.max_cols = max_cols;
+        text_changed
+    }
 }
 
 /// The editing state of one code area, kept between frames.
@@ -67,6 +119,8 @@ pub(crate) struct EditState {
     undo: Vec<UndoStep>,
     /// The states a redo steps forward to, newest last.
     redo: Vec<UndoStep>,
+    /// The cached layout and highlight of this area's text.
+    cache: LayoutCache,
 }
 
 impl EditState {
@@ -128,16 +182,17 @@ impl EditState {
         self.last_press = None;
     }
 
-    /// Records the state an undo returns to, keeping the history short.
-    fn snapshot(&mut self, text: &str) {
+    /// Records one edit as the range it replaced and the text it inserted, so
+    /// undo stores only the difference instead of a copy of the document.
+    fn snapshot(&mut self, text: &str, range: std::ops::Range<usize>, inserted: &str) {
         self.undo.push(UndoStep {
-            text: text.to_string(),
+            start: range.start,
+            old: text[range].to_string(),
+            new: inserted.to_string(),
             caret: self.caret,
             anchor: self.anchor,
         });
-        if self.undo.len() > UNDO_STEPS {
-            self.undo.remove(0);
-        }
+        trim_undo(&mut self.undo);
         self.redo.clear();
     }
 
@@ -146,12 +201,20 @@ impl EditState {
         let Some(step) = self.undo.pop() else {
             return false;
         };
+        let end = step.start + step.new.len();
+        if end > text.len() {
+            return false;
+        }
+        text.replace_range(step.start..end, &step.old);
+        let (caret, anchor) = (self.caret, self.anchor);
         self.redo.push(UndoStep {
-            text: text.clone(),
-            caret: self.caret,
-            anchor: self.anchor,
+            start: step.start,
+            old: step.new,
+            new: step.old,
+            caret,
+            anchor,
         });
-        *text = step.text;
+        trim_undo(&mut self.redo);
         self.caret = step.caret.min(text.len());
         self.anchor = step.anchor.min(text.len());
         true
@@ -162,12 +225,20 @@ impl EditState {
         let Some(step) = self.redo.pop() else {
             return false;
         };
+        let end = step.start + step.new.len();
+        if end > text.len() {
+            return false;
+        }
+        text.replace_range(step.start..end, &step.old);
+        let (caret, anchor) = (self.caret, self.anchor);
         self.undo.push(UndoStep {
-            text: text.clone(),
-            caret: self.caret,
-            anchor: self.anchor,
+            start: step.start,
+            old: step.new,
+            new: step.old,
+            caret,
+            anchor,
         });
-        *text = step.text;
+        trim_undo(&mut self.undo);
         self.caret = step.caret.min(text.len());
         self.anchor = step.anchor.min(text.len());
         true
@@ -176,6 +247,20 @@ impl EditState {
 
 /// How many undos one editor keeps.
 const UNDO_STEPS: usize = 100;
+/// How many bytes of undo edits one editor keeps at most, so a large document
+/// cannot retain hundreds of megabytes of history.
+const UNDO_BYTES: usize = 16 * 1024 * 1024;
+
+fn trim_undo(steps: &mut Vec<UndoStep>) {
+    while steps.len() > UNDO_STEPS {
+        steps.remove(0);
+    }
+    let mut total: usize = steps.iter().map(|step| step.old.len() + step.new.len()).sum();
+    while total > UNDO_BYTES && !steps.is_empty() {
+        total -= steps[0].old.len() + steps[0].new.len();
+        steps.remove(0);
+    }
+}
 
 /// How fast and how close two presses have to be to count as a double
 /// click, the same window CPUI's own text fields use.
@@ -186,10 +271,12 @@ const DOUBLE_CLICK_DISTANCE: f32 = 4.0;
 /// corner.
 const FIND_BAR_W: f32 = 360.0;
 
-/// One state an undo returns to: the whole text, which keeps the history
-/// simple at the size a request body or a script reaches.
+/// One edit an undo reverts: the byte range it started at, the text it
+/// removed, the text it inserted, and the caret and anchor before the edit.
 struct UndoStep {
-    text: String,
+    start: usize,
+    old: String,
+    new: String,
     caret: usize,
     anchor: usize,
 }
@@ -329,31 +416,27 @@ pub(crate) fn foldable_code(
     fold_kind: bruno_core::fold::FoldKind,
     key: &'static str,
     folded: &mut FoldedBlocks,
+    lines: &[Vec<HighlightSpan>],
+    folds: &[bruno_core::fold::Fold],
+    starts: &[usize],
 ) {
     let t = ui.theme();
     let line_height = (t.font_size * 1.4).round();
-    let lines = highlighted_lines(kind, code);
-    let folds = bruno_core::fold::folds_for(fold_kind, code);
     let collapsed = folded.entry(key).or_default();
     let collapsed_list: Vec<usize> = collapsed.iter().copied().collect();
-    let hidden = bruno_core::fold::hidden_lines(&folds, &collapsed_list);
+    let hidden = bruno_core::fold::hidden_lines(folds, &collapsed_list);
     let gutter = crate::response::gutter_width(t.font_size, lines.len());
-    // Where each line starts in the text, so a folded line can be cut at its
-    // brackets.
-    let mut starts = Vec::with_capacity(lines.len());
-    let mut at = 0;
-    for line in code.split('\n') {
-        starts.push(at);
-        at += line.len() + 1;
-    }
     let start_of = |line: usize| starts.get(line).copied().unwrap_or(0);
     let mut toggled = None;
     for (index, spans) in lines.iter().enumerate() {
         let number = index + 1;
-        if hidden.contains(&number) {
+        if hidden.binary_search(&number).is_ok() {
             continue;
         }
-        let fold = folds.iter().find(|fold| fold.start == number);
+        let fold_index = folds.partition_point(|fold| fold.start < number);
+        let fold = folds
+            .get(fold_index)
+            .filter(|fold| fold.start == number);
         let is_collapsed = fold.is_some_and(|fold| collapsed.contains(&fold.start));
         // A folded block keeps its line: the source up to the opening
         // bracket, a link that stands for what is folded away, and the
@@ -675,15 +758,28 @@ pub(crate) fn code_editor(
     // The find bar lives on the editor whose canvas had focus when Ctrl+F was
     // pressed.
     let find_here = find.as_ref().is_some_and(|state| state.key == key);
-    let lines: Vec<String> = code.split('\n').map(str::to_string).collect();
-    let spans = highlighted_lines(kind, code);
-    let layout = layout_rows(code, max_cols);
-    let content_h = layout.len() as f32 * advance;
 
     // The caret and the scroll the canvas paints with; the input below
     // updates them for the next frame.
     let state = states.entry(key).or_default();
     state.clamp(code.len());
+    // The lines, highlight spans and wrapped layout are recomputed only when
+    // the text, the width or the kind changes, never once per frame.
+    let cache = std::mem::take(&mut state.cache);
+    let cache = {
+        let mut cache = cache;
+        let text_changed = cache.ensure(code, max_cols, kind, tab);
+        if text_changed {
+            if let Some(find) = find.as_mut().filter(|find| find.key == key) {
+                find.dirty = true;
+            }
+        }
+        cache
+    };
+    let lines = &cache.lines;
+    let spans = &cache.spans;
+    let layout = &cache.layout;
+    let content_h = layout.len() as f32 * advance;
     if find_here {
         refresh_matches_text(find, code);
     }
@@ -701,10 +797,11 @@ pub(crate) fn code_editor(
     state.scroll = state.scroll.clamp(0.0, (content_h - viewport).max(0.0));
 
     let caret = state.caret;
-    let caret_line = code
-        .get(..caret)
-        .map_or(0, |before| before.matches('\n').count());
-    let guide_step = indent_step(&lines, tab);
+    let caret_line = cache
+        .line_starts
+        .partition_point(|start| *start <= caret)
+        .saturating_sub(1);
+    let guide_step = cache.guide_step;
     let selection = state.selection();
     let scroll = state.scroll;
     let theme = t;
@@ -901,6 +998,9 @@ pub(crate) fn code_editor(
             key,
             query: String::new(),
             matches: Vec::new(),
+            cached_query: String::new(),
+            cached_len: usize::MAX,
+            dirty: true,
             current: 0,
             jump: false,
         });
@@ -937,7 +1037,6 @@ pub(crate) fn code_editor(
 
     // Input arrives after the paint, so the next frame shows it; the input
     // event already requested that frame.
-    let state = states.entry(key).or_default();
     let mut edited = false;
     // The scroll as it was painted with; a drag does not scroll.
     let scroll_now = state.scroll;
@@ -995,8 +1094,8 @@ pub(crate) fn code_editor(
         .map(|ime| ime.text().to_string())
         .unwrap_or_default();
     if !typed.is_empty() {
-        state.snapshot(code);
         let range = state.selection().unwrap_or(state.caret..state.caret);
+        state.snapshot(code, range.clone(), &typed);
         code.replace_range(range.clone(), &typed);
         state.caret = range.start + typed.len();
         state.anchor = state.caret;
@@ -1022,7 +1121,7 @@ pub(crate) fn code_editor(
                     let text = code[range.clone()].to_string();
                     ui.copy_text(text);
                     if key_pressed == Key::Cut {
-                        state.snapshot(code);
+                        state.snapshot(code, range.clone(), "");
                         code.replace_range(range.clone(), "");
                         state.caret = range.start;
                         state.anchor = range.start;
@@ -1047,14 +1146,14 @@ pub(crate) fn code_editor(
         match key_pressed {
             Key::Backspace => {
                 if let Some(range) = state.selection() {
-                    state.snapshot(code);
+                    state.snapshot(code, range.clone(), "");
                     code.replace_range(range.clone(), "");
                     state.caret = range.start;
                     state.anchor = range.start;
                     edited = true;
                 } else if state.caret > 0 {
-                    state.snapshot(code);
                     let from = prev_boundary(code, state.caret);
+                    state.snapshot(code, from..state.caret, "");
                     code.replace_range(from..state.caret, "");
                     state.caret = from;
                     state.anchor = from;
@@ -1063,29 +1162,29 @@ pub(crate) fn code_editor(
             }
             Key::Delete => {
                 if let Some(range) = state.selection() {
-                    state.snapshot(code);
+                    state.snapshot(code, range.clone(), "");
                     code.replace_range(range.clone(), "");
                     state.caret = range.start;
                     state.anchor = range.start;
                     edited = true;
                 } else if state.caret < code.len() {
-                    state.snapshot(code);
                     let to = next_boundary(code, state.caret);
+                    state.snapshot(code, state.caret..to, "");
                     code.replace_range(state.caret..to, "");
                     edited = true;
                 }
             }
             Key::Enter => {
-                state.snapshot(code);
                 let range = state.selection().unwrap_or(state.caret..state.caret);
+                state.snapshot(code, range.clone(), "\n");
                 code.replace_range(range.clone(), "\n");
                 state.caret = range.start + 1;
                 state.anchor = state.caret;
                 edited = true;
             }
             Key::Tab => {
-                state.snapshot(code);
                 let range = state.selection().unwrap_or(state.caret..state.caret);
+                state.snapshot(code, range.clone(), "    ");
                 code.replace_range(range.clone(), "    ");
                 state.caret = range.start + 4;
                 state.anchor = state.caret;
@@ -1184,6 +1283,7 @@ pub(crate) fn code_editor(
         }
         state.scroll = state.scroll.clamp(0.0, (content_h - viewport).max(0.0));
     }
+    state.cache = cache;
     if response.pressed() || state.caret != caret {
         ui.request_repaint();
     }
@@ -1378,6 +1478,13 @@ fn refresh_matches_text(find: &mut Option<FindState>, code: &str) {
     let Some(state) = find else {
         return;
     };
+    // Rescan only when the query or the text changed, not every frame.
+    if !state.dirty && state.cached_query == state.query && state.cached_len == code.len() {
+        return;
+    }
+    state.dirty = false;
+    state.cached_query = state.query.clone();
+    state.cached_len = code.len();
     let query = state.query.to_lowercase();
     if query.is_empty() {
         state.matches.clear();
@@ -1602,6 +1709,9 @@ mod tests {
                 key: "body",
                 query: String::new(),
                 matches: Vec::new(),
+                cached_query: String::new(),
+                cached_len: usize::MAX,
+                dirty: true,
                 current: 0,
                 jump: false,
             }),
@@ -1654,6 +1764,9 @@ mod tests {
             key: "body",
             query: "foo".to_string(),
             matches: Vec::new(),
+            cached_query: String::new(),
+            cached_len: usize::MAX,
+            dirty: true,
             current: 0,
             jump: false,
         });

@@ -286,16 +286,14 @@ fn load_yaml_items(dir: &Path) -> Result<Vec<Item>> {
 
 fn sort_items(items: &mut [Item]) {
     // The official app lists the folders of a level first and the requests
-    // after them; inside each group the sequence number decides.
-    items.sort_by(|a, b| {
-        let group = a.is_folder().cmp(&b.is_folder()).reverse();
-        if group != std::cmp::Ordering::Equal {
-            return group;
-        }
-        // An item without a sequence number sorts as if it were first, as in
-        // the official app; the name breaks the remaining ties.
-        let seq = a.seq.unwrap_or(0).cmp(&b.seq.unwrap_or(0));
-        seq.then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    // after them; inside each group the sequence number decides. Each item's
+    // name is lowercased once, not per comparison.
+    items.sort_by_cached_key(|item| {
+        (
+            std::cmp::Reverse(item.is_folder()),
+            item.seq.unwrap_or(0),
+            item.name.to_lowercase(),
+        )
     });
 }
 
@@ -324,7 +322,7 @@ fn load_environments(root: &Path, yaml: bool) -> Result<Vec<Environment>> {
         env.path = path;
         environments.push(env);
     }
-    environments.sort_by_key(|a| a.name.to_lowercase());
+    environments.sort_by_cached_key(|a| a.name.to_lowercase());
     Ok(environments)
 }
 
@@ -516,16 +514,9 @@ pub fn next_seq(dir: &Path) -> Option<i64> {
                 continue;
             }
             if let Ok(text) = fs::read_to_string(&path) {
-                let seq = if is_bru {
-                    bru::parse_request(&text).seq
-                } else {
-                    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                    if YAML_FOLDER_FILES.contains(&name) {
-                        opencollection::parse_folder(&text).seq
-                    } else {
-                        opencollection::parse_request(&text).and_then(|request| request.seq)
-                    }
-                };
+                // The seq is a single integer near the top of the file; a
+                // cheap scan finds it without parsing the whole document.
+                let seq = peek_seq(&text, is_bru);
                 if let Some(seq) = seq {
                     max = max.max(seq);
                     found = true;
@@ -537,6 +528,47 @@ pub fn next_seq(dir: &Path) -> Option<i64> {
         Some(max + 1)
     } else {
         Some(1)
+    }
+}
+
+/// Reads a file's `seq` without a full parse: a `seq:` line inside the
+/// `meta` block of a .bru file, or an indented `seq:` line of a YAML file.
+/// Files without one yield `None`, like the full parser does.
+fn peek_seq(text: &str, is_bru: bool) -> Option<i64> {
+    if is_bru {
+        let mut in_meta = false;
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if !in_meta {
+                if trimmed == "meta {" {
+                    in_meta = true;
+                }
+                continue;
+            }
+            if trimmed == "}" {
+                break;
+            }
+            if let Some(rest) = trimmed.strip_prefix("seq:") {
+                return rest.trim().parse::<i64>().ok();
+            }
+        }
+        None
+    } else {
+        // info.seq and folder markers indent seq by two spaces; a bare
+        // `seq:` is also accepted, but deeper indents belong to body text.
+        for line in text.lines() {
+            let trimmed = line.trim_start();
+            let indent = line.len() - trimmed.len();
+            if indent > 2 {
+                continue;
+            }
+            if let Some(rest) = trimmed.strip_prefix("seq:") {
+                if let Ok(seq) = rest.trim().parse::<i64>() {
+                    return Some(seq);
+                }
+            }
+        }
+        None
     }
 }
 

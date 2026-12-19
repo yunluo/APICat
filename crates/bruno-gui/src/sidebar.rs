@@ -247,12 +247,13 @@ impl BrunoApp {
                             });
                         });
                 }
-                // Tree. Items are a mutable clone so rows can be reordered.
-                let mut items = self
+                // Tree. Rows only read the collection; actions are collected
+                // and applied after the tree is drawn, so nothing is cloned.
+                let items: &[Item] = self
                     .collection
                     .as_ref()
-                    .map(|collection| collection.items.clone())
-                    .unwrap_or_default();
+                    .map(|collection| collection.items.as_slice())
+                    .unwrap_or(&[]);
                 let collection_name = self
                     .collection
                     .as_ref()
@@ -306,16 +307,16 @@ impl BrunoApp {
                                     action = Some(SidebarAction::RunCollection);
                                 }
                                 if ui.menu_item(tr("Export documentation...")).clicked() {
-                                    self.export_docs(ui);
+                                    action = Some(SidebarAction::ExportCollectionMarkdown);
                                 }
                                 if ui.menu_item(tr("Export HTML documentation...")).clicked() {
-                                    self.export_docs_html(ui);
+                                    action = Some(SidebarAction::ExportCollectionHtml);
                                 }
                                 if ui.menu_item(tr("Export Postman collection...")).clicked() {
-                                    self.export_postman(ui);
+                                    action = Some(SidebarAction::ExportCollectionPostman);
                                 }
                                 if ui.menu_item(tr("Export OpenAPI spec...")).clicked() {
-                                    self.export_openapi(ui);
+                                    action = Some(SidebarAction::ExportCollectionOpenApi);
                                 }
                                 if ui.menu_item(tr("Paste")).clicked() {
                                     action = Some(SidebarAction::Paste(collection_root.clone()));
@@ -356,7 +357,7 @@ impl BrunoApp {
                         } else if open {
                             render_level(
                                 ui,
-                                &mut items,
+                                items,
                                 1,
                                 &mut collapsed,
                                 &mut selected,
@@ -566,6 +567,10 @@ impl BrunoApp {
             SidebarAction::ExportRequestHtml(path) => self.export_request_html(ui, path),
             SidebarAction::ExportFolderMarkdown(path) => self.export_folder_docs(ui, path, false),
             SidebarAction::ExportFolderHtml(path) => self.export_folder_docs(ui, path, true),
+            SidebarAction::ExportCollectionMarkdown => self.export_docs(ui),
+            SidebarAction::ExportCollectionHtml => self.export_docs_html(ui),
+            SidebarAction::ExportCollectionPostman => self.export_postman(ui),
+            SidebarAction::ExportCollectionOpenApi => self.export_openapi(ui),
             SidebarAction::ShowInFolder(path) => {
                 if let Err(error) = reveal_in_folder(&path) {
                     self.set_status(error, true);
@@ -838,7 +843,7 @@ pub(crate) fn item_matches(item: &Item, query: &str) -> bool {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_level(
     ui: &mut Ui<'_>,
-    items: &mut [Item],
+    items: &[Item],
     depth: usize,
     collapsed: &mut HashSet<PathBuf>,
     selected: &mut Option<PathBuf>,
@@ -848,7 +853,7 @@ pub(crate) fn render_level(
     open_menu: &mut Option<PathBuf>,
     hovered_dots: &mut HashSet<PathBuf>,
 ) {
-    for item in items.iter_mut() {
+    for item in items.iter() {
         if !search.is_empty() && !item_matches(item, search) {
             continue;
         }
@@ -987,7 +992,7 @@ fn request_menu(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_row(
     ui: &mut Ui<'_>,
-    item: &mut Item,
+    item: &Item,
     depth: usize,
     collapsed: &mut HashSet<PathBuf>,
     selected: &mut Option<PathBuf>,
@@ -1087,7 +1092,7 @@ pub(crate) fn render_row(
                 .children_with_response(|ui| {
                     render_level(
                         ui,
-                        &mut item.children,
+                        &item.children,
                         depth + 1,
                         collapsed,
                         selected,

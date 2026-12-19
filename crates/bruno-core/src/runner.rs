@@ -1040,7 +1040,8 @@ fn execute_request(
         .iter()
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
-    run.events = response.events.clone();
+    // Move the events out instead of keeping a second copy on the response.
+    run.events = std::mem::take(&mut response.events);
     run.response = Some(response);
     run
 }
@@ -1169,13 +1170,30 @@ pub(crate) fn build_vars(
     for (key, value) in prompt {
         vars.insert(key.clone(), value.clone());
     }
-    // Resolve variables that refer to other variables, deepest first, a few times.
-    for _ in 0..4 {
-        let snapshot: Vec<(String, String)> = vars
+    // Resolve variables that refer to other variables, deepest first. Only
+    // values that still hold a placeholder are touched, and two passes are
+    // enough because interpolate resolves nested references recursively.
+    for _ in 0..2 {
+        let keys: Vec<String> = vars
             .iter()
-            .map(|(k, v)| (k.clone(), vars::interpolate(v, &vars)))
+            .filter(|(_, value)| value.contains("{{"))
+            .map(|(key, _)| key.clone())
             .collect();
-        for (key, value) in snapshot {
+        if keys.is_empty() {
+            break;
+        }
+        let updates: Vec<(String, String)> = keys
+            .into_iter()
+            .filter_map(|key| {
+                let value = vars.get(&key)?.to_string();
+                let resolved = vars::interpolate(&value, &vars);
+                (resolved != value).then_some((key, resolved))
+            })
+            .collect();
+        if updates.is_empty() {
+            break;
+        }
+        for (key, value) in updates {
             vars.insert(key, value);
         }
     }
@@ -1997,6 +2015,32 @@ fn resolve_path(root: &Path, path: &str) -> PathBuf {
 /// What an assertion path resolved to. The type is kept alongside the string
 /// form so the typed operators (`isNull`, `isNumber`, ...) behave like the
 /// official engine instead of comparing against rendered text.
+/// How many assertion patterns stay compiled at once.
+const REGEX_CACHE_LIMIT: usize = 64;
+
+fn regex_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, Option<regex_lite::Regex>>>
+{
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, Option<regex_lite::Regex>>>,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// The compiled assertion pattern, cached so a Runner pass with many
+/// `matches` assertions compiles each pattern once, not once per request.
+fn compiled_pattern(pattern: &str) -> Option<regex_lite::Regex> {
+    let mut cache = regex_cache().lock().ok()?;
+    if let Some(cached) = cache.get(pattern) {
+        return cached.clone();
+    }
+    let compiled = regex_lite::Regex::new(pattern).ok();
+    if cache.len() >= REGEX_CACHE_LIMIT {
+        cache.clear();
+    }
+    cache.insert(pattern.to_string(), compiled.clone());
+    compiled
+}
+
 #[derive(Debug, Clone)]
 enum Actual {
     /// The path did not resolve (the official `undefined`).
@@ -2308,10 +2352,10 @@ fn evaluate_check(actual: &Actual, operator: Operator, operand: &str) -> (bool, 
                     return mismatch(operand, actual);
                 }
             };
-            match regex_lite::Regex::new(pattern) {
-                Ok(regex) => regex.is_match(&text) == (operator == Operator::Matches),
-                Err(error) => {
-                    return failure(format!("invalid pattern {pattern:?}: {error}"));
+            match compiled_pattern(pattern) {
+                Some(regex) => regex.is_match(&text) == (operator == Operator::Matches),
+                None => {
+                    return failure(format!("invalid pattern {pattern:?}"));
                 }
             }
         }

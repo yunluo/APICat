@@ -119,6 +119,85 @@ pub(crate) fn formatted_body(response: &HttpResponse, format: ResponseFormat) ->
     }
 }
 
+/// The computed view of one response body: the formatted text, its per-line
+/// highlight spans, its fold ranges and its line filter results. Formatted
+/// once per response and format, then reused on every frame.
+#[derive(Default)]
+pub(crate) struct ResponseBodyCache {
+    generation: u64,
+    format: Option<ResponseFormat>,
+    body: String,
+    char_count: usize,
+    /// Set when the body is over the highlight limit: the truncated preview.
+    truncated: Option<String>,
+    lines: Vec<Vec<HighlightSpan>>,
+    flat_spans: Vec<HighlightSpan>,
+    folds: Vec<bruno_core::fold::Fold>,
+    line_starts: Vec<usize>,
+    filter_query: String,
+    filter_total: usize,
+    filter_matches: Vec<(usize, String)>,
+    filter_dirty: bool,
+}
+
+impl ResponseBodyCache {
+    fn ensure(&mut self, generation: u64, format: ResponseFormat, response: &HttpResponse) {
+        if self.generation == generation && self.format == Some(format) {
+            return;
+        }
+        self.generation = generation;
+        self.format = Some(format);
+        self.body = formatted_body(response, format);
+        self.char_count = self.body.chars().count();
+        self.lines.clear();
+        self.flat_spans.clear();
+        self.folds.clear();
+        self.line_starts.clear();
+        self.truncated = None;
+        if self.char_count > 200_000 {
+            self.truncated = Some(truncate_for_display(&self.body));
+        } else {
+            let kind = format.highlight_kind();
+            self.lines = crate::code_editor::highlighted_lines(kind, &self.body);
+            if self.lines.len() <= 5_000 {
+                self.folds = bruno_core::fold::folds_for(format.fold_kind(), &self.body);
+                let mut at = 0usize;
+                for line in self.body.split('\n') {
+                    self.line_starts.push(at);
+                    at += line.len() + 1;
+                }
+            } else {
+                self.flat_spans = highlight::highlight(kind, &self.body);
+            }
+        }
+        self.filter_query.clear();
+        self.filter_dirty = true;
+    }
+
+    fn ensure_filter(&mut self, search: &str) {
+        let needle = search.trim();
+        if !self.filter_dirty && self.filter_query == needle {
+            return;
+        }
+        self.filter_query = needle.to_string();
+        self.filter_dirty = false;
+        self.filter_matches.clear();
+        self.filter_total = 0;
+        if needle.is_empty() {
+            return;
+        }
+        let lower = needle.to_lowercase();
+        let mut total = 0usize;
+        for (index, line) in self.body.lines().enumerate() {
+            total += 1;
+            if line.to_lowercase().contains(&lower) {
+                self.filter_matches.push((index, line.to_string()));
+            }
+        }
+        self.filter_total = total;
+    }
+}
+
 /// A classic 16-bytes-per-line hex dump with an ASCII column.
 fn hex_dump(bytes: &[u8]) -> String {
     use std::fmt::Write;
@@ -163,14 +242,32 @@ pub(crate) fn response_panel(
     }
     let t = ui.theme();
     let mut action = ResponseAction::None;
-    let live_events = editor.events.clone();
     let events_total = editor.events_total;
-    let run_events = editor
+    let has_events = editor
         .response
         .as_ref()
-        .map(|run| run.events.clone())
-        .unwrap_or_default();
-    let has_events = !run_events.is_empty() || !live_events.is_empty();
+        .is_some_and(|run| !run.events.is_empty())
+        || !editor.events.is_empty();
+    // Rebuild the formatted view only when the response, its format or the
+    // filter changed; the response pointer is compared by address, so a new
+    // response always invalidates it.
+    let response_generation = editor
+        .response
+        .as_ref()
+        .map(|run| std::sync::Arc::as_ptr(run) as usize as u64)
+        .unwrap_or(0);
+    let mut body_cache = std::mem::take(&mut editor.body_cache);
+    {
+        let edited_format = editor.response_format;
+        let response = editor.response.as_ref().and_then(|run| run.response.as_ref());
+        if let Some(response) = response {
+            body_cache.ensure(response_generation, edited_format, response);
+            body_cache.ensure_filter(&editor.response_search);
+        } else {
+            body_cache.generation = 0;
+            body_cache.format = None;
+        }
+    }
     ui.column()
         .w_fill()
         .h_fill()
@@ -184,20 +281,14 @@ pub(crate) fn response_panel(
             let has_body = response
                 .and_then(|run| run.response.as_ref())
                 .is_some_and(|response| !response.body.is_empty() || !response.text.is_empty());
-            let formatted = if *response_tab == 0 {
-                response
-                    .and_then(|run| run.response.as_ref())
-                    .map(|response| formatted_body(response, format))
-                    .unwrap_or_default()
-            } else {
-                String::new()
-            };
             ui.row().w_fill().gap(8).items_center().children(|ui| {
                 ui.text(tr("Response")).font_bold();
                 if sending {
                     ui.text(tr("Sending...")).text_sm().muted();
                 }
-                if !live_events.is_empty() {
+                if !editor.events.is_empty()
+                    || response.is_some_and(|run| !run.events.is_empty())
+                {
                     // The log is capped; the counter keeps the true total.
                     ui.text(format_args!("{events_total} {}", tr("events")))
                         .text_sm()
@@ -290,7 +381,7 @@ pub(crate) fn response_panel(
                         response_body(
                             ui,
                             run,
-                            &formatted,
+                            &body_cache,
                             format,
                             &editor.response_search,
                             &mut editor.folded,
@@ -300,12 +391,12 @@ pub(crate) fn response_panel(
                     2 => response_cookies(ui, run),
                     3 => response_timeline(ui, run),
                     4 => response_tests(ui, run),
-                    _ => response_events(ui, &run_events, events_total),
+                    _ => response_events(ui, &run.events, events_total),
                 };
             } else if has_events {
                 let tabs = response_tabs(has_events);
                 overflow_tabs(ui, response_tab, &tabs, 5, |_ui| {});
-                response_events(ui, &live_events, events_total);
+                response_events(ui, &editor.events, events_total);
             } else {
                 // Empty state with the paper-plane icon, an explanation and
                 // the shortcut list, centered as one group, as in the
@@ -340,6 +431,7 @@ pub(crate) fn response_panel(
                     });
             }
         });
+    editor.body_cache = body_cache;
     action
 }
 
@@ -451,13 +543,12 @@ fn format_selector(ui: &mut Ui<'_>, format: &mut ResponseFormat) {
 pub(crate) fn response_body(
     ui: &mut Ui<'_>,
     run: &RequestRun,
-    body: &str,
+    cache: &ResponseBodyCache,
     format: ResponseFormat,
     search: &str,
     folded: &mut crate::code_editor::FoldedBlocks,
 ) {
     let t = ui.theme();
-    let kind = format.highlight_kind();
     let line_height = (t.font_size * 1.4).round();
     // A bordered card makes the body's edge clear against the response pane.
     ui.column()
@@ -474,37 +565,38 @@ pub(crate) fn response_body(
                     ui.text(error).text_color(t.danger);
                     ui.separator();
                 }
-                if body.trim().is_empty() {
+                if cache.body.trim().is_empty() {
                     ui.text(tr("(empty response body)")).muted().text_sm();
                     return;
                 }
-                if body.chars().count() > 200_000 {
+                if let Some(truncated) = &cache.truncated {
                     // Too large to number and color every frame.
-                    ui.text(truncate_for_display(body))
+                    ui.text(truncated.as_str())
                         .mono()
                         .text_sm()
                         .selectable();
                     return;
                 }
-                let needle = search.trim().to_lowercase();
+                let needle = search.trim();
                 if needle.is_empty() {
-                    let lines = crate::code_editor::highlighted_lines(kind, body);
                     // One row per line keeps the gutter aligned; a very large
                     // body falls back to the single colored paragraph.
-                    if lines.len() <= 5_000 {
+                    if cache.lines.len() <= 5_000 && !cache.lines.is_empty() {
                         // The blocks of a structured body can be folded away.
                         crate::code_editor::foldable_code(
                             ui,
-                            body,
-                            kind,
+                            &cache.body,
+                            format.highlight_kind(),
                             format.fold_kind(),
                             "response_body",
                             folded,
+                            &cache.lines,
+                            &cache.folds,
+                            &cache.line_starts,
                         );
-                    } else {
-                        let spans = highlight::highlight(kind, body);
+                    } else if !cache.flat_spans.is_empty() {
                         ui.rich_text::<()>(|rt| {
-                            for span in &spans {
+                            for span in &cache.flat_spans {
                                 rt.text(&span.text)
                                     .mono()
                                     .text_color(crate::code_editor::token_color(&t, span.token));
@@ -512,39 +604,38 @@ pub(crate) fn response_body(
                         })
                         .line_height(line_height)
                         .text_size(t.font_size);
+                    } else {
+                        // Lines were built on demand from the cached body.
+                        for (index, spans) in cache.lines.iter().enumerate() {
+                            numbered_line(ui, index + 1, spans, &t, 30.0, line_height);
+                        }
                     }
                     return;
                 }
-                let lines: Vec<&str> = body.lines().collect();
-                let matches: Vec<(usize, &str)> = lines
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, line)| line.to_lowercase().contains(&needle))
-                    .map(|(index, line)| (index, *line))
-                    .collect();
+                let total = cache.filter_total;
                 ui.text(trf(
                     "{count}/{total} lines match “{query}”",
                     &[
-                        ("count", &matches.len().to_string()),
-                        ("total", &lines.len().to_string()),
-                        ("query", search.trim()),
+                        ("count", &cache.filter_matches.len().to_string()),
+                        ("total", &total.to_string()),
+                        ("query", needle),
                     ],
                 ))
                 .text_sm()
                 .muted();
                 ui.separator();
-                let gutter = gutter_width(t.font_size, lines.len());
-                for (index, line) in matches.iter().take(500) {
+                let gutter = gutter_width(t.font_size, total);
+                for (index, line) in cache.filter_matches.iter().take(500) {
                     let spans = [HighlightSpan {
-                        text: (*line).to_string(),
+                        text: line.clone(),
                         token: highlight::HighlightToken::Text,
                     }];
                     numbered_line(ui, index + 1, &spans, &t, gutter, line_height);
                 }
-                if matches.len() > 500 {
+                if cache.filter_matches.len() > 500 {
                     ui.text(trf(
                         "… and {count} more lines",
-                        &[("count", &(matches.len() - 500).to_string())],
+                        &[("count", &(cache.filter_matches.len() - 500).to_string())],
                     ))
                     .text_sm()
                     .muted();
@@ -561,13 +652,13 @@ pub(crate) fn response_headers(ui: &mut Ui<'_>, run: &RequestRun) {
         }
         for (name, value) in &response.headers {
             ui.row().w_fill().gap(8).children(|ui| {
-                ui.text(name.clone())
+                ui.text(name.as_str())
                     .mono()
                     .text_sm()
                     .font_bold()
                     .text_color(t.muted_foreground)
                     .w(220);
-                ui.text(value.clone()).mono().text_sm().selectable();
+                ui.text(value.as_str()).mono().text_sm().selectable();
             });
         }
     }
@@ -600,15 +691,15 @@ pub(crate) fn response_cookies(ui: &mut Ui<'_>, run: &RequestRun) {
             None => (pair, ""),
         };
         ui.row().w_fill().gap(8).items_center().children(|ui| {
-            ui.text(name.to_string())
+            ui.text(name)
                 .mono()
                 .text_sm()
                 .font_bold()
                 .text_color(t.muted_foreground)
                 .w(220);
-            ui.text(value.to_string()).mono().text_sm().selectable();
+            ui.text(value).mono().text_sm().selectable();
             if !attributes.is_empty() {
-                ui.text(attributes.to_string())
+                ui.text(attributes)
                     .text_sm()
                     .text_color(t.muted_foreground)
                     .truncate();
@@ -653,7 +744,7 @@ pub(crate) fn response_tests(ui: &mut Ui<'_>, run: &RequestRun) {
                 .mono()
                 .text_sm()
                 .text_color(color);
-            ui.text(test.name.clone());
+            ui.text(test.name.as_str());
         });
         if let Some(error) = &test.error {
             ui.text(error).text_sm().text_color(color);
@@ -663,7 +754,7 @@ pub(crate) fn response_tests(ui: &mut Ui<'_>, run: &RequestRun) {
         ui.separator();
         ui.text(tr("Logs")).text_sm().muted().font_bold();
         for log in &run.logs {
-            ui.text(log.clone()).mono().text_sm().selectable();
+            ui.text(log.as_str()).mono().text_sm().selectable();
         }
     }
 }
@@ -674,11 +765,11 @@ pub(crate) fn response_timeline(ui: &mut Ui<'_>, run: &RequestRun) {
     ui.text(tr("Summary")).text_sm().muted().font_bold();
     ui.row().w_fill().gap(8).children(|ui| {
         ui.text(tr("Method")).text_sm().muted().w(120);
-        ui.text(run.method.clone()).mono().text_sm();
+        ui.text(run.method.as_str()).mono().text_sm();
     });
     ui.row().w_fill().gap(8).children(|ui| {
         ui.text(tr("URL")).text_sm().muted().w(120);
-        ui.text(run.url.clone()).mono().text_sm().selectable();
+        ui.text(run.url.as_str()).mono().text_sm().selectable();
     });
     ui.row().w_fill().gap(8).children(|ui| {
         ui.text(tr("Status")).text_sm().muted().w(120);
@@ -735,13 +826,13 @@ pub(crate) fn response_timeline(ui: &mut Ui<'_>, run: &RequestRun) {
     ui.text(tr("Sent headers")).text_sm().muted().font_bold();
     for (name, value) in &run.sent_headers {
         ui.row().w_fill().gap(8).children(|ui| {
-            ui.text(name.clone())
+            ui.text(name.as_str())
                 .mono()
                 .text_sm()
                 .font_bold()
                 .text_color(t.muted_foreground)
                 .w(220);
-            ui.text(value.clone()).mono().text_sm().selectable();
+            ui.text(value.as_str()).mono().text_sm().selectable();
         });
     }
     if !run.sent_body.trim().is_empty() {

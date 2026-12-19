@@ -317,6 +317,7 @@ fn host_header(url: &url::Url) -> String {
 
 /// AWS-style percent encoding (rfc3986 minus ~).
 fn aws_uri_encode(text: &str, encode_slash: bool) -> String {
+    const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::new();
     for byte in text.bytes() {
         match byte {
@@ -324,7 +325,11 @@ fn aws_uri_encode(text: &str, encode_slash: bool) -> String {
                 out.push(byte as char)
             }
             b'/' if !encode_slash => out.push('/'),
-            _ => out.push_str(&format!("%{byte:02X}")),
+            _ => {
+                out.push('%');
+                out.push(HEX_UPPER[(byte >> 4) as usize] as char);
+                out.push(HEX_UPPER[(byte & 0xf) as usize] as char);
+            }
         }
     }
     out

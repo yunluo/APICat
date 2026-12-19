@@ -50,17 +50,25 @@ impl SseParser {
 
     /// Feeds a chunk of bytes and returns the events it completed.
     pub fn push(&mut self, bytes: &[u8]) -> Vec<SseEvent> {
-        self.buffer.extend_from_slice(bytes);
+        // Scan from the start of the new chunk only and drop the consumed
+        // prefix once, instead of scanning from zero and draining per line.
+        let mut data = std::mem::take(&mut self.buffer);
+        data.extend_from_slice(bytes);
         let mut events = Vec::new();
-        while let Some(position) = self.buffer.iter().position(|byte| *byte == b'\n') {
-            let line: Vec<u8> = self.buffer.drain(..=position).collect();
-            let mut line = &line[..line.len() - 1];
+        let mut start = 0usize;
+        while let Some(offset) = data[start..].iter().position(|byte| *byte == b'\n') {
+            let end = start + offset;
+            let mut line = &data[start..end];
             if line.last() == Some(&b'\r') {
                 line = &line[..line.len() - 1];
             }
             if let Some(event) = self.process_line(&String::from_utf8_lossy(line)) {
                 events.push(event);
             }
+            start = end + 1;
+        }
+        if start < data.len() {
+            self.buffer = data.split_off(start);
         }
         events
     }

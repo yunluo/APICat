@@ -199,10 +199,19 @@ pub fn run(
         return Ok(ScriptOutcome::default());
     }
     // The script's `process.env`: the real environment with the collection's
-    // `.env` pairs winning — the same snapshot interpolation uses.
-    let mut process_env: HashMap<String, String> = std::env::vars().collect();
-    for (key, value) in crate::vars::dotenv_snapshot() {
-        process_env.insert(key, value);
+    // `.env` pairs winning — the same snapshot interpolation uses. The
+    // snapshot costs a walk of the whole environment, so it is skipped when
+    // the script never touches `process`.
+    let uses_process = script.contains("process");
+    let mut process_env: HashMap<String, String> = if uses_process {
+        std::env::vars().collect()
+    } else {
+        HashMap::new()
+    };
+    if uses_process {
+        for (key, value) in crate::vars::dotenv_snapshot() {
+            process_env.insert(key, value);
+        }
     }
     let input = Input {
         req: request,

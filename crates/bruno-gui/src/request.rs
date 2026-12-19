@@ -348,14 +348,19 @@ pub(crate) fn bulk_editor(
     ui: &mut Ui<'_>,
     text: &mut String,
     rows: &mut Vec<KeyValue>,
+    parsed_text: &mut String,
     mode: &mut usize,
 ) {
     ui.row().w_fill().h(200.0).items_start().children(|ui| {
         ui.textarea(text).placeholder("...").multiline(9).w_fill();
     });
-    // The text is the source of truth while the bulk editor is open.
-    let parsed = bruno_core::bulk::parse(text, rows);
-    *rows = parsed;
+    // The text is the source of truth while the bulk editor is open; the
+    // rows are rebuilt only when the text changed since the last parse.
+    if parsed_text != text {
+        let parsed = bruno_core::bulk::parse(text, rows);
+        *rows = parsed;
+        parsed_text.clone_from(text);
+    }
     ui.row().w_fill().justify_end().pt(10.0).children(|ui| {
         if ui.button(tr("Key/Value Edit")).small().ghost().clicked() {
             *mode = 0;
@@ -404,6 +409,67 @@ pub(crate) fn strip_blank_rows(request: &mut Request) {
 /// check used by the other tables is not enough here.
 fn blank_assertion_row(row: &KeyValue) -> bool {
     row.key.is_empty() && blank_assertion_value(&row.value)
+}
+
+/// Whether `current` equals `snapshot` once the blank rows
+/// [`strip_blank_rows`] removes are ignored — without cloning either side.
+/// The table tails are compared past their blank rows instead.
+pub(crate) fn same_after_strip(current: &Request, snapshot: &Request) -> bool {
+    fn same_rows(a: &[KeyValue], b: &[KeyValue]) -> bool {
+        let mut n = a.len();
+        while n > 0 && a[n - 1].key.is_empty() && a[n - 1].value.is_empty() {
+            n -= 1;
+        }
+        n == b.len() && a[..n] == b[..n]
+    }
+    fn same_asserts(a: &[KeyValue], b: &[KeyValue]) -> bool {
+        let mut n = a.len();
+        while n > 0 && blank_assertion_row(&a[n - 1]) {
+            n -= 1;
+        }
+        n == b.len() && a[..n] == b[..n]
+    }
+    // strip_blank_rows keeps only the auth fields with a value.
+    fn same_auth_fields(a: &[KeyValue], b: &[KeyValue]) -> bool {
+        let kept: Vec<&KeyValue> = a.iter().filter(|field| !field.value.is_empty()).collect();
+        kept.len() == b.len()
+            && kept
+                .iter()
+                .zip(b.iter())
+                .all(|(field, saved)| field == saved)
+    }
+    current.name == snapshot.name
+        && current.seq == snapshot.seq
+        && current.kind == snapshot.kind
+        && current.method == snapshot.method
+        && current.url == snapshot.url
+        && current.ws_messages == snapshot.ws_messages
+        && current.body_kind == snapshot.body_kind
+        && current.body_text == snapshot.body_text
+        && same_rows(&current.body_form, &snapshot.body_form)
+        && current.auth_mode == snapshot.auth_mode
+        && same_auth_fields(&current.auth_fields, &snapshot.auth_fields)
+        && same_rows(&current.query, &snapshot.query)
+        && same_rows(&current.path_params, &snapshot.path_params)
+        && same_rows(&current.headers, &snapshot.headers)
+        && same_rows(&current.vars_pre, &snapshot.vars_pre)
+        && same_rows(&current.vars_post, &snapshot.vars_post)
+        && same_asserts(&current.asserts, &snapshot.asserts)
+        && current.script_pre == snapshot.script_pre
+        && current.script_post == snapshot.script_post
+        && current.tests == snapshot.tests
+        && current.docs == snapshot.docs
+        && current.tags == snapshot.tags
+        && current.timeout_ms == snapshot.timeout_ms
+        && current.keep_alive_ms == snapshot.keep_alive_ms
+        && current.max_redirects == snapshot.max_redirects
+        && current.follow_redirects == snapshot.follow_redirects
+        && current.verify_tls == snapshot.verify_tls
+        && current.encode_url == snapshot.encode_url
+        && current.extra_auth == snapshot.extra_auth
+        && current.extra_bodies == snapshot.extra_bodies
+        && current.extra_yml == snapshot.extra_yml
+        && current.examples == snapshot.examples
 }
 
 /// An assertion value that carries no assertion at all.
@@ -842,6 +908,7 @@ pub(crate) fn request_panel(
                         ui,
                         &mut editor.bulk_text,
                         &mut editor.request.query,
+                        &mut editor.bulk_parsed,
                         &mut editor.bulk_edit,
                     );
                 } else {
@@ -860,6 +927,7 @@ pub(crate) fn request_panel(
                     if bulk {
                         editor.bulk_edit = 1;
                         editor.bulk_text = bruno_core::bulk::serialize(&editor.request.query);
+                        editor.bulk_parsed = editor.bulk_text.clone();
                     }
                     if let Some(row) = set_var {
                         set_var_action = Some((row, 0));
@@ -911,6 +979,7 @@ pub(crate) fn request_panel(
                         ui,
                         &mut editor.bulk_text,
                         &mut editor.request.headers,
+                        &mut editor.bulk_parsed,
                         &mut editor.bulk_edit,
                     );
                 } else {
@@ -929,6 +998,7 @@ pub(crate) fn request_panel(
                     if bulk {
                         editor.bulk_edit = 2;
                         editor.bulk_text = bruno_core::bulk::serialize(&editor.request.headers);
+                        editor.bulk_parsed = editor.bulk_text.clone();
                     }
                     if let Some(row) = set_var {
                         set_var_action = Some((row, 1));

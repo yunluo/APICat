@@ -101,6 +101,12 @@ fn header(line: &str) -> Option<(String, bool)> {
 /// keep their key/value rows and list sections keep their items.
 pub fn parse_doc(text: &str) -> BruDoc {
     let lines: Vec<&str> = text.lines().map(|l| l.trim_end_matches('\r')).collect();
+    parse_doc_lines(&lines)
+}
+
+/// The line-splitting half of [`parse_doc`], so a caller that also needs the
+/// lines (the example scanner) splits the document only once.
+fn parse_doc_lines(lines: &[&str]) -> BruDoc {
     let mut doc = BruDoc::default();
     let mut i = 0usize;
     while i < lines.len() {
@@ -182,23 +188,26 @@ fn dedent(lines: &[&str]) -> String {
         .map(|l| l.len() - l.trim_start().len())
         .min()
         .unwrap_or(0);
-    let mut out: Vec<String> = lines
-        .iter()
-        .map(|l| {
-            if l.len() >= indent {
-                l[indent..].to_string()
-            } else {
-                String::new()
-            }
-        })
-        .collect();
-    while out.last().is_some_and(|l| l.trim().is_empty()) {
-        out.pop();
+    // Skip the leading and trailing blank lines and write into one buffer,
+    // instead of building a String per line and joining them.
+    let mut first = 0;
+    while first < lines.len() && lines[first].trim().is_empty() {
+        first += 1;
     }
-    while out.first().is_some_and(|l| l.trim().is_empty()) {
-        out.remove(0);
+    let mut last = lines.len();
+    while last > first && lines[last - 1].trim().is_empty() {
+        last -= 1;
     }
-    out.join("\n")
+    let mut out = String::new();
+    for line in &lines[first..last] {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        if line.len() >= indent {
+            out.push_str(&line[indent..]);
+        }
+    }
+    out
 }
 
 fn parse_entries(lines: &[&str]) -> Vec<BruEntry> {
@@ -506,12 +515,13 @@ fn unescape_multiline_description(value: &str) -> String {
 
 /// Reads a request from .bru text. Unknown or newer sections are ignored rather than rejected.
 pub fn parse_request(text: &str) -> Request {
-    let doc = parse_doc(text);
+    let lines: Vec<&str> = text.lines().map(|l| l.trim_end_matches('\r')).collect();
+    let doc = parse_doc_lines(&lines);
     let mut req = Request::default();
     // Examples are nested `example { }` blocks; the flat section scanner
     // would cut them at the first closing brace, so they are read from the
-    // raw text instead.
-    req.examples = parse_examples(text);
+    // same split lines instead of rescanning the raw text.
+    req.examples = parse_example_lines(&lines);
     let mut method_block = String::new();
     let mut meta_entries: &[BruEntry] = &[];
     let mut body_token = String::new();
@@ -1138,8 +1148,7 @@ pub fn write_collection_config(config: &CollectionConfig) -> String {
 /// The lines of every top-level `example { }` block, balanced across the
 /// nested `request:`/`response:` blocks. Lines inside a `'''` span are never
 /// counted, so JSON bodies with braces stay intact.
-fn example_blocks(text: &str) -> Vec<Vec<&str>> {
-    let lines: Vec<&str> = text.lines().map(|l| l.trim_end_matches('\r')).collect();
+fn example_blocks(lines: &[&str]) -> Vec<Vec<&str>> {
     let mut blocks = Vec::new();
     let mut i = 0usize;
     while i < lines.len() {
@@ -1151,7 +1160,7 @@ fn example_blocks(text: &str) -> Vec<Vec<&str>> {
             i += 1;
             continue;
         }
-        let (body, _next) = collect_block(&lines, i + 1);
+        let (body, _next) = collect_block(lines, i + 1);
         blocks.push(body);
         i += 1;
         // Skip past the collected block; collect_block returned its lines,
@@ -1224,7 +1233,13 @@ fn brace_delta(line: &str) -> i32 {
 
 /// Reads every `example { }` block of a request file.
 pub fn parse_examples(text: &str) -> Vec<crate::model::RequestExample> {
-    example_blocks(text)
+    let lines: Vec<&str> = text.lines().map(|l| l.trim_end_matches('\r')).collect();
+    parse_example_lines(&lines)
+}
+
+/// The example reader over lines that were split once for the whole file.
+fn parse_example_lines(lines: &[&str]) -> Vec<crate::model::RequestExample> {
+    example_blocks(lines)
         .iter()
         .map(|lines| parse_example(lines))
         .collect()

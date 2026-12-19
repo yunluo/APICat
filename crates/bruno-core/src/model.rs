@@ -676,7 +676,7 @@ pub struct CollectionConfig {
 }
 
 /// Collection-level proxy settings, stored as `proxy` in bruno.json.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProxyConfig {
     #[serde(default)]
     pub enabled: bool,
@@ -692,7 +692,7 @@ pub struct ProxyConfig {
     pub bypass_proxy: String,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProxyAuth {
     #[serde(default)]
     pub enabled: bool,
@@ -703,7 +703,7 @@ pub struct ProxyAuth {
 }
 
 /// Collection-level client certificates, stored as `clientCertificates` in bruno.json.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClientCertificateSettings {
     #[serde(default = "default_true")]
     pub enabled: bool,
@@ -721,7 +721,7 @@ impl Default for ClientCertificateSettings {
 }
 
 /// One host -> certificate binding. `type` is `cert` (PEM certificate + key) or `pfx`.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClientCertificate {
     #[serde(default)]
     pub domain: String,

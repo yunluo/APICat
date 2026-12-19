@@ -1,8 +1,9 @@
 //! The HTTP transport. Building the request from a .bru model lives in the runner.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Context, Result};
@@ -227,153 +228,86 @@ pub fn send_with_events(
     options: &HttpOptions,
     sink: Option<&(dyn Fn(SseEvent) + Send + Sync)>,
 ) -> Result<HttpResponse> {
-    let client = build_client(options, &request.url)?;
+    let client = cached_client(options, &request.url)?;
     let result = dispatch(&client.client, request, options, sink);
     persist_cookies(client.cookie_jar.as_deref(), client.cookie_path.as_deref());
     result
 }
 
-fn dispatch(
-    client: &reqwest::blocking::Client,
-    request: &PreparedRequest,
-    options: &HttpOptions,
-    sink: Option<&(dyn Fn(SseEvent) + Send + Sync)>,
-) -> Result<HttpResponse> {
-    if is_cancelled(options) {
-        return Err(anyhow!("request was cancelled"));
-    }
-    match &request.auth {
-        AuthExecution::None => execute_once(client, request, options, sink),
-        AuthExecution::Digest { username, password } => {
-            let first = execute_once(client, request, options, sink)?;
-            if first.status != 401 {
-                return Ok(first);
-            }
-            let Some(challenge_header) = first.header("www-authenticate") else {
-                return Ok(first);
-            };
-            if !challenge_header.to_ascii_lowercase().starts_with("digest") {
-                return Ok(first);
-            }
-            let url = url::Url::parse(&request.url)?;
-            let uri = match url.query() {
-                Some(query) => format!("{}?{}", url.path(), query),
-                None => url.path().to_string(),
-            };
-            let challenge = crate::auth::parse_digest_challenge(challenge_header);
-            let value = crate::auth::digest_authorization(
-                username,
-                password,
-                &request.method,
-                &uri,
-                &challenge,
-                &crate::auth::fresh_cnonce(),
-                "00000001",
-            )?;
-            let mut retry = request.clone();
-            retry.header("Authorization", value);
-            execute_once(client, &retry, options, sink)
-        }
-        AuthExecution::OAuth2 {
-            grant_type,
-            token_url,
-            client_id,
-            client_secret,
-            scope,
-            username,
-            password,
-        } => {
-            if token_url.trim().is_empty() {
-                return Err(anyhow!("OAuth2 access token URL is not configured"));
-            }
-            let cache_key = format!(
-                "{token_url}\u{1f}{grant_type}\u{1f}{client_id}\u{1f}{client_secret}\u{1f}{scope}\u{1f}{username}"
-            );
-            let now = std::time::Instant::now();
-            if let Some((token, expires_at)) = oauth2_cache()
-                .lock()
-                .ok()
-                .and_then(|cache| cache.get(&cache_key).cloned())
-            {
-                if expires_at > now {
-                    let mut authorized = request.clone();
-                    authorized.header("Authorization", format!("Bearer {token}"));
-                    return execute_once(client, &authorized, options, sink);
-                }
-            }
-            let body = crate::auth::oauth2_token_request_body(
-                grant_type,
-                client_id,
-                client_secret,
-                scope,
-                username,
-                password,
-            );
-            let token_response = client
-                .post(token_url)
-                .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(body)
-                .send()
-                .context("requesting OAuth2 token")?;
-            let token_body = token_response.text().context("reading token response")?;
-            let (token, ttl) = crate::auth::oauth2_access_token_with_expiry(&token_body)?;
-            if let Ok(mut cache) = oauth2_cache().lock() {
-                cache.insert(cache_key, (token.clone(), now + ttl));
-            }
-            let mut authorized = request.clone();
-            authorized.header("Authorization", format!("Bearer {token}"));
-            execute_once(client, &authorized, options, sink)
-        }
-        AuthExecution::Ntlm {
-            username,
-            password,
-            domain,
-        } => {
-            let first = execute_once(client, request, options, sink)?;
-            if first.status != 401 {
-                return Ok(first);
-            }
-            let Some(challenge) = first.header("www-authenticate") else {
-                return Ok(first);
-            };
-            if !crate::auth::ntlm_offered(challenge) {
-                return Ok(first);
-            }
-            let mut negotiate = request.clone();
-            negotiate.header(
-                "Authorization",
-                format!("NTLM {}", crate::auth::ntlm_type1_message()),
-            );
-            let second = execute_once(client, &negotiate, options, sink)?;
-            if second.status != 401 {
-                return Ok(second);
-            }
-            let Some(challenge) = second.header("www-authenticate") else {
-                return Ok(second);
-            };
-            let Some(token) = crate::auth::ntlm_challenge_token(challenge) else {
-                return Ok(second);
-            };
-            let authenticate = crate::auth::ntlm_type3_message(&token, username, password, domain)?;
-            let mut authorized = request.clone();
-            authorized.header("Authorization", format!("NTLM {authenticate}"));
-            execute_once(client, &authorized, options, sink)
-        }
-    }
-}
-
+/// A client and its cookie jar, shared across sends that use the same
+/// connection settings. Building a `reqwest::blocking::Client` starts a tokio
+/// runtime and a fresh TLS context, and throws away the connection pool, so
+/// rebuilding one per request costs a full TCP+TLS handshake every time.
 struct BuiltClient {
-    client: reqwest::blocking::Client,
+    client: Arc<reqwest::blocking::Client>,
     cookie_jar: Option<Arc<CookieStoreMutex>>,
     cookie_path: Option<PathBuf>,
 }
 
-fn build_client(options: &HttpOptions, request_url: &str) -> Result<BuiltClient> {
-    let timeout = if options.timeout_ms == 0 {
-        None
-    } else {
-        Some(Duration::from_millis(options.timeout_ms))
+/// How many distinct connection configurations stay cached.
+const CLIENT_CACHE_LIMIT: usize = 16;
+
+fn client_cache() -> &'static Mutex<HashMap<String, BuiltClient>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, BuiltClient>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn cached_client(options: &HttpOptions, request_url: &str) -> Result<BuiltClient> {
+    // The timeout is applied per request, so it does not invalidate the
+    // connection pool. Everything that shapes the client itself is in the key.
+    let key = client_key(options, request_url);
+    if let Ok(cache) = client_cache().lock() {
+        if let Some(entry) = cache.get(&key) {
+            return Ok(BuiltClient {
+                client: Arc::clone(&entry.client),
+                cookie_jar: entry.cookie_jar.clone(),
+                cookie_path: entry.cookie_path.clone(),
+            });
+        }
+    }
+    let built = build_client(options, request_url)?;
+    let shared = BuiltClient {
+        client: Arc::clone(&built.client),
+        cookie_jar: built.cookie_jar.clone(),
+        cookie_path: built.cookie_path.clone(),
     };
+    if let Ok(mut cache) = client_cache().lock() {
+        if cache.len() >= CLIENT_CACHE_LIMIT {
+            cache.clear();
+        }
+        cache.insert(key, built);
+    }
+    Ok(shared)
+}
+
+fn client_key(options: &HttpOptions, request_url: &str) -> String {
+    use std::fmt::Write;
+    let mut key = String::new();
+    let _ = write!(
+        key,
+        "redirect={};version={:?};proxy={:?};",
+        options.follow_redirects, options.http_version, options.proxy
+    );
+    if let Some(settings) = options.client_certificates.as_ref() {
+        if settings.enabled {
+            if let Ok(url) = url::Url::parse(request_url) {
+                if let Some(host) = url.host_str() {
+                    if let Some(cert) = settings
+                        .certs
+                        .iter()
+                        .find(|cert| domain_matches(&cert.domain, host))
+                    {
+                        let _ = write!(key, "cert={:?};", cert);
+                    }
+                }
+            }
+        }
+    }
+    let _ = write!(key, "root={:?}", options.collection_root.as_deref());
+    key
+}
+
+fn build_client(options: &HttpOptions, request_url: &str) -> Result<BuiltClient> {
     let mut builder = reqwest::blocking::Client::builder()
         .redirect(if options.follow_redirects {
             reqwest::redirect::Policy::limited(10)
@@ -388,9 +322,6 @@ fn build_client(options: &HttpOptions, request_url: &str) -> Result<BuiltClient>
         Some("http1") => builder = builder.http1_only(),
         Some("http2") => builder = builder.http2_prior_knowledge(),
         _ => {}
-    }
-    if let Some(timeout) = timeout {
-        builder = builder.timeout(timeout);
     }
     if let Some(config) = options.proxy.as_ref() {
         if let Some(proxy) = proxy_for(config)? {
@@ -417,12 +348,156 @@ fn build_client(options: &HttpOptions, request_url: &str) -> Result<BuiltClient>
         builder = builder.cookie_provider(Arc::clone(jar));
     }
 
-    let client = builder.build().context("creating HTTP client")?;
+    let client = Arc::new(builder.build().context("creating HTTP client")?);
     Ok(BuiltClient {
         client,
         cookie_jar,
         cookie_path,
     })
+}
+
+fn dispatch(
+    client: &reqwest::blocking::Client,
+    request: &PreparedRequest,
+    options: &HttpOptions,
+    sink: Option<&(dyn Fn(SseEvent) + Send + Sync)>,
+) -> Result<HttpResponse> {
+    if is_cancelled(options) {
+        return Err(anyhow!("request was cancelled"));
+    }
+    // The probe is one extra DNS+TCP connection per send; auth handshakes
+    // repeat the request several times, so the probe runs once for the send.
+    let timeline = probe_timeline(&request.url, options);
+    match &request.auth {
+        AuthExecution::None => execute_once(client, request, options, sink, &timeline),
+        AuthExecution::Digest { username, password } => {
+            let first = execute_once(client, request, options, sink, &timeline)?;
+            if first.status != 401 {
+                return Ok(first);
+            }
+            let Some(challenge_header) = first.header("www-authenticate") else {
+                return Ok(first);
+            };
+            if !challenge_header.to_ascii_lowercase().starts_with("digest") {
+                return Ok(first);
+            }
+            let url = url::Url::parse(&request.url)?;
+            let uri = match url.query() {
+                Some(query) => format!("{}?{}", url.path(), query),
+                None => url.path().to_string(),
+            };
+            let challenge = crate::auth::parse_digest_challenge(challenge_header);
+            let value = crate::auth::digest_authorization(
+                username,
+                password,
+                &request.method,
+                &uri,
+                &challenge,
+                &crate::auth::fresh_cnonce(),
+                "00000001",
+            )?;
+            let mut retry = request.clone();
+            retry.header("Authorization", value);
+            execute_once(client, &retry, options, sink, &timeline)
+        }
+        AuthExecution::OAuth2 {
+            grant_type,
+            token_url,
+            client_id,
+            client_secret,
+            scope,
+            username,
+            password,
+        } => {
+            if token_url.trim().is_empty() {
+                return Err(anyhow!("OAuth2 access token URL is not configured"));
+            }
+            let cache_key = format!(
+                "{token_url}\u{1f}{grant_type}\u{1f}{client_id}\u{1f}{client_secret}\u{1f}{scope}\u{1f}{username}"
+            );
+            let now = std::time::Instant::now();
+            if let Some((token, expires_at)) = oauth2_cache()
+                .lock()
+                .ok()
+                .and_then(|cache| cache.get(&cache_key).cloned())
+            {
+                if expires_at > now {
+                    let mut authorized = request.clone();
+                    authorized.header("Authorization", format!("Bearer {token}"));
+                    return execute_once(client, &authorized, options, sink, &timeline);
+                }
+            }
+            let body = crate::auth::oauth2_token_request_body(
+                grant_type,
+                client_id,
+                client_secret,
+                scope,
+                username,
+                password,
+            );
+            let mut token_request = client
+                .post(token_url)
+                .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(body);
+            if let Some(timeout) = request_timeout(options) {
+                token_request = token_request.timeout(timeout);
+            }
+            let token_response = token_request
+                .send()
+                .context("requesting OAuth2 token")?;
+            let token_body = token_response.text().context("reading token response")?;
+            let (token, ttl) = crate::auth::oauth2_access_token_with_expiry(&token_body)?;
+            if let Ok(mut cache) = oauth2_cache().lock() {
+                cache.insert(cache_key, (token.clone(), now + ttl));
+            }
+            let mut authorized = request.clone();
+            authorized.header("Authorization", format!("Bearer {token}"));
+            execute_once(client, &authorized, options, sink, &timeline)
+        }
+        AuthExecution::Ntlm {
+            username,
+            password,
+            domain,
+        } => {
+            let first = execute_once(client, request, options, sink, &timeline)?;
+            if first.status != 401 {
+                return Ok(first);
+            }
+            let Some(challenge) = first.header("www-authenticate") else {
+                return Ok(first);
+            };
+            if !crate::auth::ntlm_offered(challenge) {
+                return Ok(first);
+            }
+            let mut negotiate = request.clone();
+            negotiate.header(
+                "Authorization",
+                format!("NTLM {}", crate::auth::ntlm_type1_message()),
+            );
+            let second = execute_once(client, &negotiate, options, sink, &timeline)?;
+            if second.status != 401 {
+                return Ok(second);
+            }
+            let Some(challenge) = second.header("www-authenticate") else {
+                return Ok(second);
+            };
+            let Some(token) = crate::auth::ntlm_challenge_token(challenge) else {
+                return Ok(second);
+            };
+            let authenticate = crate::auth::ntlm_type3_message(&token, username, password, domain)?;
+            let mut authorized = request.clone();
+            authorized.header("Authorization", format!("NTLM {authenticate}"));
+            execute_once(client, &authorized, options, sink, &timeline)
+        }
+    }
+}
+
+fn request_timeout(options: &HttpOptions) -> Option<Duration> {
+    if options.timeout_ms == 0 {
+        None
+    } else {
+        Some(Duration::from_millis(options.timeout_ms))
+    }
 }
 
 fn load_cookies(path: &Path) -> cookie_store::CookieStore {
@@ -591,6 +666,7 @@ fn execute_once(
     request: &PreparedRequest,
     options: &HttpOptions,
     sink: Option<&(dyn Fn(SseEvent) + Send + Sync)>,
+    timeline: &ResponseTimeline,
 ) -> Result<HttpResponse> {
     let user_agent = options.user_agent.as_str();
     if is_cancelled(options) {
@@ -615,6 +691,9 @@ fn execute_once(
     }
 
     let mut request_builder = client.request(method, &request.url).headers(headers);
+    if let Some(timeout) = request_timeout(options) {
+        request_builder = request_builder.timeout(timeout);
+    }
     match &request.body {
         PreparedBody::None => {}
         PreparedBody::Text(bytes) => {
@@ -664,7 +743,6 @@ fn execute_once(
     if is_cancelled(options) {
         return Err(anyhow!("request was cancelled"));
     }
-    let timeline = probe_timeline(&request.url, options);
     let started = Instant::now();
     let response = request_builder.send().context("sending request")?;
     let wait_ms = started.elapsed().as_millis();

@@ -187,6 +187,10 @@ enum SidebarAction {
     /// Export one folder's documentation as a Markdown or an HTML file.
     ExportFolderMarkdown(PathBuf),
     ExportFolderHtml(PathBuf),
+    ExportCollectionMarkdown,
+    ExportCollectionHtml,
+    ExportCollectionPostman,
+    ExportCollectionOpenApi,
     ShowInFolder(PathBuf),
     Refresh,
 }
@@ -215,9 +219,12 @@ struct Editor {
     tab: usize,
     response_tab: usize,
     response_search: String,
-    response: Option<RequestRun>,
+    response: Option<Arc<RequestRun>>,
     /// The selected representation of the response body.
     response_format: ResponseFormat,
+    /// The formatted body, highlight spans, folds and filter cache of the
+    /// current response, rebuilt only when the response or format changes.
+    body_cache: crate::response::ResponseBodyCache,
     /// Server-sent events received while the request is streaming. The list
     /// is capped; the counter keeps the true total for the status line.
     events: Vec<SseEvent>,
@@ -231,6 +238,9 @@ struct Editor {
     bulk_edit: usize,
     /// The text of the bulk editor.
     bulk_text: String,
+    /// The bulk text the tables were last parsed from, so an unchanged frame
+    /// does not reparse and rebuild the rows.
+    bulk_parsed: String,
     /// The editing state of the code editors: caret, selection and scroll,
     /// kept by editor name.
     code_scroll: HashMap<&'static str, crate::code_editor::EditState>,
@@ -274,12 +284,14 @@ impl Editor {
             response_search: String::new(),
             response: None,
             response_format: ResponseFormat::Json,
+            body_cache: crate::response::ResponseBodyCache::default(),
             events: Vec::new(),
             events_total: 0,
             script_tab: 0,
             docs_preview: true,
             bulk_edit: 0,
             bulk_text: String::new(),
+            bulk_parsed: String::new(),
             code_scroll: HashMap::new(),
             find: None,
             auth_visible: HashMap::new(),
@@ -437,6 +449,12 @@ struct BrunoApp {
     run_config: Option<RunConfigState>,
     global_search_open: bool,
     global_search_query: String,
+    /// The cached global-search hits and the query they answer, so the open
+    /// dialog does not rescan the collection on every frame.
+    global_search_hits: Option<(String, Vec<bruno_core::search::SearchHit>)>,
+    /// Whether the preferences Themes tab has loaded the theme files since
+    /// the dialog opened, so it reads the disk once, not once per frame.
+    prefs_themes_loaded: bool,
     env_manage_name: String,
     env_rename_name: String,
     runner_active: bool,
@@ -685,6 +703,8 @@ impl BrunoApp {
             settings_stats: (0, 0, 0),
             global_search_open: false,
             global_search_query: String::new(),
+            global_search_hits: None,
+            prefs_themes_loaded: false,
             env_manage_name: String::new(),
             env_rename_name: String::new(),
             settings_proxy: ProxyConfig::default(),
@@ -908,6 +928,10 @@ impl BrunoApp {
     /// default one.
     fn handle_shortcuts(&mut self, ui: &mut Ui<'_>) {
         use bruno_core::keybindings::Action;
+        // Most frames have no key press at all; skip the binding table then.
+        if ui.input().shortcuts.is_empty() {
+            return;
+        }
         // The pressed actions are collected first: the actions themselves
         // need the window mutably, and only one action runs per press.
         let bindings = self.settings.keybindings.clone();
@@ -1066,10 +1090,12 @@ impl BrunoApp {
             return;
         };
         // The tables keep a blank row at their bottom; it is not a change,
-        // so the comparison ignores it just like `dirty` does.
-        let mut current = editor.request.clone();
-        crate::request::strip_blank_rows(&mut current);
-        if current != editor.snapshot {
+        // so the comparison ignores it just like `dirty` does. The borrowed
+        // comparison costs nothing on a quiet frame; the clone only happens
+        // once a real change is found.
+        if !crate::request::same_after_strip(&editor.request, &editor.snapshot) {
+            let mut current = editor.request.clone();
+            crate::request::strip_blank_rows(&mut current);
             editor.snapshot = current;
             editor.edited_at = Some(std::time::Instant::now());
             editor.dirty = true;
@@ -1541,6 +1567,7 @@ impl App for BrunoApp {
                         }
                         let _ = self.settings.save();
                         self.theme_dirty = true;
+                        self.prefs_themes_loaded = false;
                         let message = if imported.skipped > 0 {
                             trf(
                                 "Imported theme “{name}” ({count} keys skipped)",

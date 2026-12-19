@@ -207,9 +207,16 @@ pub fn prompt_variables_of_request(request: &crate::model::Request) -> Vec<Strin
 
 /// Replaces {{name}} placeholders until no known variable remains, leaving unknown ones intact.
 pub fn interpolate(input: &str, vars: &Vars) -> String {
+    interpolate_at(input, vars, 0)
+}
+
+fn interpolate_at(input: &str, vars: &Vars, depth: usize) -> String {
+    if depth >= 10 || !input.contains("{{") {
+        return input.to_string();
+    }
     let mut current = input.to_string();
     for _ in 0..10 {
-        let Some(next) = interpolate_once(&current, vars) else {
+        let Some(next) = interpolate_once(&current, vars, depth) else {
             return current;
         };
         if next == current {
@@ -220,7 +227,7 @@ pub fn interpolate(input: &str, vars: &Vars) -> String {
     current
 }
 
-fn interpolate_once(input: &str, vars: &Vars) -> Option<String> {
+fn interpolate_once(input: &str, vars: &Vars, depth: usize) -> Option<String> {
     let mut out = String::with_capacity(input.len());
     let mut rest = input;
     let mut replaced = false;
@@ -232,13 +239,22 @@ fn interpolate_once(input: &str, vars: &Vars) -> Option<String> {
             return Some(out);
         };
         let name = &after[..end];
-        let token = format!("{{{{{}}}}}", name);
         match vars.resolve_one(name) {
             Some(value) => {
-                out.push_str(&interpolate(&value, vars));
+                // A cycle such as a = "{{b}}", b = "{{a}}" would recurse
+                // forever; stop at the same depth budget the passes use.
+                if depth + 1 < 10 {
+                    out.push_str(&interpolate_at(&value, vars, depth + 1));
+                } else {
+                    out.push_str(&value);
+                }
                 replaced = true;
             }
-            None => out.push_str(&token),
+            None => {
+                out.push_str("{{");
+                out.push_str(name);
+                out.push_str("}}");
+            }
         }
         rest = &after[end + 2..];
     }

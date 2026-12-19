@@ -626,6 +626,7 @@ impl BrunoApp {
         if !ui.is_dialog_open("preferences") {
             self.keybinding_edit = None;
             self.keybinding_conflict = None;
+            self.prefs_themes_loaded = false;
             return;
         }
         let mut close = false;
@@ -792,8 +793,12 @@ impl BrunoApp {
             let _ = self.settings.save();
         }
         ui.separator();
-        // Reload user themes so newly dropped files show up.
-        self.theme_set = ThemeSet::load(&themes_dir());
+        // Load the theme files once when the tab opens, so newly dropped
+        // files show up without a disk read on every frame.
+        if !self.prefs_themes_loaded {
+            self.theme_set = ThemeSet::load(&themes_dir());
+            self.prefs_themes_loaded = true;
+        }
         ui.text(tr("Light theme")).text_sm().muted().font_bold();
         let light: Vec<(String, String)> = theme_entries(&self.theme_set, false)
             .into_iter()
@@ -853,6 +858,7 @@ impl BrunoApp {
                     }
                     let _ = self.settings.save();
                     self.theme_dirty = true;
+                    self.prefs_themes_loaded = false;
                     self.set_status(
                         trf(
                             "Created theme file {path}",
@@ -1588,19 +1594,39 @@ impl BrunoApp {
             return;
         }
         let mut chosen: Option<PathBuf> = None;
+        // The scan runs once per query change, not once per frame.
+        if self.global_search_query.trim().is_empty() {
+            self.global_search_hits = None;
+        } else if self
+            .global_search_hits
+            .as_ref()
+            .map(|(query, _)| query != &self.global_search_query)
+            .unwrap_or(true)
+        {
+            let hits = self
+                .collection
+                .as_ref()
+                .map(|collection| search(collection, &self.global_search_query))
+                .unwrap_or_default();
+            self.global_search_hits = Some((self.global_search_query.clone(), hits));
+        }
+        let mut hits = self
+            .global_search_hits
+            .take()
+            .map(|(_, hits)| hits)
+            .unwrap_or_default();
         ui.dialog("global-search")
             .title(tr("Global search"))
             .children(|ui| {
                 ui.text_input(&mut self.global_search_query)
                     .placeholder(tr("Search names, URLs, headers and bodies"))
                     .w_fill();
-                let Some(collection) = self.collection.as_ref() else {
+                if self.collection.is_none() {
                     ui.text(tr("Open a collection to search inside it."))
                         .text_sm()
                         .muted();
                     return;
-                };
-                let hits = search(collection, &self.global_search_query);
+                }
                 if self.global_search_query.trim().is_empty() {
                     ui.text(tr("Type to search across every request in the collection."))
                         .text_sm()
@@ -1647,10 +1673,14 @@ impl BrunoApp {
                     }
                 });
             });
+        // The cached hits go back for the next frame; the cache is keyed on
+        // the query, so the scan reruns when the query changes.
+        self.global_search_hits = Some((self.global_search_query.clone(), hits));
         if let Some(path) = chosen {
             ui.close_dialog("global-search");
             self.global_search_open = false;
             self.global_search_query.clear();
+            self.global_search_hits = None;
             self.open_request(path);
         }
     }
