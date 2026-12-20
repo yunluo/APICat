@@ -319,16 +319,16 @@ impl ApicatApp {
                                 self.env_edit_index = index;
                                 switched = true;
                             }
-                            if response.secondary_clicked() {
-                                ui.context_menu(&response).children(|ui| {
-                                    if ui.menu_item(tr("Rename")).clicked() {
-                                        rename = true;
-                                    }
-                                    if ui.menu_item(tr("Delete")).clicked() {
-                                        delete = true;
-                                    }
-                                });
-                            }
+                            // Declared every frame: the framework keeps only
+                            // the menus that are declared in the current frame.
+                            ui.context_menu(&response).children(|ui| {
+                                if ui.menu_item(tr("Rename")).clicked() {
+                                    rename = true;
+                                }
+                                if ui.menu_item(tr("Delete")).clicked() {
+                                    delete = true;
+                                }
+                            });
                         }
                     });
                     ui.spacer();

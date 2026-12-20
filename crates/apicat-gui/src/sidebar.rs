@@ -165,7 +165,7 @@ impl ApicatApp {
                                 }
                                 ui.menu_separator();
                                 if ui.menu_item(tr("Collection settings")).clicked() {
-                                    self.open_settings(SettingsTarget::Collection);
+                                    self.open_settings(ui, SettingsTarget::Collection);
                                 }
                                 if ui.menu_item(tr("Import Postman collection...")).clicked() {
                                     ui.show_file_dialog(
@@ -292,49 +292,49 @@ impl ApicatApp {
                         if root_response.clicked() {
                             open = !open;
                         }
-                        if root_response.secondary_clicked() {
-                            ui.context_menu(&root_response).children(|ui| {
-                                if ui.menu_item(tr("New request")).clicked() {
-                                    action =
-                                        Some(SidebarAction::NewRequest(collection_root.clone()));
-                                }
-                                if ui.menu_item(tr("New folder")).clicked() {
-                                    action =
-                                        Some(SidebarAction::NewFolder(collection_root.clone()));
-                                }
-                                ui.menu_separator();
-                                if ui.menu_item(tr("Run collection")).clicked() {
-                                    action = Some(SidebarAction::RunCollection);
-                                }
-                                if ui.menu_item(tr("Export documentation...")).clicked() {
-                                    action = Some(SidebarAction::ExportCollectionMarkdown);
-                                }
-                                if ui.menu_item(tr("Export HTML documentation...")).clicked() {
-                                    action = Some(SidebarAction::ExportCollectionHtml);
-                                }
-                                if ui.menu_item(tr("Export Postman collection...")).clicked() {
-                                    action = Some(SidebarAction::ExportCollectionPostman);
-                                }
-                                if ui.menu_item(tr("Export OpenAPI spec...")).clicked() {
-                                    action = Some(SidebarAction::ExportCollectionOpenApi);
-                                }
-                                if ui.menu_item(tr("Paste")).clicked() {
-                                    action = Some(SidebarAction::Paste(collection_root.clone()));
-                                }
-                                ui.menu_separator();
-                                if ui.menu_item(tr("Show in folder")).clicked() {
-                                    action = Some(SidebarAction::ShowInFolder(
-                                        collection_root.clone(),
-                                    ));
-                                }
-                                if ui.menu_item(tr("Collection settings")).clicked() {
-                                    action = Some(SidebarAction::CollectionSettings);
-                                }
-                                if ui.menu_item(tr("Refresh collection")).clicked() {
-                                    action = Some(SidebarAction::Refresh);
-                                }
-                            });
-                        }
+                        // The menu is declarative: it must be declared every
+                        // frame, or the framework drops it after one frame.
+                        ui.context_menu(&root_response).children(|ui| {
+                            if ui.menu_item(tr("New request")).clicked() {
+                                action =
+                                    Some(SidebarAction::NewRequest(collection_root.clone()));
+                            }
+                            if ui.menu_item(tr("New folder")).clicked() {
+                                action =
+                                    Some(SidebarAction::NewFolder(collection_root.clone()));
+                            }
+                            ui.menu_separator();
+                            if ui.menu_item(tr("Run collection")).clicked() {
+                                action = Some(SidebarAction::RunCollection);
+                            }
+                            if ui.menu_item(tr("Export documentation...")).clicked() {
+                                action = Some(SidebarAction::ExportCollectionMarkdown);
+                            }
+                            if ui.menu_item(tr("Export HTML documentation...")).clicked() {
+                                action = Some(SidebarAction::ExportCollectionHtml);
+                            }
+                            if ui.menu_item(tr("Export Postman collection...")).clicked() {
+                                action = Some(SidebarAction::ExportCollectionPostman);
+                            }
+                            if ui.menu_item(tr("Export OpenAPI spec...")).clicked() {
+                                action = Some(SidebarAction::ExportCollectionOpenApi);
+                            }
+                            if ui.menu_item(tr("Paste")).clicked() {
+                                action = Some(SidebarAction::Paste(collection_root.clone()));
+                            }
+                            ui.menu_separator();
+                            if ui.menu_item(tr("Show in folder")).clicked() {
+                                action = Some(SidebarAction::ShowInFolder(
+                                    collection_root.clone(),
+                                ));
+                            }
+                            if ui.menu_item(tr("Collection settings")).clicked() {
+                                action = Some(SidebarAction::CollectionSettings);
+                            }
+                            if ui.menu_item(tr("Refresh collection")).clicked() {
+                                action = Some(SidebarAction::Refresh);
+                            }
+                        });
                         if search.is_empty() {
                             if let Some(dragged) = ui
                                 .drop_target::<DraggedItem>(&root_response)
@@ -501,10 +501,10 @@ impl ApicatApp {
                 ui.open_dialog("delete-item");
             }
             SidebarAction::FolderSettings(path) => {
-                self.open_settings(SettingsTarget::Folder(path));
+                self.open_settings(ui, SettingsTarget::Folder(path));
             }
             SidebarAction::CollectionSettings => {
-                self.open_settings(SettingsTarget::Collection);
+                self.open_settings(ui, SettingsTarget::Collection);
             }
             SidebarAction::RunFolder(path) => {
                 let label = self.display_name(&path);
@@ -1080,11 +1080,11 @@ pub(crate) fn render_row(
                 is_folder: true,
             });
         }
-        if secondary {
-            ui.context_menu(&row_response).children(|ui| {
-                folder_menu(ui, item, open, action);
-            });
-        }
+        // Declared every frame: the framework keeps only the menus that are
+        // declared in the current frame.
+        ui.context_menu(&row_response).children(|ui| {
+            folder_menu(ui, item, open, action);
+        });
         if open {
             let (_, children_response) = ui
                 .column()
@@ -1208,11 +1208,11 @@ pub(crate) fn render_row(
                 is_folder: false,
             });
         }
-        if secondary {
-            ui.context_menu(&row_response).children(|ui| {
-                request_menu(ui, item, selected, action);
-            });
-        }
+        // Declared every frame: the framework keeps only the menus that are
+        // declared in the current frame.
+        ui.context_menu(&row_response).children(|ui| {
+            request_menu(ui, item, selected, action);
+        });
         if search.is_empty() {
             let mut target = ui.drop_target::<DraggedItem>(&row_response);
             let relative = target.pointer_relative().map(|(_, y)| y);

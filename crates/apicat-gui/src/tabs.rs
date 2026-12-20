@@ -472,33 +472,34 @@ impl ApicatApp {
                             actions.push(TabAction::Activate(index));
                             self.runner_active = false;
                         }
-                        if response.secondary_clicked() {
-                            if !active {
-                                actions.push(TabAction::Activate(index));
-                            }
-                            ui.context_menu(&response).children(|ui| {
-                                if ui
-                                    .menu_item(tr(if pinned {
-                                        "Unpin tab"
-                                    } else {
-                                        "Pin tab"
-                                    }))
-                                    .clicked()
-                                {
-                                    actions.push(TabAction::Pin(index, !pinned));
-                                }
-                                ui.menu_separator();
-                                if ui.menu_item(tr("Close")).clicked() {
-                                    actions.push(TabAction::Close(index));
-                                }
-                                if count > 1 && ui.menu_item(tr("Close others")).clicked() {
-                                    actions.push(TabAction::CloseOthers(index));
-                                }
-                                if ui.menu_item(tr("Close all")).clicked() {
-                                    actions.push(TabAction::CloseAll);
-                                }
-                            });
+                        if response.secondary_clicked() && !active {
+                            actions.push(TabAction::Activate(index));
+                            self.runner_active = false;
                         }
+                        // The menu is declarative: it must be declared every
+                        // frame, or the framework drops it after one frame.
+                        ui.context_menu(&response).children(|ui| {
+                            if ui
+                                .menu_item(tr(if pinned {
+                                    "Unpin tab"
+                                } else {
+                                    "Pin tab"
+                                }))
+                                .clicked()
+                            {
+                                actions.push(TabAction::Pin(index, !pinned));
+                            }
+                            ui.menu_separator();
+                            if ui.menu_item(tr("Close")).clicked() {
+                                actions.push(TabAction::Close(index));
+                            }
+                            if count > 1 && ui.menu_item(tr("Close others")).clicked() {
+                                actions.push(TabAction::CloseOthers(index));
+                            }
+                            if ui.menu_item(tr("Close all")).clicked() {
+                                actions.push(TabAction::CloseAll);
+                            }
+                        });
                     }
                     if self.env_editor_active {
                         let (_, tab_response) = ui
@@ -562,13 +563,11 @@ impl ApicatApp {
                             self.runner_active = true;
                             self.env_editor_active = false;
                         }
-                        if tab_response.secondary_clicked() {
-                            ui.context_menu(&tab_response).children(|ui| {
-                                if ui.menu_item(tr("Close runner")).clicked() {
-                                    actions.push(TabAction::CloseRunner);
-                                }
-                            });
-                        }
+                        ui.context_menu(&tab_response).children(|ui| {
+                            if ui.menu_item(tr("Close runner")).clicked() {
+                                actions.push(TabAction::CloseRunner);
+                            }
+                        });
                     }
                     // The "+" creates a transient request, as in the official
                     // tab bar; right-click keeps the classic new-item dialog.
@@ -583,17 +582,16 @@ impl ApicatApp {
                     if plus.clicked() {
                         self.new_transient_request();
                     }
-                    if plus.secondary_clicked() {
-                        ui.context_menu(&plus).children(|ui| {
-                            if ui.menu_item(tr("New request")).clicked() {
-                                self.begin_new_item(false);
-                                ui.open_dialog("new-item");
-                            }
-                            if ui.menu_item(tr("New transient request")).clicked() {
-                                self.new_transient_request();
-                            }
-                        });
-                    }
+                    // Declared every frame, like the tab menus above.
+                    ui.context_menu(&plus).children(|ui| {
+                        if ui.menu_item(tr("New request")).clicked() {
+                            self.begin_new_item(false);
+                            ui.open_dialog("new-item");
+                        }
+                        if ui.menu_item(tr("New transient request")).clicked() {
+                            self.new_transient_request();
+                        }
+                    });
                 });
             ui.column().w_fill().h(1).bg(t.border);
         });

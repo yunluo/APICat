@@ -1289,7 +1289,7 @@ impl ApicatApp {
                 self.save_editor(ui);
             }
             EditorAction::OpenCollectionSettings => {
-                self.open_settings(SettingsTarget::Collection);
+                self.open_settings(ui, SettingsTarget::Collection);
             }
             EditorAction::Send => {
                 self.send_current(ui);

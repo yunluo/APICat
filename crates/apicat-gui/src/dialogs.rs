@@ -9,7 +9,7 @@ use crate::tabs::prefs_tabs;
 use crate::tabs::{scrollable_tabs, settings_tabs};
 
 impl ApicatApp {
-    pub(crate) fn open_settings(&mut self, target: SettingsTarget) {
+    pub(crate) fn open_settings(&mut self, ui: &mut Ui<'_>, target: SettingsTarget) {
         let (name, defaults, http_version, location, stats, proxy, certs, stored_cookies) =
             match &target {
                 SettingsTarget::Collection => {
@@ -61,6 +61,9 @@ impl ApicatApp {
                 }
             };
         self.settings_target = Some(target);
+        // The dialog renders through `ui.dialog`, which shows only an open
+        // key, so opening it here is what makes the settings visible.
+        ui.open_dialog("settings-dialog");
         self.settings_tab = 0;
         self.settings_docs_preview = true;
         self.settings_name = name;
@@ -1793,7 +1796,11 @@ pub(crate) fn network_settings(
         .muted();
         ui.separator();
         ui.text(tr("Proxy")).text_sm().muted().font_bold();
-        ui.checkbox(&mut proxy.enabled, tr("Use a proxy for requests"));
+        // A checkbox is inline and would sit beside the title text; its own
+        // row keeps it on the next line.
+        ui.row().w_fill().children(|ui| {
+            ui.checkbox(&mut proxy.enabled, tr("Use a proxy for requests"));
+        });
         if proxy.enabled {
             ui.row().w_fill().gap(8).items_center().children(|ui| {
                 ui.text(tr("Protocol")).text_sm().muted();
@@ -1836,10 +1843,12 @@ pub(crate) fn network_settings(
             .text_sm()
             .muted()
             .font_bold();
-        ui.checkbox(
-            &mut certs.enabled,
-            tr("Send client certificates to matching hosts"),
-        );
+        ui.row().w_fill().children(|ui| {
+            ui.checkbox(
+                &mut certs.enabled,
+                tr("Send client certificates to matching hosts"),
+            );
+        });
         let mut remove_cert: Option<usize> = None;
         for (index, cert) in certs.certs.iter_mut().enumerate() {
             ui.row().w_fill().gap(8).items_center().children(|ui| {
@@ -2105,13 +2114,17 @@ impl ApicatApp {
                     ui.select(&mut state.scope, &labels).w_fill();
                 });
                 if secret_supported {
-                    ui.checkbox(&mut state.secret, tr("Secret"));
+                    ui.row().w_fill().children(|ui| {
+                        ui.checkbox(&mut state.secret, tr("Secret"));
+                    });
                 }
                 if state.origin.is_some() {
-                    ui.checkbox(
-                        &mut state.replace,
-                        tr("Replace the value with the variable"),
-                    );
+                    ui.row().w_fill().children(|ui| {
+                        ui.checkbox(
+                            &mut state.replace,
+                            tr("Replace the value with the variable"),
+                        );
+                    });
                 }
                 if exists {
                     ui.text(tr("Replaces the existing value."))

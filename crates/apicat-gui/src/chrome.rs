@@ -269,7 +269,7 @@ impl ApicatApp {
                 }
                 ui.menu_separator();
                 if ui.menu_item(tr("Collection settings")).clicked() {
-                    self.open_settings(SettingsTarget::Collection);
+                    self.open_settings(ui, SettingsTarget::Collection);
                 }
                 ui.menu_separator();
                 // Imports and exports live in submenus, so the collection
