@@ -39,16 +39,21 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build release
         run: cargo build --release -p apicat-gui --locked
-      - name: Stage APICat.exe
+      - name: Stage and zip APICat.exe
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item target/release/apicat.exe dist/APICat.exe -Force
-      - name: Upload APICat.exe artifact
+          # The archive holds one top-level folder named after the release
+          # and architecture, so the extracted files identify themselves.
+          $stage = "dist/APICat-${{ github.ref_name }}-windows-x64"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item target/release/apicat.exe "$stage/APICat.exe" -Force
+          Compress-Archive -Path $stage `
+            -DestinationPath "dist/APICat-${{ github.ref_name }}-windows-x64.zip" -Force
+      - name: Upload APICat zip artifact
         uses: actions/upload-artifact@v4
         with:
           name: APICat-windows-x64
-          path: dist/APICat.exe
+          path: dist/APICat-*.zip
           if-no-files-found: error
       - name: Publish GitHub release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -57,6 +62,6 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: APICat ${{ github.ref_name }}
           target_commitish: ${{ github.sha }}
-          files: dist/APICat.exe
+          files: dist/APICat-*.zip
           generate_release_notes: true
           make_latest: true
