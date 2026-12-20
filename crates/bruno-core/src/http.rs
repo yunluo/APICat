@@ -320,7 +320,13 @@ fn build_client(options: &HttpOptions, request_url: &str) -> Result<BuiltClient>
         .tls_danger_accept_invalid_hostnames(true);
     match options.http_version.as_deref() {
         Some("http1") => builder = builder.http1_only(),
-        Some("http2") => builder = builder.http2_prior_knowledge(),
+        Some("http2") => builder = builder
+            .http2_prior_knowledge()
+            // The 64 KB default receive window throttles large downloads;
+            // match the official Bruno's values: 4 MB per stream and 8 MB
+            // per connection.
+            .http2_initial_stream_window_size(4 * 1024 * 1024)
+            .http2_initial_connection_window_size(8 * 1024 * 1024),
         _ => {}
     }
     if let Some(config) = options.proxy.as_ref() {
