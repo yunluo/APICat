@@ -1,6 +1,6 @@
 opencollection: 1.0.0
 info:
-  name: Bruno Rust Demo
+  name: APICat Demo
 request:
   headers:
     - name: accept

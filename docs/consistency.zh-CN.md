@@ -3,7 +3,7 @@
 [English](consistency.md) | **简体中文**
 
 对照基准：`packages/bruno-lang` v2 语法测试样例（`fixtures/request.bru`、`settings-all-options.bru`、`custom-method.bru`、`fixtures/collection.bru`）。
-核对方式：`crates/bruno-core/tests/consistency_official.rs` 直接解析官方样例文件并逐字段断言（路径可用环境变量 `OFFICIAL_BRUNO_HOME` 指向任意官方仓库检出）。
+核对方式：`crates/apicat-core/tests/consistency_official.rs` 直接解析官方样例文件并逐字段断言（路径可用环境变量 `OFFICIAL_BRUNO_HOME` 指向任意官方仓库检出）。
 
 ## 核对后已对齐
 

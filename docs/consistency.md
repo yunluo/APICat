@@ -3,7 +3,7 @@
 **English** | [简体中文](consistency.zh-CN.md)
 
 Baseline: `packages/bruno-lang` v2 syntax fixtures (`fixtures/request.bru`, `settings-all-options.bru`, `custom-method.bru`, `fixtures/collection.bru`).
-Method: `crates/bruno-core/tests/consistency_official.rs` parses the official fixture files directly and asserts field by field (`OFFICIAL_BRUNO_HOME` can point at any official checkout).
+Method: `crates/apicat-core/tests/consistency_official.rs` parses the official fixture files directly and asserts field by field (`OFFICIAL_BRUNO_HOME` can point at any official checkout).
 
 ## Aligned after checking
 

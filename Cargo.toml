@@ -1,9 +1,9 @@
 [workspace]
-members = ["crates/bruno-core", "crates/bruno-gui"]
+members = ["crates/apicat-core", "crates/apicat-gui"]
 resolver = "2"
 
 [workspace.package]
-version = "0.1.70"
+version = "0.1.71"
 edition = "2021"
 rust-version = "1.89"
 license = "MIT"

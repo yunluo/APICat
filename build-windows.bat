@@ -24,13 +24,13 @@ set "ROOT=%~dp0"
 cd /d "%ROOT%"
 
 if "%TARGET%"=="" (
-    echo [1/3] Compiling: cargo build --release %VERBOSE% -p bruno-gui
+    echo [1/3] Compiling: cargo build --release %VERBOSE% -p apicat-gui
     echo ---------------------------------------------------------------
-    cargo build --release %VERBOSE% -p bruno-gui
+    cargo build --release %VERBOSE% -p apicat-gui
 ) else (
-    echo [1/3] Compiling: cargo build --release %VERBOSE% -p bruno-gui --target %TARGET%
+    echo [1/3] Compiling: cargo build --release %VERBOSE% -p apicat-gui --target %TARGET%
     echo ---------------------------------------------------------------
-    cargo build --release %VERBOSE% -p bruno-gui --target %TARGET%
+    cargo build --release %VERBOSE% -p apicat-gui --target %TARGET%
 )
 if %errorlevel% neq 0 (
     echo.

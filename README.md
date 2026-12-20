@@ -48,8 +48,8 @@ APICat is a Rust API client compatible with [Bruno](https://www.usebruno.com/)'s
 
 | Path | Purpose |
 | --- | --- |
-| `crates/bruno-core` | Core library: `.bru` / OpenCollection YAML parser and writer, collection loading, variables, HTTP, scripts, runner, themes, history |
-| `crates/bruno-gui` | CPUI desktop app, binary `apicat` (released as `APICat.exe`) |
+| `crates/apicat-core` | Core library: `.bru` / OpenCollection YAML parser and writer, collection loading, variables, HTTP, scripts, runner, themes, history |
+| `crates/apicat-gui` | CPUI desktop app, binary `apicat` (released as `APICat.exe`) |
 | `examples/demo-collection` | Ready-to-open demo collection with a full httpbin.org test suite (needs internet) |
 
 ## Requirements
@@ -70,7 +70,7 @@ The script builds for the host triple directly (on this machine `x86_64-pc-windo
 Or manually:
 
 ```powershell
-cargo build --release -p bruno-gui
+cargo build --release -p apicat-gui
 Copy-Item target\release\apicat.exe dist\APICat.exe -Force
 ```
 
@@ -79,7 +79,7 @@ Output: `dist\APICat.exe` (desktop app, Windows x64).
 During development:
 
 ```powershell
-cargo run -p bruno-gui -- examples\demo-collection
+cargo run -p apicat-gui -- examples\demo-collection
 ```
 
 GitHub Actions runs on a pushed `v*` tag: it tests the workspace, builds the release and creates a GitHub Release named after the tag with `APICat.exe` attached.
@@ -116,7 +116,7 @@ Theme files are JSON in `%APPDATA%\APICat\themes\`:
 ```json
 {
   "name": "My Theme",
-  "base": "bruno-dark",
+  "base": "apicat-dark",
   "dark": true,
   "colors": {
     "frame": "#17101F",
@@ -125,7 +125,7 @@ Theme files are JSON in `%APPDATA%\APICat\themes\`:
 }
 ```
 
-- `base` refers to a built-in theme (`bruno-light` / `bruno-dark`); colors you omit are inherited.
+- `base` refers to a built-in theme (`apicat-light` / `apicat-dark`); colors you omit are inherited.
 - Color keys: `frame`, `card`, `panel`, `text`, `textMuted`, `border`, `borderStrong`, `accent`, `selection`, `success`, `error`, `warning`; `#RGB` and `#RRGGBB` are accepted.
 - Preferences can create a theme file for you (every color written out, edit one line to change one color) or import a VS Code color theme (`.json`, following `include` chains and compositing alpha).
 - Pick the theme in Preferences to apply it; use "Copy folder path" to locate the folder.

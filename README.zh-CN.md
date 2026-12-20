@@ -48,8 +48,8 @@ APICat 是一个用 Rust 编写的 API 客户端，兼容 [Bruno](https://www.us
 
 | 路径 | 说明 |
 | --- | --- |
-| `crates/bruno-core` | 核心库：`.bru` / OpenCollection YAML 解析与写入、集合加载、变量、HTTP、脚本、运行器、主题、历史 |
-| `crates/bruno-gui` | CPUI 桌面应用，二进制名 `apicat`（发布为 `APICat.exe`） |
+| `crates/apicat-core` | 核心库：`.bru` / OpenCollection YAML 解析与写入、集合加载、变量、HTTP、脚本、运行器、主题、历史 |
+| `crates/apicat-gui` | CPUI 桌面应用，二进制名 `apicat`（发布为 `APICat.exe`） |
 | `examples/demo-collection` | 可直接打开的示例集合，内置 httpbin.org 全套测试（需要联网） |
 
 ## 环境要求
@@ -70,7 +70,7 @@ APICat 是一个用 Rust 编写的 API 客户端，兼容 [Bruno](https://www.us
 或手动构建：
 
 ```powershell
-cargo build --release -p bruno-gui
+cargo build --release -p apicat-gui
 Copy-Item target\release\apicat.exe dist\APICat.exe -Force
 ```
 
@@ -79,7 +79,7 @@ Copy-Item target\release\apicat.exe dist\APICat.exe -Force
 开发时也可以直接：
 
 ```powershell
-cargo run -p bruno-gui -- examples\demo-collection
+cargo run -p apicat-gui -- examples\demo-collection
 ```
 
 GitHub Actions 在推送 `v*` 标签时运行：先测试整个工作区，再编译并创建与标签同名的 GitHub Release，附带 `APICat.exe`。
@@ -116,7 +116,7 @@ GitHub Actions 在推送 `v*` 标签时运行：先测试整个工作区，再�
 ```json
 {
   "name": "My Theme",
-  "base": "bruno-dark",
+  "base": "apicat-dark",
   "dark": true,
   "colors": {
     "frame": "#17101F",
@@ -125,7 +125,7 @@ GitHub Actions 在推送 `v*` 标签时运行：先测试整个工作区，再�
 }
 ```
 
-- `base` 指向内置主题（`bruno-light` / `bruno-dark`），未列出的颜色继承基础主题。
+- `base` 指向内置主题（`apicat-light` / `apicat-dark`），未列出的颜色继承基础主题。
 - 可用颜色键：`frame`、`card`、`panel`、`text`、`textMuted`、`border`、`borderStrong`、`accent`、`selection`、`success`、`error`、`warning`，支持 `#RGB` 与 `#RRGGBB`。
 - 在偏好设置中可以一键新建主题文件（写出全部颜色，改哪行改哪个色），或直接导入 VS Code 配色主题（`.json`，自动跟随 `include` 链并合成透明色）。
 - 保存后通过偏好设置重新选择即可生效；文件位置可用「Copy folder path」复制。
