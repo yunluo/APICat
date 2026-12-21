@@ -1009,6 +1009,7 @@ pub(crate) fn code_editor(
     // never moves the code. Declared after the canvas, it sits above it.
     let mut find_bar_rect = None;
     let mut find_input_focused = false;
+    let mut find_closed = false;
     if find.as_ref().is_some_and(|state| state.key == key) {
         let rect = response.rect();
         let x = (rect.x + rect.w - FIND_BAR_W - 8.0).max(rect.x + 8.0);
@@ -1020,9 +1021,18 @@ pub(crate) fn code_editor(
             .bg(t.surface)
             .border(1, t.border)
             .shadow(12, 2, Color::hex(0x000000).alpha(0.14))
-            .children_with_response(|ui| find_bar(ui, find));
+            .children_with_response(|ui| {
+                let (input_focused, closed) = find_bar(ui, find);
+                find_closed = closed;
+                input_focused
+            });
         find_input_focused = focused;
         find_bar_rect = Some(bar.rect());
+    }
+    // The bar took the keyboard when it opened; closing it hands it back to
+    // the editor, so typing goes on without another click.
+    if find_closed {
+        ui.focus(&response);
     }
     let rect = response.rect();
     let pointer = ui.input().pointer;
@@ -1103,9 +1113,12 @@ pub(crate) fn code_editor(
         edited = true;
     }
     // CPUI turns the editing shortcuts into keys of their own before the app
-    // sees them, so they are read here rather than from `shortcuts`.
-    // While the find bar's input has the keyboard, those keys belong to it.
-    let pressed_keys = if find_input_focused {
+    // sees them, so they are read here rather than from `shortcuts`. They are
+    // this editor's only while it holds the keyboard: the raw input state
+    // keeps every press even when another widget, say the URL input or a
+    // rename dialog, has the focus and consumes it, so editing here would
+    // change the code in step with that widget.
+    let pressed_keys = if find_input_focused || !response.focused() {
         Vec::new()
     } else {
         ui.input().keys.clone()
@@ -1382,9 +1395,10 @@ fn line_end(text: &str, at: usize) -> usize {
 
 /// The find bar floating over the code area: the query, the match counter and
 /// the navigation and close buttons. Returns whether the query input has the
-/// keyboard, so the editor leaves the keys to it. Enter jumps to the next
-/// match and Shift+Enter to the previous one; Esc closes the bar.
-fn find_bar(ui: &mut Ui<'_>, find: &mut Option<FindState>) -> bool {
+/// keyboard, so the editor leaves the keys to it, and whether the bar closed.
+/// Enter jumps to the next match and Shift+Enter to the previous one; Esc
+/// closes the bar.
+fn find_bar(ui: &mut Ui<'_>, find: &mut Option<FindState>) -> (bool, bool) {
     let t = ui.theme();
     let mut input_focused = false;
     let mut submitted = false;
@@ -1470,7 +1484,7 @@ fn find_bar(ui: &mut Ui<'_>, find: &mut Option<FindState>) -> bool {
     if close {
         *find = None;
     }
-    input_focused
+    (input_focused, close)
 }
 
 /// The occurrence search over plain text, for the editor.
