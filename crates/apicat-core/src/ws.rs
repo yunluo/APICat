@@ -45,6 +45,9 @@ pub struct WsConnectOptions {
     /// [`HANDSHAKE_TIMEOUT`]; `Some(0)` waits indefinitely, as the official
     /// app does for a timeout of zero.
     pub timeout_ms: Option<u64>,
+    /// Verify the server certificate against the system store. Off by
+    /// default, as for HTTP: intranet servers use self-signed certificates.
+    pub verify_tls: bool,
 }
 
 /// Adds the scheme the official app assumes when a WebSocket URL has none:
@@ -288,40 +291,26 @@ fn open_socket(options: &WsConnectOptions) -> Result<Handshake> {
             .insert("sec-websocket-protocol", value);
     }
 
-    let addresses = (host.as_str(), port)
-        .to_socket_addrs()
-        .with_context(|| format!("resolving {host}:{port}"))?;
-    let mut stream = None;
-    let mut last_error: Option<std::io::Error> = None;
-    for address in addresses {
-        let attempt = match handshake_timeout {
-            Some(timeout) => TcpStream::connect_timeout(&address, timeout),
-            None => TcpStream::connect(address),
-        };
-        match attempt {
-            Ok(connected) => {
-                stream = Some(connected);
-                break;
-            }
-            Err(error) => last_error = Some(error),
+    // The proxy the environment or the system names for this kind of target.
+    // An `http` proxy is reached with a CONNECT tunnel; `https` and `socks`
+    // proxies in the variables are named in the error, not silently skipped.
+    let proxy = proxy_route(secure, &host)?;
+    let stream = match proxy.as_ref() {
+        Some(proxy) => {
+            let mut tcp = connect_direct(&proxy.host, proxy.port, handshake_timeout)?;
+            connect_tunnel(&mut tcp, proxy, &host, port, handshake_timeout)?;
+            tcp
         }
-    }
-    let Some(stream) = stream else {
-        let reason = last_error
-            .map(|error| error.to_string())
-            .unwrap_or_else(|| "no address resolved".to_string());
-        bail!("connecting to {host}:{port} failed: {reason}");
+        None => connect_direct(&host, port, handshake_timeout)?,
     };
-    stream.set_read_timeout(handshake_timeout)?;
-    stream.set_write_timeout(handshake_timeout)?;
-    stream.set_nodelay(true).ok();
 
     let stream = if secure {
         let connector = native_tls::TlsConnector::builder()
             // Intranet servers use self-signed certificates and mismatched
-            // hostnames; TLS is intentionally not verified, as for HTTP.
-            .danger_accept_invalid_certs(true)
-            .danger_accept_invalid_hostnames(true)
+            // hostnames, so verification is off unless the global preference
+            // or the request turns it on, as for HTTP.
+            .danger_accept_invalid_certs(!options.verify_tls)
+            .danger_accept_invalid_hostnames(!options.verify_tls)
             .build()
             .context("creating the TLS connector")?;
         let tls = connector
@@ -362,6 +351,266 @@ fn tcp_stream(stream: &MaybeTlsStream<TcpStream>) -> Option<&TcpStream> {
         MaybeTlsStream::NativeTls(tls) => Some(tls.get_ref()),
         _ => None,
     }
+}
+
+/// An `http` proxy the environment or the system names, reached with a
+/// CONNECT tunnel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ProxyRoute {
+    host: String,
+    port: u16,
+    /// Basic credentials from the proxy URL's userinfo, if any.
+    auth: Option<(String, String)>,
+}
+
+/// The proxy for a `ws`/`wss` target, resolved the way reqwest resolves it
+/// for HTTP: the environment variables first — `HTTPS_PROXY` for `wss`,
+/// `HTTP_PROXY` for `ws`, `ALL_PROXY` as the fallback — then the Windows
+/// Internet Settings. `NO_PROXY` excludes hosts, or the Windows override
+/// list when the proxy came from the system. An `https` or `socks` proxy is
+/// named in the error instead of being silently ignored.
+fn proxy_route(secure: bool, host: &str) -> Result<Option<ProxyRoute>> {
+    let (specific, all) = if secure {
+        (["HTTPS_PROXY", "https_proxy"], ["ALL_PROXY", "all_proxy"])
+    } else {
+        (["HTTP_PROXY", "http_proxy"], ["ALL_PROXY", "all_proxy"])
+    };
+    let mut raw = None;
+    for names in [specific, all] {
+        for name in names {
+            if let Ok(value) = std::env::var(name) {
+                if !value.trim().is_empty() {
+                    raw = Some((name, value));
+                    break;
+                }
+            }
+        }
+        if raw.is_some() {
+            break;
+        }
+    }
+    let mut route = match raw {
+        Some((name, value)) => Some(parse_proxy_url(&value, name)?),
+        None => None,
+    };
+    let mut bypass_list =
+        std::env::var("NO_PROXY").ok().or_else(|| std::env::var("no_proxy").ok());
+    if route.is_none() {
+        #[cfg(windows)]
+        {
+            if let Some((proxy, overrides)) = windows_proxy(secure) {
+                route = Some(proxy);
+                if bypass_list.is_none() {
+                    bypass_list = overrides;
+                }
+            }
+        }
+    }
+    match route {
+        Some(route) if host_is_bypassed(host, bypass_list.as_deref()) => Ok(None),
+        Some(route) => Ok(Some(route)),
+        None => Ok(None),
+    }
+}
+
+/// Parses a proxy URL from an environment variable: only `http` proxies are
+/// supported, with optional userinfo and port.
+fn parse_proxy_url(value: &str, name: &str) -> Result<ProxyRoute> {
+    let url = url::Url::parse(value.trim())
+        .or_else(|_| url::Url::parse(&format!("http://{}", value.trim())))
+        .with_context(|| format!("invalid proxy address in {name}: {value}"))?;
+    match url.scheme() {
+        "http" => {}
+        other => bail!(
+            "the {other} proxy in {name} is not supported for WebSocket; use an http proxy"
+        ),
+    }
+    let host = url.host_str().context("the proxy address has no host")?;
+    let port = url.port_or_known_default().unwrap_or(80);
+    let auth = match (url.username(), url.password()) {
+        (user, Some(pass)) if !user.is_empty() => Some((user.to_string(), pass.to_string())),
+        _ => None,
+    };
+    Ok(ProxyRoute {
+        host: host.to_string(),
+        port,
+        auth,
+    })
+}
+
+/// The Windows proxy settings, as reqwest reads them: `ProxyEnable` gates
+/// `ProxyServer`, which is either one `host:port` for all protocols or
+/// per-protocol `scheme=host:port` pairs separated by semicolons. The
+/// `ProxyOverride` list comes back for the bypass check.
+#[cfg(windows)]
+fn windows_proxy(secure: bool) -> Option<(ProxyRoute, Option<String>)> {
+    let settings = windows_registry::CURRENT_USER
+        .open("Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings")
+        .ok()?;
+    if settings.get_u32("ProxyEnable").unwrap_or(0) == 0 {
+        return None;
+    }
+    let server = settings.get_string("ProxyServer").ok()?;
+    let entry = if server.contains('=') {
+        let wanted = if secure { ["https", "secure"] } else { ["http"] };
+        wanted.iter().find_map(|scheme| {
+            server.split(';').find_map(|pair| {
+                let (name, value) = pair.split_once('=')?;
+                name.trim()
+                    .eq_ignore_ascii_case(scheme)
+                    .then(|| value.trim().to_string())
+            })
+        })?
+    } else {
+        server.trim().to_string()
+    };
+    if entry.is_empty() {
+        return None;
+    }
+    // A bare host means the proxy's default HTTP port.
+    let (host, port) = match entry.rsplit_once(':') {
+        Some((host, port)) => (host, port.parse::<u16>().unwrap_or(80)),
+        None => (entry.as_str(), 80),
+    };
+    if host.is_empty() {
+        return None;
+    }
+    let overrides = settings.get_string("ProxyOverride").ok();
+    Some((
+        ProxyRoute {
+            host: host.to_string(),
+            port,
+            auth: None,
+        },
+        overrides,
+    ))
+}
+
+/// Whether `host` matches an entry of a `NO_PROXY`-style list: `*` matches
+/// everything, `<local>` means hosts without a dot, and the rest match the
+/// host exactly or as a domain suffix. `None` or an empty list excludes
+/// nothing.
+fn host_is_bypassed(host: &str, list: Option<&str>) -> bool {
+    let Some(list) = list else {
+        return false;
+    };
+    let host = host.trim_start_matches('.').to_ascii_lowercase();
+    for entry in list.split([',', ';']) {
+        let entry = entry.trim();
+        if entry.is_empty() {
+            continue;
+        }
+        if entry == "*" {
+            return true;
+        }
+        if entry.eq_ignore_ascii_case("<local>") {
+            if !host.contains('.') {
+                return true;
+            }
+            continue;
+        }
+        let entry = entry.trim_start_matches('.').to_ascii_lowercase();
+        // The Windows override list allows a trailing star: `127.*` matches
+        // everything that starts with `127.`.
+        match entry.strip_suffix('*') {
+            Some(prefix) if host.starts_with(prefix) => return true,
+            _ => {}
+        }
+        if host == entry || host.ends_with(&format!(".{entry}")) {
+            return true;
+        }
+    }
+    false
+}
+
+/// The plain TCP connection: direct when no proxy applies, with the same
+/// address iteration and timeouts as before.
+fn connect_direct(
+    host: &str,
+    port: u16,
+    handshake_timeout: Option<Duration>,
+) -> Result<TcpStream> {
+    let addresses = (host, port)
+        .to_socket_addrs()
+        .with_context(|| format!("resolving {host}:{port}"))?;
+    let mut stream = None;
+    let mut last_error: Option<std::io::Error> = None;
+    for address in addresses {
+        let attempt = match handshake_timeout {
+            Some(timeout) => TcpStream::connect_timeout(&address, timeout),
+            None => TcpStream::connect(address),
+        };
+        match attempt {
+            Ok(connected) => {
+                stream = Some(connected);
+                break;
+            }
+            Err(error) => last_error = Some(error),
+        }
+    }
+    let Some(stream) = stream else {
+        let reason = last_error
+            .map(|error| error.to_string())
+            .unwrap_or_else(|| "no address resolved".to_string());
+        bail!("connecting to {host}:{port} failed: {reason}");
+    };
+    stream.set_read_timeout(handshake_timeout)?;
+    stream.set_write_timeout(handshake_timeout)?;
+    stream.set_nodelay(true).ok();
+    Ok(stream)
+}
+
+/// TCP to the proxy, then a CONNECT tunnel to `host:port`; the socket now
+/// carries the target's bytes, so the TLS and WebSocket handshakes run over
+/// it unchanged.
+fn connect_tunnel(
+    tcp: &mut TcpStream,
+    proxy: &ProxyRoute,
+    host: &str,
+    port: u16,
+    handshake_timeout: Option<Duration>,
+) -> Result<()> {
+    use base64::Engine as _;
+    use std::io::{Read, Write};
+    tcp.set_read_timeout(handshake_timeout)?;
+    tcp.set_write_timeout(handshake_timeout)?;
+    tcp.set_nodelay(true).ok();
+    let authority = format!("{host}:{port}");
+    let mut request = format!("CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n");
+    if let Some((user, pass)) = &proxy.auth {
+        let token = base64::engine::general_purpose::STANDARD
+            .encode(format!("{user}:{pass}"));
+        request.push_str(&format!("Proxy-Authorization: Basic {token}\r\n"));
+    }
+    request.push_str("\r\n");
+    tcp.write_all(request.as_bytes())
+        .context("sending the CONNECT request to the proxy")?;
+    let mut response = Vec::new();
+    let mut chunk = [0u8; 1024];
+    loop {
+        let read = tcp.read(&mut chunk).context("reading the CONNECT response")?;
+        if read == 0 {
+            bail!("the proxy closed the connection during CONNECT");
+        }
+        response.extend_from_slice(&chunk[..read]);
+        if response.windows(4).any(|window| window == b"\r\n\r\n") {
+            break;
+        }
+        if response.len() > 8192 {
+            bail!("the CONNECT response is too long");
+        }
+    }
+    let head = String::from_utf8_lossy(&response);
+    let status = head
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .unwrap_or("");
+    if status != "200" {
+        let reason = head.lines().next().unwrap_or("empty response");
+        bail!("the CONNECT tunnel to {authority} failed: {reason}");
+    }
+    Ok(())
 }
 
 /// The session loop: drain the queued commands, read what the server sent,
@@ -485,4 +734,43 @@ fn report_end(events: &Sender<WsEvent>, notify: &dyn Fn(), code: Option<u16>, re
 
 fn report_error(events: &Sender<WsEvent>, notify: &dyn Fn(), error: String) {
     send_event(events, notify, WsEvent::Error(error));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_proxy_url_with_userinfo_port_and_scheme_parses() {
+        let route = parse_proxy_url("http://user:pass@10.0.0.1:3128", "HTTPS_PROXY").expect("parses");
+        assert_eq!(route.host, "10.0.0.1");
+        assert_eq!(route.port, 3128);
+        assert_eq!(route.auth, Some(("user".to_string(), "pass".to_string())));
+        let bare = parse_proxy_url("proxy.internal:8080", "HTTP_PROXY").expect("parses");
+        assert_eq!(bare.port, 8080);
+        assert_eq!(bare.auth, None);
+    }
+
+    #[test]
+    fn a_non_http_proxy_is_named_in_the_error() {
+        let error = parse_proxy_url("socks5://10.0.0.1:1080", "ALL_PROXY").expect_err("rejected");
+        assert!(error.to_string().contains("socks5"));
+    }
+
+    #[test]
+    fn bypass_lists_match_exact_suffix_wildcard_and_local() {
+        let list = "example.com, .sub.domain, 127.*, <local>";
+        assert!(host_is_bypassed("example.com", Some(list)));
+        assert!(host_is_bypassed("EXAMPLE.com", Some(list)));
+        assert!(!host_is_bypassed("notexample.com", Some(list)));
+        assert!(host_is_bypassed("a.sub.domain", Some(list)));
+        assert!(!host_is_bypassed("sub.domain.evil", Some(list)));
+        assert!(host_is_bypassed("127.0.0.1", Some(list)));
+        assert!(!host_is_bypassed("10.0.0.1", Some(list)));
+        assert!(host_is_bypassed("myserver", Some(list)));
+        assert!(!host_is_bypassed("myserver.corp", Some(list)));
+        assert!(host_is_bypassed("anything.host", Some("*")));
+        assert!(!host_is_bypassed("anything.host", Some("")));
+        assert!(!host_is_bypassed("anything.host", None));
+    }
 }

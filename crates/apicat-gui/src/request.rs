@@ -1906,7 +1906,7 @@ pub(crate) fn settings_tab(
             ui.column().w_fill().children(|ui| {
                 ui.text(tr("Verify TLS certificate")).text_sm();
                 ui.text(tr(
-                    "Disabled in this build: HTTPS certificates are accepted without verification.",
+                    "Follows the global Verify TLS certificates setting in Preferences.",
                 ))
                 .text_sm()
                 .muted();

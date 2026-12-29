@@ -42,6 +42,11 @@ pub struct RunOptions {
     pub delay_ms: u64,
     pub tests_only: bool,
     pub insecure: bool,
+    /// Verify HTTPS certificates against the system store for requests that
+    /// set no `verifyTls` of their own. The desktop app fills this from the
+    /// global preference; off, intranet self-signed certificates are
+    /// accepted, as they always have been.
+    pub verify_tls: bool,
     pub timeout_ms: Option<u64>,
     pub follow_redirects: Option<bool>,
     /// Walk into subfolders. The CLI sets this for -r and for runs without an explicit path.
@@ -88,6 +93,7 @@ impl Default for RunOptions {
             delay_ms: 0,
             tests_only: false,
             insecure: false,
+            verify_tls: false,
             timeout_ms: None,
             follow_redirects: None,
             recursive: true,
@@ -685,7 +691,10 @@ pub fn http_options_for(
             .follow_redirects
             .or(options.follow_redirects)
             .unwrap_or(true),
-        verify_tls: request.verify_tls.unwrap_or(true),
+        // A request that sets its own verifyTls wins; otherwise the global
+        // preference decides, off by default for intranet self-signed
+        // certificates.
+        verify_tls: request.verify_tls.unwrap_or(options.verify_tls),
         insecure: options.insecure,
         proxy: collection.config.proxy.clone(),
         client_certificates: collection.config.client_certificates.clone(),
@@ -762,6 +771,7 @@ pub fn prepare_websocket(
         headers: prepared.headers,
         keep_alive_ms: request.keep_alive_ms.unwrap_or(0),
         timeout_ms: request.timeout_ms,
+        verify_tls: request.verify_tls.unwrap_or(options.verify_tls),
     })
 }
 

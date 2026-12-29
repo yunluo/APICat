@@ -112,6 +112,11 @@ pub struct Settings {
     /// the default one. Fonts are loaded when the app starts, so a change
     /// applies to the next start.
     pub code_font: String,
+    /// Verify HTTPS certificates against the system store. Off by default:
+    /// intranet deployments use self-signed certificates and mismatched
+    /// hostnames, which are accepted without verification. A request that
+    /// sets its own `verifyTls` still overrides this.
+    pub verify_tls: bool,
 }
 
 impl Default for Settings {
@@ -129,6 +134,7 @@ impl Default for Settings {
             keybindings: crate::keybindings::KeyBindings::default(),
             zoom: 1.0,
             code_font: String::new(),
+            verify_tls: false,
         }
     }
 }

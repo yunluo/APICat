@@ -304,7 +304,54 @@ fn client_key(options: &HttpOptions, request_url: &str) -> String {
         }
     }
     let _ = write!(key, "root={:?}", options.collection_root.as_deref());
+    // The proxy environment the client picks up on its own. Folding it into
+    // the key makes a system proxy toggle or an edited variable take effect
+    // without a restart, at the price of one pooled client per state.
+    let _ = write!(key, "envproxy={};", system_proxy_fingerprint());
     key
+}
+
+/// What the environment variables and the Windows proxy settings currently
+/// say, in one string. The same sources reqwest's own system proxy reads:
+/// `ALL_PROXY`, `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` (either case) and,
+/// on Windows, the Internet Settings registry values.
+fn system_proxy_fingerprint() -> String {
+    use std::fmt::Write as _;
+    let mut fingerprint = String::new();
+    for name in [
+        "ALL_PROXY",
+        "all_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+        "HTTPS_PROXY",
+        "https_proxy",
+        "NO_PROXY",
+        "no_proxy",
+    ] {
+        if let Ok(value) = std::env::var(name) {
+            let _ = write!(fingerprint, "{name}={value};");
+        }
+    }
+    #[cfg(windows)]
+    {
+        let Ok(settings) = windows_registry::CURRENT_USER
+            .open("Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings")
+        else {
+            return fingerprint;
+        };
+        let _ = write!(
+            fingerprint,
+            "ProxyEnable={};",
+            settings.get_u32("ProxyEnable").unwrap_or(0)
+        );
+        if let Ok(server) = settings.get_string("ProxyServer") {
+            let _ = write!(fingerprint, "ProxyServer={server};");
+        }
+        if let Ok(overrides) = settings.get_string("ProxyOverride") {
+            let _ = write!(fingerprint, "ProxyOverride={overrides};");
+        }
+    }
+    fingerprint
 }
 
 fn build_client(options: &HttpOptions, request_url: &str) -> Result<BuiltClient> {
@@ -315,9 +362,10 @@ fn build_client(options: &HttpOptions, request_url: &str) -> Result<BuiltClient>
             reqwest::redirect::Policy::none()
         })
         // Intranet deployments use self-signed certificates and mismatched
-        // hostnames; TLS is intentionally not verified.
-        .tls_danger_accept_invalid_certs(true)
-        .tls_danger_accept_invalid_hostnames(true);
+        // hostnames, so verification is off unless the global preference or
+        // the request turns it on.
+        .tls_danger_accept_invalid_certs(!options.verify_tls)
+        .tls_danger_accept_invalid_hostnames(!options.verify_tls);
     match options.http_version.as_deref() {
         Some("http1") => builder = builder.http1_only(),
         Some("http2") => builder = builder

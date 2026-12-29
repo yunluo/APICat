@@ -32,3 +32,8 @@ toml.workspace = true
 tungstenite.workspace = true
 url.workspace = true
 uuid.workspace = true
+
+# The Windows proxy settings reqwest itself reads; listed again so the
+# WebSocket connection and the client cache key can watch the same values.
+[target.'cfg(windows)'.dependencies]
+windows-registry.workspace = true

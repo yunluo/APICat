@@ -62,10 +62,12 @@ impl ApicatApp {
         let (sender, receiver) = mpsc::channel();
         self.runner_rx = Some(receiver);
         self.set_status(tr("Running..."), false);
+        let verify_tls = self.settings.verify_tls;
         std::thread::spawn(move || {
             let options = RunOptions {
                 environment: environment.clone(),
                 runtime_vars,
+                verify_tls,
                 cancel: Some(cancel_flag),
                 iterations,
                 delay_ms,
@@ -117,10 +119,12 @@ impl ApicatApp {
             trf("Running {name}...", &[("name", &request.name)]),
             false,
         );
+        let verify_tls = self.settings.verify_tls;
         std::thread::spawn(move || {
             let options = RunOptions {
                 environment: environment.clone(),
                 runtime_vars,
+                verify_tls,
                 ..RunOptions::default()
             };
             let run = run_single(

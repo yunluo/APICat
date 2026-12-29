@@ -245,8 +245,12 @@ fn hans(key: &str) -> Option<&'static str> {
         "Request settings" => "请求设置",
         "Follow redirects" => "跟随重定向",
         "Verify TLS certificate" => "校验 TLS 证书",
-        "Disabled in this build: HTTPS certificates are accepted without verification." => {
-            "此构建已禁用校验：HTTPS 证书不做验证。"
+        "Verify TLS certificates" => "校验 TLS 证书",
+        "When off, HTTPS certificates are accepted without verification, as intranet deployments need." => {
+            "关闭时，HTTPS 证书不经校验直接接受，适合内网自签名部署。"
+        }
+        "Follows the global Verify TLS certificates setting in Preferences." => {
+            "跟随偏好设置中的“校验 TLS 证书”全局开关。"
         }
         "Encode URL" => "URL 编码",
         "Timeout (ms)" => "超时（毫秒）",
@@ -1014,8 +1018,12 @@ fn hant(key: &str) -> Option<&'static str> {
         "Request settings" => "請求設定",
         "Follow redirects" => "跟隨重新導向",
         "Verify TLS certificate" => "驗證 TLS 憑證",
-        "Disabled in this build: HTTPS certificates are accepted without verification." => {
-            "此建置已停用驗證：HTTPS 憑證不做驗證。"
+        "Verify TLS certificates" => "驗證 TLS 憑證",
+        "When off, HTTPS certificates are accepted without verification, as intranet deployments need." => {
+            "關閉時，HTTPS 憑證不經校驗直接接受，適合內網自簽名部署。"
+        }
+        "Follows the global Verify TLS certificates setting in Preferences." => {
+            "跟隨偏好設定中的「驗證 TLS 憑證」全域開關。"
         }
         "Encode URL" => "URL 編碼",
         "Timeout (ms)" => "逾時（毫秒）",

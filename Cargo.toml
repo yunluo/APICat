@@ -3,7 +3,7 @@ members = ["crates/apicat-core", "crates/apicat-gui"]
 resolver = "2"
 
 [workspace.package]
-version = "0.1.74"
+version = "0.1.75"
 edition = "2021"
 rust-version = "1.89"
 license = "MIT"
@@ -38,6 +38,9 @@ toml = "1"
 tungstenite = { version = "0.30", default-features = false, features = ["handshake", "native-tls"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }
+# The Windows proxy settings reqwest itself reads; APICat watches the same
+# values for the client cache key and the WebSocket connection.
+windows-registry = "0.6"
 
 [profile.release]
 # Performance-first release profile: full optimization with thin LTO (fat LTO

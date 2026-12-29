@@ -767,6 +767,21 @@ impl ApicatApp {
             .muted();
         }
         ui.separator();
+        ui.text(tr("Network")).text_sm().muted().font_bold();
+        let mut verify_tls = self.settings.verify_tls;
+        if ui
+            .checkbox(&mut verify_tls, tr("Verify TLS certificates"))
+            .changed()
+        {
+            self.settings.verify_tls = verify_tls;
+            let _ = self.settings.save();
+        }
+        ui.text(tr(
+            "When off, HTTPS certificates are accepted without verification, as intranet deployments need.",
+        ))
+        .text_sm()
+        .muted();
+        ui.separator();
         ui.text(tr("History")).text_sm().muted().font_bold();
         let data_dir = History::path()
             .parent()

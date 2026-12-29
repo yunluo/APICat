@@ -92,6 +92,7 @@ impl ApicatApp {
             editor.events_total = 0;
         }
         self.set_status(tr("Sending request..."), false);
+        let verify_tls = self.settings.verify_tls;
         std::thread::spawn(move || {
             let event_sender = sender.clone();
             let event_path = path.clone();
@@ -99,6 +100,7 @@ impl ApicatApp {
                 environment: environment.clone(),
                 runtime_vars,
                 prompt_vars,
+                verify_tls,
                 cancel: Some(cancel_flag),
                 on_event: Some(Arc::new(move |event| {
                     let _ = event_sender.send(SendMessage::Event {

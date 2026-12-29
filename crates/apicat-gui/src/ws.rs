@@ -252,6 +252,7 @@ impl ApicatApp {
             environment: environment.clone(),
             runtime_vars,
             prompt_vars: prompt_vars.clone(),
+            verify_tls: self.settings.verify_tls,
             ..RunOptions::default()
         };
         let prepared = apicat_core::runner::prepare_websocket(
@@ -400,6 +401,7 @@ impl ApicatApp {
             environment: environment.clone(),
             runtime_vars: self.runtime_vars.clone(),
             prompt_vars,
+            verify_tls: self.settings.verify_tls,
             ..RunOptions::default()
         };
         let text = apicat_core::runner::interpolate_websocket_message(
