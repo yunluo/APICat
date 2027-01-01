@@ -350,8 +350,8 @@ impl ApicatApp {
                         }
                     }
                 });
-                ui.row().justify_end().gap(8).children(|ui| {
-                    if ui.button(tr("Cancel")).outline().clicked() {
+                ui.row().justify_end().gap(8).mt(16).children(|ui| {
+                    if ui.button(tr("Cancel")).ghost().clicked() {
                         cancel = true;
                     }
                     if ui

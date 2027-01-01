@@ -108,6 +108,17 @@ Compared `crates/apicat-gui/src/chrome.rs` with official `StatusBar` and `AppTit
 - Verification: `cargo fmt --all -- --check`, `cargo build` (no warnings), `cargo test --workspace`; the running app was checked in light and dark themes for the title-bar layout toggle and the cleaned status bar.
 - Remaining gap: official status bar buttons (Preferences/Theme/Notifications/GitHub on the left, Search/Cookies/Dev Tools on the right) are not implemented; Settings/theme/history remain in the title bar and global search in the sidebar.
 
+## Secondary dialog spacing review (2027-01-01)
+
+Compared `crates/apicat-gui/src/{dialogs,runner,git_panel,env_editor}.rs` with official `ui/Modal` (content `px-4 py-4`, footer `p-4`, NewRequest footer `mt-8`), `Sidebar/NewRequest`, `Preferences/SettingsLayout` and `Preferences/{General,Display,Keybindings}`:
+
+- Modal rhythm: dialog footer rows (settings, preferences, new request/folder/collection, import URL, generate code, rename/delete, close tab, save example/transient, set as variable, input prompt, global environments, runner config, Git close/discard, environment rename/delete) now leave the official 32px gap above the footer (dialog 16px gap + 16px top margin) and their Cancel/Close actions use the official ghost style instead of a bordered outline.
+- New Request / New Folder: removed the fixed 240px minimum-height reservation that left a large blank gap above the footer in HTTP/WebSocket modes; the dialog grows with its fields. The URL field is one 32px bordered control with the method selector joined to an unframed URL input by a hairline divider (matching official `NewRequest`), the Options action is a text link with caret, and the footer has right-aligned Cancel/Create buttons at 32px height.
+- Preferences: General now follows the official `SettingsGroup`/`SettingsField` rhythm — 13px bold group titles, 11px hints 2px below the label, controls 6px below with 8px between fields, 12px title-to-body margin, 224px max-width selects/numeric inputs, Beta beside the HTTP Version label and hints above controls instead of after them; General scrolls inside a bounded body (600px at the default window height) so tabs and the Close footer stay visible. Display uses the same Layout/Font/Zoom groups and fields. Keybindings rows are compacted into a bounded scroll list with section spacers, keeping Reset all and Close in view.
+- Collection settings: the Overview docs preview is 150px tall so the whole dialog including Cancel/Save fits the window after the footer spacing change.
+- Verification: `cargo fmt --all -- --check`, `cargo build` (no warnings), `cargo test --workspace`; the running app was checked for New Request, Preferences General and Collection Settings.
+- Remaining gaps: Preferences is still a modal dialog with horizontal tabs rather than the official preference page with a vertical icon rail; CPUI dialogs use one 20px panel padding with the title inside the panel instead of the official tinted modal header band; Themes/About and the non-Overview settings tabs still use the looser dialog rhythm.
+
 ## What APICat has that official does not / differs
 
 - Request-tab **Examples** list: official opens examples in a dedicated ResponseExample editor from sidebar sub-rows; ours has the sidebar sub-rows (clicking opens the request's Examples tab) and still keeps a request-pane list tab while examples exist.

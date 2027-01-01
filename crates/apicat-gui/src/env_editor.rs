@@ -516,8 +516,8 @@ impl ApicatApp {
             .title(tr("Rename environment"))
             .children(|ui| {
                 ui.text_input(&mut self.env_rename_name).w_fill();
-                ui.row().justify_end().gap(8).children(|ui| {
-                    if ui.button(tr("Cancel")).outline().clicked() {
+                ui.row().justify_end().gap(8).mt(16).children(|ui| {
+                    if ui.button(tr("Cancel")).ghost().clicked() {
                         cancel = true;
                     }
                     if ui.button(tr("Rename")).primary().clicked() {
@@ -562,8 +562,8 @@ impl ApicatApp {
             .children(|ui| {
                 ui.text(trf("Delete the environment {name}?", &[("name", &name)]));
                 ui.text(tr("This cannot be undone.")).muted().text_sm();
-                ui.row().justify_end().gap(8).children(|ui| {
-                    if ui.button(tr("Cancel")).outline().clicked() {
+                ui.row().justify_end().gap(8).mt(16).children(|ui| {
+                    if ui.button(tr("Cancel")).ghost().clicked() {
                         cancel = true;
                     }
                     if ui.button(tr("Delete")).danger().clicked() {

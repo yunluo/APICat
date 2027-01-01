@@ -108,6 +108,17 @@
 - 验证：`cargo fmt --all -- --check`、`cargo build`（无警告）、`cargo test --workspace`；在运行中的应用上用浅色/深色主题检查标题栏布局切换与清理后的状态栏。
 - 仍存差距：官方状态栏按钮（左侧 Preferences/Theme/Notifications/GitHub，右侧 Search/Cookies/Dev Tools）未实现；设置/主题/历史仍在标题栏，全局搜索在侧栏。
 
+## 二级界面对话框间距检查（2027-01-01）
+
+对照官方 `ui/Modal`（内容区 `px-4 py-4`、底栏 `p-4`、NewRequest 底栏 `mt-8`）、`Sidebar/NewRequest`、`Preferences/SettingsLayout` 与 `Preferences/{General,Display,Keybindings}`，检查 `crates/apicat-gui/src/{dialogs,runner,git_panel,env_editor}.rs` 并修复：
+
+- 弹窗节奏：各对话框底栏（设置、偏好、新建请求/文件夹/集合、URL 导入、生成代码、重命名/删除、关闭标签、保存示例/临时请求、设为变量、输入提示、全局环境、运行器配置、Git 关闭/丢弃、环境重命名/删除）现在保留官方的内容到底栏 32px 间距（对话框 16px 间距 + 16px 上外边距），Cancel/Close 按钮改用官方 ghost 样式，不再带边框 outline。
+- 新建请求 / 新建文件夹：移除固定的 240px 最小高度预留（此前在 HTTP/WebSocket 模式下会于底栏上方留下大块空白），对话框随字段高度自然收缩。URL 字段改为单个 32px 带边框控件，方法选择器与无边框 URL 输入之间用 1px 分隔线连接（对齐官方 `NewRequest`），Options 改为带箭头的文字链接，底栏为右对齐的 32px Cancel/Create 按钮。
+- 偏好设置：General 改用官方 `SettingsGroup`/`SettingsField` 节奏——13px 粗体分组标题、标签下方 2px 的 11px 提示、控件距标签 6px、字段间距 8px、标题到内容 12px、下拉/数字输入最大 224px，Beta 紧跟 HTTP Version 标签，提示位于控件上方而非下方；General 内容在固定高度的内部滚动区（默认窗口高度下 600px）滚动，标签栏与 Close 底栏保持可见。Display 使用相同的 Layout/Font/Zoom 分组与字段。Keybindings 行压缩为带分组间隔的固定高度滚动列表，Reset all 与 Close 保持可见。
+- 集合设置：Overview 文档预览高度改为 150px，在底栏间距调整后整个对话框（含 Cancel/Save）仍能完整显示在窗口内。
+- 验证：`cargo fmt --all -- --check`、`cargo build`（无警告）、`cargo test --workspace`；在运行中的应用上检查了新建请求、偏好设置 General 与集合设置。
+- 仍存差距：偏好设置仍为横向标签的对话框，而非官方带竖向图标栏的偏好设置页面；CPUI 对话框使用统一的 20px 面板内边距且标题位于面板内部，没有官方带底色的弹窗标题条；Themes/About 以及集合/文件夹设置其余标签仍保留较松的对话框间距。
+
 ## APICat 已有而官方没有/不同的点
 
 - 请求页 **Examples** 标签：官方从侧栏子行打开独立 ResponseExample 编辑器；此处已有侧栏子行（点击打开请求内 Examples 标签），并仅在有示例时保留请求内列表标签。

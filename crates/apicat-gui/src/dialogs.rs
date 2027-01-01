@@ -21,6 +21,30 @@ fn rows_without_blank_tail(rows: &[KeyValue]) -> Vec<KeyValue> {
     out
 }
 
+/// One official `SettingsGroup`: a bold 13px title with a 12px top margin to
+/// its 8px-gapped body, separated from the previous group by a hairline.
+fn prefs_group<'a>(ui: &mut Ui<'a>, title: &str, first: bool, f: impl FnOnce(&mut Ui<'a>)) {
+    if !first {
+        ui.separator();
+    }
+    ui.column().w_fill().children(|ui| {
+        ui.text(title.to_string()).font_bold();
+        ui.column().w_fill().gap(8).mt(12).children(f);
+    });
+}
+
+/// One official `SettingsField`: a 13px label, optional 11px hint 2px below it
+/// and the control 6px under the label/hint.
+fn prefs_field<'a>(ui: &mut Ui<'a>, label: &str, hint: Option<&str>, f: impl FnOnce(&mut Ui<'a>)) {
+    ui.column().w_fill().children(|ui| {
+        ui.text(label.to_string());
+        if let Some(hint) = hint {
+            ui.text(hint.to_string()).text_size(11.0).muted().mt(2);
+        }
+        ui.row().w_fill().mt(6).items_center().children(f);
+    });
+}
+
 impl ApicatApp {
     pub(crate) fn open_settings(&mut self, ui: &mut Ui<'_>, target: SettingsTarget) {
         let (name, defaults, http_version, location, stats, proxy, certs, stored_cookies) =
@@ -222,8 +246,8 @@ impl ApicatApp {
                 ui.text(
                     tr("Save open requests before switching to {name}?").replace("{name}", name),
                 );
-                ui.row().justify_end().gap(8).children(|ui| {
-                    if ui.button(tr("Cancel")).outline().clicked() {
+                ui.row().justify_end().gap(8).mt(16).children(|ui| {
+                    if ui.button(tr("Cancel")).ghost().clicked() {
                         choice = 3;
                     }
                     if ui.button(tr("Discard and switch")).danger().clicked() {
@@ -333,11 +357,11 @@ impl ApicatApp {
                 let kind =
                     targets[self.generate_code_target.min(targets.len() - 1)].highlight_kind();
                 crate::code_editor::code_preview(ui, &self.generate_code_text, kind);
-                ui.row().justify_end().gap(8).children(|ui| {
+                ui.row().justify_end().gap(8).mt(16).children(|ui| {
                     if ui.button(tr("Copy")).small().icon(IconName::Copy).clicked() {
                         copy = true;
                     }
-                    if ui.button(tr("Close")).outline().clicked() {
+                    if ui.button(tr("Close")).ghost().clicked() {
                         close = true;
                     }
                 });
@@ -374,8 +398,8 @@ impl ApicatApp {
             })
             .children(|ui| {
                 ui.text_input(&mut self.rename_name).w_fill();
-                ui.row().justify_end().gap(8).children(|ui| {
-                    if ui.button(tr("Cancel")).outline().clicked() {
+                ui.row().justify_end().gap(8).mt(16).children(|ui| {
+                    if ui.button(tr("Cancel")).ghost().clicked() {
                         cancel = true;
                     }
                     if ui.button(tr("Rename")).primary().clicked() {
@@ -421,8 +445,8 @@ impl ApicatApp {
                     ui.text(tr("Delete the request {name}?").replace("{name}", &name));
                 }
                 ui.text(tr("This cannot be undone.")).muted().text_sm();
-                ui.row().justify_end().gap(8).children(|ui| {
-                    if ui.button(tr("Cancel")).outline().clicked() {
+                ui.row().justify_end().gap(8).mt(16).children(|ui| {
+                    if ui.button(tr("Cancel")).ghost().clicked() {
                         cancel = true;
                     }
                     if ui.button(tr("Delete")).danger().clicked() {
@@ -537,7 +561,9 @@ impl ApicatApp {
                             docs_toggle(ui, &mut self.settings_docs_preview);
                         });
                         if self.settings_docs_preview {
-                            ui.scroll().w_fill().h(180).children(|ui| {
+                            // 150px keeps the whole Overview dialog inside the
+                            // window after the official 32px footer gap.
+                            ui.scroll().w_fill().h(150).children(|ui| {
                                 docs_preview(ui, &defaults.docs);
                             });
                         } else {
@@ -648,8 +674,8 @@ impl ApicatApp {
                     }
                 }
             }
-            ui.row().justify_end().gap(8).children(|ui| {
-                if ui.button(tr("Cancel")).outline().clicked() {
+            ui.row().justify_end().gap(8).mt(16).children(|ui| {
+                if ui.button(tr("Cancel")).ghost().clicked() {
                     close = true;
                 }
                 if ui
@@ -687,14 +713,22 @@ impl ApicatApp {
                 ui.tabs(&mut self.prefs_tab, &tabs).line();
                 ui.separator();
                 match self.prefs_tab {
-                    0 => self.prefs_general(ui),
+                    // General is the tallest tab: scroll it inside a bounded
+                    // body so the tabs and Close footer stay visible instead
+                    // of scrolling the whole dialog.
+                    0 => {
+                        let body_h = (ui.window_size().1 - 260.0).max(200.0);
+                        ui.scroll().w_fill().h(body_h).gap(16).children(|ui| {
+                            self.prefs_general(ui);
+                        });
+                    }
                     1 => self.prefs_themes(ui),
                     2 => self.prefs_display(ui),
                     3 => self.prefs_keybindings(ui),
                     _ => self.prefs_about(ui),
                 }
-                ui.row().justify_end().gap(8).children(|ui| {
-                    if ui.button(tr("Close")).outline().clicked() {
+                ui.row().justify_end().gap(8).mt(16).children(|ui| {
+                    if ui.button(tr("Close")).ghost().clicked() {
                         close = true;
                     }
                 });
@@ -743,161 +777,154 @@ impl ApicatApp {
     }
 
     pub(crate) fn prefs_general(&mut self, ui: &mut Ui<'_>) {
-        ui.text(tr("General Settings")).font_bold();
-        ui.text(tr("Requests")).text_sm().muted().font_bold();
-        ui.row().gap(6).items_center().children(|ui| {
-            ui.text(tr("HTTP Version")).text_sm().muted();
-            ui.text(tr("Beta")).text_sm().muted();
+        ui.text(tr("General Settings")).text_sm().muted();
+        prefs_group(ui, tr("Requests"), true, |ui| {
+            ui.column().w_fill().children(|ui| {
+                ui.row().w_fill().gap(8).items_center().children(|ui| {
+                    ui.text(tr("HTTP Version"));
+                    ui.text(tr("Beta")).text_sm().muted();
+                });
+                ui.text(tr("Select the HTTP version to use for sending the request"))
+                    .text_size(11.0)
+                    .muted()
+                    .mt(2);
+                ui.row().w_fill().mt(6).items_center().children(|ui| {
+                    let versions = ["auto", "1.1", "2"];
+                    let labels: Vec<(usize, String)> = [
+                        tr("Auto").to_string(),
+                        "HTTP/1.1".to_string(),
+                        "HTTP/2".to_string(),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    .collect();
+                    let current =
+                        apicat_core::model::normalize_http_version(&self.settings.http_version)
+                            .unwrap_or("1.1");
+                    let mut version_index = versions
+                        .iter()
+                        .position(|version| *version == current)
+                        .unwrap_or(1);
+                    if ui.select(&mut version_index, &labels).w(224).changed() {
+                        self.settings.http_version = versions[version_index].to_string();
+                        let _ = self.settings.save();
+                    }
+                });
+            });
+            prefs_field(ui, tr("Request Timeout (ms)"), None, |ui| {
+                let mut timeout = self.settings.request_timeout_ms.to_string();
+                if ui
+                    .text_input(&mut timeout)
+                    .placeholder("0")
+                    .w(224)
+                    .changed()
+                {
+                    if let Ok(value) = timeout.trim().parse::<u64>() {
+                        self.settings.request_timeout_ms = value;
+                        let _ = self.settings.save();
+                    }
+                }
+            });
         });
-        {
-            let versions = ["auto", "1.1", "2"];
-            let labels: Vec<(usize, String)> = [
-                tr("Auto").to_string(),
-                "HTTP/1.1".to_string(),
-                "HTTP/2".to_string(),
-            ]
-            .into_iter()
-            .enumerate()
-            .collect();
-            let current = apicat_core::model::normalize_http_version(&self.settings.http_version)
-                .unwrap_or("1.1");
-            let mut version_index = versions
-                .iter()
-                .position(|version| *version == current)
-                .unwrap_or(1);
-            if ui.select(&mut version_index, &labels).w_fill().changed() {
-                self.settings.http_version = versions[version_index].to_string();
-                let _ = self.settings.save();
-            }
-        }
-        ui.text(tr("Select the HTTP version to use for sending the request"))
-            .text_sm()
-            .muted();
-        ui.text(tr("Request Timeout (ms)")).text_sm().muted();
-        {
-            let mut timeout = self.settings.request_timeout_ms.to_string();
+        prefs_group(ui, tr("Certificates"), false, |ui| {
+            let mut verify_tls = self.settings.verify_tls;
             if ui
-                .text_input(&mut timeout)
-                .placeholder("0")
-                .w(140)
+                .switch(&mut verify_tls, tr("SSL/TLS Certificate Verification"))
                 .changed()
             {
-                if let Ok(value) = timeout.trim().parse::<u64>() {
-                    self.settings.request_timeout_ms = value;
-                    let _ = self.settings.save();
-                }
-            }
-        }
-        ui.text(tr(
-            "Set maximum time to wait before aborting the request; 0 disables the timeout.",
-        ))
-        .text_sm()
-        .muted();
-        ui.separator();
-        ui.text(tr("Certificates")).text_sm().muted().font_bold();
-        let mut verify_tls = self.settings.verify_tls;
-        if ui
-            .switch(&mut verify_tls, tr("SSL/TLS Certificate Verification"))
-            .changed()
-        {
-            self.settings.verify_tls = verify_tls;
-            let _ = self.settings.save();
-        }
-        ui.text(tr(
-            "When off, HTTPS certificates are accepted without verification, as intranet deployments need.",
-        ))
-        .text_sm()
-        .muted();
-        ui.separator();
-        ui.text(tr("Cookies & Authorization"))
-            .text_sm()
-            .muted()
-            .font_bold();
-        let mut store_cookies = self.settings.store_cookies;
-        if ui
-            .switch(&mut store_cookies, tr("Store Cookies automatically"))
-            .changed()
-        {
-            self.settings.store_cookies = store_cookies;
-            let _ = self.settings.save();
-        }
-        let mut send_cookies = self.settings.send_cookies;
-        if ui
-            .switch(&mut send_cookies, tr("Send Cookies automatically"))
-            .changed()
-        {
-            self.settings.send_cookies = send_cookies;
-            let _ = self.settings.save();
-        }
-        ui.separator();
-        ui.text(tr("Auto Save")).text_sm().muted().font_bold();
-        let mut auto_save = self.settings.auto_save;
-        if ui.switch(&mut auto_save, tr("Enable Auto Save")).changed() {
-            self.settings.auto_save = auto_save;
-            let _ = self.settings.save();
-        }
-        ui.text(tr("Auto Save Delay (ms)")).text_sm().muted();
-        let mut delay = self.settings.auto_save_delay_ms.to_string();
-        if ui
-            .text_input(&mut delay)
-            .placeholder("1500")
-            .w(140)
-            .disabled(!self.settings.auto_save)
-            .changed()
-        {
-            if let Ok(value) = delay.trim().parse::<u64>() {
-                self.settings.auto_save_delay_ms = value.clamp(200, 60_000);
+                self.settings.verify_tls = verify_tls;
                 let _ = self.settings.save();
             }
-        }
-        ui.separator();
-        ui.text(tr("Application")).text_sm().muted().font_bold();
-        ui.text(tr("Language")).text_sm().muted();
-        let options: Vec<(UiLanguage, String)> = UiLanguage::ALL
-            .iter()
-            .map(|mode| {
-                (
-                    *mode,
-                    match mode {
-                        UiLanguage::System => tr("System").to_string(),
-                        UiLanguage::English => tr("English").to_string(),
-                        UiLanguage::SimplifiedChinese => tr("简体中文").to_string(),
-                        UiLanguage::TraditionalChinese => tr("繁體中文").to_string(),
-                    },
+        });
+        prefs_group(ui, tr("Cookies & Authorization"), false, |ui| {
+            let mut store_cookies = self.settings.store_cookies;
+            if ui
+                .switch(&mut store_cookies, tr("Store Cookies automatically"))
+                .changed()
+            {
+                self.settings.store_cookies = store_cookies;
+                let _ = self.settings.save();
+            }
+            let mut send_cookies = self.settings.send_cookies;
+            if ui
+                .switch(&mut send_cookies, tr("Send Cookies automatically"))
+                .changed()
+            {
+                self.settings.send_cookies = send_cookies;
+                let _ = self.settings.save();
+            }
+        });
+        prefs_group(ui, tr("Auto Save"), false, |ui| {
+            let mut auto_save = self.settings.auto_save;
+            if ui.switch(&mut auto_save, tr("Enable Auto Save")).changed() {
+                self.settings.auto_save = auto_save;
+                let _ = self.settings.save();
+            }
+            let auto_save_enabled = self.settings.auto_save;
+            prefs_field(ui, tr("Auto Save Delay (ms)"), None, |ui| {
+                let mut delay = self.settings.auto_save_delay_ms.to_string();
+                if ui
+                    .text_input(&mut delay)
+                    .placeholder("1500")
+                    .w(224)
+                    .disabled(!auto_save_enabled)
+                    .changed()
+                {
+                    if let Ok(value) = delay.trim().parse::<u64>() {
+                        self.settings.auto_save_delay_ms = value.clamp(200, 60_000);
+                        let _ = self.settings.save();
+                    }
+                }
+            });
+        });
+        prefs_group(ui, tr("Application"), false, |ui| {
+            prefs_field(ui, tr("Language"), None, |ui| {
+                let options: Vec<(UiLanguage, String)> = UiLanguage::ALL
+                    .iter()
+                    .map(|mode| {
+                        (
+                            *mode,
+                            match mode {
+                                UiLanguage::System => tr("System").to_string(),
+                                UiLanguage::English => tr("English").to_string(),
+                                UiLanguage::SimplifiedChinese => tr("简体中文").to_string(),
+                                UiLanguage::TraditionalChinese => tr("繁體中文").to_string(),
+                            },
+                        )
+                    })
+                    .collect();
+                if ui
+                    .select(&mut self.settings.language, &options)
+                    .w(224)
+                    .changed()
+                {
+                    let _ = self.settings.save();
+                }
+            });
+            let mut open_first = self.settings.open_first_request;
+            if ui
+                .switch(
+                    &mut open_first,
+                    tr("Open the first request when a collection loads"),
                 )
-            })
-            .collect();
-        if ui
-            .select(&mut self.settings.language, &options)
-            .w_fill()
-            .changed()
-        {
-            let _ = self.settings.save();
-        }
-        let mut open_first = self.settings.open_first_request;
-        if ui
-            .switch(
-                &mut open_first,
-                tr("Open the first request when a collection loads"),
-            )
-            .changed()
-        {
-            self.settings.open_first_request = open_first;
-            let _ = self.settings.save();
-        }
-        ui.text(tr("History")).text_sm().muted().font_bold();
-        let data_dir = History::path()
-            .parent()
-            .map(|path| path.display().to_string())
-            .unwrap_or_default();
-        ui.text(trf("Stored in {path}", &[("path", &data_dir)]))
-            .text_sm()
-            .muted();
-        if ui.button(tr("Clear request history")).danger().clicked() {
-            self.history.clear();
-            let _ = self.history.save();
-            self.set_status(tr("Request history cleared"), false);
-        }
+                .changed()
+            {
+                self.settings.open_first_request = open_first;
+                let _ = self.settings.save();
+            }
+            let data_dir = History::path()
+                .parent()
+                .map(|path| path.display().to_string())
+                .unwrap_or_default();
+            let stored = trf("Stored in {path}", &[("path", &data_dir)]);
+            prefs_field(ui, tr("History"), Some(&stored), |ui| {
+                if ui.button(tr("Clear request history")).danger().clicked() {
+                    self.history.clear();
+                    let _ = self.history.save();
+                    self.set_status(tr("Request history cleared"), false);
+                }
+            });
+        });
     }
 
     pub(crate) fn prefs_themes(&mut self, ui: &mut Ui<'_>) {
@@ -1024,48 +1051,21 @@ impl ApicatApp {
     }
 
     pub(crate) fn prefs_display(&mut self, ui: &mut Ui<'_>) {
-        ui.text(tr("Layout")).text_sm().muted().font_bold();
-        let mut horizontal = self.settings.horizontal_layout;
-        if ui
-            .checkbox(
-                &mut horizontal,
-                tr("Place the response beside the request (horizontal)"),
-            )
-            .changed()
-        {
-            self.settings.horizontal_layout = horizontal;
-            self.layout_horizontal = horizontal;
-            let _ = self.settings.save();
-        }
-        ui.separator();
-        ui.text(tr("Font Size")).text_sm().muted().font_bold();
-        ui.row().gap(10).items_center().children(|ui| {
-            let font_size = &mut self.settings.font_size;
-            if ui.slider(font_size, 12.0..=16.0).w(240).changed() {
-                self.theme_dirty = true;
+        ui.text(tr("Display")).text_sm().muted();
+        prefs_group(ui, tr("Layout"), true, |ui| {
+            let mut horizontal = self.settings.horizontal_layout;
+            if ui
+                .checkbox(
+                    &mut horizontal,
+                    tr("Place the response beside the request (horizontal)"),
+                )
+                .changed()
+            {
+                self.settings.horizontal_layout = horizontal;
+                self.layout_horizontal = horizontal;
                 let _ = self.settings.save();
             }
-            ui.text(format_args!("{:.0} px", self.settings.font_size))
-                .text_sm()
-                .muted();
         });
-        ui.separator();
-        ui.text(tr("Interface Zoom")).text_sm().muted().font_bold();
-        ui.row().gap(10).items_center().children(|ui| {
-            let mut zoom = self.settings.zoom;
-            if ui.slider(&mut zoom, ZOOM_MIN..=ZOOM_MAX).w(240).changed() {
-                self.settings.zoom = Settings::clamp_zoom(zoom);
-                let _ = self.settings.save();
-            }
-            ui.text(format_args!("{:.0}%", self.settings.zoom * 100.0))
-                .text_sm()
-                .muted();
-        });
-        ui.separator();
-        ui.text(tr("Code Editor Font"))
-            .text_sm()
-            .muted()
-            .font_bold();
         // Reading the installed fonts opens every font file, so it runs once,
         // off the interface thread.
         if self.code_fonts.is_none() && self.code_font_rx.is_none() {
@@ -1090,45 +1090,75 @@ impl ApicatApp {
             self.code_fonts = Some(names);
             self.code_font_rx = None;
         }
-        // The font in use stays listed even when it is gone from the system,
-        // so the picker keeps showing it.
-        let mut options: Vec<(String, String)> = vec![(String::new(), tr("Default").to_string())];
-        for name in self.code_fonts.iter().flatten() {
-            options.push((name.clone(), name.clone()));
-        }
-        let in_use = self.settings.code_font.clone();
-        if !in_use.is_empty() && !options.iter().any(|(value, _)| *value == in_use) {
-            options.push((in_use.clone(), in_use));
-        }
-        if ui
-            .select(&mut self.settings.code_font, &options)
-            .w_fill()
-            .changed()
-        {
-            let _ = self.settings.save();
-        }
-        ui.text(tr("The code font changes the next time the app starts."))
-            .text_sm()
-            .muted();
-        ui.separator();
-        if ui.button(tr("Reset to defaults")).outline().clicked() {
-            let defaults = Settings::default();
-            self.settings.appearance = defaults.appearance;
-            self.settings.language = defaults.language;
-            self.settings.light_theme = defaults.light_theme;
-            self.settings.dark_theme = defaults.dark_theme;
-            self.settings.font_size = defaults.font_size;
-            self.settings.horizontal_layout = defaults.horizontal_layout;
-            self.settings.open_first_request = defaults.open_first_request;
-            self.settings.auto_save = defaults.auto_save;
-            self.settings.auto_save_delay_ms = defaults.auto_save_delay_ms;
-            self.settings.zoom = defaults.zoom;
-            self.settings.code_font = defaults.code_font.clone();
-            self.layout_horizontal = defaults.horizontal_layout;
-            self.theme_dirty = true;
-            let _ = self.settings.save();
-            self.set_status(tr("Preferences reset to defaults"), false);
-        }
+        prefs_group(ui, tr("Font"), false, |ui| {
+            prefs_field(ui, tr("Font Size"), None, |ui| {
+                let font_size = &mut self.settings.font_size;
+                if ui.slider(font_size, 12.0..=16.0).w(240).changed() {
+                    self.theme_dirty = true;
+                    let _ = self.settings.save();
+                }
+                ui.text(format_args!("{:.0} px", self.settings.font_size))
+                    .text_sm()
+                    .muted();
+            });
+            prefs_field(
+                ui,
+                tr("Code Editor Font"),
+                Some(tr("The code font changes the next time the app starts.")),
+                |ui| {
+                    // The font in use stays listed even when it is gone from the
+                    // system, so the picker keeps showing it.
+                    let mut options: Vec<(String, String)> =
+                        vec![(String::new(), tr("Default").to_string())];
+                    for name in self.code_fonts.iter().flatten() {
+                        options.push((name.clone(), name.clone()));
+                    }
+                    let in_use = self.settings.code_font.clone();
+                    if !in_use.is_empty() && !options.iter().any(|(value, _)| *value == in_use) {
+                        options.push((in_use.clone(), in_use));
+                    }
+                    if ui
+                        .select(&mut self.settings.code_font, &options)
+                        .w(240)
+                        .changed()
+                    {
+                        let _ = self.settings.save();
+                    }
+                },
+            );
+        });
+        prefs_group(ui, tr("Zoom"), false, |ui| {
+            prefs_field(ui, tr("Interface Zoom"), None, |ui| {
+                let mut zoom = self.settings.zoom;
+                if ui.slider(&mut zoom, ZOOM_MIN..=ZOOM_MAX).w(240).changed() {
+                    self.settings.zoom = Settings::clamp_zoom(zoom);
+                    let _ = self.settings.save();
+                }
+                ui.text(format_args!("{:.0}%", self.settings.zoom * 100.0))
+                    .text_sm()
+                    .muted();
+            });
+        });
+        ui.row().w_fill().justify_end().mt(16).children(|ui| {
+            if ui.button(tr("Reset to defaults")).outline().clicked() {
+                let defaults = Settings::default();
+                self.settings.appearance = defaults.appearance;
+                self.settings.language = defaults.language;
+                self.settings.light_theme = defaults.light_theme;
+                self.settings.dark_theme = defaults.dark_theme;
+                self.settings.font_size = defaults.font_size;
+                self.settings.horizontal_layout = defaults.horizontal_layout;
+                self.settings.open_first_request = defaults.open_first_request;
+                self.settings.auto_save = defaults.auto_save;
+                self.settings.auto_save_delay_ms = defaults.auto_save_delay_ms;
+                self.settings.zoom = defaults.zoom;
+                self.settings.code_font = defaults.code_font.clone();
+                self.layout_horizontal = defaults.horizontal_layout;
+                self.theme_dirty = true;
+                let _ = self.settings.save();
+                self.set_status(tr("Preferences reset to defaults"), false);
+            }
+        });
     }
 
     pub(crate) fn prefs_keybindings(&mut self, ui: &mut Ui<'_>) {
@@ -1136,78 +1166,93 @@ impl ApicatApp {
         ui.text(tr(
             "Click a shortcut to record a new combination. Esc cancels, Backspace restores the default.",
         ))
-        .text_sm()
+        .text_size(11.0)
         .muted();
         ui.separator();
-        // The actions in the order of the official preferences page, grouped
-        // by their section.
-        let mut section = "";
-        for action in apicat_core::keybindings::Action::ALL {
-            if action.section() != section {
-                section = action.section();
-                ui.text(tr(section)).text_sm().muted().font_bold();
-            }
-            let binding = self.settings.keybindings.binding(action).to_string();
-            let editing = self.keybinding_edit == Some(action);
-            let label = tr(action.label()).to_string();
-            ui.row().w_fill().gap(12).items_center().children(|ui| {
-                ui.text(label).text_sm().w(200);
-                if editing {
-                    ui.text(tr("Press the new shortcut..."))
-                        .text_sm()
-                        .text_color(t.accent)
-                        .w(160);
-                } else {
-                    let shown = crate::keybindings::binding_text(&binding);
-                    ui.text(if shown.is_empty() {
-                        tr("Not set").to_string()
-                    } else {
-                        shown
-                    })
-                    .mono()
-                    .text_sm()
-                    .font_bold()
-                    .w(160);
+        // Official keybindings table rhythm: 30px rows grouped by section,
+        // scrolling inside a bounded list so the dialog tabs and the footer
+        // stay in view.
+        let body_h = (ui.window_size().1 - 370.0).max(180.0);
+        ui.scroll().w_fill().h(body_h).gap(2).children(|ui| {
+            let mut section = "";
+            let mut first_section = true;
+            for action in apicat_core::keybindings::Action::ALL {
+                if action.section() != section {
+                    section = action.section();
+                    if !first_section {
+                        ui.row().w_fill().h(8).children(|_| {});
+                    }
+                    first_section = false;
+                    ui.text(tr(section)).text_sm().muted().font_bold().mt(6);
                 }
-                if editing {
-                    if ui.button(tr("Cancel")).small().outline().clicked() {
-                        self.keybinding_edit = None;
-                        self.keybinding_conflict = None;
-                    }
-                } else {
-                    if ui.button(tr("Change")).small().outline().clicked() {
-                        self.keybinding_edit = Some(action);
-                        self.keybinding_conflict = None;
-                    }
-                    if self.settings.keybindings.is_customized(action)
-                        && ui.button(tr("Reset")).small().ghost().clicked()
-                    {
-                        self.settings.keybindings.reset(action);
-                        let _ = self.settings.save();
-                    }
-                }
-            });
-            if editing {
-                if let Some(other) = self.keybinding_conflict {
-                    ui.row().w_fill().gap(6).items_center().children(|ui| {
-                        ui.text(format_args!(
-                            "{} {}",
-                            tr("Already used by:"),
-                            tr(other.label())
-                        ))
-                        .text_sm()
-                        .text_color(t.danger);
+                let binding = self.settings.keybindings.binding(action).to_string();
+                let editing = self.keybinding_edit == Some(action);
+                let label = tr(action.label()).to_string();
+                ui.row()
+                    .w_fill()
+                    .gap(10)
+                    .items_center()
+                    .py(3)
+                    .children(|ui| {
+                        ui.text(label).text_sm().w(190);
+                        if editing {
+                            ui.text(tr("Press the new shortcut..."))
+                                .text_sm()
+                                .text_color(t.accent)
+                                .w(150);
+                        } else {
+                            let shown = crate::keybindings::binding_text(&binding);
+                            ui.text(if shown.is_empty() {
+                                tr("Not set").to_string()
+                            } else {
+                                shown
+                            })
+                            .mono()
+                            .text_sm()
+                            .font_bold()
+                            .w(150);
+                        }
+                        if editing {
+                            if ui.button(tr("Cancel")).small().outline().clicked() {
+                                self.keybinding_edit = None;
+                                self.keybinding_conflict = None;
+                            }
+                        } else {
+                            if ui.button(tr("Change")).small().outline().clicked() {
+                                self.keybinding_edit = Some(action);
+                                self.keybinding_conflict = None;
+                            }
+                            if self.settings.keybindings.is_customized(action)
+                                && ui.button(tr("Reset")).small().ghost().clicked()
+                            {
+                                self.settings.keybindings.reset(action);
+                                let _ = self.settings.save();
+                            }
+                        }
                     });
+                if editing {
+                    if let Some(other) = self.keybinding_conflict {
+                        ui.row().w_fill().gap(6).items_center().children(|ui| {
+                            ui.text(format_args!(
+                                "{} {}",
+                                tr("Already used by:"),
+                                tr(other.label())
+                            ))
+                            .text_sm()
+                            .text_color(t.danger);
+                        });
+                    }
                 }
             }
-        }
-        ui.separator();
-        if ui.button(tr("Reset all shortcuts")).outline().clicked() {
-            self.settings.keybindings.reset_all();
-            self.keybinding_edit = None;
-            self.keybinding_conflict = None;
-            let _ = self.settings.save();
-        }
+        });
+        ui.row().w_fill().justify_end().mt(16).children(|ui| {
+            if ui.button(tr("Reset all shortcuts")).outline().clicked() {
+                self.settings.keybindings.reset_all();
+                self.keybinding_edit = None;
+                self.keybinding_conflict = None;
+                let _ = self.settings.save();
+            }
+        });
     }
 
     pub(crate) fn prefs_about(&mut self, ui: &mut Ui<'_>) {
@@ -1308,8 +1353,8 @@ impl ApicatApp {
             .title(tr("Unsaved changes"))
             .children(|ui| {
                 ui.text(tr("Save changes to {name} before closing?").replace("{name}", &name));
-                ui.row().justify_end().gap(8).children(|ui| {
-                    if ui.button(tr("Cancel")).outline().clicked() {
+                ui.row().justify_end().gap(8).mt(16).children(|ui| {
+                    if ui.button(tr("Cancel")).ghost().clicked() {
                         choice = 3;
                     }
                     if ui.button(tr("Discard")).danger().clicked() {
@@ -1378,11 +1423,12 @@ impl ApicatApp {
     fn new_item_footer(&mut self, ui: &mut Ui<'_>) -> (bool, bool) {
         let mut create = false;
         let mut cancel = false;
-        ui.row().w_fill().mt(8).items_center().children(|ui| {
+        // Official footer: 32px above the rows (mt-8) with the Options action as
+        // a text link instead of a bordered small button.
+        ui.row().w_fill().mt(16).items_center().children(|ui| {
             let options = ui
                 .button(tr("Options"))
-                .outline()
-                .small()
+                .link()
                 .icon_end(IconName::ChevronDown)
                 .response();
             ui.dropdown_menu(&options).children(|ui| {
@@ -1399,7 +1445,7 @@ impl ApicatApp {
                 }
             });
             ui.spacer();
-            if ui.button(tr("Cancel")).outline().clicked() {
+            if ui.button(tr("Cancel")).ghost().clicked() {
                 cancel = true;
             }
             if ui.button(tr("Create")).primary().clicked() {
@@ -1479,10 +1525,11 @@ impl ApicatApp {
                 .title(tr("New Request"))
                 .children(|ui| {
                     let t = ui.theme();
-                    // The body keeps one height across the HTTP, WebSocket and
-                    // From cURL types, so switching type does not make the
-                    // dialog jump.
-                    ui.column().w_fill().min_h(240.0).gap(16.0).children(|ui| {
+                    // Fields use the official mt-4 rhythm (CPUI's dialog gap is
+                    // already 16px); the dialog grows with the content instead
+                    // of reserving a fixed minimum that left a large gap above
+                    // the footer in the HTTP/WebSocket modes.
+                    ui.column().w_fill().gap(16.0).children(|ui| {
                         let type_changed = ui.field(tr("Type")).children(|ui| {
                             ui.radio_group(&mut self.new_item_kind)
                                 .horizontal()
@@ -1568,64 +1615,89 @@ impl ApicatApp {
                         } else {
                             let method = METHODS[self.new_item_method.min(METHODS.len() - 1)];
                             ui.field(tr("URL")).children(|ui| {
-                                ui.row().w_fill().gap(6).items_center().children(|ui| {
-                                    if !ws {
-                                        let (_, trigger) = ui
-                                            .row()
-                                            .px(8)
-                                            .h(28)
-                                            .gap(4)
-                                            .items_center()
-                                            .rounded(t.radius_sm)
-                                            .border(1, t.border)
-                                            .hover(|style| style.bg(t.muted))
-                                            .children_with_response(|ui| {
-                                                ui.text(method)
-                                                    .mono()
-                                                    .font_bold()
-                                                    .text_color(method_color(&t, method));
-                                                ui.icon(IconName::ChevronDown)
-                                                    .size(12)
-                                                    .text_color(t.muted_foreground);
-                                            });
-                                        ui.dropdown_menu(&trigger).children(|ui| {
-                                            for (index, option) in METHODS.iter().enumerate() {
-                                                let selected = index == self.new_item_method;
-                                                if ui
-                                                    .menu_item(option)
-                                                    .when(selected, |item| {
-                                                        item.icon(IconName::Check)
-                                                    })
-                                                    .clicked()
-                                                {
-                                                    self.new_item_method = index;
+                                // Official NewRequest: one 2.1rem bordered row
+                                // with the method selector joined to the URL
+                                // input (no gap between two separate frames).
+                                ui.row()
+                                    .w_fill()
+                                    .h(32)
+                                    .items_center()
+                                    .bg(t.background)
+                                    .border(1, t.border)
+                                    .rounded(t.radius_lg)
+                                    .overflow_hidden()
+                                    .children(|ui| {
+                                        if !ws {
+                                            let (_, trigger) = ui
+                                                .row()
+                                                .h_fill()
+                                                .px(8)
+                                                .gap(4)
+                                                .items_center()
+                                                .hover(|style| style.bg(t.muted))
+                                                .children_with_response(|ui| {
+                                                    ui.text(method)
+                                                        .text_sm()
+                                                        .font_bold()
+                                                        .text_color(method_color(&t, method));
+                                                    ui.icon(IconName::ChevronDown)
+                                                        .size(14)
+                                                        .text_color(t.muted_foreground);
+                                                });
+                                            ui.dropdown_menu(&trigger).children(|ui| {
+                                                for (index, option) in METHODS.iter().enumerate() {
+                                                    let selected = index == self.new_item_method;
+                                                    if ui
+                                                        .menu_item(option)
+                                                        .when(selected, |item| {
+                                                            item.icon(IconName::Check)
+                                                        })
+                                                        .clicked()
+                                                    {
+                                                        self.new_item_method = index;
+                                                    }
                                                 }
-                                            }
-                                        });
-                                    }
-                                    let url = ui
-                                        .text_input(&mut self.new_item_url)
-                                        .placeholder(tr("Request URL"))
-                                        .w_fill()
-                                        .response();
-                                    // A pasted cURL command switches the dialog to
-                                    // the From cURL type, as the official one does,
-                                    // which tests `/^\s*curl\s/i`.
-                                    let pasted = self.new_item_url.trim_start().to_string();
-                                    let head: String = pasted.chars().take(4).collect();
-                                    if url.pasted()
-                                        && head.eq_ignore_ascii_case("curl")
-                                        && pasted.chars().nth(4).is_some_and(|c| c.is_whitespace())
-                                    {
-                                        self.new_item_command =
-                                            std::mem::take(&mut self.new_item_url);
-                                        self.new_item_kind = 3;
-                                        self.new_item_error.clear();
-                                    }
-                                    if url.submitted() {
-                                        create = true;
-                                    }
-                                });
+                                            });
+                                            ui.vertical_separator();
+                                        }
+                                        let (url, row_response) = ui
+                                            .row()
+                                            .w_fill()
+                                            .h_fill()
+                                            .items_center()
+                                            .pl(8)
+                                            .pr(8)
+                                            .children_with_response(|ui| {
+                                                ui.text_input(&mut self.new_item_url)
+                                                    .placeholder(tr("Request URL"))
+                                                    .unframed()
+                                                    .w_fill()
+                                                    .response()
+                                            });
+                                        if row_response.clicked() {
+                                            ui.focus(&url);
+                                        }
+                                        // A pasted cURL command switches the dialog to
+                                        // the From cURL type, as the official one does,
+                                        // which tests `/^\s*curl\s/i`.
+                                        let pasted = self.new_item_url.trim_start().to_string();
+                                        let head: String = pasted.chars().take(4).collect();
+                                        if url.pasted()
+                                            && head.eq_ignore_ascii_case("curl")
+                                            && pasted
+                                                .chars()
+                                                .nth(4)
+                                                .is_some_and(|c| c.is_whitespace())
+                                        {
+                                            self.new_item_command =
+                                                std::mem::take(&mut self.new_item_url);
+                                            self.new_item_kind = 3;
+                                            self.new_item_error.clear();
+                                        }
+                                        if url.submitted() {
+                                            create = true;
+                                        }
+                                    });
                             });
                         }
                     });
@@ -1671,8 +1743,8 @@ impl ApicatApp {
                 ))
                 .text_sm()
                 .muted();
-                ui.row().justify_end().gap(8).children(|ui| {
-                    if ui.button(tr("Cancel")).outline().clicked() {
+                ui.row().justify_end().gap(8).mt(16).children(|ui| {
+                    if ui.button(tr("Cancel")).ghost().clicked() {
                         cancel = true;
                     }
                     if ui.button(tr("Import")).primary().clicked() {
@@ -1714,8 +1786,8 @@ impl ApicatApp {
                 ))
                 .text_sm()
                 .muted();
-                ui.row().justify_end().gap(8).children(|ui| {
-                    if ui.button(tr("Cancel")).outline().clicked() {
+                ui.row().justify_end().gap(8).mt(16).children(|ui| {
+                    if ui.button(tr("Cancel")).ghost().clicked() {
                         cancel = true;
                     }
                     if ui.button(tr("Create")).primary().clicked() {
@@ -2154,9 +2226,9 @@ impl ApicatApp {
                             .w_fill();
                     });
                 }
-                ui.row().justify_end().gap(8).children(|ui| {
+                ui.row().justify_end().gap(8).mt(16).children(|ui| {
                     // Cancel keeps the request unsent, as in the official app.
-                    if ui.button(tr("Cancel")).outline().clicked() {
+                    if ui.button(tr("Cancel")).ghost().clicked() {
                         self.prompt_names.clear();
                         self.prompt_values.clear();
                         ui.close_dialog("input-required");
@@ -2286,8 +2358,8 @@ impl ApicatApp {
                         .text_sm()
                         .muted();
                 }
-                ui.row().justify_end().gap(8).children(|ui| {
-                    if ui.button(tr("Cancel")).outline().clicked() {
+                ui.row().justify_end().gap(8).mt(16).children(|ui| {
+                    if ui.button(tr("Cancel")).ghost().clicked() {
                         ui.close_dialog("set-as-variable");
                     }
                     let label = if exists { tr("Overwrite") } else { tr("Save") };
@@ -2607,8 +2679,8 @@ impl ApicatApp {
                         &mut self.global_secrets_shown,
                     );
                 }
-                ui.row().justify_end().gap(8).children(|ui| {
-                    if ui.button(tr("Close")).outline().clicked() {
+                ui.row().justify_end().gap(8).mt(16).children(|ui| {
+                    if ui.button(tr("Close")).ghost().clicked() {
                         close = true;
                     }
                     if ui
@@ -2742,8 +2814,8 @@ impl ApicatApp {
                     });
                     ui.select(&mut self.save_transient_folder, &labels).w_fill();
                 });
-                ui.row().justify_end().gap(8).children(|ui| {
-                    if ui.button(tr("Cancel")).outline().clicked() {
+                ui.row().justify_end().gap(8).mt(16).children(|ui| {
+                    if ui.button(tr("Cancel")).ghost().clicked() {
                         ui.close_dialog("save-transient");
                     }
                     if ui
@@ -2803,8 +2875,8 @@ impl ApicatApp {
                     });
                     ui.text_input(&mut self.example_description).w_fill();
                 });
-                ui.row().justify_end().gap(8).children(|ui| {
-                    if ui.button(tr("Cancel")).outline().clicked() {
+                ui.row().justify_end().gap(8).mt(16).children(|ui| {
+                    if ui.button(tr("Cancel")).ghost().clicked() {
                         ui.close_dialog("save-example");
                     }
                     if ui

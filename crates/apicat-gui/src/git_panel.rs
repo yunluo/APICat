@@ -452,12 +452,12 @@ impl ApicatApp {
             // stays the same height and does not jump as jobs come and go.
             // Before the first status arrives, the body already says
             // "Loading repository status...", so the note waits for it.
-            ui.row().w_fill().items_center().gap(8).children(|ui| {
+            ui.row().w_fill().items_center().gap(8).mt(16).children(|ui| {
                 if self.git_busy && self.git_status.is_some() {
                     ui.text(tr("Working...")).text_sm().muted();
                 }
                 ui.spacer();
-                if ui.button(tr("Close")).outline().clicked() {
+                if ui.button(tr("Close")).ghost().clicked() {
                     close = true;
                 }
             });
@@ -484,8 +484,8 @@ impl ApicatApp {
             .children(|ui| {
                 ui.text(tr("Throw the changes of {path} away?").replace("{path}", &path));
                 ui.text(tr("This cannot be undone.")).muted().text_sm();
-                ui.row().justify_end().gap(8).children(|ui| {
-                    if ui.button(tr("Cancel")).outline().clicked() {
+                ui.row().justify_end().gap(8).mt(16).children(|ui| {
+                    if ui.button(tr("Cancel")).ghost().clicked() {
                         cancel = true;
                     }
                     if ui.button(tr("Discard")).danger().clicked() {
