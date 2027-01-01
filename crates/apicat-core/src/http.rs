@@ -1040,14 +1040,7 @@ fn select_identity(
         return Ok(None);
     };
     let base = base.unwrap_or_else(|| Path::new("."));
-    let resolve = |raw: &str| -> PathBuf {
-        let path = PathBuf::from(raw);
-        if path.is_absolute() {
-            path
-        } else {
-            base.join(path)
-        }
-    };
+    let resolve = |raw: &str| -> PathBuf { crate::fsutil::resolve_relative_path(base, raw) };
 
     if cert.kind.eq_ignore_ascii_case("pfx") {
         let path = resolve(&cert.pfx_file_path);

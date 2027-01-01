@@ -30,7 +30,7 @@
 | 自动更新 | ✅ | 无 | ❌ | L |
 | 遥测/隐私开关 | ✅ | 无遥测，也无开关界面 | 🟡 | S |
 | 开发者工具（Console/Network/Terminal/Performance） | ✅ Devtools | 无（脚本 console 日志仅保留在运行数据中） | ❌ | M |
-| 跨平台发布打包 | — | ✅ CI 矩阵在 `v*` 标签上发布 Windows x86_64/x86/ARM64、Linux x86_64/x86/ARM64 与 macOS x86_64/ARM64 压缩包 | ✅ | — |
+| 跨平台发布打包 | — | ✅ CI 矩阵在 `v*` 标签上发布 Windows x86_64/x86/ARM64、Linux x86_64/x86/ARM64 与 macOS x86_64/ARM64 压缩包；平台特定代码按 cfg 隔离（Windows 注册表/控制台标志/窗口边框、macOS `open`、Linux `xdg-open`），macOS/Linux 可解析两种分隔符存储的请求路径，相对路径比较遵循 POSIX 大小写规则，32 位整数路径均有边界保护，非 Windows 构建保持零警告；已知差距：WebSocket 代理与 HTTP 客户端缓存指纹只读取 Windows 系统代理（macOS 系统代理由 reqwest 用于 HTTP 请求，但修改后需重启才生效，且不作用于 WebSocket）；Linux 动态链接系统 OpenSSL | 🟡 | — |
 
 ## 二、协议与请求类型
 

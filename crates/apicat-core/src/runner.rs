@@ -2068,22 +2068,13 @@ fn prepare_request(
                     .strip_prefix("@file(")
                     .and_then(|rest| rest.strip_suffix(')'))
                 {
-                    let path = std::path::PathBuf::from(file);
-                    let path = if path.is_absolute() {
-                        path
-                    } else {
-                        collection.root.join(path)
-                    };
+                    let path = crate::fsutil::resolve_relative_path(&collection.root, file);
                     Some(std::fs::read_to_string(&path).map_err(|error| {
                         anyhow::anyhow!("reading OAuth1 private key {}: {error}", path.display())
                     })?)
                 } else if private_key_type.eq_ignore_ascii_case("file") {
-                    let path = std::path::PathBuf::from(&private_key_raw);
-                    let path = if path.is_absolute() {
-                        path
-                    } else {
-                        collection.root.join(path)
-                    };
+                    let path =
+                        crate::fsutil::resolve_relative_path(&collection.root, &private_key_raw);
                     Some(std::fs::read_to_string(&path).map_err(|error| {
                         anyhow::anyhow!("reading OAuth1 private key {}: {error}", path.display())
                     })?)
@@ -2637,14 +2628,10 @@ impl BodyText for PreparedBody {
 /// A file path of a request body: one written relative to the collection
 /// root, as the official app resolves the paths its files store.
 fn resolve_path(root: &Path, path: &str) -> PathBuf {
-    let path = PathBuf::from(path.trim());
-    let path = if path.is_absolute() {
-        path
-    } else {
-        root.join(path)
-    };
     // The paths the official app writes start with `./`.
-    path.components().collect()
+    crate::fsutil::resolve_relative_path(root, path.trim())
+        .components()
+        .collect()
 }
 
 // ---------------------------------------------------------------------------

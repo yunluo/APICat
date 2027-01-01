@@ -27,6 +27,17 @@ Method: `crates/apicat-core/tests/consistency_official.rs` parses the official f
 | `example {}` blocks (new in 2.0) | ✅ request/response, status, headers and body parsed and written back |
 | round-trip (write then parse again) | ✅ |
 
+### Cross-platform compatibility pass (2027-01-01)
+
+Reference: official `bruno-app/src/utils/common/path.js` (`path.win32` / `path.posix` selection and the cross-platform `posixify` notes).
+
+| Item | Official | Ours | Result |
+|---|---|---|---|
+| Relative path comparison | Windows paths compare case-insensitively, POSIX paths case-sensitively | `fsutil::relative_path` folds case only on Windows and returns the original target when roots differ (no `\\?\` verbatim prefix) | ✅ |
+| Stored request file paths | Some fields (OAuth1 key, multipart file, client certificates) keep native separators; Bruno's path utility notes POSIX `/` for cross-platform config files | `fsutil::resolve_relative_path` resolves `@file(...)`, OAuth1 keys and client certificates against the collection root; on macOS/Linux a missing literal path with `\` retries with `/` separators; OAuth1 key chips show the last segment for either separator | ✅ |
+| 32-bit arithmetic | — | NTLM target-info offset uses `checked_add`; VS Code theme size is compared as `u64` before narrowing to `usize`; folder `seq` conversion saturates instead of truncating | ✅ |
+| Non-Windows build hygiene | — | Windows-only imports/branches are cfg-gated; the WebSocket proxy mutability warnings and build-script `PathBuf` import no longer fire off Windows | ✅ |
+
 ## Known remaining differences
 
 - **v1 old format** (`body(type=json)` flat syntax): not supported; official 2.0 also treats v2 as primary.

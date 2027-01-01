@@ -301,7 +301,9 @@ fn sort_items(items: &mut Vec<Item>) {
     let mut slots: Vec<Vec<Item>> = without_seq.into_iter().map(|folder| vec![folder]).collect();
     for folder in with_seq {
         let seq = folder.seq.unwrap_or(1);
-        let position = ((seq - 1) as usize).min(slots.len());
+        let position = usize::try_from(seq - 1)
+            .unwrap_or(usize::MAX)
+            .min(slots.len());
         let collides = slots
             .get(position)
             .and_then(|group| group.first())

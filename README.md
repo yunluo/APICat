@@ -58,6 +58,7 @@ APICat is a Rust API client compatible with [Bruno](https://www.usebruno.com/)'s
 - Rust **1.89+** (CPUI's MSRV; verified with Rust 1.100).
 - Supported release targets: Windows 10/11 (x86_64, x86, ARM64), Linux (x86_64, x86, ARM64), and macOS (Intel x86_64 and Apple Silicon ARM64).
 - macOS releases are 64-bit only; macOS no longer supports 32-bit applications.
+- Linux builds need OpenSSL, fontconfig and X11/Wayland development packages (`pkg-config libssl-dev libfontconfig1-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libxkbcommon-dev libwayland-dev`; the CI workflow lists the 32-bit equivalents); the resulting binary links the system OpenSSL at runtime.
 - The demo collection calls `https://httpbin.org`.
 
 ## Build

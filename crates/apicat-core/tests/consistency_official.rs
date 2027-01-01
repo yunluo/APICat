@@ -11,7 +11,21 @@ use apicat_core::bru::{parse_request, write_request};
 fn official_dir() -> Option<PathBuf> {
     let dir = std::env::var("OFFICIAL_BRUNO_HOME")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("D:\\Python_Work\\ref\\bruno"));
+        .unwrap_or_else(|_| {
+            // Checkout layout used on this project: the Bruno reference is a
+            // sibling of the APICat folder, on every OS.
+            let sibling = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("..")
+                .join("..")
+                .join("..")
+                .join("ref")
+                .join("bruno");
+            if sibling.is_dir() {
+                sibling
+            } else {
+                PathBuf::from("D:\\Python_Work\\ref\\bruno")
+            }
+        });
     let dir = dir
         .join("packages")
         .join("bruno-lang")

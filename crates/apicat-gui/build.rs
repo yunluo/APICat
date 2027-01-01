@@ -7,6 +7,7 @@
 //! resource is generated here from the workspace version, so the binary
 //! identifies itself in the file properties without being run.
 
+#[cfg(windows)]
 use std::path::PathBuf;
 
 fn main() {

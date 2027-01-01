@@ -386,10 +386,12 @@ fn proxy_route(secure: bool, host: &str) -> Result<Option<ProxyRoute>> {
             break;
         }
     }
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut route = match raw {
         Some((name, value)) => Some(parse_proxy_url(&value, name)?),
         None => None,
     };
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut bypass_list = std::env::var("NO_PROXY")
         .ok()
         .or_else(|| std::env::var("no_proxy").ok());

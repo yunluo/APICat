@@ -27,6 +27,17 @@
 | `example {}` 块（2.0 新增） | ✅ 请求/响应、状态、头、体均解析并写回 |
 | 写回（round-trip）后再次解析字段一致 | ✅ |
 
+### 跨平台兼容性检查（2027-01-01）
+
+对照官方：`bruno-app/src/utils/common/path.js`（`path.win32` / `path.posix` 选择与跨平台 `posixify` 说明）。
+
+| 项 | 官方 | 我们 | 结果 |
+|---|---|---|---|
+| 相对路径比较 | Windows 路径忽略大小写，POSIX 路径区分大小写 | `fsutil::relative_path` 仅在 Windows 折叠大小写；不同根目录时返回原始绝对路径（不带 `\\?\` verbatim 前缀） | ✅ |
+| 请求内存储的文件路径 | 部分字段（OAuth1 私钥、multipart 文件、客户端证书）保留平台原生分隔符；官方路径工具注明跨平台配置宜用 POSIX `/` | `fsutil::resolve_relative_path` 按集合根解析 `@file(...)`、OAuth1 私钥与客户端证书；macOS/Linux 上字面路径不存在且含 `\` 时改用 `/` 重试；OAuth1 私钥 chip 对两种分隔符都只显示末段文件名 | ✅ |
+| 32 位整数运算 | — | NTLM target-info 偏移使用 `checked_add`；VS Code 主题大小先按 `u64` 比较再收窄到 `usize`；文件夹 `seq` 转换饱和处理而非截断 | ✅ |
+| 非 Windows 构建卫生 | — | Windows 专用导入/分支均按 cfg 隔离；WebSocket 代理的可变警告与构建脚本 `PathBuf` 导入在非 Windows 下不再产生警告 | ✅ |
+
 ## 已知的剩余差异
 
 - **v1 旧格式**（`body(type=json)` 平铺语法）：不支持，官方 2.0 亦以 v2 为主。

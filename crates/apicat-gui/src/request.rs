@@ -3958,10 +3958,13 @@ fn oauth1_private_key_row(
         });
         ui.column().w_fill().max_w(400.0).children(|ui| {
             if let Some(file) = file {
-                let name = Path::new(&file)
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or(file);
+                // A file reference written on Windows may carry backslashes;
+                // take the last segment whichever separator it uses.
+                let name = file
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .unwrap_or(file.as_str())
+                    .to_string();
                 ui.row()
                     .w_fill()
                     .h(30)

@@ -35,11 +35,37 @@ pub fn write_atomic(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> {
     }
 }
 
+/// Resolves a file path stored in a request against the collection root.
+/// Bruno writes some relative paths with native separators, so a collection
+/// created on Windows can carry backslashes. Unix treats a backslash as an
+/// ordinary filename character; when that literal path does not exist, retry
+/// with `/` separators so the collection opens on macOS and Linux too.
+pub fn resolve_relative_path(base: &Path, raw: &str) -> PathBuf {
+    let literal = Path::new(raw);
+    let candidate = if literal.is_absolute() {
+        literal.to_path_buf()
+    } else {
+        base.join(literal)
+    };
+    #[cfg(not(windows))]
+    if raw.contains('\\') && !candidate.exists() {
+        let converted = raw.replace('\\', "/");
+        let path = Path::new(&converted);
+        return if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            base.join(path)
+        };
+    }
+    candidate
+}
+
 /// A path from `from_dir` to `target`, using `..` where needed. Both paths
 /// are canonicalized when possible so Windows drive-letter case and short
 /// names do not defeat the common prefix. Falls back to the absolute target
 /// when the two live on different roots.
 pub fn relative_path(from_dir: &Path, target: &Path) -> String {
+    let original_target = target;
     let from = from_dir
         .canonicalize()
         .unwrap_or_else(|_| from_dir.to_path_buf());
@@ -48,15 +74,22 @@ pub fn relative_path(from_dir: &Path, target: &Path) -> String {
         .unwrap_or_else(|_| target.to_path_buf());
     let from_parts: Vec<Component<'_>> = from.components().collect();
     let target_parts: Vec<Component<'_>> = target.components().collect();
+    // POSIX paths are case-sensitive; only Windows compares components
+    // case-insensitively (matching Node's `path.win32` / `path.posix`).
+    let fold = |name: &std::ffi::OsStr| {
+        let text = name.to_string_lossy();
+        if cfg!(windows) {
+            text.to_ascii_lowercase()
+        } else {
+            text.into_owned()
+        }
+    };
     let key = |component: &Component<'_>| match component {
-        Component::Prefix(prefix) => format!(
-            "prefix:{}",
-            prefix.as_os_str().to_string_lossy().to_ascii_lowercase()
-        ),
+        Component::Prefix(prefix) => format!("prefix:{}", fold(prefix.as_os_str())),
         Component::RootDir => "root".to_string(),
         Component::CurDir => ".".to_string(),
         Component::ParentDir => "..".to_string(),
-        Component::Normal(name) => format!("name:{}", name.to_string_lossy().to_ascii_lowercase()),
+        Component::Normal(name) => format!("name:{}", fold(name)),
     };
     let mut common = 0;
     while common < from_parts.len()
@@ -66,14 +99,13 @@ pub fn relative_path(from_dir: &Path, target: &Path) -> String {
         common += 1;
     }
     let shared_root = match (from_parts.first(), target_parts.first()) {
-        (Some(Component::Prefix(left)), Some(Component::Prefix(right))) => left
-            .as_os_str()
-            .to_string_lossy()
-            .eq_ignore_ascii_case(&right.as_os_str().to_string_lossy()),
+        (Some(Component::Prefix(left)), Some(Component::Prefix(right))) => {
+            fold(left.as_os_str()) == fold(right.as_os_str())
+        }
         _ => true,
     };
     if !shared_root {
-        return target.to_string_lossy().into_owned();
+        return original_target.to_string_lossy().into_owned();
     }
     let mut relative = PathBuf::new();
     for _ in common..from_parts.len() {
@@ -144,5 +176,35 @@ mod tests {
         write_atomic(&path, "body").expect("write");
         assert_eq!(fs::read_to_string(&path).expect("read"), "body");
         fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn resolves_stored_paths_with_either_separator() {
+        let root = std::env::temp_dir().join(format!("apicat-resolve-{}", std::process::id()));
+        let nested = root.join("files");
+        fs::create_dir_all(&nested).expect("dir");
+        let file = nested.join("a.txt");
+        fs::write(&file, "x").expect("write");
+        assert_eq!(resolve_relative_path(&root, "files/a.txt"), file);
+        assert_eq!(resolve_relative_path(&root, "files\\a.txt"), file);
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn relative_paths_keep_case_distinct_names_apart() {
+        let root = std::env::temp_dir().join(format!("apicat-case-{}", std::process::id()));
+        let lower = root.join("keys");
+        let upper = root.join("Keys");
+        fs::create_dir_all(&lower).expect("dir");
+        fs::create_dir_all(&upper).expect("dir");
+        let file = upper.join("key.pem");
+        fs::write(&file, "x").expect("write");
+        let relative = relative_path(&lower, &file);
+        assert!(
+            relative.starts_with("..") && relative.ends_with("Keys/key.pem"),
+            "{relative}"
+        );
+        fs::remove_dir_all(&root).ok();
     }
 }

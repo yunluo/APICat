@@ -1035,12 +1035,13 @@ pub fn ntlm_type3_message(
 
     let target_info_len = u16::from_le_bytes(challenge[40..42].try_into().unwrap()) as usize;
     let target_info_offset = u32::from_le_bytes(challenge[44..48].try_into().unwrap()) as usize;
-    let target_info =
-        if target_info_len > 0 && target_info_offset + target_info_len <= challenge.len() {
-            &challenge[target_info_offset..target_info_offset + target_info_len]
-        } else {
-            &[][..]
-        };
+    let target_info_end = target_info_offset.checked_add(target_info_len);
+    let target_info = match target_info_end {
+        Some(end) if target_info_len > 0 && end <= challenge.len() => {
+            &challenge[target_info_offset..end]
+        }
+        _ => &[][..],
+    };
 
     let (domain, user) = split_domain(username, domain);
     let user_upper = user.to_uppercase();
@@ -1467,6 +1468,24 @@ mod tests {
         };
         assert_eq!(secbuf(28), "DOMAIN");
         assert_eq!(secbuf(36), "alice");
+    }
+
+    #[test]
+    fn ntlm_type3_ignores_out_of_range_target_info() {
+        let mut challenge = Vec::new();
+        challenge.extend(b"NTLMSSP\0");
+        challenge.extend(2u32.to_le_bytes());
+        challenge.extend([0u8; 8]);
+        challenge.extend(1u32.to_le_bytes());
+        challenge.extend([1u8, 2, 3, 4, 5, 6, 7, 8]);
+        challenge.extend([0u8; 8]);
+        // Target info length and offset that would wrap on a 32-bit target.
+        challenge.extend(2u16.to_le_bytes());
+        challenge.extend([0u8; 2]);
+        challenge.extend(u32::MAX.to_le_bytes());
+        assert_eq!(challenge.len(), 48);
+        let message = ntlm_type3_message(&b64(&challenge), "alice", "Password", "").expect("type3");
+        assert!(!message.is_empty());
     }
 
     #[test]

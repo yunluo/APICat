@@ -30,7 +30,7 @@
 | Auto update | ✅ | none | ❌ | L |
 | Telemetry/privacy toggle | ✅ | no telemetry and no toggle UI | 🟡 | S |
 | Developer tools (Console/Network/Terminal/Performance) | ✅ Devtools | none (script console logs stay in the run data only) | ❌ | M |
-| Cross-platform release packaging | — | ✅ CI matrix publishes Windows x86_64/x86/ARM64, Linux x86_64/x86/ARM64, and macOS x86_64/ARM64 archives on `v*` tags | ✅ | — |
+| Cross-platform release packaging | — | ✅ CI matrix publishes Windows x86_64/x86/ARM64, Linux x86_64/x86/ARM64, and macOS x86_64/ARM64 archives on `v*` tags; platform-specific code is cfg-gated (Windows registry/console flags/window border, macOS `open`, Linux `xdg-open`), stored request paths resolve either separator on macOS/Linux, relative-path comparison follows POSIX case sensitivity, 32-bit integer paths are checked, and non-Windows builds stay warning-free; known gap: WebSocket proxy and the HTTP client cache fingerprint only read the Windows system proxy (macOS system proxy is used by reqwest for HTTP, but changes need a restart and do not apply to WebSocket); Linux links the system OpenSSL | 🟡 | — |
 
 ## 2. Protocols and request types
 

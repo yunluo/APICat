@@ -748,6 +748,19 @@ fn apply_oauth1_key_file(fields: &mut Vec<KeyValue>, root: Option<&Path>, path: 
     fields.retain(|field| !field.key.eq_ignore_ascii_case("privateKeyType"));
 }
 
+/// The folder the New Collection dialog starts in: the working directory
+/// when it is somewhere below a filesystem root, otherwise the user's
+/// Documents folder (a window opened from the macOS Finder or Dock starts
+/// with `/` as its working directory).
+fn default_collection_parent() -> PathBuf {
+    std::env::current_dir()
+        .ok()
+        .filter(|dir| dir.parent().is_some())
+        .or_else(dirs::document_dir)
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
 impl ApicatApp {
     fn new(initial: Option<PathBuf>) -> Self {
         let logo = cpui::Bitmap::from_png(LOGO_PNG).expect("embedded logo decodes");
@@ -857,10 +870,7 @@ impl ApicatApp {
             new_item_error_field: FIELD_NAME,
             new_item_focus: false,
             new_collection_name: "My API".to_string(),
-            new_collection_parent: std::env::current_dir()
-                .unwrap_or_default()
-                .display()
-                .to_string(),
+            new_collection_parent: default_collection_parent().display().to_string(),
             // OpenCollection YAML is the primary format going forward, so new
             // collections start in YAML unless the box is cleared.
             new_collection_yaml: true,

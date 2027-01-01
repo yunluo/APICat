@@ -809,10 +809,13 @@ impl Layers {
         if !metadata.is_file() {
             return Err(anyhow!("{} is not a file", path.display()));
         }
-        if metadata.len() as usize > *budget {
+        let size = metadata.len();
+        if size > *budget as u64 {
             return Err(anyhow!("{} is too large", path.display()));
         }
-        *budget -= metadata.len() as usize;
+        // The check above bounds `size` by the 16 MiB budget, so the cast to
+        // usize cannot truncate on 32-bit targets.
+        *budget -= size as usize;
         let text = fs::read_to_string(path).with_context(|| path.display().to_string())?;
         let value: serde_json::Value = serde_json::from_str(&strip_json_comments(&text))
             .with_context(|| format!("parsing {}", path.display()))?;

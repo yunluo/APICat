@@ -58,6 +58,7 @@ APICat 是一个用 Rust 编写的 API 客户端，兼容 [Bruno](https://www.us
 - Rust **1.89+**（CPUI 的最低支持版本；本项目在 Rust 1.100 上构建验证）。
 - 支持的发布目标：Windows 10/11（x86_64、x86、ARM64）、Linux（x86_64、x86、ARM64）与 macOS（Intel x86_64、Apple Silicon ARM64）。
 - macOS 发布包仅支持 64 位；macOS 已不再支持 32 位应用。
+- Linux 构建需要 OpenSSL、fontconfig 与 X11/Wayland 开发包（`pkg-config libssl-dev libfontconfig1-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libxkbcommon-dev libwayland-dev`，32 位对应包见 CI 配置）；生成的二进制在运行时链接系统 OpenSSL。
 - 示例集合会访问 `https://httpbin.org`。
 
 ## 构建
