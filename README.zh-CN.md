@@ -105,7 +105,7 @@ GitHub Actions 在推送 `v*` 标签时运行：先测试整个工作区，再�
 - 文档导出：集合、文件夹与单个请求都能导出 Markdown 或 HTML。Markdown 含 Base URL、每个请求的方法与文档、参数表（名称/类型/是否必填/示例/说明）、认证小节（密钥打码）、请求体与 JSON 字段表、保存的响应示例以及一段可直接复制的 cURL（认证值留占位符）；HTML 是内嵌 swagger-ui-dist 与 OpenAPI 3 spec 的单文件 Swagger UI 页面（离线可用、支持锚点定位与 Try it out，base URL 按当前环境解析）。集合菜单、文件夹菜单与侧栏请求菜单分别提供 **导出文档… / 导出 HTML 文档…**（请求菜单为 **导出为 Markdown… / 导出为 HTML…**）。
 - 标题栏：左侧是应用菜单和集合下拉（打开/新建集合、切换最近集合、新建请求/文件夹、集合设置、导入导出、运行集合等，位置同官方的工作区下拉），中间是 🐱 emoji（直接用 emoji 字体当 logo）和标题，右侧是偏好设置（`Ctrl+,`）、主题切换、历史与请求/响应布局切换（左右/上下）；没有单独的集合工具栏。侧栏标题栏采用官方 "Collections" 标题与 Search requests / Create collection / Open or Import collection / More actions 按钮。
 - 偏好设置：General Settings（Requests / Certificates / Cookies & Authorization / Auto Save 分组，下方为 Application）、Themes、Display（Font Size / Interface Zoom / Code Editor Font）、Keybindings 与 About，以右侧面板打开，标签横向排列。
-- 状态栏：采用官方侧栏底色并带顶部细线；左端为环境下拉与状态文字；右端依次为变量侧栏 / 运行器 / Git 按钮、请求数、分隔线与版本号。界面缩放位于偏好设置 → Display（80%–150%）；请求/响应布局切换位于标题栏。代码字体在下次启动时生效。
+- 状态栏：采用官方侧栏底色并带顶部细线；左端为环境下拉、变量侧栏 / 运行器 / Git 按钮与临时状态文字；右端为请求数、分隔线与版本号。界面缩放位于偏好设置 → Display（80%–150%）；请求/响应布局切换位于标题栏。代码字体在下次启动时生效。
 - 快捷键：`Ctrl+S` 保存、`Ctrl+N` 新建请求、`Ctrl+Enter` 发送、`Ctrl+W` 关闭标签、`Ctrl+Tab` / `Ctrl+Shift+Tab` 切换标签、`Ctrl+K` 全局搜索、`Ctrl+,` 偏好设置；完整清单与改键见偏好设置的「快捷键」页。
 - Git 面板：显示变更文件，逐个暂存/撤销暂存/丢弃（丢弃需确认）、点击文件查看该文件的 diff（增删行着色），获取 / 拉取 / 推送，冲突文件会在顶部提示；后台任务运行时在 Close 旁显示处理中提示且不改变弹窗高度；分支管理不在这里做，面板只显示当前分支。
 - 发送请求在后台线程执行，UI 不会卡住；结果会写入本地历史。

@@ -10,7 +10,7 @@ Method: ran the official executable (`D:\GreenSoftware\bruno\Bruno.exe`, Electro
 |---|---|---|
 | Top-level model | **workspace first**: My Workspace → Overview / Environments workspace tabs, collections hang under workspaces | **collection first**: one active collection at a time; the title-bar collection menu opens/creates and switches recent collections, without workspace grouping |
 | Sidebar sections | Collections tree + **API Specs** + **Mock Servers**, settings/help/notifications/Ultimate icons at the bottom | collection new/open/import + search + request tree + environment picker at the bottom |
-| Status bar | global Search, Cookies, Dev Tools, version | message, environment, request count, version; layout toggle moved to title bar (official placement), zoom moved to Preferences → Display |
+| Status bar | global Search, Cookies, Dev Tools, version | left: environment, variables/runner/Git tools, status text; right: request count, version; layout toggle moved to title bar (official placement), zoom moved to Preferences → Display |
 | Empty state | centered icon + primary action buttons (Create Environment / Import Environment etc.) | plain text hint |
 
 ## Page-by-page gap list
@@ -104,7 +104,8 @@ Compared `crates/apicat-gui/src/chrome.rs` with official `StatusBar` and `AppTit
 
 - Removed the `− 100% +` interface zoom controls from the status bar; zoom remains available in Preferences → Display (80%–150%), so the status bar no longer duplicates it.
 - Moved the request/response layout toggle to the title-bar actions (official `AppTitleBar` placement) after history and before the window controls; it still saves `horizontal_layout`.
-- Aligned the status bar frame with official `StatusBar`: sidebar background (light mantle / dark base), a 1px top hairline, 16px horizontal padding and a hairline divider before the version; kept the 32px click-target height and APICat's environment picker, status text, collection actions and request count.
+- Aligned the status bar frame with official `StatusBar`: sidebar background (light mantle / dark base), a 1px top hairline, 16px horizontal padding and a hairline divider before the version; kept the 32px click-target height.
+- Rebalanced the two sides: the left group holds the environment picker, variables sidebar / runner / Git buttons and the transient status text; the right group keeps only the request count, divider and version.
 - Verification: `cargo fmt --all -- --check`, `cargo build` (no warnings), `cargo test --workspace`; the running app was checked in light and dark themes for the title-bar layout toggle and the cleaned status bar.
 - Remaining gap: official status bar buttons (Preferences/Theme/Notifications/GitHub on the left, Search/Cookies/Dev Tools on the right) are not implemented; Settings/theme/history remain in the title bar and global search in the sidebar.
 

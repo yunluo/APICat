@@ -624,20 +624,22 @@ impl ApicatApp {
                 .items_center()
                 .bg(bar_bg)
                 .children(|ui| {
-                    // The environment selector sits at the left, where the
-                    // official status bar has it.
+                    // Left group: environment, collection tools and the
+                    // transient status text, mirroring the official status
+                    // bar's left action group.
                     if self.collection.is_some() {
                         self.environment_picker(ui);
+                    }
+                    // The variables sidebar, runner and git, where the
+                    // collection toolbar used to hold them.
+                    if self.collection.is_some() {
+                        self.collection_actions(ui);
                     }
                     if !status.is_empty() {
                         ui.text(status).text_sm().text_color(color).truncate();
                     }
                     ui.spacer();
-                    // The variables sidebar, runner and git, where the collection
-                    // toolbar used to hold them.
-                    if self.collection.is_some() {
-                        self.collection_actions(ui);
-                    }
+                    // Right group: request count, divider and version.
                     if count > 0 {
                         ui.text(format_args!("{count} {}", tr("requests")))
                             .text_sm()

@@ -10,7 +10,7 @@
 |---|---|---|
 | 顶层模型 | **工作区优先**：My Workspace → Overview / Environments 工作区标签，集合挂在工作区下 | **集合优先**：一次激活一个集合；标题栏集合菜单可打开/新建并切换最近集合，尚无工作区分组 |
 | 侧栏分区 | Collections 树 + **API Specs** + **Mock Servers**，底部 设置/帮助/通知/Ultimate 图标 | 集合 新建/打开/导入 + 搜索 + 请求树 + 底部环境选择器 |
-| 状态栏 | 全局 Search、Cookies、Dev Tools、版本 | 消息、环境、请求数、版本；布局切换移至标题栏（官方位置），缩放移至偏好设置 → Display |
+| 状态栏 | 全局 Search、Cookies、Dev Tools、版本 | 左侧：环境、变量/运行器/Git 工具、状态文字；右侧：请求数、版本；布局切换移至标题栏（官方位置），缩放移至偏好设置 → Display |
 | 空状态 | 居中图标 + 主行动按钮（Create Environment / Import Environment 等） | 纯文字提示 |
 
 ## 逐页面差距清单
@@ -104,7 +104,8 @@
 
 - 从状态栏移除 `− 100% +` 界面缩放控件；界面缩放仍保留在偏好设置 → Display（80%–150%），状态栏不再重复。
 - 请求/响应布局切换按钮移至标题栏动作区（对齐官方 `AppTitleBar` 位置），位于历史按钮之后、窗口按钮之前，仍保存 `horizontal_layout`。
-- 状态栏外框对齐官方 `StatusBar`：采用侧栏底色（浅色 mantle / 深色 base）、顶部 1px 细线、16px 左右内边距，版本号前加细分隔线；保留 32px 点击目标高度与 APICat 的环境选择器、状态文字、集合操作和请求计数。
+- 状态栏外框对齐官方 `StatusBar`：采用侧栏底色（浅色 mantle / 深色 base）、顶部 1px 细线、16px 左右内边距，版本号前加细分隔线；保留 32px 点击目标高度。
+- 重新平衡左右两侧：左侧放置环境下拉、变量侧栏 / 运行器 / Git 按钮与临时状态文字；右侧仅保留请求计数、分隔线与版本号。
 - 验证：`cargo fmt --all -- --check`、`cargo build`（无警告）、`cargo test --workspace`；在运行中的应用上用浅色/深色主题检查标题栏布局切换与清理后的状态栏。
 - 仍存差距：官方状态栏按钮（左侧 Preferences/Theme/Notifications/GitHub，右侧 Search/Cookies/Dev Tools）未实现；设置/主题/历史仍在标题栏，全局搜索在侧栏。
 
