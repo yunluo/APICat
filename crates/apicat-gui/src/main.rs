@@ -43,7 +43,7 @@ use apicat_core::openapi::{export_openapi, import_openapi};
 use apicat_core::postman::{export_postman, import_postman, import_postman_environment};
 use apicat_core::runner::{run_path, run_single, RequestRun, RunOptions, RunSummary};
 use apicat_core::search::search;
-use apicat_core::settings::{AppearanceMode, Settings, UiLanguage, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP};
+use apicat_core::settings::{AppearanceMode, Settings, UiLanguage, ZOOM_MAX, ZOOM_MIN};
 use apicat_core::sse::SseEvent;
 mod i18n;
 

@@ -10,7 +10,7 @@ Method: ran the official executable (`D:\GreenSoftware\bruno\Bruno.exe`, Electro
 |---|---|---|
 | Top-level model | **workspace first**: My Workspace → Overview / Environments workspace tabs, collections hang under workspaces | **collection first**: one active collection at a time; the title-bar collection menu opens/creates and switches recent collections, without workspace grouping |
 | Sidebar sections | Collections tree + **API Specs** + **Mock Servers**, settings/help/notifications/Ultimate icons at the bottom | collection new/open/import + search + request tree + environment picker at the bottom |
-| Status bar | global Search, Cookies, Dev Tools, version | message, environment, request count, layout toggle, version |
+| Status bar | global Search, Cookies, Dev Tools, version | message, environment, request count, version; layout toggle moved to title bar (official placement), zoom moved to Preferences → Display |
 | Empty state | centered icon + primary action buttons (Create Environment / Import Environment etc.) | plain text hint |
 
 ## Page-by-page gap list
@@ -90,13 +90,23 @@ Compared `crates/apicat-gui/src/sidebar.rs` and `crates/apicat-core/src/collecti
 
 Compared `crates/apicat-gui/src/{request,response,ws,main,tabs}.rs` with official `RequestTabPanel`, `QueryUrl`, `HttpMethodSelector`, `SendButton`, `HttpRequestPane`, `RequestHeaders`, `QueryParams`, `RequestBodyMode`, `EditableTable`, `ResponsePane`, `QueryResult` and `ResponseHeaders`, then fixed:
 
-- Layout frame: the URL bar uses the official `pt-3 pb-4 px-4` wrapper with a 34px bordered URL group (6px radius) and a separate text-only small `Send` button 8px to its right; the request and response panes use the official base background, `px-4` horizontal padding, 1rem gap under the tabs and 1rem bottom padding; split bounds are 350px request / 490px response and 150px top/bottom, with defaults 505px / 380px.
+- Layout frame: the URL bar uses the official `pt-3 pb-4 px-4` wrapper with a 32px bordered URL group (6px radius) and a separate text-only `Send` button 8px to its right at the same 32px height (66px minimum width); the request and response panes use the official base background, `px-4` horizontal padding, 1rem gap under the tabs and 1rem bottom padding; split bounds are 350px request / 490px response and 150px top/bottom, with defaults 505px / 380px.
 - Response pane width bug: the response pane no longer derives its tab-strip reserve from `available_width()` on the first pass (which fell back to the window width and pushed the URL bar's Send button, response placeholder and right-side response controls off-screen); the width is computed from the window layout (window − sidebar − dividers − split) and passed into `response_panel`.
 - URL bar: official light/dark method palette (GET/POST/PUT/PATCH/DELETE/OPTIONS/HEAD/WS); the method selector drops the caret, tints hover with its own color and adds the "+ Add Custom" inline input (uppercase as typed, Enter commits with GET fallback, blur commits uppercase or restores the previous method, Esc cancels); the URL input is unframed inside the bordered group, trims surrounding whitespace and accepts pasted `curl ...` commands (imports URL/method/headers/body/auth in place with success/error status feedback); the WebSocket bar has the same bordered frame with WS label, Save/Connect icons, a 2px connected strip and a text Send button.
 - Request pane: Params/Vars section titles use 11px muted text with 12px spacing and no spacer pushing later sections to the bottom; tables use the official EditableTable grid style (rounded bordered container, header background, 35px rows, 1px grid lines, borderless cell inputs with full-cell click focus, 25px checkbox column, 57px delete column, placeholder blank row, right-aligned text-link Bulk Edit); the Assertions heading was removed to match the bare grid; the Body mode selector uses the accent label and 14px muted caret with no frame.
 - Response pane: the body editor fills the pane on the base background with no bordered card; the headers tab is the official rounded bordered Name/Value grid table with 4px/8px cell padding and striped odd rows; status text is 12px weight 600 without monospace, with 8px gaps to time/size; the static placeholder uses a 150px send icon in the surface2 tone starting 20% down the pane and two equal shortcut columns; the WebSocket response pane uses the same background/padding/gap frame.
 - Verification: `cargo fmt --all -- --check`, `cargo build` (no warnings) and `cargo test --workspace`; the running app was checked in light and dark themes for the HTTP URL bar, method menu/+ Add Custom Enter and Esc, cURL paste, Params/Headers/Assert/Vars tables, a live response's body and headers, and the WebSocket URL bar/response frame.
 - Remaining gaps: multipart file picker/chips; table column resizing, drag reorder and persisted widths; the response format selector lacks the official format icons/tick marks and preview toggle (preview intentionally omitted); the response filter remains line-based rather than JSONPath/XPath; custom method input text uses the foreground color instead of the method color (CPUI text inputs have no per-widget text color); WS response Headers/Timeline tables are not yet the grid style.
+
+## Status bar review (2027-01-01)
+
+Compared `crates/apicat-gui/src/chrome.rs` with official `StatusBar` and `AppTitleBar`:
+
+- Removed the `− 100% +` interface zoom controls from the status bar; zoom remains available in Preferences → Display (80%–150%), so the status bar no longer duplicates it.
+- Moved the request/response layout toggle to the title-bar actions (official `AppTitleBar` placement) after history and before the window controls; it still saves `horizontal_layout`.
+- Aligned the status bar frame with official `StatusBar`: sidebar background (light mantle / dark base), a 1px top hairline, 16px horizontal padding and a hairline divider before the version; kept the 32px click-target height and APICat's environment picker, status text, collection actions and request count.
+- Verification: `cargo fmt --all -- --check`, `cargo build` (no warnings), `cargo test --workspace`; the running app was checked in light and dark themes for the title-bar layout toggle and the cleaned status bar.
+- Remaining gap: official status bar buttons (Preferences/Theme/Notifications/GitHub on the left, Search/Cookies/Dev Tools on the right) are not implemented; Settings/theme/history remain in the title bar and global search in the sidebar.
 
 ## What APICat has that official does not / differs
 

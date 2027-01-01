@@ -134,6 +134,26 @@ impl ApicatApp {
                     {
                         ui.open_dialog("history");
                     }
+                    // Official AppTitleBar keeps the response layout toggle
+                    // among the title-bar actions, next to the window controls.
+                    let layout_icon = if self.layout_horizontal {
+                        IconName::PanelBottom
+                    } else {
+                        IconName::PanelRight
+                    };
+                    if ui
+                        .button("")
+                        .icon(layout_icon)
+                        .icon_only()
+                        .ghost()
+                        .small()
+                        .tooltip(tr("Toggle request/response layout"))
+                        .clicked()
+                    {
+                        self.layout_horizontal = !self.layout_horizontal;
+                        self.settings.horizontal_layout = self.layout_horizontal;
+                        let _ = self.settings.save();
+                    }
                     // A hairline keeps the window controls apart from the app
                     // actions beside them.
                     ui.row()
@@ -589,92 +609,51 @@ impl ApicatApp {
             .as_ref()
             .map(|collection| all_requests(collection).len())
             .unwrap_or(0);
-        ui.row()
-            .w_fill()
-            .h(STATUS_BAR_HEIGHT)
-            .px(10)
-            .gap(8)
-            .items_center()
-            .bg(t.muted)
-            .children(|ui| {
-                // The environment selector sits at the left, where the
-                // official status bar has it.
-                if self.collection.is_some() {
-                    self.environment_picker(ui);
-                }
-                if !status.is_empty() {
-                    ui.text(status).text_sm().text_color(color).truncate();
-                }
-                ui.spacer();
-                // The variables sidebar, runner and git, where the collection
-                // toolbar used to hold them.
-                if self.collection.is_some() {
-                    self.collection_actions(ui);
-                }
-                if count > 0 {
-                    ui.text(format_args!("{count} {}", tr("requests")))
+        // Official StatusBar: sidebar.bg (mantle in light themes, base in dark
+        // ones), a top hairline, 1rem side padding and a divider before the
+        // version. The interface zoom lives only in Preferences → Display, and
+        // the request/response layout toggle sits in the title bar.
+        let bar_bg = if t.is_dark() { t.background } else { t.muted };
+        ui.column().w_fill().children(|ui| {
+            ui.row().w_fill().h(1).bg(t.border).children(|_| {});
+            ui.row()
+                .w_fill()
+                .h(STATUS_BAR_HEIGHT - 1.0)
+                .px(16)
+                .gap(8)
+                .items_center()
+                .bg(bar_bg)
+                .children(|ui| {
+                    // The environment selector sits at the left, where the
+                    // official status bar has it.
+                    if self.collection.is_some() {
+                        self.environment_picker(ui);
+                    }
+                    if !status.is_empty() {
+                        ui.text(status).text_sm().text_color(color).truncate();
+                    }
+                    ui.spacer();
+                    // The variables sidebar, runner and git, where the collection
+                    // toolbar used to hold them.
+                    if self.collection.is_some() {
+                        self.collection_actions(ui);
+                    }
+                    if count > 0 {
+                        ui.text(format_args!("{count} {}", tr("requests")))
+                            .text_sm()
+                            .muted();
+                    }
+                    ui.row()
+                        .w(1)
+                        .h(16)
+                        .ml(4)
+                        .mr(2)
+                        .bg(t.border)
+                        .children(|_| {});
+                    ui.text(format_args!("v{}", env!("CARGO_PKG_VERSION")))
                         .text_sm()
                         .muted();
-                }
-                let layout_icon = if self.layout_horizontal {
-                    IconName::PanelBottom
-                } else {
-                    IconName::PanelRight
-                };
-                if ui
-                    .button("")
-                    .icon(layout_icon)
-                    .icon_only()
-                    .ghost()
-                    .tooltip(tr("Toggle request/response layout"))
-                    .clicked()
-                {
-                    self.layout_horizontal = !self.layout_horizontal;
-                    self.settings.horizontal_layout = self.layout_horizontal;
-                    let _ = self.settings.save();
-                }
-                // The interface zoom: a step either way, and the percentage
-                // returns to the natural size.
-                let zoom = self.settings.zoom;
-                if ui
-                    .button("")
-                    .icon(IconName::Minus)
-                    .icon_only()
-                    .ghost()
-                    .tooltip(tr("Zoom out"))
-                    .disabled(zoom <= ZOOM_MIN)
-                    .clicked()
-                {
-                    self.set_zoom(zoom - ZOOM_STEP);
-                }
-                if ui
-                    .button(format_args!("{:.0}%", zoom * 100.0))
-                    .ghost()
-                    .tooltip(tr("Reset zoom"))
-                    .clicked()
-                {
-                    self.set_zoom(1.0);
-                }
-                if ui
-                    .button("")
-                    .icon(IconName::Plus)
-                    .icon_only()
-                    .ghost()
-                    .tooltip(tr("Zoom in"))
-                    .disabled(zoom >= ZOOM_MAX)
-                    .clicked()
-                {
-                    self.set_zoom(zoom + ZOOM_STEP);
-                }
-                ui.text(format_args!("v{}", env!("CARGO_PKG_VERSION")))
-                    .text_sm()
-                    .muted();
-            });
-    }
-
-    /// Sets the interface zoom and saves it; the frame applies it.
-    fn set_zoom(&mut self, zoom: f32) {
-        self.settings.zoom = Settings::clamp_zoom(zoom);
-        let _ = self.settings.save();
+                });
+        });
     }
 }

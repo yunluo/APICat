@@ -10,7 +10,7 @@
 |---|---|---|
 | 顶层模型 | **工作区优先**：My Workspace → Overview / Environments 工作区标签，集合挂在工作区下 | **集合优先**：一次激活一个集合；标题栏集合菜单可打开/新建并切换最近集合，尚无工作区分组 |
 | 侧栏分区 | Collections 树 + **API Specs** + **Mock Servers**，底部 设置/帮助/通知/Ultimate 图标 | 集合 新建/打开/导入 + 搜索 + 请求树 + 底部环境选择器 |
-| 状态栏 | 全局 Search、Cookies、Dev Tools、版本 | 消息、环境、请求数、布局切换、版本 |
+| 状态栏 | 全局 Search、Cookies、Dev Tools、版本 | 消息、环境、请求数、版本；布局切换移至标题栏（官方位置），缩放移至偏好设置 → Display |
 | 空状态 | 居中图标 + 主行动按钮（Create Environment / Import Environment 等） | 纯文字提示 |
 
 ## 逐页面差距清单
@@ -90,13 +90,23 @@
 
 对照官方 `RequestTabPanel`、`QueryUrl`、`HttpMethodSelector`、`SendButton`、`HttpRequestPane`、`RequestHeaders`、`QueryParams`、`RequestBodyMode`、`EditableTable`、`ResponsePane`、`QueryResult` 与 `ResponseHeaders`，检查 `crates/apicat-gui/src/{request,response,ws,main,tabs}.rs` 并修复：
 
-- 布局外框：地址栏采用官方 `pt-3 pb-4 px-4` 外层，34px 带边框 URL 输入组（6px 圆角）与右侧 8px 间距的纯文本小 `Send` 按钮；请求区和响应区采用官方底色、`px-4` 左右内边距、标签下 1rem 间距与底部 1rem 内边距；分栏最小尺寸为左侧 350px / 右侧 490px、上下各 150px，默认值 505px / 380px。
+- 布局外框：地址栏采用官方 `pt-3 pb-4 px-4` 外层，32px 带边框 URL 输入组（6px 圆角）与右侧 8px 间距、同高 32px 的纯文本 `Send` 按钮（最小宽度 66px）；请求区和响应区采用官方底色、`px-4` 左右内边距、标签下 1rem 间距与底部 1rem 内边距；分栏最小尺寸为左侧 350px / 右侧 490px、上下各 150px，默认值 505px / 380px。
 - 响应区宽度问题：响应区不再在首帧用可能回退到窗口宽度的 `available_width()` 预留标签栏宽度（此前会把地址栏 Send 按钮、响应空态与右侧控件挤出窗口）；改为按窗口布局（窗口 − 侧栏 − 分隔条 − 分栏宽度）计算后传入 `response_panel`。
 - 地址栏：方法配色对齐官方浅/深色（GET/POST/PUT/PATCH/DELETE/OPTIONS/HEAD/WS）；方法选择器隐藏下拉箭头、悬停按方法色着色，并新增 "+ Add Custom" 行内输入（输入时自动大写，Enter 提交空值回退 GET，失焦提交大写或恢复原方法，Esc 取消）；URL 输入在带边框输入组内无边框显示，编辑时去除首尾空白，并支持粘贴 `curl ...` 命令原地导入 URL/方法/请求头/请求体/认证且状态栏给出成功/错误反馈；WebSocket 地址栏使用同一带边框外框，含 WS 标签、Save/Connect 图标、连接中 2px 状态条与纯文本 Send 按钮。
 - 请求区：Params/Vars 分区标题改为 11px 弱化文字与 12px 间距，并移除把后续分区推到窗口底部的 spacer；表格采用官方 EditableTable 网格样式（圆角带边框容器、表头底色、35px 行高、1px 网格线、无边框输入且整格可点击聚焦、25px 复选框列、57px 删除列、占位空白行、右对齐文字链接 Bulk Edit）；移除 Assertions 标题以对齐官方纯表格；Body 模式选择器改为强调色标签与 14px 弱化箭头且无边框。
 - 响应区：响应体铺满底色且移除边框卡片；Headers 标签改为官方圆角带边框 Name/Value 网格表（4px/8px 内边距与奇数行斑马纹）；状态文案改为 12px 粗体非等宽，与耗时/大小保持 8px 间距；静态空态改为 surface2 色调的 150px 纸飞机图标、距顶部 20% 与左右等分快捷键列；WebSocket 响应区沿用相同底色/内边距/间距外框。
 - 验证：`cargo fmt --all -- --check`、`cargo build`（无警告）与 `cargo test --workspace`；在运行中的应用上以浅色与深色主题实测 HTTP 地址栏、方法菜单及 "+ Add Custom" 的 Enter/Esc、cURL 粘贴、Params/Headers/Assert/Vars 表格、真实响应的正文与响应头、WebSocket 地址栏/响应外框。
 - 仍存差距：multipart 文件选择器/chips；表格列宽拖拽调整、行拖拽排序与列宽持久化；响应格式选择器缺官方格式图标/勾选标记与预览开关（预览按需求省略）；响应过滤仍为按行而非 JSONPath/XPath；自定义方法输入文字使用前景色而非方法色（CPUI 文本输入不支持单独文字颜色）；WS 响应 Headers/Timeline 表尚未改为网格样式。
+
+## 底部状态栏检查（2027-01-01）
+
+对照官方 `StatusBar` 与 `AppTitleBar`，检查 `crates/apicat-gui/src/chrome.rs` 并修复：
+
+- 从状态栏移除 `− 100% +` 界面缩放控件；界面缩放仍保留在偏好设置 → Display（80%–150%），状态栏不再重复。
+- 请求/响应布局切换按钮移至标题栏动作区（对齐官方 `AppTitleBar` 位置），位于历史按钮之后、窗口按钮之前，仍保存 `horizontal_layout`。
+- 状态栏外框对齐官方 `StatusBar`：采用侧栏底色（浅色 mantle / 深色 base）、顶部 1px 细线、16px 左右内边距，版本号前加细分隔线；保留 32px 点击目标高度与 APICat 的环境选择器、状态文字、集合操作和请求计数。
+- 验证：`cargo fmt --all -- --check`、`cargo build`（无警告）、`cargo test --workspace`；在运行中的应用上用浅色/深色主题检查标题栏布局切换与清理后的状态栏。
+- 仍存差距：官方状态栏按钮（左侧 Preferences/Theme/Notifications/GitHub，右侧 Search/Cookies/Dev Tools）未实现；设置/主题/历史仍在标题栏，全局搜索在侧栏。
 
 ## APICat 已有而官方没有/不同的点
 

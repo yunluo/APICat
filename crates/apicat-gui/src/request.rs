@@ -837,8 +837,11 @@ pub(crate) fn url_bar(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
     let t = ui.theme();
     let send_label = tr("Send");
     let small_font = cpui::Font::ui(t.font_size_sm);
-    // Official Button size="sm": 12px text with 0.75rem horizontal padding.
-    let send_w = (ui.font_system().measure(small_font, send_label).ceil() + 20.0).max(44.0);
+    let medium_font = cpui::Font::ui(t.font_size);
+    // Official SendButton stretches to the URL group height (2.1rem) and has a
+    // 4.1rem minimum width. CPUI's medium button is 32px tall (matching the
+    // 32px URL group below) with 1.75 * spacing horizontal padding.
+    let send_w = (ui.font_system().measure(medium_font, send_label).ceil() + 28.0).max(66.0);
     let actions_w = 64.0;
     // A WebSocket request has no HTTP method: the badge is a static WS, the
     // connection opens and closes from its own button, and Send sends the
@@ -854,7 +857,7 @@ pub(crate) fn url_bar(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
             ui.row().w_fill().gap(8).items_center().children(|ui| {
                 ui.column()
                     .w_fill()
-                    .h(34)
+                    .h(32)
                     .bg(t.background)
                     .border(1, t.border)
                     .rounded(t.radius_lg)
@@ -862,7 +865,7 @@ pub(crate) fn url_bar(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
                     .children(|ui| {
                         ui.row()
                             .w_fill()
-                            .h(if open { 30.0 } else { 32.0 })
+                            .h(if open { 28.0 } else { 30.0 })
                             .items_center()
                             .children(|ui| {
                                 ui.row()
@@ -959,7 +962,6 @@ pub(crate) fn url_bar(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
                 if ui
                     .button(send_label)
                     .primary()
-                    .small()
                     .w(send_w)
                     .disabled(connecting)
                     .clicked()
@@ -999,7 +1001,7 @@ pub(crate) fn url_bar(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
         ui.row().w_fill().gap(8).items_center().children(|ui| {
             ui.row()
                 .w_fill()
-                .h(34)
+                .h(32)
                 .items_center()
                 .bg(t.background)
                 .border(1, t.border)
@@ -1068,7 +1070,7 @@ pub(crate) fn url_bar(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
                             .px(2)
                             .children_with_response(|ui| {
                                 ui.row()
-                                    .h(30)
+                                    .h(28)
                                     .px(8)
                                     .items_center()
                                     .rounded(t.radius)
@@ -1192,7 +1194,7 @@ pub(crate) fn url_bar(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
                         action = EditorAction::Send;
                     }
                 });
-            if ui.button(send_label).primary().small().w(send_w).clicked() {
+            if ui.button(send_label).primary().w(send_w).clicked() {
                 action = EditorAction::Send;
             }
         });
