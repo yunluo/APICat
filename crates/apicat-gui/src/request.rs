@@ -142,9 +142,19 @@ fn table_text_cell(ui: &mut Ui<'_>, width: Option<f32>, value: &mut String, plac
     table_text_cell_when(ui, width, value, placeholder, false);
 }
 
+/// CPUI's checkbox keeps an 8px gap for its label even when the label is empty.
+/// That ghost gap shifts a lone box left inside centered cells and adds trailing
+/// space in inline rows; a matching negative right margin cancels it.
+pub(crate) fn bare_checkbox(ui: &mut Ui<'_>, checked: &mut bool, disabled: bool) -> bool {
+    ui.checkbox(checked, "")
+        .disabled(disabled)
+        .mr(-8.0)
+        .changed()
+}
+
 fn table_checkbox_cell(ui: &mut Ui<'_>, width: f32, height: f32, checked: &mut bool) {
     ui.row().w(width).h(height).center().children(|ui| {
-        ui.checkbox(checked, "");
+        bare_checkbox(ui, checked, false);
     });
 }
 
@@ -183,8 +193,35 @@ fn table_header_cell(ui: &mut Ui<'_>, width: Option<f32>, label: &str, t: &Theme
         None => cell.w_fill(),
     };
     cell.children(|ui| {
-        ui.text(label).text_color(t.muted_foreground);
+        ui.text(label)
+            .w_fill()
+            .truncate()
+            .text_color(t.muted_foreground);
     });
+}
+
+/// Shrinks positive column widths proportionally to fit `available`, keeping
+/// at least `min` each while there is room. Zero-width columns stay zero.
+fn fit_columns(widths: &mut [f32], available: f32, min: f32) {
+    let sum: f32 = widths.iter().sum();
+    if sum <= available || sum <= 0.0 {
+        return;
+    }
+    let available = available.max(0.0);
+    let count = widths.iter().filter(|width| **width > 0.0).count() as f32;
+    if available <= min * count {
+        let scale = available / sum;
+        for width in widths.iter_mut() {
+            *width *= scale;
+        }
+        return;
+    }
+    let slack = sum - min * count;
+    let room = available - min * count;
+    let scale = if slack > 0.0 { room / slack } else { 0.0 };
+    for width in widths.iter_mut().filter(|width| **width > 0.0) {
+        *width = min + (*width - min) * scale;
+    }
 }
 
 /// The 1px grid line between two columns of the table.
@@ -305,10 +342,8 @@ pub(crate) fn kv_table_with(
     }
     let last_index = rows.len();
     let checkbox_w = if flags.checkbox { 25.0 } else { 0.0 };
-    let key_w = 104.0;
     let set_var_w = if flags.set_var { 28.0 } else { 0.0 };
-    let content_type_w = if flags.content_type { 112.0 } else { 0.0 };
-    let description_w = 112.0;
+    let content_type_desired = if flags.content_type { 112.0 } else { 0.0 };
     // Official EditableTable delete column width.
     let delete_w = if flags.delete { 57.0 } else { 0.0 };
     let mut column_count = 2usize;
@@ -327,23 +362,26 @@ pub(crate) fn kv_table_with(
     }
     let dividers = (column_count - 1) as f32;
     let total_width = (ui.available_width() - 2.0).max(200.0);
-    let value_w = (total_width
-        - checkbox_w
-        - key_w
-        - set_var_w
-        - content_type_w
-        - description_w
-        - delete_w
-        - dividers)
-        .max(80.0);
+    // Keep the checkbox, action columns and dividers at their official widths;
+    // the text columns share what is left, and give the value its minimum so
+    // the grid still fits the minimum request pane without clipping.
+    let fixed_w = checkbox_w + set_var_w + delete_w + dividers;
+    let mut text_widths = [104.0, content_type_desired, 112.0];
+    fit_columns(&mut text_widths, total_width - fixed_w - 56.0, 40.0);
+    let [key_w, content_type_w, description_w] = text_widths;
+    let value_w = (total_width - fixed_w - key_w - content_type_w - description_w).max(0.0);
     let header_bg = table_header_bg(&t);
     let mut remove = None;
     let mut set_var_row = None;
     // Official EditableTable: one rounded, bordered grid with a sticky header
-    // row, 35px rows and 1px cell borders. (No overflow_hidden: a fitting CPUI
-    // container with clip collapses to zero size.)
+    // row, 35px rows and 1px cell borders. The 1px padding keeps children off
+    // the CPUI border, which is painted beneath them, so the header background
+    // cannot cover the outer frame; the header rounds its top corners to the
+    // inner radius. (No overflow_hidden: a fitting CPUI container with clip
+    // collapses to zero size.)
     ui.column()
         .w_fill()
+        .p(1)
         .border(1, t.border)
         .rounded(t.radius_lg)
         .children(|ui| {
@@ -352,6 +390,7 @@ pub(crate) fn kv_table_with(
                 .h(35.0)
                 .items_center()
                 .bg(header_bg)
+                .rounded_t((t.radius_lg - 1.0).max(0.0))
                 .children(|ui| {
                     if flags.checkbox {
                         ui.row().w(checkbox_w).h(35.0).children(|_| {});
@@ -644,15 +683,15 @@ pub(crate) fn assert_table(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>) {
     }
     let last_index = rows.len();
     let checkbox_w = 25.0;
-    let expr_w = 104.0;
     let operator_w = 120.0;
-    let description_w = 112.0;
     let delete_w = 57.0;
     let dividers = 5.0;
-    let total_width = (ui.available_width() - 2.0).max(260.0);
-    let value_w =
-        (total_width - checkbox_w - expr_w - operator_w - description_w - delete_w - dividers)
-            .max(80.0);
+    let total_width = (ui.available_width() - 2.0).max(200.0);
+    let fixed_w = checkbox_w + operator_w + delete_w + dividers;
+    let mut text_widths = [104.0, 112.0];
+    fit_columns(&mut text_widths, total_width - fixed_w - 56.0, 40.0);
+    let [expr_w, description_w] = text_widths;
+    let value_w = (total_width - fixed_w - expr_w - description_w).max(0.0);
     let header_bg = table_header_bg(&t);
     let operators = apicat_core::assertion::Operator::ALL;
     let operator_labels: Vec<(usize, &str)> = operators
@@ -670,6 +709,7 @@ pub(crate) fn assert_table(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>) {
     let mut remove = None;
     ui.column()
         .w_fill()
+        .p(1)
         .border(1, t.border)
         .rounded(t.radius_lg)
         .children(|ui| {
@@ -678,6 +718,7 @@ pub(crate) fn assert_table(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>) {
                 .h(35.0)
                 .items_center()
                 .bg(header_bg)
+                .rounded_t((t.radius_lg - 1.0).max(0.0))
                 .children(|ui| {
                     ui.row().w(checkbox_w).h(35.0).children(|_| {});
                     table_divider(ui, &t);
@@ -1607,15 +1648,13 @@ pub(crate) fn request_panel(
                                 let t = ui.theme();
                                 ui.row().w_fill().gap(6).items_center().children(|ui| {
                                     let mut on = row.enabled;
-                                    let changed = ui
-                                        .row()
-                                        .w(25.0)
-                                        .center()
-                                        .children(|ui| {
-                                            ui.checkbox(&mut on, "")
-                                                .disabled(row.source.is_some() || !row.omittable)
-                                                .changed()
-                                        });
+                                    let changed = ui.row().w(25.0).center().children(|ui| {
+                                        bare_checkbox(
+                                            ui,
+                                            &mut on,
+                                            row.source.is_some() || !row.omittable,
+                                        )
+                                    });
                                     if changed
                                         && row.default
                                         && row.omittable
@@ -3028,13 +3067,7 @@ fn oauth2_checkbox_row(
     let t = ui.theme();
     let mut changed = false;
     ui.row().w_fill().gap(16).items_center().children(|ui| {
-        if ui
-            .checkbox(checked, "")
-            .disabled(disabled || read_only)
-            .changed()
-            && !disabled
-            && !read_only
-        {
+        if bare_checkbox(ui, checked, disabled || read_only) && !disabled && !read_only {
             changed = true;
         }
         ui.row().min_w(140.0).children(|ui| {
@@ -3338,7 +3371,7 @@ fn oauth2_authorization_code_grant(
             .text_sm()
             .text_color(t.muted_foreground);
         let mut pkce = auth_field_str(fields, "pkce").eq_ignore_ascii_case("true");
-        if ui.checkbox(&mut pkce, "").disabled(read_only).changed() && !read_only {
+        if bare_checkbox(ui, &mut pkce, read_only) && !read_only {
             *auth_field_mut(fields, "pkce") = pkce.to_string();
         }
     });
@@ -3743,7 +3776,7 @@ fn oauth2_additional_params_ui(
                                 .gap(6)
                                 .children(|ui| {
                                     let mut enabled = row.enabled;
-                                    if ui.checkbox(&mut enabled, "").disabled(read_only).changed() {
+                                    if bare_checkbox(ui, &mut enabled, read_only) {
                                         row.enabled = enabled;
                                         changed = true;
                                     }
@@ -4106,12 +4139,7 @@ fn oauth1_form(
                 let mut include = auth_field_str(fields, "include_body_hash")
                     .eq_ignore_ascii_case("true")
                     || auth_field_str(fields, "includeBodyHash").eq_ignore_ascii_case("true");
-                if ui
-                    .checkbox(&mut include, "")
-                    .disabled(read_only)
-                    .changed()
-                    && !read_only
-                {
+                if bare_checkbox(ui, &mut include, read_only) && !read_only {
                     *auth_field_mut(fields, "include_body_hash") = include.to_string();
                     fields.retain(|field| !field.key.eq_ignore_ascii_case("includeBodyHash"));
                 }
@@ -4561,5 +4589,29 @@ mod tests {
         assert!(omit.is_empty());
         set_header_omitted(&mut omit, "Accept", false);
         assert_eq!(omit, vec!["Accept".to_string()]);
+    }
+
+    #[test]
+    fn fit_columns_keeps_roomy_widths_and_zero_columns() {
+        let mut widths = [104.0, 0.0, 112.0];
+        fit_columns(&mut widths, 300.0, 40.0);
+        assert_eq!(widths, [104.0, 0.0, 112.0]);
+    }
+
+    #[test]
+    fn fit_columns_shrinks_proportionally_above_the_minimum() {
+        let mut widths = [104.0, 112.0];
+        fit_columns(&mut widths, 145.0, 40.0);
+        assert!((widths[0] + widths[1] - 145.0).abs() < 0.01);
+        assert!(widths[0] >= 40.0 && widths[1] >= 40.0);
+        assert!(widths[0] < widths[1]);
+    }
+
+    #[test]
+    fn fit_columns_scales_below_the_minimum_when_there_is_not_enough_room() {
+        let mut widths = [104.0, 112.0];
+        fit_columns(&mut widths, 54.0, 40.0);
+        assert!((widths[0] + widths[1] - 54.0).abs() < 0.01);
+        assert!(widths[0] < 40.0 && widths[1] < 40.0);
     }
 }

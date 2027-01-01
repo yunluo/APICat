@@ -50,7 +50,7 @@
 | 功能 | 官方 | 当前 | 状态 | 复杂度 |
 |---|---|---|---|---|
 | 方法 + URL + 发送 | ✅ | ✅ 对齐官方 QueryUrl/WsQueryUrl 布局：`pt-3 pb-4 px-4` 地址栏外层、32px 带边框 URL 输入组（方法选择器 + 输入框 + Generate Code/Save 图标）、6px 圆角、与输入组同高的纯文本 `Send` 按钮（32px、最小宽度 66px）；方法选择器采用官方浅/深色方法配色、无下拉箭头、随方法色着色悬停，并支持 "+ Add Custom" 行内自定义方法（Enter/失焦提交大写，空值 Enter 回退 GET，Esc 恢复原方法）；URL 编辑时自动去除首尾空白；粘贴 `curl ...` 命令可原地导入 URL/方法/请求头/请求体/认证并给出成功或错误反馈；WebSocket 地址栏使用同一外框，含 WS 标签、Save/Connect 图标、连接中 2px 状态条与 Send | ✅ | — |
-| Query 参数表 | ✅ | ✅ 对齐官方 EditableTable 网格样式：圆角带边框、35px 行高、表头底色、1px 网格线、无边框单元格输入并支持整格点击聚焦、25px 居中复选框列、57px 删除列、末尾占位空白行、右对齐 "Bulk Edit" 文字链接；Headers/Vars/Assert/Path/表单表格共用该网格 | ✅ | — |
+| Query 参数表 | ✅ | ✅ 对齐官方 EditableTable 网格样式：圆角带边框、表头四周保留 1px 外框、35px 行高、表头底色、1px 网格线、无边框单元格输入并支持整格点击聚焦、25px 居中复选框列、57px 删除列、末尾占位空白行、右对齐 "Bulk Edit" 文字链接；窄面板下文本列按比例收缩；Headers/Vars/Assert/Path/表单表格共用该网格 | ✅ | — |
 | Path 参数表 | ✅ | ✅（`:name` 替换） | ✅ | — |
 | Headers 表 | ✅ | ✅ 另有官方"显示附加请求头（N）"开关：继承与运行时请求头区（集合/文件夹继承，请求头按名占用优先；Bruno/Axios 默认头 User-Agent/Accept/Encoding/Connection/Host，含 HTTP/2 说明），默认头行的复选框写入 `omitHeaders`（继承行与不可省略行禁用），"显示附加请求头"与 Bulk Edit 位于同一底栏；剩余差距：无跳转到来源链接、折叠状态不持久化 | 🟡 | — |
 | Body 8 种模式（官方 9 种去掉 GraphQL） | ✅ | ✅ 全部 | ✅ | — |

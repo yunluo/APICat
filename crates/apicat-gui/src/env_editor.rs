@@ -1,7 +1,7 @@
 //! The environments editor tab and environment CRUD.
 
 use super::*;
-use crate::request::kv_table;
+use crate::request::{bare_checkbox, kv_table};
 
 impl ApicatApp {
     pub(crate) fn apply_environment_selection(&mut self) {
@@ -190,7 +190,7 @@ pub(crate) fn secret_table(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>, shown: &mu
             .items_center()
             .children(|ui| {
                 ui.row().w(28).center().children(|ui| {
-                    ui.checkbox(&mut row.enabled, "");
+                    bare_checkbox(ui, &mut row.enabled, false);
                 });
                 ui.text_input(&mut row.key).placeholder(tr("Name")).w(104);
                 let mut input = ui

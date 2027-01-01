@@ -166,12 +166,14 @@
 - Runner 批次取消：运行器有 Cancel Execution；单请求取消按钮已按需求移除。
 - 响应过滤：APICat 对 XML 响应也启用官方已有的 XPath 模式（官方当前代码仅对 JSON 启用过滤，XML/XPath 文案未被使用）；JSON 使用官方 JSONPath 语义。
 
-## 勾选框居中检查（2027-01-01）
+## 勾选框居中与表格外框检查（2027-01-01）
 
-对照 0.1.82 实现检查 `request.rs` 与 `env_editor.rs` 中的勾选单元格：
+对照官方 `EditableTable`（`.table-container` 1px 外框 + `overflow: clip`、`thead` 侧栏底色、25px 列中 14px 复选框）检查 `request.rs`、`env_editor.rs` 与 `git_panel.rs`：
 
-- Params、Headers、Assert、表单表格、独立 Vars 行、继承请求头行及环境变量行的固定宽度勾选单元格均水平、垂直居中。
-- 源码检查确认表格共用辅助函数与环境编辑器均采用居中行布局。本次会话中应用未显示可操作窗口，因此该改动尚未完成实际界面验证。
+- CPUI `Checkbox` 即使标签为空也会保留 8px 标签间距，使居中单元格中的方框左偏 4px，并在行内产生多余尾随间距；`bare_checkbox` 用等量负右外边距抵消，用于 Params/Headers/Assert/表单表格、独立 Vars 行、继承请求头行、环境变量行、OAuth2 附加参数与 Git 文件列表。
+- 表格容器改为 1px 内边距，避免 CPUI 画在子节点下方的边框被表头底色覆盖，并把表头顶部圆角收至内半径，使浅/深色下的表头四周都保留官方 `.table-container` 的 1px 外框。
+- 请求区接近 350px 最小宽度时文本列按比例收缩（下限 40px，值列至少 56px），表格、删除列与表头外框在窄窗口不再被裁切；表头文案过长时省略显示。
+- 验证：`cargo fmt --all -- --check`、`cargo build`（无警告）、`cargo test --workspace`；运行应用在浅/深色与中/英文下检查 Params、Headers、Assert 表格：复选框在单元格内居中（280–304 内容区中像素范围 285–300），表头四边外框完整显示，鼠标点击与 Space 均可切换勾选，960×600 最小窗口下所有表格列与外框仍完整可见。
 
 ## 建议排期（下一批起）
 

@@ -1,6 +1,7 @@
 //! The git panel and background git jobs.
 
 use super::*;
+use crate::request::bare_checkbox;
 
 /// Whether a porcelain status is an unresolved merge conflict.
 fn is_unmerged(status: &str) -> bool {
@@ -274,7 +275,7 @@ impl ApicatApp {
                                 // ticking it stages the resolved content with
                                 // `git add`, and it never offers an unstage.
                                 let mut checked = staged;
-                                ui.checkbox(&mut checked, "").disabled(self.git_busy);
+                                bare_checkbox(ui, &mut checked, self.git_busy);
                                 if checked != staged {
                                     let root = root.clone();
                                     let path = path.clone();

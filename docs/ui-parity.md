@@ -166,12 +166,14 @@ Compared `crates/apicat-gui/src/{response,main}.rs` and `apicat-core/src/filter.
 - Runner batch cancel: the runner has Cancel Execution; the single-request cancel button was removed by request.
 - Response filter: APICat enables the official XPath mode for XML responses too (current official code only enables the filter for JSON, leaving its XML/XPath copy unused); JSON uses the official JSONPath behavior.
 
-## Checkbox centering review (2027-01-01)
+## Checkbox centering and table frame review (2027-01-01)
 
-Compared the checkbox cells in `request.rs` and `env_editor.rs` with the 0.1.82 implementation:
+Compared `request.rs`, `env_editor.rs` and `git_panel.rs` with the official `EditableTable` (`.table-container` 1px outer border + `overflow: clip`, `thead` sidebar background, 14px checkbox in a 25px centered cell):
 
-- Fixed-width checkbox cells are centered horizontally and vertically in Params, Headers, Assert, form, standalone Vars, inherited-header and environment-variable rows.
-- Source review confirms the table helper and environment editor use centered row layouts. The app did not present a usable window in this session, so visual verification of this change remains outstanding.
+- CPUI's `Checkbox` keeps an 8px label gap even with an empty label, shifting the visual box 4px left in centered cells and adding trailing space in inline rows. `bare_checkbox` cancels that gap with a matching negative right margin; applied to Params/Headers/Assert/form tables, standalone Vars rows, inherited-header rows, environment variable rows, OAuth2 additional parameters and the Git file list.
+- The table container now keeps children off the CPUI border with 1px padding and rounds the header's top corners to the inner radius, so the outer 1px frame stays visible around the header background in both light and dark themes, matching official `.table-container` `overflow: clip`.
+- Table text columns shrink proportionally (40px floor, value keeps at least 56px) when the request pane nears its 350px minimum, so the grid, delete column and header frame no longer clip in narrow windows; header labels truncate with ellipsis.
+- Verification: `cargo fmt --all -- --check`, `cargo build` (no warnings), `cargo test --workspace`; the running app was checked in light/dark and Chinese/English for the Params, Headers and Assert tables: the checkbox box is centered in its cell (pixel bounds 285–300 inside the 280–304 content area), the header outer border is visible on all four corners, mouse click and Space toggle the checkbox, and a 960×600 minimum-size window keeps every table column and frame visible.
 
 ## Suggested schedule (next batches)
 
