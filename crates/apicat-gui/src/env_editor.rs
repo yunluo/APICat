@@ -189,7 +189,7 @@ pub(crate) fn secret_table(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>, shown: &mu
             .gap(6)
             .items_center()
             .children(|ui| {
-                ui.row().w(28).justify_center().children(|ui| {
+                ui.row().w(28).center().children(|ui| {
                     ui.checkbox(&mut row.enabled, "");
                 });
                 ui.text_input(&mut row.key).placeholder(tr("Name")).w(104);

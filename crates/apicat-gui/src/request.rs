@@ -142,6 +142,12 @@ fn table_text_cell(ui: &mut Ui<'_>, width: Option<f32>, value: &mut String, plac
     table_text_cell_when(ui, width, value, placeholder, false);
 }
 
+fn table_checkbox_cell(ui: &mut Ui<'_>, width: f32, height: f32, checked: &mut bool) {
+    ui.row().w(width).h(height).center().children(|ui| {
+        ui.checkbox(checked, "");
+    });
+}
+
 /// Like [`table_text_cell`], with an optional disabled state (the unary
 /// assertion operand is disabled, as in the official table).
 fn table_text_cell_when(
@@ -196,7 +202,7 @@ pub(crate) fn kv_editor(
     let mut remove = None;
     for (index, row) in rows.iter_mut().enumerate() {
         ui.row().w_fill().gap(6).items_center().children(|ui| {
-            ui.checkbox(&mut row.enabled, "");
+            table_checkbox_cell(ui, 25.0, 32.0, &mut row.enabled);
             if row.local {
                 ui.text("@").mono().text_color(t.accent);
             }
@@ -380,14 +386,7 @@ pub(crate) fn kv_table_with(
                             // yet, so it shows no checked box.
                             ui.row().w(checkbox_w).h(35.0).children(|_| {});
                         } else {
-                            ui.row()
-                                .w(checkbox_w)
-                                .h(35.0)
-                                .justify_center()
-                                .items_center()
-                                .children(|ui| {
-                                    ui.checkbox(&mut row.enabled, "");
-                                });
+                            table_checkbox_cell(ui, checkbox_w, 35.0, &mut row.enabled);
                         }
                         table_divider(ui, &t);
                     }
@@ -710,14 +709,7 @@ pub(crate) fn assert_table(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>) {
                         // The trailing placeholder row has nothing to enable yet.
                         ui.row().w(checkbox_w).h(35.0).children(|_| {});
                     } else {
-                        ui.row()
-                            .w(checkbox_w)
-                            .h(35.0)
-                            .justify_center()
-                            .items_center()
-                            .children(|ui| {
-                                ui.checkbox(&mut row.enabled, "");
-                            });
+                        table_checkbox_cell(ui, checkbox_w, 35.0, &mut row.enabled);
                     }
                     table_divider(ui, &t);
                     table_text_cell(ui, Some(expr_w), &mut row.key, tr("Expr"));
@@ -1615,10 +1607,16 @@ pub(crate) fn request_panel(
                                 let t = ui.theme();
                                 ui.row().w_fill().gap(6).items_center().children(|ui| {
                                     let mut on = row.enabled;
-                                    if ui
-                                        .checkbox(&mut on, "")
-                                        .disabled(row.source.is_some() || !row.omittable)
-                                        .changed()
+                                    let changed = ui
+                                        .row()
+                                        .w(25.0)
+                                        .center()
+                                        .children(|ui| {
+                                            ui.checkbox(&mut on, "")
+                                                .disabled(row.source.is_some() || !row.omittable)
+                                                .changed()
+                                        });
+                                    if changed
                                         && row.default
                                         && row.omittable
                                     {
