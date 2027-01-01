@@ -21,7 +21,7 @@
 | 2 | 全局搜索 | GlobalSearchModal：跨集合搜内容（URL/头/体） | ✅ 已实现：`Ctrl+K` / 侧栏搜索按钮打开弹窗，跨请求搜名称/URL/查询参数/头/体/变量/文档，点击结果打开请求 | 已解决（集合名/路径匹配未做） | 高 |
 | 3 | 集合 Overview | 集合信息（Location/Version/请求数/环境数）+ Docs 并排 | ✅ 已实现核心：设置 Overview 显示名称、位置（可复制路径）、元数据（Format/Version/Type）、请求/文件夹/环境统计与 Docs 预览/编辑块；集合标签采用官方 Overview/Headers/Vars/Auth/Script/Tests/Settings（无独立 Docs 标签） | 基本对齐（Docs 位于元数据下方，非并排） | 中 |
 | 4 | 环境管理 | 工作区 Environments 标签：创建/导入/.env 文件区 | ✅ 已实现核心：环境编辑器采用官方 "Environments" / "Create environment" / "No environments" / ".env Files" / "No .env files" 文案；支持新建/重命名/删除 + 变量/密钥编辑；`.env` 文件区列出并可创建集合根 `.env*` 文件 | 基本对齐（无环境导入/搜索/导出） | 中 |
-| 5 | 响应示例 | ResponseExample（2.0，examples 段） | ✅ 已实现：响应区书签保存请求/响应对（`.bru` 的 `example {}` 块 / YAML 的 `examples:` 数组）；仅当请求已有示例时显示 Examples 标签，可 Try 与删除 | 基本对齐（无独立示例编辑标签与侧栏子行） | 中 |
+| 5 | 响应示例 | ResponseExample（2.0，examples 段） | ✅ 已实现：响应区书签保存请求/响应对（`.bru` 的 `example {}` 块 / YAML 的 `examples:` 数组）；侧栏请求行带展开箭头与示例子行（点击打开该请求的 Examples 标签），可 Try 与删除 | 基本对齐（已补侧栏子行；无独立示例编辑标签与示例行菜单） | 中 |
 | 6 | 响应体呈现 | CodeMirror 高亮 + 折行控制 + 预览 | ✅ 已实现核心：JSON/XML/HTML/JavaScript 高亮 + 官方 7 种格式切换（JSON/HTML/XML/JavaScript/Raw/Hex/Base64，移除 YAML）+ JSON/XML 折叠；按需求仅保留源码视图（渲染预览已移除） | 基本对齐（无 HTML 渲染/预览） | 中 |
 | 7 | 表格批量编辑 | BulkEditor（粘贴多行/Excel） | ✅ 已实现：Params/Headers 纯文本 Bulk Edit（每行一个 `name:value`，`//` 禁用该行） | 已解决 | 中 |
 | 8 | Cookies 入口 | 状态栏 Cookies 弹窗（全局） | 集合设置 → Settings 查看/清除；无响应区 Cookies 标签，无状态栏快捷入口 | 状态栏 Cookies 弹窗（集合设置里已有功能） | 低 |
@@ -55,12 +55,12 @@
 
 | 区域 | 本轮对齐 | 剩余差距 |
 |---|---|---|
-| 请求页签 | HTTP 官方顺序 Params/Body/Headers/Auth/Vars/Script/Assert/Tests/Docs/Settings；WebSocket 顺序 Message/Headers/Auth/Settings/Docs；官方指示（计数/圆点，WS Message/Settings 无指示，继承认证参与 Auth 圆点）；默认页签按 `getDefaultRequestPaneTab`（设置了请求体且无启用参数时打开 Body，否则 Params）；Script 无 Pre Request 时默认 Post Response；移除 History 标签 | App 标签/Enable App 未做；Examples 标签仅在有示例时作为 APICat 额外标签保留（官方为侧栏子行 + ResponseExample 编辑器）；脚本/测试错误圆点状态未提供 |
+| 请求页签 | HTTP 官方顺序 Params/Body/Headers/Auth/Vars/Script/Assert/Tests/Docs/Settings；WebSocket 顺序 Message/Headers/Auth/Settings/Docs；官方指示（计数/圆点，WS Message/Settings 无指示，继承认证参与 Auth 圆点）；默认页签按 `getDefaultRequestPaneTab`（设置了请求体且无启用参数时打开 Body，否则 Params）；Script 无 Pre Request 时默认 Post Response；移除 History 标签 | App 标签/Enable App 未做；Examples 标签仅在有示例时作为 APICat 额外标签保留（官方为 ResponseExample 编辑器；此处侧栏子行点击打开 Examples 标签）；脚本/测试错误圆点状态未提供 |
 | URL 栏与请求体 | 官方 HTTP/WS 占位符、Save 仅在有未保存更改时可用、Generate Code 空 URL 提示 "URL is required"；方法列表官方顺序并补 CONNECT；Body 模式 Form/Raw/Other 分组；File/Binary 采用 File/Content-Type/Selected 单选/Description + Add File；Path 名称只读并采用官方帮助文案；Post Response Vars 列表头/占位改为 Expr；断言运算符改为官方平铺顺序、equals/notEquals 文案、一元运算符禁用操作数 | "+ Add Custom" 自定义方法输入未做；multipart 上传按钮/文件 chips 仍缺；移除旧的断言分组菜单以对齐官方平铺下拉 |
 | 认证编辑 | 模式菜单官方顺序与文案（AWS Sig v4、NTLM Auth、WSSE Auth；触发器 AWS Sig V4 / WSSE Auth / NTLM）；API Key 使用 Add To + Header/Query Param；No Auth 为纯文案；OAuth2 官方分区、140px 左标签/右输入、字段大小写、auto fetch/refresh 默认值与禁用规则；OAuth1 分区/顺序/文案；EdgeGrid 顺序/文案/Advanced Settings；AWS 文案大小写 | OAuth2 令牌查看、Get Access Token/Refresh Token/Clear Cache、系统浏览器设置；Inherit 只读字段；OAuth1 Upload File 与可折叠 Advanced；OAuth2 交互式授权/PKCE 执行 |
 | 响应区 | 标签 Response / Headers(+计数) / Timeline / Tests(+计数)，移除 Cookies/Events 标签（SSE 事件显示在 Response）；响应式标签栏包含格式选择、状态配色（1xx/2xx 绿，其余红）、`Nms`/`N.NNs` 耗时、`512B`/`1.00KB`+ 大小、官方顺序 Copy/Save/Download/Clear 操作及提示（窗格变窄时右侧控件折到第二行，对齐官方 ResponsiveTabs）；Response 标签下按行过滤输入框位于标签栏下方；保存示例对话框标题 Save Response as Example；Headers Name/Value 表；Tests "No tests found" 与 Tests/Assertions 汇总和图标；格式列表移除 YAML；移除空响应占位文案；空 body/headers 不再显示自造占位 | Timeline 仍为简化摘要（无筛选 chips/事件卡片/子标签/Clear Timeline）；无响应布局切换/更多操作菜单；响应过滤仍为按行而非 JSONPath/XPath；预览开关/渲染按需求省略；大响应警告未做；发送中 Cancel 按需求省略 |
 | WebSocket | 请求页官方标签顺序/指示、空态 "No WebSocket messages available"、Add Message/Delete/Prettify All 提示、Raw 分组下 JSON/XML/TEXT、图标式 Connect/Close Connection；响应 Messages/Headers(+计数)/Timeline 标签、握手状态/耗时在标签行、Headers Name/Value + "No headers received"、"No messages yet."、移除一次性发送框 | 手风琴消息行/双击改名/行内悬停发送布局未对齐；响应日志展开/格式/复制未对齐；WS 状态文案简化为状态码 |
-| 设置 / 框架 | 集合标签官方顺序 Overview/Headers/Vars/Auth/Script/Tests/Settings（Docs 移入 Overview；文件夹标签 Headers/Script/Test/Vars/Auth/Docs/Settings 默认 Headers，文件夹 Settings = Tags）；Headers/Vars 使用 Name/Value/Description 表格 + Bulk Edit；Script 子标签；请求标签右键官方文案/动作（New Request/Clone Request/Revert Changes/Close/Close Others/Close to the Left/Close to the Right/Close Saved/Close All）并移除 pin；侧栏头部官方 Search/Create collection/Open or Import/More 按钮，点击集合/文件夹行打开设置、箭头折叠，菜单官方文案；变量侧栏默认 Used in request、计数、官方分组标题、隐藏空分组；环境编辑器官方大小写/文案；运行器 Filter by 按钮与 Cancel Execution/Run Again | 官方 CollectionHeader、状态栏按钮（Search/Cookies/Dev Tools/Notifications/GitHub）、工作区模型、API Specs/Mock Servers 分区未做；标签预览斜体/双击固定/中键关闭、拖拽排序、滚动箭头未做；集合/文件夹设置仍为对话框全局保存；偏好设置仍为对话框横向标签并缺官方标签/字段；环境导入/搜索/导出/行操作、变量行内定义/复制/对象展开/跳转未对齐；运行器请求选择面板/响应预览未对齐；侧栏 More 菜单排序/全部关闭/终端/全部保存未对齐 |
+| 设置 / 框架 | 集合标签官方顺序 Overview/Headers/Vars/Auth/Script/Tests/Settings（Docs 移入 Overview；文件夹标签 Headers/Script/Test/Vars/Auth/Docs/Settings 默认 Headers，文件夹 Settings = Tags）；Headers/Vars 使用 Name/Value/Description 表格 + Bulk Edit；Script 子标签；请求标签右键官方文案/动作（New Request/Clone Request/Revert Changes/Close/Close Others/Close to the Left/Close to the Right/Close Saved/Close All）并移除 pin；侧栏头部官方 Search/Create collection/Open or Import/More 按钮且搜索框位于标题下方（自动聚焦、匹配计数、清空按钮），树排序与空态 "+ Add request" 菜单对齐官方，点击集合/文件夹行展开并打开设置、箭头折叠、请求示例子行、菜单官方文案；变量侧栏默认 Used in request、计数、官方分组标题、隐藏空分组；环境编辑器官方大小写/文案；运行器 Filter by 按钮与 Cancel Execution/Run Again | 官方 CollectionHeader、状态栏按钮（Search/Cookies/Dev Tools/Notifications/GitHub）、工作区模型、API Specs/Mock Servers 分区未做；标签预览斜体/双击固定/中键关闭、拖拽排序、滚动箭头未做；集合/文件夹设置仍为对话框全局保存；偏好设置仍为对话框横向标签并缺官方标签/字段；环境导入/搜索/导出/行操作、变量行内定义/复制/对象展开/跳转未对齐；运行器请求选择面板/响应预览未对齐；侧栏 More 菜单排序/全部关闭/终端/全部保存未对齐；树拖拽悬停指示、多选批量操作与示例行菜单/编辑器未对齐 |
 
 ## 界面实测修复（2027-01-01）
 
@@ -74,9 +74,21 @@
 - 断言与脚本：断言右值为带引号字符串时按官方求值器去掉引号并作为字符串比较（`eq "42"` 匹配字符串 `"42"`，未加引号的 `eq 42` 不匹配）；脚本 `req.setHeader` 收到 undefined/null 时忽略该头、其余值转文本后写回；示例集合脚本改用官方 `bru.getEnvVar`，字符串断言使用带引号写法。
 - 仍存差距：批量关闭未做官方 `SaveRequestsModal` 列表式确认（此处为逐个标签提示）；关闭临时标签会直接丢弃临时文件（官方会先确认，保存关闭时走保存到集合对话框）。
 
+## 左侧树型结构检查（2027-01-01）
+
+对照官方 `Sidebar/Collections`、`flattenSidebarTree.js`、`search.js` 与挂载树构建器的排序，检查 `crates/apicat-gui/src/sidebar.rs` 与 `crates/apicat-core/src/collection.rs` 并修复：
+
+- 排序：文件夹使用官方 `sortByNameThenSequence` 的按名称再按 seq 槽位算法；请求按 seq 排序，缺失按 1 处理。
+- 搜索：搜索框位于标题下方，打开自动聚焦，占位符 "Search requests..."，带清空按钮与实时 `1 match`/`N matches` 计数；只匹配请求名称与 URL（文件夹仅通过命中后代请求显示，绝不因自身名称命中），高亮请求名称的命中部分；无命中时隐藏集合；搜索期文件夹/集合折叠状态独立于持久化折叠状态，查询变化或清空时重置。
+- 行与展开：点击折叠的集合/文件夹行会展开（集合同时打开设置，文件夹打开文件夹设置）；打开请求或点击标签（包括当前活动标签）会展开祖先文件夹；集合根行增加悬浮 `⋮` 菜单；空集合与展开的空文件夹显示官方 "+ Add request" 菜单（HTTP/WebSocket；GraphQL/gRPC 按需求不做），创建并打开 `Untitled`/`UntitledN`。
+- 示例：带示例的请求显示展开箭头（默认折叠，搜索时自动显示）与缩进的示例子行（书签图标）；点击子行打开该请求的 Examples 面板。
+- 外观：侧栏底色对齐官方浅色 mantle / 深色 base；悬停与活动行改用官方中性表面色而非强调色染色；请求方法列最小宽度 34px、条目行补 3px 缩进偏移；侧栏可调宽度范围对齐官方 220–600px。
+- 验证：单元测试覆盖文件夹/请求排序、搜索匹配/计数/高亮切分与 Untitled 命名；在运行中的应用实测搜索与重置、空态 CTA 创建、文件夹/集合点击展开、活动标签自动展开、示例展开与打开 Examples 面板。
+- 仍存差距：多选与批量操作（feature-parity 已标 ❌）、拖拽悬停上/下/内部指示、示例行 Rename/Clone/Generate Code/Delete 菜单与独立 ResponseExample 编辑器、预览标签双击固定；侧栏持久化状态下文件夹默认展开，未改为官方默认折叠。
+
 ## APICat 已有而官方没有/不同的点
 
-- 请求页 **Examples** 标签：官方从侧栏子行打开独立 ResponseExample 编辑器；此处仅在有示例时保留请求内列表标签。
+- 请求页 **Examples** 标签：官方从侧栏子行打开独立 ResponseExample 编辑器；此处已有侧栏子行（点击打开请求内 Examples 标签），并仅在有示例时保留请求内列表标签。
 - 请求 **History**：APICat 在标题栏与应用菜单保留历史弹窗；官方无请求内 History 标签（此处已移除）。
 - 主题系统（JSON 主题文件、VS Code 配色导入）、三语界面：官方为英文 + 少量 i18n。
 - Runner 批次取消：运行器有 Cancel Execution；单请求取消按钮已按需求移除。

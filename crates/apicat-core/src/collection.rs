@@ -284,17 +284,43 @@ fn load_yaml_items(dir: &Path) -> Result<Vec<Item>> {
     Ok(items)
 }
 
-fn sort_items(items: &mut [Item]) {
-    // The official app lists the folders of a level first and the requests
-    // after them; inside each group the sequence number decides. Each item's
-    // name is lowercased once, not per comparison.
-    items.sort_by_cached_key(|item| {
-        (
-            std::cmp::Reverse(item.is_folder()),
-            item.seq.unwrap_or(0),
-            item.name.to_lowercase(),
-        )
-    });
+/// Orders one folder level as the official mount tree-builder does: folders
+/// first (alphabetical, with a valid positive sequence pinning the folder to
+/// slot `seq - 1` as in `sortByNameThenSequence`), then requests by their
+/// sequence, a missing one counting as 1.
+fn sort_items(items: &mut Vec<Item>) {
+    let mut all = std::mem::take(items);
+    let (mut folders, mut requests): (Vec<Item>, Vec<Item>) =
+        all.drain(..).partition(|item| item.is_folder());
+    folders.sort_by_cached_key(|folder| folder.name.to_lowercase());
+    let is_valid_seq = |seq: Option<i64>| seq.is_some_and(|value| value > 0);
+    let (without_seq, mut with_seq): (Vec<Item>, Vec<Item>) = folders
+        .into_iter()
+        .partition(|folder| !is_valid_seq(folder.seq));
+    with_seq.sort_by_key(|folder| folder.seq.unwrap_or(0));
+    let mut slots: Vec<Vec<Item>> = without_seq.into_iter().map(|folder| vec![folder]).collect();
+    for folder in with_seq {
+        let seq = folder.seq.unwrap_or(1);
+        let position = ((seq - 1) as usize).min(slots.len());
+        let collides = slots
+            .get(position)
+            .and_then(|group| group.first())
+            .and_then(|first| first.seq)
+            == Some(seq);
+        if collides {
+            if let Some(group) = slots.get_mut(position) {
+                group.push(folder);
+            }
+        } else {
+            slots.insert(position, vec![folder]);
+        }
+    }
+    requests.sort_by_key(|request| request.seq.unwrap_or(1));
+    for group in slots {
+        all.extend(group);
+    }
+    all.extend(requests);
+    *items = all;
 }
 
 fn load_environments(root: &Path, yaml: bool) -> Result<Vec<Environment>> {
@@ -1620,5 +1646,68 @@ mod manage_tests {
         assert!(text.contains("name: Get item renamed"));
 
         fs::remove_dir_all(&root).ok();
+    }
+
+    fn sortable(name: &str, seq: Option<i64>, folder: bool) -> Item {
+        Item {
+            name: name.to_string(),
+            path: PathBuf::from(name),
+            seq,
+            kind: if folder {
+                crate::model::ItemKind::Folder
+            } else {
+                crate::model::ItemKind::Request
+            },
+            defaults: RequestDefaults::default(),
+            request: (!folder).then(Request::default),
+            children: Vec::new(),
+        }
+    }
+
+    fn sorted_names(items: &mut Vec<Item>) -> Vec<String> {
+        sort_items(items);
+        items.iter().map(|item| item.name.clone()).collect()
+    }
+
+    #[test]
+    fn sort_items_matches_the_official_folder_name_then_sequence_order() {
+        // Plain folders sort alphabetically; a valid seq pins the folder to
+        // slot seq-1, and folders sharing a sequence stay alphabetical.
+        let mut plain = vec![sortable("zeta", None, true), sortable("alpha", None, true)];
+        assert_eq!(sorted_names(&mut plain), vec!["alpha", "zeta"]);
+
+        let mut pinned = vec![
+            sortable("c", None, true),
+            sortable("a", Some(2), true),
+            sortable("b", None, true),
+        ];
+        assert_eq!(sorted_names(&mut pinned), vec!["b", "a", "c"]);
+
+        let mut colliding = vec![
+            sortable("d", Some(1), true),
+            sortable("c", Some(1), true),
+            sortable("b", None, true),
+            sortable("a", None, true),
+        ];
+        assert_eq!(sorted_names(&mut colliding), vec!["c", "d", "a", "b"]);
+
+        // A sequence past the end appends, as Array.splice does.
+        let mut past_end = vec![sortable("b", None, true), sortable("a", Some(5), true)];
+        assert_eq!(sorted_names(&mut past_end), vec!["b", "a"]);
+    }
+
+    #[test]
+    fn sort_items_puts_folders_first_and_requests_by_sequence() {
+        let mut items = vec![
+            sortable("second", Some(2), false),
+            sortable("zeta", None, true),
+            sortable("first", Some(1), false),
+            sortable("alpha", None, true),
+            sortable("unsectioned", None, false),
+        ];
+        assert_eq!(
+            sorted_names(&mut items),
+            vec!["alpha", "zeta", "first", "unsectioned", "second"]
+        );
     }
 }

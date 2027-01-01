@@ -304,6 +304,7 @@ impl ApicatApp {
         let next = index.min(self.editors.len() - 1);
         self.active_tab = Some(next);
         self.selected = Some(self.editors[next].path.clone());
+        self.reveal_active_in_sidebar();
     }
 
     pub(crate) fn close_tab(&mut self, index: usize, ui: &mut Ui<'_>) {
@@ -360,6 +361,7 @@ impl ApicatApp {
         self.runner_active = false;
         self.env_editor_active = false;
         self.sync_selection();
+        self.reveal_active_in_sidebar();
     }
 
     pub(crate) fn apply_tab_actions(&mut self, ui: &mut Ui<'_>, actions: Vec<TabAction>) {
@@ -371,6 +373,7 @@ impl ApicatApp {
                         self.runner_active = false;
                         self.env_editor_active = false;
                         self.sync_selection();
+                        self.reveal_active_in_sidebar();
                     }
                 }
                 TabAction::NewRequest => {
@@ -488,6 +491,7 @@ impl ApicatApp {
                         let name = truncate_chars(&editor.request.name, 30);
                         let dirty = editor.dirty();
                         let width = tab_width(&name);
+                        let mut close_clicked = false;
                         let (_, response) = ui
                             .row()
                             .w(width)
@@ -518,14 +522,17 @@ impl ApicatApp {
                                     .tooltip(tr("Close"))
                                     .clicked()
                                 {
+                                    close_clicked = true;
                                     actions.push(TabAction::Close(index));
                                 }
                             });
-                        if response.clicked() && !active {
+                        // Clicking even the active tab reveals its row again,
+                        // as the official tab click does.
+                        if response.clicked() && !close_clicked {
                             actions.push(TabAction::Activate(index));
                             self.runner_active = false;
                         }
-                        if response.secondary_clicked() && !active {
+                        if response.secondary_clicked() && !active && !close_clicked {
                             actions.push(TabAction::Activate(index));
                             self.runner_active = false;
                         }

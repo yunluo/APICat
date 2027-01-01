@@ -14,10 +14,10 @@
 | 无边框窗口 + 自定义标题栏 | ✅ | ✅ 无边框自定义标题栏：左侧 ☰ 应用菜单 + 集合下拉（含打开/新建、最近集合切换与当前集合操作），中间 🐱 emoji 与标题（emoji 字体直接当 logo，不用图片），右侧偏好 / 主题 / 历史 / 窗口按钮；原集合工具栏已并入标题栏与状态栏 | ✅ | — |
 | 多请求标签页 | ✅ | ✅ 多开、脏标记关闭确认、右键 New Request / Clone Request / Revert Changes / Close / Close Others / Close to the Left / Close to the Right / Close Saved / Close All（官方文案与顺序；菜单 Close 静默保存未保存更改，× 与 Ctrl+W 仍询问，Close Others/Left/Right/All 逐个询问所有未保存标签）、Ctrl+Shift+[ / Ctrl+Shift+] 切换、`+` 新建临时请求、标签放不下时出现 ">>" 溢出菜单；预览标签斜体/双击固定与中键关闭未做 | 🟡 | S |
 | 请求/响应布局（左右/上下、可折叠） | ✅ | ✅ 左右可切换（偏好设置 + 状态栏按钮），分栏宽度可调 | ✅ | S |
-| 左侧集合栏（树、搜索、折叠） | ✅ | ✅ | ✅ | — |
+| 左侧集合栏（树、搜索、折叠） | ✅ | ✅ 树排序对齐官方构建器（文件夹按名称再按 seq 槽位排序，请求按 seq 排序、缺省按 1）；空集合与展开的空文件夹显示 "+ Add request" 菜单（HTTP/WebSocket，GraphQL/gRPC 按需求不做），直接创建 `Untitled`/`UntitledN`；带示例的请求有展开箭头和缩进的示例子行；点击折叠的集合/文件夹行会展开，点击活动标签与打开请求会自动展开祖先；搜索框位于标题下方，自动聚焦、占位符 "Search requests..."、清空按钮、匹配计数与名称高亮，只匹配请求名称/URL（文件夹仅通过后代请求命中），搜索期折叠独立且在查询变化时重置；集合行增加悬浮 `⋮` 菜单；仍存差距：拖拽悬停上/下/内部指示、多选批量操作、示例行菜单与独立示例编辑器 | 🟡 | — |
 | 集合/请求拖拽排序与移动 | ✅ | ✅ 拖入文件夹/拖回根节点/同层排序/插到请求前后 | ✅ | — |
 | 多选与批量操作 | ✅ | 无 | ❌ | M |
-| 右键菜单（集合/文件夹/请求/标签） | ✅ | ✅ 集合/文件夹/请求/标签菜单采用官方文案（New Request、New Folder、Run、Clone、Copy、Paste、Rename、Reveal in File Explorer、Settings、Delete）+ 行尾 `⋮` 菜单（打开后保持）；点击集合/文件夹行打开设置，箭头按钮负责折叠；集合菜单仍保留部分 APICat 导入导出项 | 🟡 | — |
+| 右键菜单（集合/文件夹/请求/标签） | ✅ | ✅ 集合/文件夹/请求/标签菜单采用官方文案（New Request、New Folder、Run、Clone、Copy、Paste、Rename、Reveal in File Explorer、Settings、Delete）+ 行尾 `⋮` 菜单（打开后保持），集合根行同样提供；点击折叠的集合/文件夹行会展开（集合同时打开设置，文件夹打开文件夹设置），箭头按钮负责折叠；集合菜单仍保留部分 APICat 导入导出项 | 🟡 | — |
 | 状态栏（环境、缩放、通知） | ✅ | ✅ 左端环境下拉；右端依次为变量侧栏 / 运行器 / Git 按钮、请求计数、布局切换、界面缩放（− 百分比 +，点百分比回到 100%）、版本号；通知为状态文字 + 右下角 Toast | ✅ | — |
 | 命令面板（Ctrl+K） | ✅ | 按需求不做（Ctrl+K 已绑全局搜索） | ❌ | — |
 | 快捷键体系 | ✅ | ✅ 18 个可自定义动作（官方分区：标签/侧栏/请求/集合与环境/搜索/其它），默认键跟官方 Windows 版；偏好页可录入改键、冲突检测、行级与全部重置，存 settings.toml；Ctrl+F（编辑器查找）与 Ctrl+Tab± 为固定键 | ✅ | — |
@@ -62,7 +62,7 @@
 | Assert 独立标签 | ✅ | ✅ Assert 独立标签 | ✅ | — |
 | Tests 标签 | ✅ | ✅ | ✅ | — |
 | Docs 标签 | ✅ | ✅ Markdown 渲染/编辑切换 | ✅ | — |
-| 响应示例（ResponseExample） | ✅ 2.x | ✅ 响应区书签把请求/响应对存为示例，按官方格式写入（`.bru` 的 `example {}` 块 / YAML 的 `examples:` 数组）；仅当请求已有示例时显示 Examples 标签，列出并支持 Try（临时请求发送）、删除。官方另有独立示例编辑标签与侧栏子行，此处为请求内标签列表 | 🟡 | — |
+| 响应示例（ResponseExample） | ✅ 2.x | ✅ 响应区书签把请求/响应对存为示例，按官方格式写入（`.bru` 的 `example {}` 块 / YAML 的 `examples:` 数组）；侧栏请求行带官方展开箭头与示例子行（默认折叠，搜索时自动显示），点击子行打开该请求的 Examples 标签，列出并支持 Try（临时请求发送）、删除。仍缺独立 ResponseExample 编辑器与示例行 Rename/Clone/Generate Code/Delete 菜单 | 🟡 | — |
 | 临时请求（不落盘先发再存） | ✅ 2.x Transient | ✅ 标签栏 `+` 新建（临时目录 `Untitled N`），Ctrl+S 选文件夹落盘，关闭即删临时文件；示例 Try 复用该通道 | ✅ | — |
 | App 标签（2.0 应用预览） | ✅ | 无 | ❌ | L |
 | Settings 标签 | ✅ | ✅ 官方布局：Tags chips、开关样式 URL 编码、自动跟随重定向、重定向时转发 Authorization、最大重定向（空=0）、超时（毫秒，带 Override/Inherit 按钮：继承偏好设置超时 / 显式 0 不超时）；WebSocket Settings 仅显示 Timeout/Keep Alive Interval（无 Tags/说明）；Enable App 随 App 预览一起省略 | ✅ | — |
@@ -132,14 +132,14 @@
 | 功能 | 官方 | 当前 | 状态 | 复杂度 |
 |---|---|---|---|---|
 | 打开/新建集合 | ✅ | ✅ `.bru` 与 OpenCollection YAML 均可，**新建默认 YAML**（可取消勾选改用 `.bru`） | ✅ | — |
-| 集合树 | ✅ | ✅ | ✅ | — |
+| 集合树 | ✅ | ✅ 官方文件夹/请求排序、行尾 `⋮` 菜单、点击集合/文件夹展开、激活标签自动展开祖先、空态 "+ Add request"、示例子行 | 🟡 | — |
 | 新建文件夹/请求 | ✅ | ✅ | ✅ | — |
 | 重命名/删除/克隆 | ✅ | ✅ 请求与文件夹均可，删除有确认对话框 | ✅ | — |
 | 拖拽排序/跨文件夹移动 | ✅ | ✅ | ✅ | — |
 | 右键菜单 | ✅ | ✅ | ✅ | — |
 | 集合设置（Overview/Auth/Headers/Vars/Script/Tests/Proxy/Cert/Protobuf/Docs） | ✅ | 🟡 官方标签顺序 Overview/Headers/Vars/Auth/Script/Tests/Settings；Docs 移入 Overview；Headers/Vars 使用 Name/Value/Description 表格与 Bulk Edit，Script 有 Pre Request/Post Response 子标签；Settings 页合并 HTTP 版本（官方 Inherit（显示应用值）/ Auto / HTTP/1.1 / HTTP/2，写回 `requestSettings.http.httpVersion`）、Proxy、Client certificates 与 Cookies；仍为对话框 + 单个保存/取消而非官方主导航标签与分区保存；无 Presets/Protobuf/GraphQL 分区 | 🟡 | S |
 | 文件夹设置 | ✅ | 🟡 官方标签 Headers/Script/Test/Vars/Auth/Docs/Settings，默认打开 Headers；Settings 页为文件夹 Tags；与集合同用对话框与全局保存/取消（无分区保存） | 🟡 | — |
-| 集合搜索/过滤 | ✅ | ✅ 侧栏即时过滤 + 全局搜索模态框（跨请求搜名称/URL/头/体，点击打开） | ✅ | — |
+| 集合搜索/过滤 | ✅ | ✅ 侧栏即时过滤位于标题下方：匹配请求名称与 URL，文件夹仅通过命中后代请求显示，实时匹配计数与命中高亮，搜索期折叠独立且查询变化时重置；另有全局搜索模态框（跨请求搜名称/URL/头/体，点击打开） | ✅ | — |
 | 环境选择/编辑 | ✅ | ✅ 保存省略末尾空白占位行，删除环境前弹出确认 | ✅ | — |
 | 在终端中打开 | ✅ | 无（内置终端已按需求移除） | ❌ | — |
 | 全局环境 | ✅ | ✅ 见「变量、脚本与测试」的全局环境条目（应用级多环境、环境选择器与管理对话框） | ✅ | — |

@@ -19,14 +19,14 @@ APICat 是一个用 Rust 编写的 API 客户端，兼容 [Bruno](https://www.us
 - **全局环境**：应用级多套命名全局环境，环境选择器下方切换激活项，「管理全局环境」对话框可新建/重命名/删除并编辑变量与密钥；脚本提供 `bru.getGlobalEnvVar` 系列读写并自动落盘。
 - **变量侧栏**：工具栏 `{{}}` 按钮在请求区右侧停靠「变量」面板，按优先级从高到低分组展示运行时/请求/文件夹/环境/集合/全局/进程环境变量，值可直接编辑并写回对应文件；「请求中使用的变量」视图把每个 `{{引用}}` 归入它实际解析到的分组，未定义的引用可一键「设为变量」。
 - **设为变量**：Params/Headers 表格每行的 `{{}}` 按钮把单元格值保存为变量，目标范围（请求/各文件夹/集合/环境/全局环境）下拉选择，可选密钥存储，并自动把原值替换为 `{{变量名}}` 引用。
-- **响应示例**：响应区书签按钮把当前请求/响应对保存为示例，写入请求的官方格式（`.bru` 为 `example {}` 块，OpenCollection YAML 为 `examples:` 数组，含 URL、方法、查询/路径参数、请求头、请求体与状态码/响应头/响应体）；请求面板新增 Examples 标签列出示例，可 Try（以临时请求发送）或删除。
+- **响应示例**：响应区书签按钮把当前请求/响应对保存为示例，写入请求的官方格式（`.bru` 为 `example {}` 块，OpenCollection YAML 为 `examples:` 数组，含 URL、方法、查询/路径参数、请求头、请求体与状态码/响应头/响应体）；侧栏请求行可展开示例子行（点击打开该请求的 Examples 标签），列出示例并可 Try（以临时请求发送）或删除。
 - **临时请求**：标签栏 `+` 新建不落盘的临时请求（`Untitled N`，存于应用临时目录）；`Ctrl+S` 时选择目标文件夹保存到集合，关闭标签即丢弃临时文件；示例的 Try 也走这条通道。
 - **请求标签（tags）**：Settings 页的标签编辑为胶囊 chips（回车添加、X 移除，支持逗号分隔批量粘贴），集合/文件夹的 tags（`.bru` 的 `meta.tags`、YAML 的 `info.tags`）会级联到请求；Runner 运行对话框新增 Include/Exclude 标签筛选（包含需命中至少一个、排除命中即剔除，与官方一致）。
 - **批量编辑**：Params 与 Headers 可切换为纯文本批量编辑，每行一个 `name:value`；行首 `//` 表示禁用行。
 - **脚本与测试**：使用纯 Rust 的 [Boa](https://crates.io/crates/boa_engine) 引擎运行 Bruno 预请求脚本、后置脚本和测试；提供 `bru`、`req`、`res`、`expect`、`test`、`console`。
 - **断言**：在 `.bru` 中用简洁语法做状态码、响应体字段、响应头等校验。
 - **Markdown 文档预览**：请求 Docs 标签默认渲染 Markdown（标题、列表、任务框、引用、代码高亮、表格、链接），右上角的 **编辑/预览** 按钮在原版相同的位置切换源码；集合/文件夹设置中的文档也支持预览。集合菜单可把整棵树的文档导出为 Markdown 文件。
-- **侧栏拖拽与右键菜单**：请求和文件夹可以拖入任意文件夹或拖回集合根节点，同层拖动可调整顺序；点击集合或文件夹行打开设置，箭头按钮负责折叠；右键菜单采用官方文案（New Request、New Folder、Run、Clone、Copy、Paste、Rename、Reveal in File Explorer、Settings、Delete），集合菜单仍保留部分 APICat 导入导出项。侧栏宽度可拖拽调整，行尾的 `⋮` 操作按钮在鼠标悬浮该行时出现。
+- **侧栏树与搜索**：文件夹按名称再按 seq、请求按 seq 排序，对齐官方 Bruno；空集合与展开的空文件夹提供 "+ Add request" 菜单（HTTP/WebSocket），带示例的请求可展开示例子行，点击折叠的集合/文件夹行会展开，打开或激活请求会自动展开其祖先文件夹。搜索框位于标题下方，打开自动聚焦，带匹配计数与请求名称高亮，匹配请求名称/URL（文件夹仅通过命中的后代请求显示）。请求和文件夹可以拖入任意文件夹或拖回集合根节点，同层拖动可调整顺序；点击集合或文件夹行打开设置，箭头按钮负责折叠；右键菜单采用官方文案（New Request、New Folder、Run、Clone、Copy、Paste、Rename、Reveal in File Explorer、Settings、Delete），集合菜单仍保留部分 APICat 导入导出项。侧栏宽度可拖拽调整，行尾的 `⋮` 操作按钮（含集合根行）在鼠标悬浮该行时出现。
 - **偏好设置**：General 按官方分组（Requests：带 Beta 标记的 HTTP 版本与请求超时；Certificates：SSL/TLS 证书校验开关，默认关闭以兼容内网自签证书；Cookies & Authorization：自动保存/发送 Cookie 开关；Auto Save：启用开关与延迟），其后是 APICat 自有语言/启动/历史分组；另有 Themes、Display（Font Size / Interface Zoom / Code Editor Font）、Keybindings、About 标签；保存在可执行文件旁的 `settings.toml`（旧版 `%APPDATA%` 中的 JSON 设置会在首次启动时自动迁移）。
 - **集合运行器**：运行集合或文件夹前先在对话框中选择环境、迭代次数、请求间延迟和可选的 CSV/JSON 数据文件（每行注入一组变量，总轮数为迭代次数 × 数据行数）；Runner 标签页汇总通过/失败/跳过与耗时，提供官方风格 "Filter by:" All / Passed / Failed / Skipped 计数筛选，数据驱动时按迭代编号显示，运行中可随时取消（"Cancel Execution"），结束后 "Run Again" 重复原配置。
 - **右下角 Toast 通知**：保存、复制、导入等操作的反馈同时以右下角浮动通知显示（成功绿色、错误红色），几秒后自动消失。
@@ -88,7 +88,7 @@ GitHub Actions 在推送 `v*` 标签时运行：先测试整个工作区，再�
 
 不带参数启动会显示欢迎页，可以打开一个集合文件夹，或从最近集合列表中选择。文件夹必须包含 `bruno.json` 或 `opencollection.yml`（两种格式会自动识别）；新建集合默认使用 YAML（OpenCollection）格式，取消勾选则创建 `.bru` 集合。
 
-- 左侧集合树选择请求：请求/文件夹可拖入文件夹或拖回根节点，同层拖动调整顺序；点击集合或文件夹行打开设置，箭头按钮负责折叠；右键菜单（或悬浮行显示的 `⋮`）采用官方文案（New Request、New Folder、Run、Clone、Copy、Paste、Rename、Reveal in File Explorer、Settings、Delete）。侧栏与主区之间可拖动分隔条调整宽度。
+- 左侧集合树选择请求：文件夹/请求按官方顺序排列，点击折叠的集合或文件夹行会展开（同时打开其设置），带示例的请求展开后显示示例子行，打开或点击请求标签会自动展开祖先文件夹；标题栏搜索按钮在标题下方打开搜索框，按请求名称/URL 过滤并显示实时匹配计数。请求/文件夹可拖入文件夹或拖回根节点，同层拖动调整顺序；悬浮显示的 `⋮` 与右键菜单采用官方文案（New Request、New Folder、Run、Clone、Copy、Paste、Rename、Reveal in File Explorer、Settings、Delete）。侧栏与主区之间可拖动分隔条调整宽度。
 - 多标签页：每个请求一个标签，带未保存标记；右键菜单 New Request / Clone Request / Revert Changes / Close / Close Others / Close to the Left / Close to the Right / Close Saved / Close All，`Ctrl+Tab` 切换，`+` 新建临时请求，标签放不下时用 `>>` 溢出菜单。
 - 方法 + URL 栏（占位符 "Enter URL or paste a cURL request"；仅在有未保存更改时可 Save；URL 为空点 Generate Code 提示 "URL is required"）；在 URL 输入框按 Enter 或点 **Send** 发送；`</>` 按钮打开 **Generate Code**。
 - 请求标签页按官方顺序：Params、Body、Headers、Auth、Vars、Script、Assert、Tests、Docs、Settings（仅当请求已有示例时在 Settings 后追加 Examples 标签）。没有启用查询参数且设置了请求体模式时默认打开 Body，否则打开 Params；Script 标签在没有 Pre Request 脚本时默认打开 Post Response。WebSocket 请求使用 Message、Headers、Auth、Settings、Docs。

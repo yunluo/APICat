@@ -163,6 +163,14 @@ enum SidebarAction {
     NewRequest(PathBuf),
     NewWebSocket(PathBuf),
     NewFolder(PathBuf),
+    /// Creates an untitled request straight away, as the sidebar's
+    /// "+ Add request" empty-state menu does.
+    NewUntitled {
+        parent: PathBuf,
+        websocket: bool,
+    },
+    /// Opens a request at its Examples pane from a sidebar example row.
+    OpenExample(PathBuf, usize),
     Rename(PathBuf, bool),
     Duplicate(PathBuf),
     Delete(PathBuf, bool),
@@ -445,6 +453,15 @@ struct ApicatApp {
     collection: Option<Collection>,
     selected: Option<PathBuf>,
     collapsed: HashSet<PathBuf>,
+    /// Request paths whose example sub-rows are expanded in the sidebar.
+    expanded_examples: HashSet<PathBuf>,
+    /// Folders collapsed in the current search result; cleared whenever the
+    /// search text changes. Kept apart from `collapsed` so clearing the
+    /// search restores the persisted folder state.
+    search_collapsed: HashSet<PathBuf>,
+    /// Whether the collection root row is collapsed in the current search
+    /// result, separate from `collection_collapsed`.
+    search_collection_collapsed: bool,
     /// Whether the collection root row in the sidebar is collapsed.
     collection_collapsed: bool,
     /// Persisted sidebar state per collection, so collapses survive restarts.
@@ -452,8 +469,11 @@ struct ApicatApp {
     editors: Vec<Editor>,
     active_tab: Option<usize>,
     search: String,
-    /// The sidebar header swaps its title for a search field while this is on.
+    /// Whether the sidebar search field is showing.
     sidebar_search_open: bool,
+    /// Focuses the sidebar search field on the frame it opens, as the
+    /// official autofocus field does.
+    focus_sidebar_search: bool,
     split_horizontal: f32,
     split_vertical: f32,
     layout_horizontal: bool,
@@ -686,12 +706,16 @@ impl ApicatApp {
             collection: None,
             selected: None,
             collapsed: HashSet::new(),
+            expanded_examples: HashSet::new(),
+            search_collapsed: HashSet::new(),
+            search_collection_collapsed: false,
             collection_collapsed: false,
             ui_state: apicat_core::ui_state::UiState::load(),
             editors: Vec::new(),
             active_tab: None,
             search: String::new(),
             sidebar_search_open: false,
+            focus_sidebar_search: false,
             split_horizontal: 620.0,
             split_vertical: 420.0,
             layout_horizontal,
@@ -1834,9 +1858,10 @@ impl App for ApicatApp {
                         let mut width = self.sidebar_width;
                         let mut vars_width = self.vars_sidebar_width;
                         let vars_open = self.vars_sidebar_open;
+                        // Official bounds: 220px minimum, 600px maximum.
                         ui.resizable(&mut width)
-                            .min(180.0)
-                            .max(480.0)
+                            .min(220.0)
+                            .max(600.0)
                             .first(|ui| {
                                 self.sidebar(ui);
                             })

@@ -6,16 +6,43 @@ use crate::request::method_color;
 /// Height of one tree row, matching the official 1.6rem row.
 const ROW_HEIGHT: f32 = 26.0;
 
-/// The background of the row whose request is open, as in the official tree:
-/// a cool tint a little stronger than a hover, on either theme.
-fn selected_row(t: &Theme) -> Color {
-    t.accent.alpha(if t.is_dark() { 0.16 } else { 0.12 })
+/// The sidebar background: the official light theme paints it with the mantle
+/// surface and the dark theme with the base surface.
+fn sidebar_bg(t: &Theme) -> Color {
+    if t.is_dark() {
+        t.background
+    } else {
+        t.muted
+    }
 }
 
-/// The hover tint of a tree row: a light wash of the text color, which reads
-/// on both the dark and the light sidebar.
+/// The row fill for hover and for the request whose tab is active. The
+/// official light theme uses surface1 (derived here as a slight darkening of
+/// the mantle toward the text colour); the dark theme uses the mantle for
+/// hover and surface0 for the active row.
+fn row_fill(t: &Theme) -> Color {
+    if t.is_dark() {
+        t.muted
+    } else {
+        t.muted.mix(t.foreground, 0.072)
+    }
+}
+
+fn selected_row(t: &Theme) -> Color {
+    if t.is_dark() {
+        t.surface
+    } else {
+        row_fill(t)
+    }
+}
+
+/// The hover fill of a tree row.
 fn hover_row(t: &Theme) -> Color {
-    t.foreground.alpha(0.06)
+    if t.is_dark() {
+        t.muted
+    } else {
+        row_fill(t)
+    }
 }
 
 /// Draws the indentation guides to the left of a row. Each level is a 16px
@@ -26,6 +53,135 @@ fn indent_guides(ui: &mut Ui<'_>, depth: usize, color: Color) {
             ui.column().w(1.0).h_fill().bg(color);
         });
     }
+}
+
+/// The search string as the official sidebar compares it: trimmed and
+/// lowercased. Whitespace-only input is no search at all.
+fn normalize_search(raw: &str) -> String {
+    raw.trim().to_lowercase()
+}
+
+/// Whether an item stays visible under a normalized search query. Official
+/// search matches request names and request URLs only; a folder appears when
+/// one of its descendant requests matches, never because its own name does.
+pub(crate) fn item_matches(item: &Item, query: &str) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    if item.is_folder() {
+        item.children.iter().any(|child| item_matches(child, query))
+    } else {
+        item.name.to_lowercase().contains(query)
+            || item
+                .request
+                .as_ref()
+                .is_some_and(|request| request.url.to_lowercase().contains(query))
+    }
+}
+
+/// Counts the requests matching the query anywhere in the tree; the official
+/// search count covers requests, not folders or collections.
+pub(crate) fn count_matching_requests(items: &[Item], query: &str) -> usize {
+    items
+        .iter()
+        .map(|item| {
+            if item.is_folder() {
+                count_matching_requests(&item.children, query)
+            } else {
+                usize::from(item_matches(item, query))
+            }
+        })
+        .sum()
+}
+
+/// The name of the next direct request the official "+ Add request" menu
+/// creates: "Untitled" when none exists, else "UntitledN" after the highest
+/// numbered file stem.
+pub(crate) fn next_untitled_name(items: &[Item]) -> String {
+    let mut max: Option<i64> = None;
+    for item in items.iter().filter(|item| !item.is_folder()) {
+        let Some(stem) = item.path.file_stem().and_then(|stem| stem.to_str()) else {
+            continue;
+        };
+        let stem = stem.trim();
+        let number = if stem == "Untitled" {
+            Some(0)
+        } else if let Some(rest) = stem.strip_prefix("Untitled") {
+            if !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_digit()) {
+                rest.parse::<i64>().ok()
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(number) = number {
+            max = Some(max.map_or(number, |current| current.max(number)));
+        }
+    }
+    match max {
+        Some(number) => format!("Untitled{}", number + 1),
+        None => "Untitled".to_string(),
+    }
+}
+
+/// Splits a request name into the parts the search highlight colours:
+/// `(text, matched)`. Case-insensitive; when lowercasing changes the byte
+/// length the name is returned unhighlighted rather than risking a bad slice.
+pub(crate) fn search_segments<'a>(name: &'a str, query: &str) -> Vec<(&'a str, bool)> {
+    let needle = query.trim();
+    if needle.is_empty() {
+        return vec![(name, false)];
+    }
+    let lower_name = name.to_lowercase();
+    let lower_needle = needle.to_lowercase();
+    if lower_needle.is_empty() || lower_name.len() != name.len() {
+        return vec![(name, false)];
+    }
+    let mut segments = Vec::new();
+    let mut start = 0;
+    while let Some(found) = lower_name[start..].find(&lower_needle) {
+        let at = start + found;
+        let end = at + lower_needle.len();
+        if at > start {
+            segments.push((&name[start..at], false));
+        }
+        segments.push((&name[at..end], true));
+        start = end;
+    }
+    if start < name.len() {
+        segments.push((&name[start..], false));
+    }
+    if segments.is_empty() {
+        segments.push((name, false));
+    }
+    segments
+}
+
+/// Draws a request name, colouring the search matches like the official
+/// sidebar's `search-match` span.
+fn request_name(ui: &mut Ui<'_>, name: &str, query: &str, match_color: Color) {
+    if query.is_empty() {
+        ui.text(name).truncate();
+        return;
+    }
+    let segments = search_segments(name, query);
+    if segments.len() == 1 && !segments[0].1 {
+        ui.text(name).truncate();
+        return;
+    }
+    ui.rich_text::<()>(|rt| {
+        for (text, matched) in &segments {
+            if text.is_empty() {
+                continue;
+            }
+            let run = rt.text(*text);
+            if *matched {
+                run.text_color(match_color);
+            }
+        }
+    })
+    .truncate();
 }
 
 /// What a sidebar drag carries. Dropping it on a folder moves the request or
@@ -56,42 +212,26 @@ impl ApicatApp {
         // this frame's hovered rows feed the set for the next one. The row
         // with an open menu keeps its button and menu until the menu closes.
         let shown_dots = std::mem::take(&mut self.sidebar_dots);
-        let mut open_menu = std::mem::take(&mut self.sidebar_menu_open);
-        let mut hovered_dots = HashSet::new();
+        let mut tree = SidebarTreeState {
+            collapsed: std::mem::take(&mut self.collapsed),
+            search_collapsed: std::mem::take(&mut self.search_collapsed),
+            expanded_examples: std::mem::take(&mut self.expanded_examples),
+            selected: self.selected.clone(),
+            activate: None,
+            action: None,
+            open_menu: std::mem::take(&mut self.sidebar_menu_open),
+            hovered_dots: HashSet::new(),
+            search_collection_collapsed: self.search_collection_collapsed,
+        };
         // The width comes from the draggable divider in the main layout; the
         // column fills the pane it is given.
-        ui.column().w_fill().h_fill().bg(t.muted).children(|ui| {
-            // Header: the title and the actions share one row, as in the
-            // official app. The search field takes the title's place.
-            if self.sidebar_search_open {
-                ui.row()
-                    .w_fill()
-                    .px(8)
-                    .pt(6)
-                    .pb(2)
-                    .gap(4)
-                    .items_center()
-                    .children(|ui| {
-                        ui.icon(IconName::Search)
-                            .size(14)
-                            .text_color(t.muted_foreground);
-                        ui.text_input(&mut self.search)
-                            .placeholder(tr("Search requests"))
-                            .w_fill();
-                        if ui
-                            .button("")
-                            .icon(IconName::Close)
-                            .icon_only()
-                            .ghost()
-                            .small()
-                            .tooltip(tr("Close"))
-                            .clicked()
-                        {
-                            self.sidebar_search_open = false;
-                            self.search.clear();
-                        }
-                    });
-            } else {
+        ui.column()
+            .w_fill()
+            .h_fill()
+            .bg(sidebar_bg(&t))
+            .children(|ui| {
+                // Header: the title and the actions share one row, as in the
+                // official app. The search field sits below the header.
                 ui.row()
                     .w_fill()
                     .px(8)
@@ -114,7 +254,14 @@ impl ApicatApp {
                             .tooltip(tr("Search requests"))
                             .clicked()
                         {
-                            self.sidebar_search_open = true;
+                            self.sidebar_search_open = !self.sidebar_search_open;
+                            if self.sidebar_search_open {
+                                self.focus_sidebar_search = true;
+                            } else {
+                                self.search.clear();
+                                tree.search_collapsed.clear();
+                                tree.search_collection_collapsed = false;
+                            }
                         }
                         if ui
                             .button("")
@@ -256,104 +403,207 @@ impl ApicatApp {
                             }
                         });
                     });
-            }
-            // Tree. Rows only read the collection; actions are collected
-            // and applied after the tree is drawn, so nothing is cloned.
-            let items: &[Item] = self
-                .collection
-                .as_ref()
-                .map(|collection| collection.items.as_slice())
-                .unwrap_or(&[]);
-            let collection_name = self
-                .collection
-                .as_ref()
-                .map(|collection| collection.name().to_string())
-                .unwrap_or_default();
-            let mut selected = self.selected.clone();
-            let mut collapsed = std::mem::take(&mut self.collapsed);
-            let mut open = !self.collection_collapsed;
-            let mut action: Option<SidebarAction> = None;
-            let search = self.search.to_lowercase();
-            let (_, scroll_response) = ui.scroll().w_fill().h_fill().children_with_response(|ui| {
-                // The collection itself is the tree's root row, as in the
-                // official sidebar: a chevron that collapses the tree and a
-                // name that opens the collection settings.
-                let mut root_chevron = false;
-                let (_, root_response) = ui
-                    .row()
-                    .w_fill()
-                    .h(ROW_HEIGHT)
-                    .pl(8.0)
-                    .gap(4)
-                    .items_center()
-                    .hover(|style| style.bg(hover_row(&t)))
-                    .children_with_response(|ui| {
-                        if ui
-                            .button("")
-                            .icon(if open {
-                                IconName::ChevronDown
-                            } else {
-                                IconName::ChevronRight
-                            })
-                            .icon_only()
-                            .ghost()
-                            .small()
-                            .tooltip(if open { tr("Collapse") } else { tr("Expand") })
-                            .response()
-                            .clicked()
-                        {
-                            root_chevron = true;
-                        }
-                        ui.text(collection_name.clone()).truncate();
-                    });
-                if root_chevron {
-                    open = !open;
-                } else if root_response.clicked() {
-                    action = Some(SidebarAction::CollectionSettings);
+                if self.sidebar_search_open {
+                    let has_query = !self.search.trim().is_empty();
+                    let match_count = self
+                        .collection
+                        .as_ref()
+                        .map(|collection| {
+                            let query = normalize_search(&self.search);
+                            count_matching_requests(&collection.items, &query)
+                        })
+                        .unwrap_or(0);
+                    ui.column()
+                        .w_fill()
+                        .px(10)
+                        .pt(4)
+                        .pb(6)
+                        .gap(4)
+                        .children(|ui| {
+                            ui.row()
+                                .w_fill()
+                                .h(32)
+                                .px(8)
+                                .gap(6)
+                                .items_center()
+                                .rounded(t.radius_lg)
+                                .bg(row_fill(&t))
+                                .children(|ui| {
+                                    ui.icon(IconName::Search)
+                                        .size(14)
+                                        .text_color(t.muted_foreground);
+                                    let input = ui
+                                        .text_input(&mut self.search)
+                                        .placeholder(tr("Search requests..."))
+                                        .w_fill()
+                                        .response();
+                                    if self.focus_sidebar_search {
+                                        ui.focus(&input);
+                                        self.focus_sidebar_search = false;
+                                    }
+                                    if input.changed() {
+                                        tree.search_collapsed.clear();
+                                        tree.search_collection_collapsed = false;
+                                    }
+                                    if !self.search.is_empty()
+                                        && ui
+                                            .button("")
+                                            .icon(IconName::Close)
+                                            .icon_only()
+                                            .ghost()
+                                            .small()
+                                            .tooltip(tr("Clear"))
+                                            .clicked()
+                                    {
+                                        self.search.clear();
+                                        tree.search_collapsed.clear();
+                                        tree.search_collection_collapsed = false;
+                                    }
+                                });
+                            if has_query {
+                                let label = if match_count == 1 {
+                                    tr("1 match").to_string()
+                                } else {
+                                    trf("{count} matches", &[("count", &match_count.to_string())])
+                                };
+                                ui.row().w_fill().px(2).children(|ui| {
+                                    ui.text(label).text_sm().muted();
+                                });
+                            }
+                        });
                 }
-                // The menu is declarative: it must be declared every
-                // frame, or the framework drops it after one frame.
-                ui.context_menu(&root_response).children(|ui| {
-                    if ui.menu_item(tr("New Request")).clicked() {
-                        action = Some(SidebarAction::NewRequest(collection_root.clone()));
-                    }
-                    if ui.menu_item(tr("New Folder")).clicked() {
-                        action = Some(SidebarAction::NewFolder(collection_root.clone()));
-                    }
-                    ui.menu_separator();
-                    if ui.menu_item(tr("Run")).clicked() {
-                        action = Some(SidebarAction::RunCollection);
-                    }
-                    if ui.menu_item(tr("Export documentation...")).clicked() {
-                        action = Some(SidebarAction::ExportCollectionMarkdown);
-                    }
-                    if ui.menu_item(tr("Export HTML documentation...")).clicked() {
-                        action = Some(SidebarAction::ExportCollectionHtml);
-                    }
-                    if ui.menu_item(tr("Export Postman collection...")).clicked() {
-                        action = Some(SidebarAction::ExportCollectionPostman);
-                    }
-                    if ui.menu_item(tr("Export OpenAPI spec...")).clicked() {
-                        action = Some(SidebarAction::ExportCollectionOpenApi);
-                    }
-                    if ui.menu_item(tr("Paste")).clicked() {
-                        action = Some(SidebarAction::Paste(collection_root.clone()));
-                    }
-                    ui.menu_separator();
-                    if ui.menu_item(tr("Reveal in File Explorer")).clicked() {
-                        action = Some(SidebarAction::ShowInFolder(collection_root.clone()));
-                    }
-                    if ui.menu_item(tr("Settings")).clicked() {
-                        action = Some(SidebarAction::CollectionSettings);
-                    }
-                    if ui.menu_item(tr("Refresh collection")).clicked() {
-                        action = Some(SidebarAction::Refresh);
-                    }
-                });
-                if search.is_empty() {
-                    if let Some(dragged) = ui.drop_target::<DraggedItem>(&root_response).drop() {
+                // Tree. Rows only read the collection; actions are collected
+                // and applied after the tree is drawn, so nothing is cloned.
+                let items: &[Item] = self
+                    .collection
+                    .as_ref()
+                    .map(|collection| collection.items.as_slice())
+                    .unwrap_or(&[]);
+                let collection_name = self
+                    .collection
+                    .as_ref()
+                    .map(|collection| collection.name().to_string())
+                    .unwrap_or_default();
+                let search = normalize_search(&self.search);
+                let search_active = !search.is_empty();
+                let visible_collection =
+                    !search_active || items.iter().any(|item| item_matches(item, &search));
+                let mut open = if search_active {
+                    !tree.search_collection_collapsed
+                } else {
+                    !self.collection_collapsed
+                };
+                let (_, scroll_response) =
+                    ui.scroll().w_fill().h_fill().children_with_response(|ui| {
+                        if !visible_collection {
+                            return;
+                        }
+                        // The collection itself is the tree's root row, as in the
+                        // official sidebar: a chevron that collapses the tree and a
+                        // name that opens the collection settings.
+                        let root_menu_open = tree.open_menu.as_ref() == Some(&collection_root);
+                        let show_root_dots =
+                            shown_dots.contains(&collection_root) || root_menu_open;
+                        let mut root_chevron = false;
+                        let mut root_menu_clicked = false;
+                        let (_, root_response) = ui
+                            .row()
+                            .w_fill()
+                            .h(ROW_HEIGHT)
+                            .pl(8.0)
+                            .gap(4)
+                            .items_center()
+                            .hover(|style| style.bg(hover_row(&t)))
+                            .children_with_response(|ui| {
+                                if ui
+                                    .button("")
+                                    .icon(if open {
+                                        IconName::ChevronDown
+                                    } else {
+                                        IconName::ChevronRight
+                                    })
+                                    .icon_only()
+                                    .ghost()
+                                    .small()
+                                    .tooltip(if open { tr("Collapse") } else { tr("Expand") })
+                                    .response()
+                                    .clicked()
+                                {
+                                    root_chevron = true;
+                                }
+                                ui.text(collection_name.clone()).truncate();
+                                ui.spacer();
+                                if show_root_dots {
+                                    let trigger = ui
+                                        .button("⋮")
+                                        .ghost()
+                                        .small()
+                                        .tooltip(tr("More actions"))
+                                        .response();
+                                    if trigger.clicked() {
+                                        root_menu_clicked = true;
+                                        tree.open_menu = Some(collection_root.clone());
+                                    }
+                                    let shown = ui.dropdown_menu(&trigger).children(|ui| {
+                                        collection_menu(ui, &collection_root, &mut tree.action);
+                                    });
+                                    if root_menu_open && shown.is_none() {
+                                        tree.open_menu = None;
+                                    }
+                                } else {
+                                    ui.row().w(28.0).children(|_| {});
+                                }
+                            });
+                        if root_response.hovered() {
+                            tree.hovered_dots.insert(collection_root.clone());
+                        }
+                        if root_chevron {
+                            open = !open;
+                        } else if root_response.clicked() && !root_menu_clicked {
+                            // A name click opens the settings and expands a collapsed
+                            // collection, as the official collection row does.
+                            if !search_active {
+                                open = true;
+                            }
+                            self.collection_collapsed = false;
+                            tree.action = Some(SidebarAction::CollectionSettings);
+                        }
+                        // The menu is declarative: it must be declared every
+                        // frame, or the framework drops it after one frame.
+                        ui.context_menu(&root_response).children(|ui| {
+                            collection_menu(ui, &collection_root, &mut tree.action);
+                        });
+                        if !search_active {
+                            if let Some(dragged) =
+                                ui.drop_target::<DraggedItem>(&root_response).drop()
+                            {
+                                if dragged.path != collection_root {
+                                    tree.action = Some(SidebarAction::Move {
+                                        source: dragged.path,
+                                        is_folder: dragged.is_folder,
+                                        target_dir: collection_root.clone(),
+                                        position: InsertPosition::End,
+                                    });
+                                }
+                            }
+                        }
+                        if !open {
+                            return;
+                        }
+                        if items.is_empty() {
+                            if !search_active {
+                                empty_cta_row(ui, &collection_root, 1, &mut tree);
+                            }
+                        } else {
+                            render_level(ui, items, 1, &mut tree, &search, &shown_dots);
+                        }
+                    });
+                // The blank area below the tree also accepts a drag, moving
+                // the item back to the collection root.
+                if !search_active {
+                    if let Some(dragged) = ui.drop_target::<DraggedItem>(&scroll_response).drop() {
                         if dragged.path != collection_root {
-                            action = Some(SidebarAction::Move {
+                            tree.action = Some(SidebarAction::Move {
                                 source: dragged.path,
                                 is_folder: dragged.is_folder,
                                 target_dir: collection_root.clone(),
@@ -362,71 +612,47 @@ impl ApicatApp {
                         }
                     }
                 }
-                if items.is_empty() {
-                    ui.row().w_fill().h(ROW_HEIGHT).pl(24.0).children(|ui| {
-                        ui.text(tr("No requests yet.")).muted().text_sm();
-                    });
-                } else if open {
-                    render_level(
-                        ui,
-                        items,
-                        1,
-                        &mut collapsed,
-                        &mut selected,
-                        &search,
-                        &mut action,
-                        &shown_dots,
-                        &mut open_menu,
-                        &mut hovered_dots,
-                    );
+                if search_active {
+                    self.search_collection_collapsed = !open;
+                } else {
+                    self.collection_collapsed = !open;
+                    self.search_collection_collapsed = tree.search_collection_collapsed;
                 }
-            });
-            // The blank area below the tree also accepts a drag, moving
-            // the item back to the collection root.
-            if search.is_empty() {
-                if let Some(dragged) = ui.drop_target::<DraggedItem>(&scroll_response).drop() {
-                    if dragged.path != collection_root {
-                        action = Some(SidebarAction::Move {
-                            source: dragged.path,
-                            is_folder: dragged.is_folder,
-                            target_dir: collection_root.clone(),
-                            position: InsertPosition::End,
-                        });
+                self.collapsed = std::mem::take(&mut tree.collapsed);
+                self.search_collapsed = std::mem::take(&mut tree.search_collapsed);
+                self.expanded_examples = std::mem::take(&mut tree.expanded_examples);
+                if let Some(path) = tree.activate.take() {
+                    self.open_request(path);
+                } else if let Some(path) = tree.selected.take() {
+                    if self.selected.as_ref() != Some(&path) {
+                        self.open_request(path);
                     }
                 }
-            }
-            self.collection_collapsed = !open;
-            self.collapsed = collapsed;
-            if let Some(path) = selected {
-                if self.selected.as_ref() != Some(&path) {
-                    self.open_request(path);
+                if let Some(action) = tree.action.take() {
+                    self.apply_sidebar_action(ui, action);
                 }
-            }
-            if let Some(action) = action {
-                self.apply_sidebar_action(ui, action);
-            }
-            if let Some((path, is_folder)) = ui
-                .drag_payload::<DraggedItem>()
-                .map(|dragged| (dragged.path.clone(), dragged.is_folder))
-            {
-                let name = self.display_name(&path);
-                ui.drag_preview(|ui| {
-                    let muted = ui.theme().muted_foreground;
-                    ui.row().gap(6).items_center().children(|ui| {
-                        ui.icon(if is_folder {
-                            IconName::Folder
-                        } else {
-                            IconName::File
-                        })
-                        .size(14)
-                        .text_color(muted);
-                        ui.text(name).text_sm();
+                if let Some((path, is_folder)) = ui
+                    .drag_payload::<DraggedItem>()
+                    .map(|dragged| (dragged.path.clone(), dragged.is_folder))
+                {
+                    let name = self.display_name(&path);
+                    ui.drag_preview(|ui| {
+                        let muted = ui.theme().muted_foreground;
+                        ui.row().gap(6).items_center().children(|ui| {
+                            ui.icon(if is_folder {
+                                IconName::Folder
+                            } else {
+                                IconName::File
+                            })
+                            .size(14)
+                            .text_color(muted);
+                            ui.text(name).text_sm();
+                        });
                     });
-                });
-            }
-        });
-        self.sidebar_dots = hovered_dots;
-        self.sidebar_menu_open = open_menu;
+                }
+            });
+        self.sidebar_dots = std::mem::take(&mut tree.hovered_dots);
+        self.sidebar_menu_open = tree.open_menu.take();
     }
 
     /// Copies the selected item to the clipboard, so it can be pasted.
@@ -496,6 +722,51 @@ impl ApicatApp {
             SidebarAction::NewFolder(parent) => {
                 self.reset_new_item(parent, 1);
                 ui.open_dialog("new-item");
+            }
+            SidebarAction::NewUntitled { parent, websocket } => {
+                let name = self
+                    .collection
+                    .as_ref()
+                    .map(|collection| {
+                        let children: &[Item] = if parent == collection.root {
+                            &collection.items
+                        } else {
+                            collection
+                                .find(&parent)
+                                .map(|item| item.children.as_slice())
+                                .unwrap_or(&[])
+                        };
+                        next_untitled_name(children)
+                    })
+                    .unwrap_or_else(|| "Untitled".to_string());
+                let result = if websocket {
+                    create_websocket_request_with(&parent, &name, "", None)
+                } else {
+                    create_request_with(&parent, &name, "GET", "", None)
+                };
+                match result {
+                    Ok(path) => {
+                        self.reload_collection();
+                        self.collapsed.remove(&parent);
+                        self.open_request(path);
+                        self.set_status(trf("Created {name}", &[("name", &name)]), false);
+                    }
+                    Err(error) => self.set_status(
+                        trf(
+                            "Could not create item: {error}",
+                            &[("error", &error.to_string())],
+                        ),
+                        true,
+                    ),
+                }
+            }
+            SidebarAction::OpenExample(path, index) => {
+                self.open_request(path);
+                if let Some(editor) = self.active_editor_mut() {
+                    if index < editor.request.examples.len() {
+                        editor.tab = 12;
+                    }
+                }
             }
             SidebarAction::Rename(path, is_folder) => {
                 self.rename_item(ui, path, is_folder);
@@ -841,44 +1112,106 @@ impl ApicatApp {
     }
 }
 
-pub(crate) fn item_matches(item: &Item, query: &str) -> bool {
-    if query.is_empty() {
-        return true;
+/// Mutable sidebar tree state threaded through one frame's rendering.
+struct SidebarTreeState {
+    collapsed: HashSet<PathBuf>,
+    search_collapsed: HashSet<PathBuf>,
+    expanded_examples: HashSet<PathBuf>,
+    selected: Option<PathBuf>,
+    /// The request row clicked this frame; opening it happens after drawing.
+    activate: Option<PathBuf>,
+    action: Option<SidebarAction>,
+    open_menu: Option<PathBuf>,
+    hovered_dots: HashSet<PathBuf>,
+    search_collection_collapsed: bool,
+}
+
+/// The collection row's context menu, shared by the right-click menu and the
+/// row's own `⋮` button.
+fn collection_menu(ui: &mut Ui<'_>, collection_root: &Path, action: &mut Option<SidebarAction>) {
+    if ui.menu_item(tr("New Request")).clicked() {
+        *action = Some(SidebarAction::NewRequest(collection_root.to_path_buf()));
     }
-    item.name.to_lowercase().contains(query)
-        || item.children.iter().any(|child| item_matches(child, query))
+    if ui.menu_item(tr("New Folder")).clicked() {
+        *action = Some(SidebarAction::NewFolder(collection_root.to_path_buf()));
+    }
+    ui.menu_separator();
+    if ui.menu_item(tr("Run")).clicked() {
+        *action = Some(SidebarAction::RunCollection);
+    }
+    if ui.menu_item(tr("Export documentation...")).clicked() {
+        *action = Some(SidebarAction::ExportCollectionMarkdown);
+    }
+    if ui.menu_item(tr("Export HTML documentation...")).clicked() {
+        *action = Some(SidebarAction::ExportCollectionHtml);
+    }
+    if ui.menu_item(tr("Export Postman collection...")).clicked() {
+        *action = Some(SidebarAction::ExportCollectionPostman);
+    }
+    if ui.menu_item(tr("Export OpenAPI spec...")).clicked() {
+        *action = Some(SidebarAction::ExportCollectionOpenApi);
+    }
+    if ui.menu_item(tr("Paste")).clicked() {
+        *action = Some(SidebarAction::Paste(collection_root.to_path_buf()));
+    }
+    ui.menu_separator();
+    if ui.menu_item(tr("Reveal in File Explorer")).clicked() {
+        *action = Some(SidebarAction::ShowInFolder(collection_root.to_path_buf()));
+    }
+    if ui.menu_item(tr("Settings")).clicked() {
+        *action = Some(SidebarAction::CollectionSettings);
+    }
+    if ui.menu_item(tr("Refresh collection")).clicked() {
+        *action = Some(SidebarAction::Refresh);
+    }
+}
+
+/// The official empty-state "+ Add request" row shown inside an empty
+/// collection or expanded empty folder. GraphQL and gRPC are intentionally
+/// not offered by APICat.
+fn empty_cta_row(ui: &mut Ui<'_>, parent: &Path, depth: usize, state: &mut SidebarTreeState) {
+    let t = ui.theme();
+    ui.row()
+        .w_fill()
+        .h(ROW_HEIGHT)
+        .items_center()
+        .children(|ui| {
+            indent_guides(ui, depth, t.border);
+            ui.row().pl(8.0).gap(4).items_center().children(|ui| {
+                let trigger = ui.button(tr("+ Add request")).link().small().response();
+                let mut websocket: Option<bool> = None;
+                ui.dropdown_menu(&trigger).children(|ui| {
+                    if ui.menu_item(tr("HTTP")).clicked() {
+                        websocket = Some(false);
+                    }
+                    if ui.menu_item(tr("WebSocket")).clicked() {
+                        websocket = Some(true);
+                    }
+                });
+                if let Some(websocket) = websocket {
+                    state.action = Some(SidebarAction::NewUntitled {
+                        parent: parent.to_path_buf(),
+                        websocket,
+                    });
+                }
+            });
+        });
 }
 
 /// One level of the collection tree.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn render_level(
+fn render_level(
     ui: &mut Ui<'_>,
     items: &[Item],
     depth: usize,
-    collapsed: &mut HashSet<PathBuf>,
-    selected: &mut Option<PathBuf>,
+    state: &mut SidebarTreeState,
     search: &str,
-    action: &mut Option<SidebarAction>,
     shown_dots: &HashSet<PathBuf>,
-    open_menu: &mut Option<PathBuf>,
-    hovered_dots: &mut HashSet<PathBuf>,
 ) {
     for item in items.iter() {
         if !search.is_empty() && !item_matches(item, search) {
             continue;
         }
-        render_row(
-            ui,
-            item,
-            depth,
-            collapsed,
-            selected,
-            search,
-            action,
-            shown_dots,
-            open_menu,
-            hovered_dots,
-        );
+        render_row(ui, item, depth, state, search, shown_dots);
     }
 }
 
@@ -983,43 +1316,85 @@ fn request_menu(
     }
 }
 
+/// One saved response example under its request row.
+fn render_example_row(
+    ui: &mut Ui<'_>,
+    request_path: &Path,
+    example: &apicat_core::model::RequestExample,
+    index: usize,
+    depth: usize,
+    state: &mut SidebarTreeState,
+) {
+    let t = ui.theme();
+    let (_, row_response) = ui
+        .row()
+        .w_fill()
+        .h(ROW_HEIGHT)
+        .pl(3.0)
+        .items_center()
+        .hover(|style| style.bg(hover_row(&t)))
+        .children_with_response(|ui| {
+            indent_guides(ui, depth, t.border);
+            ui.row()
+                .pl(8.0)
+                .gap(4)
+                .w_fill()
+                .items_center()
+                .children(|ui| {
+                    // Keeps the icon aligned under the request's chevron or
+                    // method column, as the official ExampleItem row does.
+                    ui.row().w(16.0).children(|_| {});
+                    ui.icon(IconName::Bookmark)
+                        .size(14)
+                        .text_color(t.muted_foreground);
+                    ui.text(example.name.as_str()).truncate();
+                });
+        });
+    if row_response.clicked() {
+        state.action = Some(SidebarAction::OpenExample(
+            request_path.to_path_buf(),
+            index,
+        ));
+    }
+    // The example menu belongs to the response example editor, which APICat
+    // does not have yet; clicking opens the request's Examples pane.
+}
+
 /// One tree row.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn render_row(
+fn render_row(
     ui: &mut Ui<'_>,
     item: &Item,
     depth: usize,
-    collapsed: &mut HashSet<PathBuf>,
-    selected: &mut Option<PathBuf>,
+    state: &mut SidebarTreeState,
     search: &str,
-    action: &mut Option<SidebarAction>,
     shown_dots: &HashSet<PathBuf>,
-    open_menu: &mut Option<PathBuf>,
-    hovered_dots: &mut HashSet<PathBuf>,
 ) {
     let t = ui.theme();
-    let is_selected = selected.as_ref() == Some(&item.path);
+    let search_active = !search.is_empty();
+    let is_selected = !item.is_folder() && state.selected.as_ref() == Some(&item.path);
     // The row's `⋮` shows while the pointer rests on the row; the set written
     // here feeds the next frame. While the row's menu is open the button stays
     // put: a menu whose trigger stops being declared would close at once, so
     // moving the pointer onto the menu itself must not hide it.
-    let menu_open = open_menu.as_ref() == Some(&item.path);
+    let menu_open = state.open_menu.as_ref() == Some(&item.path);
     let show_dots = shown_dots.contains(&item.path) || menu_open;
     if item.kind == ItemKind::Folder {
-        // A search shows the matching items wherever they live, so folders
-        // open themselves while filtering.
-        let open = !search.trim().is_empty() || !collapsed.contains(&item.path);
+        // During search the folder expansion is a render-time override in its
+        // own collapse set, so clearing the search restores the folder state.
+        let open = if search_active {
+            !state.search_collapsed.contains(&item.path)
+        } else {
+            !state.collapsed.contains(&item.path)
+        };
         let mut show_menu = false;
         let mut folder_chevron = false;
         let (_, row_response) = ui
             .row()
             .w_fill()
             .h(ROW_HEIGHT)
+            .pl(3.0)
             .items_center()
-            .when(is_selected, |row| row.bg(selected_row(&t)))
-            .when(!is_selected, |row| {
-                row.hover(|style| style.bg(hover_row(&t)))
-            })
+            .hover(|style| style.bg(hover_row(&t)))
             .children_with_response(|ui| {
                 indent_guides(ui, depth, t.border);
                 ui.row()
@@ -1055,17 +1430,17 @@ pub(crate) fn render_row(
                                 .response();
                             if trigger.clicked() {
                                 show_menu = true;
-                                *open_menu = Some(item.path.clone());
+                                state.open_menu = Some(item.path.clone());
                             }
                             // `Some` while this row's menu is open; `None`
                             // once it closes, by a choice, Escape or a press
                             // outside. Only this row's closed menu clears the
                             // state, not another row's closed one.
                             let open_menu_shown = ui.dropdown_menu(&trigger).children(|ui| {
-                                folder_menu(ui, item, open, action);
+                                folder_menu(ui, item, open, &mut state.action);
                             });
                             if menu_open && open_menu_shown.is_none() {
-                                *open_menu = None;
+                                state.open_menu = None;
                             }
                         } else {
                             // Keeps the row's layout steady until the dots appear.
@@ -1074,18 +1449,27 @@ pub(crate) fn render_row(
                     });
             });
         if row_response.hovered() {
-            hovered_dots.insert(item.path.clone());
+            state.hovered_dots.insert(item.path.clone());
         }
         let clicked = row_response.clicked();
         let secondary = row_response.secondary_clicked();
         if folder_chevron {
-            if !collapsed.remove(&item.path) {
-                collapsed.insert(item.path.clone());
+            if search_active {
+                if !state.search_collapsed.remove(&item.path) {
+                    state.search_collapsed.insert(item.path.clone());
+                }
+            } else if !state.collapsed.remove(&item.path) {
+                state.collapsed.insert(item.path.clone());
             }
         } else if clicked && !show_menu && !secondary {
-            *action = Some(SidebarAction::FolderSettings(item.path.clone()));
+            // The official row expands a collapsed folder and opens its
+            // settings in the same click.
+            if !search_active {
+                state.collapsed.remove(&item.path);
+            }
+            state.action = Some(SidebarAction::FolderSettings(item.path.clone()));
         }
-        if search.is_empty() {
+        if !search_active {
             ui.drag_source(&row_response, || DraggedItem {
                 path: item.path.clone(),
                 is_folder: true,
@@ -1094,40 +1478,36 @@ pub(crate) fn render_row(
         // Declared every frame: the framework keeps only the menus that are
         // declared in the current frame.
         ui.context_menu(&row_response).children(|ui| {
-            folder_menu(ui, item, open, action);
+            folder_menu(ui, item, open, &mut state.action);
         });
         if open {
-            let (_, children_response) = ui.column().w_fill().children_with_response(|ui| {
-                render_level(
-                    ui,
-                    &item.children,
-                    depth + 1,
-                    collapsed,
-                    selected,
-                    search,
-                    action,
-                    shown_dots,
-                    open_menu,
-                    hovered_dots,
-                );
-            });
-            if search.is_empty() {
-                if let Some(dragged) = ui.drop_target::<DraggedItem>(&children_response).drop() {
-                    if dragged.path != item.path {
-                        *action = Some(SidebarAction::Move {
-                            source: dragged.path,
-                            is_folder: dragged.is_folder,
-                            target_dir: item.path.clone(),
-                            position: InsertPosition::End,
-                        });
+            if item.children.is_empty() {
+                if !search_active {
+                    empty_cta_row(ui, &item.path, depth + 1, state);
+                }
+            } else {
+                let (_, children_response) = ui.column().w_fill().children_with_response(|ui| {
+                    render_level(ui, &item.children, depth + 1, state, search, shown_dots);
+                });
+                if !search_active {
+                    if let Some(dragged) = ui.drop_target::<DraggedItem>(&children_response).drop()
+                    {
+                        if dragged.path != item.path {
+                            state.action = Some(SidebarAction::Move {
+                                source: dragged.path,
+                                is_folder: dragged.is_folder,
+                                target_dir: item.path.clone(),
+                                position: InsertPosition::End,
+                            });
+                        }
                     }
                 }
             }
         }
-        if search.is_empty() {
+        if !search_active {
             if let Some(dragged) = ui.drop_target::<DraggedItem>(&row_response).drop() {
                 if dragged.path != item.path {
-                    *action = Some(SidebarAction::Move {
+                    state.action = Some(SidebarAction::Move {
                         source: dragged.path,
                         is_folder: dragged.is_folder,
                         target_dir: item.path.clone(),
@@ -1150,14 +1530,28 @@ pub(crate) fn render_row(
             method.clone()
         }
         .to_uppercase();
+        let examples = item
+            .request
+            .as_ref()
+            .map(|request| request.examples.as_slice())
+            .unwrap_or(&[]);
+        let has_examples = !examples.is_empty();
+        // Request examples start collapsed; search reveals them under every
+        // matching request regardless of the stored state.
+        let examples_open =
+            has_examples && (search_active || state.expanded_examples.contains(&item.path));
         let mut show_menu = false;
+        let mut examples_chevron = false;
         let (_, row_response) = ui
             .row()
             .w_fill()
             .h(ROW_HEIGHT)
+            .pl(3.0)
             .items_center()
             .when(is_selected, |row| row.bg(selected_row(&t)))
-            .when(!is_selected, |row| row.hover(|row| row.bg(hover_row(&t))))
+            .when(!is_selected, |row| {
+                row.hover(|style| style.bg(hover_row(&t)))
+            })
             .children_with_response(|ui| {
                 indent_guides(ui, depth, t.border);
                 ui.row()
@@ -1166,12 +1560,35 @@ pub(crate) fn render_row(
                     .w_fill()
                     .items_center()
                     .children(|ui| {
-                        ui.text(label)
-                            .text_sm()
-                            .font_bold()
-                            .w(42.0)
-                            .text_color(method_color(&t, &method));
-                        ui.text(item.name.clone()).truncate();
+                        if has_examples && !search_active {
+                            if ui
+                                .button("")
+                                .icon(if examples_open {
+                                    IconName::ChevronDown
+                                } else {
+                                    IconName::ChevronRight
+                                })
+                                .icon_only()
+                                .ghost()
+                                .small()
+                                .tooltip(if examples_open {
+                                    tr("Collapse")
+                                } else {
+                                    tr("Expand")
+                                })
+                                .response()
+                                .clicked()
+                            {
+                                examples_chevron = true;
+                            }
+                        }
+                        ui.row().min_w(34.0).children(|ui| {
+                            ui.text(label)
+                                .text_sm()
+                                .font_bold()
+                                .text_color(method_color(&t, &method));
+                        });
+                        request_name(ui, &item.name, search, t.accent);
                         ui.spacer();
                         if show_dots {
                             let trigger = ui
@@ -1182,17 +1599,17 @@ pub(crate) fn render_row(
                                 .response();
                             if trigger.clicked() {
                                 show_menu = true;
-                                *open_menu = Some(item.path.clone());
+                                state.open_menu = Some(item.path.clone());
                             }
                             // `Some` while this row's menu is open; `None`
                             // once it closes, by a choice, Escape or a press
                             // outside. Only this row's closed menu clears the
                             // state, not another row's closed one.
                             let open_menu_shown = ui.dropdown_menu(&trigger).children(|ui| {
-                                request_menu(ui, item, selected, action);
+                                request_menu(ui, item, &mut state.selected, &mut state.action);
                             });
                             if menu_open && open_menu_shown.is_none() {
-                                *open_menu = None;
+                                state.open_menu = None;
                             }
                         } else {
                             // Keeps the row's layout steady until the dots appear.
@@ -1201,14 +1618,19 @@ pub(crate) fn render_row(
                     });
             });
         if row_response.hovered() {
-            hovered_dots.insert(item.path.clone());
+            state.hovered_dots.insert(item.path.clone());
         }
         let clicked = row_response.clicked();
         let secondary = row_response.secondary_clicked();
-        if secondary || (clicked && !show_menu) {
-            *selected = Some(item.path.clone());
+        if examples_chevron {
+            if !state.expanded_examples.remove(&item.path) {
+                state.expanded_examples.insert(item.path.clone());
+            }
+        } else if secondary || (clicked && !show_menu) {
+            state.selected = Some(item.path.clone());
+            state.activate = Some(item.path.clone());
         }
-        if search.is_empty() {
+        if !search_active {
             ui.drag_source(&row_response, || DraggedItem {
                 path: item.path.clone(),
                 is_folder: false,
@@ -1217,9 +1639,9 @@ pub(crate) fn render_row(
         // Declared every frame: the framework keeps only the menus that are
         // declared in the current frame.
         ui.context_menu(&row_response).children(|ui| {
-            request_menu(ui, item, selected, action);
+            request_menu(ui, item, &mut state.selected, &mut state.action);
         });
-        if search.is_empty() {
+        if !search_active {
             let mut target = ui.drop_target::<DraggedItem>(&row_response);
             let relative = target.pointer_relative().map(|(_, y)| y);
             if let Some(dragged) = target.drop() {
@@ -1230,7 +1652,7 @@ pub(crate) fn render_row(
                         } else {
                             InsertPosition::After(item.path.clone())
                         };
-                        *action = Some(SidebarAction::Move {
+                        state.action = Some(SidebarAction::Move {
                             source: dragged.path,
                             is_folder: dragged.is_folder,
                             target_dir: parent,
@@ -1238,6 +1660,11 @@ pub(crate) fn render_row(
                         });
                     }
                 }
+            }
+        }
+        if examples_open {
+            for (index, example) in examples.iter().enumerate() {
+                render_example_row(ui, &item.path, example, index, depth + 1, state);
             }
         }
     }
@@ -1274,4 +1701,114 @@ pub(crate) fn reveal_in_folder(path: &Path) -> Result<(), String> {
             &[("error", &error.to_string())],
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_item(name: &str, folder: bool, children: Vec<Item>) -> Item {
+        let path = if folder {
+            PathBuf::from(name)
+        } else {
+            PathBuf::from(format!("{name}.bru"))
+        };
+        Item {
+            name: name.to_string(),
+            path,
+            seq: None,
+            kind: if folder {
+                ItemKind::Folder
+            } else {
+                ItemKind::Request
+            },
+            defaults: Default::default(),
+            request: (!folder).then(|| Request::new(name, "GET")),
+            children,
+        }
+    }
+
+    #[test]
+    fn search_matches_request_names_and_urls_but_never_folder_names() {
+        assert_eq!(normalize_search("  LOG "), "log");
+        let mut request = test_item("health", false, Vec::new());
+        if let Some(inner) = request.request.as_mut() {
+            inner.url = "https://payments.example.com/charge".to_string();
+        }
+        assert!(item_matches(&request, "pay"));
+        assert!(item_matches(&request, "health"));
+        assert!(!item_matches(&request, "missing"));
+
+        let folder = test_item(
+            "Accounts",
+            true,
+            vec![
+                test_item("charge", false, Vec::new()),
+                test_item(
+                    "nested",
+                    true,
+                    vec![test_item("deep-login", false, Vec::new())],
+                ),
+            ],
+        );
+        assert!(item_matches(&folder, "login"));
+        assert!(!item_matches(&folder, "account"));
+    }
+
+    #[test]
+    fn the_search_count_covers_matching_requests_only() {
+        let items = vec![
+            test_item("search-me", false, Vec::new()),
+            test_item(
+                "auth",
+                true,
+                vec![
+                    test_item("login", false, Vec::new()),
+                    test_item("logout", false, Vec::new()),
+                ],
+            ),
+            test_item("health", false, Vec::new()),
+        ];
+        assert_eq!(count_matching_requests(&items, "log"), 2);
+        assert_eq!(count_matching_requests(&items, "auth"), 0);
+        assert_eq!(count_matching_requests(&items, ""), 4);
+    }
+
+    #[test]
+    fn untitled_names_follow_the_official_files_sequence() {
+        assert_eq!(next_untitled_name(&[]), "Untitled");
+        assert_eq!(
+            next_untitled_name(&[test_item("Untitled", false, Vec::new())]),
+            "Untitled1"
+        );
+        let mut first = test_item("First", false, Vec::new());
+        first.path = PathBuf::from("Untitled2.bru");
+        let mut second = test_item("Second", false, Vec::new());
+        second.path = PathBuf::from("Untitled10.yml");
+        let mut other = test_item("Other", false, Vec::new());
+        other.path = PathBuf::from("Untitled copy.bru");
+        let folder = test_item("Untitled", true, Vec::new());
+        assert_eq!(
+            next_untitled_name(&[first, second, other, folder]),
+            "Untitled11"
+        );
+    }
+
+    #[test]
+    fn search_segments_colour_every_case_insensitive_match() {
+        assert_eq!(
+            search_segments("Get User", "user"),
+            vec![("Get ", false), ("User", true)]
+        );
+        assert_eq!(
+            search_segments("user-login-user", "USER"),
+            vec![("user", true), ("-login-", false), ("user", true)]
+        );
+        assert_eq!(
+            search_segments("获取用户", "用户"),
+            vec![("获取", false), ("用户", true)]
+        );
+        assert_eq!(search_segments("health", "zzz"), vec![("health", false)]);
+        assert_eq!(search_segments("health", "  "), vec![("health", false)]);
+    }
 }

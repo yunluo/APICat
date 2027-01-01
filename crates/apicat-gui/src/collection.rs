@@ -18,10 +18,39 @@ impl ApicatApp {
 }
 
 impl ApicatApp {
+    /// Expands the collection root and the folders above `path`, as the
+    /// official sidebar reveals the active tab.
+    pub(crate) fn reveal_in_sidebar(&mut self, path: &Path) {
+        let Some(root) = self
+            .collection
+            .as_ref()
+            .map(|collection| collection.root.clone())
+        else {
+            return;
+        };
+        self.collection_collapsed = false;
+        let mut current = path.parent();
+        while let Some(dir) = current {
+            if dir == root || !dir.starts_with(&root) {
+                break;
+            }
+            self.collapsed.remove(dir);
+            current = dir.parent();
+        }
+    }
+
+    pub(crate) fn reveal_active_in_sidebar(&mut self) {
+        let Some(path) = self.active_editor().map(|editor| editor.path.clone()) else {
+            return;
+        };
+        self.reveal_in_sidebar(&path);
+    }
+
     pub(crate) fn open_request(&mut self, path: PathBuf) {
         self.selected = Some(path.clone());
         self.runner_active = false;
         self.env_editor_active = false;
+        self.reveal_in_sidebar(&path);
         if let Some(index) = self.editors.iter().position(|editor| editor.path == path) {
             self.active_tab = Some(index);
             return;
@@ -97,6 +126,9 @@ impl ApicatApp {
             .unwrap_or(0);
         self.collection = Some(collection);
         self.collapsed.clear();
+        self.expanded_examples.clear();
+        self.search_collapsed.clear();
+        self.search_collection_collapsed = false;
         self.collection_collapsed = false;
         if let Some(entry) = self.ui_state.entry(&root) {
             self.collection_collapsed = entry.collection_collapsed;
