@@ -414,8 +414,15 @@ fn proxy_route(secure: bool, host: &str) -> Result<Option<ProxyRoute>> {
 /// Parses a proxy URL from an environment variable: only `http` proxies are
 /// supported, with optional userinfo and port.
 fn parse_proxy_url(value: &str, name: &str) -> Result<ProxyRoute> {
-    let url = url::Url::parse(value.trim())
-        .or_else(|_| url::Url::parse(&format!("http://{}", value.trim())))
+    let trimmed = value.trim();
+    // A bare `host:port` looks like a scheme to `Url::parse`, so only treat
+    // the input as a URL when it carries an explicit `://`.
+    let text = if trimmed.contains("://") {
+        trimmed.to_string()
+    } else {
+        format!("http://{trimmed}")
+    };
+    let url = url::Url::parse(&text)
         .with_context(|| format!("invalid proxy address in {name}: {value}"))?;
     match url.scheme() {
         "http" => {}
