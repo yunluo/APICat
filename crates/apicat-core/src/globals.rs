@@ -125,14 +125,14 @@ impl GlobalEnvironments {
     /// by the caller. Secret names carry no values here.
     pub fn active_vars(&self) -> Vec<(String, String)> {
         self.active()
-        .map(|env| {
-            env.vars
-                .iter()
-                .filter(|row| row.enabled && !row.key.is_empty())
-                .map(|row| (row.key.clone(), row.value.clone()))
-                .collect()
-        })
-        .unwrap_or_default()
+            .map(|env| {
+                env.vars
+                    .iter()
+                    .filter(|row| row.enabled && !row.key.is_empty())
+                    .map(|row| (row.key.clone(), row.value.clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// Sets a variable on the active environment; false when none is active.
@@ -181,27 +181,18 @@ pub fn set_shared(store: GlobalEnvironments) {
 
 /// A copy of the shared store, for the desktop app to refresh its state.
 pub fn shared() -> GlobalEnvironments {
-    cell()
-        .read()
-        .map(|store| store.clone())
-        .unwrap_or_default()
+    cell().read().map(|store| store.clone()).unwrap_or_default()
 }
 
 /// The active global environment of the shared store, if one is selected.
 pub fn active_global() -> Option<Environment> {
-    cell()
-        .read()
-        .ok()
-        .and_then(|store| store.active().cloned())
+    cell().read().ok().and_then(|store| store.active().cloned())
 }
 
 /// Applies script writes (`bru.setGlobalEnvVar` / `deleteGlobalEnvVar`) to
 /// the shared store and saves the file, as the official app persists script
 /// global-environment changes. Returns false when no environment is active.
-pub fn apply_updates(
-    sets: &std::collections::HashMap<String, String>,
-    removes: &[String],
-) -> bool {
+pub fn apply_updates(sets: &std::collections::HashMap<String, String>, removes: &[String]) -> bool {
     let mut store = shared();
     let mut changed = false;
     for (key, value) in sets {
@@ -237,10 +228,10 @@ mod tests {
         store.save_to(&path).expect("save");
         let loaded = GlobalEnvironments::load_from(&path).expect("load");
         assert_eq!(loaded.active.as_deref(), Some("staging"));
-        assert_eq!(loaded.active_vars(), vec![(
-            "host".to_string(),
-            "staging.example.com".to_string()
-        )]);
+        assert_eq!(
+            loaded.active_vars(),
+            vec![("host".to_string(), "staging.example.com".to_string())]
+        );
         let _ = fs::remove_file(&path);
     }
 

@@ -13,9 +13,9 @@ use serde_yaml::{Mapping, Value};
 
 use crate::body::{file_annotation, file_row, FormContent, FormValue};
 use crate::model::{
-    AuthMode, BodyKind, ClientCertificate, ClientCertificateSettings, CollectionConfig, Environment,
-    HttpSettings, KeyValue, ProxyAuth, ProxyConfig, Request, RequestDefaults, RequestExample,
-    RequestKind, WsMessage,
+    AuthMode, BodyKind, ClientCertificate, ClientCertificateSettings, CollectionConfig,
+    Environment, HttpSettings, KeyValue, ProxyAuth, ProxyConfig, Request, RequestDefaults,
+    RequestExample, RequestKind, WsMessage,
 };
 
 // ---------------------------------------------------------------------------
@@ -192,7 +192,9 @@ pub fn parse_request(text: &str) -> Option<Request> {
     let doc = new_doc(text);
     let root = doc.as_mapping()?;
     let info = sub(root, "info");
-    let declared = info.and_then(|info| str_at(info, "type")).unwrap_or_default();
+    let declared = info
+        .and_then(|info| str_at(info, "type"))
+        .unwrap_or_default();
     // Only http and websocket items run; GraphQL items are skipped rather
     // than misread, and unknown types (grpc, script, app, ...) are skipped.
     let ws = match declared {
@@ -304,9 +306,8 @@ fn parse_examples(root: &Mapping) -> Vec<RequestExample> {
                 }
             }
             if let Some(res) = sub(example, "response") {
-                out.response.status = i64_at(res, "status")
-                    .unwrap_or(0)
-                    .clamp(0, u16::MAX as i64) as u16;
+                out.response.status =
+                    i64_at(res, "status").unwrap_or(0).clamp(0, u16::MAX as i64) as u16;
                 out.response.status_text = string_at(res, "statusText");
                 parse_headers(res, &mut out.response.headers);
                 if let Some(body) = sub(res, "body") {
@@ -564,10 +565,9 @@ fn parse_multipart(body: &Mapping) -> Vec<KeyValue> {
             // A type typed into the value as an annotation counts as well.
             let value = FormValue::new(&text, Some(content_type.as_str()));
             let (value, content_type) = match value.content {
-                FormContent::Text(text) => (
-                    text.to_string(),
-                    value.content_type.map(str::to_string),
-                ),
+                FormContent::Text(text) => {
+                    (text.to_string(), value.content_type.map(str::to_string))
+                }
                 FormContent::Files(_) => (
                     text,
                     (!content_type.is_empty()).then(|| content_type.clone()),
@@ -628,7 +628,9 @@ fn parse_variables(list: &[Value]) -> Vec<KeyValue> {
                 description_at(entry),
             );
             match entry.get("value") {
-                Some(Value::Mapping(typed)) if typed.contains_key("type") || typed.contains_key("data") => {
+                Some(Value::Mapping(typed))
+                    if typed.contains_key("type") || typed.contains_key("data") =>
+                {
                     let data_type = string_at(typed, "type");
                     row.value = string_at(typed, "data");
                     if !data_type.is_empty() && data_type != "string" && data_type != "null" {
@@ -653,7 +655,9 @@ fn parse_actions(list: &[Value]) -> Vec<KeyValue> {
             let variable = sub(action, "variable");
             let selector = sub(action, "selector");
             let mut row = key_value(
-                variable.map(|variable| string_at(variable, "name")).unwrap_or_default(),
+                variable
+                    .map(|variable| string_at(variable, "name"))
+                    .unwrap_or_default(),
                 selector
                     .map(|selector| string_at(selector, "expression"))
                     .unwrap_or_default(),
@@ -673,9 +677,9 @@ fn parse_assertions(list: &[Value]) -> Vec<KeyValue> {
         .map(|entry| {
             let operator = string_at(entry, "operator");
             let value = match entry.get("value") {
-                Some(value) if !value.is_null() => {
-                    format!("{} {}", operator, scalar(value)).trim_end().to_string()
-                }
+                Some(value) if !value.is_null() => format!("{} {}", operator, scalar(value))
+                    .trim_end()
+                    .to_string(),
                 _ => operator,
             };
             key_value(
@@ -723,7 +727,15 @@ pub fn write_request(request: &Request) -> String {
     {
         let info = ensure_sub(root, "info");
         let name = request.name.trim();
-        set_str(info, "name", if name.is_empty() { "Untitled Request" } else { name });
+        set_str(
+            info,
+            "name",
+            if name.is_empty() {
+                "Untitled Request"
+            } else {
+                name
+            },
+        );
         set_str(info, "type", if ws { "websocket" } else { "http" });
         match request.seq {
             Some(seq) => {
@@ -1303,10 +1315,8 @@ fn parse_auth_value(value: Option<&Value>, mode: &mut AuthMode, fields: &mut Vec
                             let value = string_at(key, "value");
                             if !value.is_empty() {
                                 fields.push(KeyValue::new("privateKey", value));
-                                fields.push(KeyValue::new(
-                                    "privateKeyType",
-                                    string_at(key, "type"),
-                                ));
+                                fields
+                                    .push(KeyValue::new("privateKeyType", string_at(key, "type")));
                             }
                         } else {
                             push(fields, "privateKey");
@@ -1524,7 +1534,11 @@ fn write_auth(section: &mut Mapping, mode: AuthMode, fields: &[KeyValue]) {
                 }
             };
             put_any(&mut auth, "consumerKey", &["consumer_key", "consumerKey"]);
-            put_any(&mut auth, "consumerSecret", &["consumer_secret", "consumerSecret"]);
+            put_any(
+                &mut auth,
+                "consumerSecret",
+                &["consumer_secret", "consumerSecret"],
+            );
             put_any(&mut auth, "accessToken", &["access_token", "accessToken"]);
             put_any(
                 &mut auth,
@@ -1672,10 +1686,7 @@ fn write_oauth2(auth: &mut Mapping, fields: &[KeyValue]) {
     let credentials_id = field(fields, "credentials_id");
     let token_source = field(fields, "token_source");
     let token_placement = field(fields, "token_placement");
-    if credentials_id.is_empty()
-        && token_source.is_empty()
-        && token_placement.is_empty()
-    {
+    if credentials_id.is_empty() && token_source.is_empty() && token_placement.is_empty() {
         auth.remove("tokenConfig");
     } else {
         let mut token = sub(auth, "tokenConfig").cloned().unwrap_or_default();
@@ -1692,7 +1703,11 @@ fn write_oauth2(auth: &mut Mapping, fields: &[KeyValue]) {
         token.remove("placement");
         if token_placement == "header" {
             let mut placement = Mapping::new();
-            set_str(&mut placement, "header", field(fields, "token_header_prefix"));
+            set_str(
+                &mut placement,
+                "header",
+                field(fields, "token_header_prefix"),
+            );
             token.insert("placement".into(), Value::Mapping(placement));
         } else if token_placement == "url" {
             let mut placement = Mapping::new();
@@ -1797,8 +1812,12 @@ fn parse_collection_proxy(root: &Mapping) -> Option<ProxyConfig> {
             port: i64_at(settings, "port").and_then(|port| u16::try_from(port).ok()),
             auth: ProxyAuth {
                 enabled: auth.is_some_and(|auth| bool_at(auth, "disabled") != Some(true)),
-                username: auth.map(|auth| string_at(auth, "username")).unwrap_or_default(),
-                password: auth.map(|auth| string_at(auth, "password")).unwrap_or_default(),
+                username: auth
+                    .map(|auth| string_at(auth, "username"))
+                    .unwrap_or_default(),
+                password: auth
+                    .map(|auth| string_at(auth, "password"))
+                    .unwrap_or_default(),
             },
             bypass_proxy: string_at(settings, "bypassProxy"),
         });
@@ -1816,8 +1835,12 @@ fn parse_collection_proxy(root: &Mapping) -> Option<ProxyConfig> {
         port: i64_at(proxy, "port").and_then(|port| u16::try_from(port).ok()),
         auth: ProxyAuth {
             enabled: auth.is_some_and(|auth| bool_at(auth, "enabled").unwrap_or(false)),
-            username: auth.map(|auth| string_at(auth, "username")).unwrap_or_default(),
-            password: auth.map(|auth| string_at(auth, "password")).unwrap_or_default(),
+            username: auth
+                .map(|auth| string_at(auth, "username"))
+                .unwrap_or_default(),
+            password: auth
+                .map(|auth| string_at(auth, "password"))
+                .unwrap_or_default(),
         },
         bypass_proxy: string_at(proxy, "bypassProxy"),
     })
@@ -1856,7 +1879,10 @@ fn parse_collection_certs(root: &Mapping) -> Option<ClientCertificateSettings> {
     if certs.is_empty() {
         None
     } else {
-        Some(ClientCertificateSettings { enabled: true, certs })
+        Some(ClientCertificateSettings {
+            enabled: true,
+            certs,
+        })
     }
 }
 
@@ -2468,8 +2494,13 @@ examples:
 
     #[test]
     fn round_trips_folder_tags() {
-        let defaults = parse_folder("info:\n  name: api\n  type: folder\n  tags:\n    - smoke\n    - regression\n");
-        assert_eq!(defaults.tags, vec!["smoke".to_string(), "regression".to_string()]);
+        let defaults = parse_folder(
+            "info:\n  name: api\n  type: folder\n  tags:\n    - smoke\n    - regression\n",
+        );
+        assert_eq!(
+            defaults.tags,
+            vec!["smoke".to_string(), "regression".to_string()]
+        );
         let written = write_defaults("", &defaults, false);
         assert!(written.contains("tags:"));
         assert!(written.contains("- smoke"));
@@ -2535,14 +2566,19 @@ http:
         assert_eq!(request.auth_mode, AuthMode::Bearer);
         assert_eq!(request.auth_fields[0].value, "secret");
         assert_eq!(request.body_kind, BodyKind::MultipartForm);
-        assert!(request.body_form[1].value.contains("@file(/tmp/avatar.png)"));
+        assert!(request.body_form[1]
+            .value
+            .contains("@file(/tmp/avatar.png)"));
         let written = write_request(&request);
         let again = parse_request(&written).expect("reparsed");
         assert_eq!(again.path_params.len(), 1);
         assert_eq!(again.auth_mode, AuthMode::Bearer);
         assert_eq!(again.body_form.len(), 2);
         assert!(again.body_form[1].value.contains("@file(/tmp/avatar.png)"));
-        assert_eq!(again.body_form[1].content_type.as_deref(), Some("image/png"));
+        assert_eq!(
+            again.body_form[1].content_type.as_deref(),
+            Some("image/png")
+        );
     }
 
     #[test]
@@ -2580,7 +2616,10 @@ extensions:
         assert_eq!(config.name, "apicat-yml-testbench");
         assert_eq!(config.version, "2");
         assert_eq!(
-            config.http.as_ref().and_then(|http| http.version.as_deref()),
+            config
+                .http
+                .as_ref()
+                .and_then(|http| http.version.as_deref()),
             Some("http1")
         );
         let proxy = config.proxy.as_ref().expect("proxy");
@@ -2591,7 +2630,10 @@ extensions:
 
         let written = write_collection_config(text, &config);
         assert!(written.contains("ignore:"));
-        assert!(written.contains("opencollection: 1.0.0") || written.contains("opencollection: \"1.0.0\""));
+        assert!(
+            written.contains("opencollection: 1.0.0")
+                || written.contains("opencollection: \"1.0.0\"")
+        );
         assert!(written.contains("http1"));
         let (again, _) = parse_collection(&written);
         assert_eq!(again.name, config.name);

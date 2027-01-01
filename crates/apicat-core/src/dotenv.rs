@@ -95,9 +95,8 @@ mod tests {
 
     #[test]
     fn parses_basic_pairs_and_comments() {
-        let pairs = parse_dotenv(
-            "# a comment\nPORT=3000\nexport TOKEN=abc\ngreeting: hello world\n",
-        );
+        let pairs =
+            parse_dotenv("# a comment\nPORT=3000\nexport TOKEN=abc\ngreeting: hello world\n");
         assert_eq!(
             pairs,
             vec![

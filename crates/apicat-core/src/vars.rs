@@ -31,9 +31,7 @@ fn dotenv_value(key: &str) -> Option<String> {
 /// source instead of re-reading the files per script.
 pub fn dotenv_snapshot() -> HashMap<String, String> {
     let cell = DOTENV.get_or_init(|| RwLock::new(HashMap::new()));
-    cell.read()
-        .map(|slot| slot.clone())
-        .unwrap_or_default()
+    cell.read().map(|slot| slot.clone()).unwrap_or_default()
 }
 
 #[derive(Debug, Clone, Default)]
@@ -175,10 +173,7 @@ fn brace_tokens(text: &str) -> Vec<&str> {
 /// tables, the body, the auth fields and the variable values are scanned,
 /// as in the official app's send path.
 pub fn prompt_variables_of_request(request: &crate::model::Request) -> Vec<String> {
-    let mut texts: Vec<&str> = vec![
-        request.url.as_str(),
-        request.body_text.as_str(),
-    ];
+    let mut texts: Vec<&str> = vec![request.url.as_str(), request.body_text.as_str()];
     for rows in [
         &request.query,
         &request.path_params,

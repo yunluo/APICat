@@ -119,20 +119,14 @@ impl ApicatApp {
                                 false,
                             );
                         } else {
-                            self.set_status(
-                                trf("git {kind} done", &[("kind", kind_label)]),
-                                false,
-                            );
+                            self.set_status(trf("git {kind} done", &[("kind", kind_label)]), false);
                         }
                     }
                     Err(error) => {
                         self.set_status(
                             trf(
                                 "git {kind} failed: {error}",
-                                &[
-                                    ("kind", tr(kind)),
-                                    ("error", &error.to_string()),
-                                ],
+                                &[("kind", tr(kind)), ("error", &error.to_string())],
                             ),
                             true,
                         );
@@ -523,4 +517,3 @@ impl ApicatApp {
         }
     }
 }
-

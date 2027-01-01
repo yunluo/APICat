@@ -119,10 +119,9 @@ impl Action {
             | Action::CloseAllTabs
             | Action::SwitchToPreviousTab
             | Action::SwitchToNextTab => "Tabs",
-            Action::CopyItem
-            | Action::PasteItem
-            | Action::CloneItem
-            | Action::RenameItem => "Sidebar",
+            Action::CopyItem | Action::PasteItem | Action::CloneItem | Action::RenameItem => {
+                "Sidebar"
+            }
             Action::SendRequest | Action::ChangeLayout | Action::Prettify => "Requests",
             Action::NewRequest
             | Action::ImportCollection
@@ -211,9 +210,9 @@ impl KeyBindings {
         if binding.is_empty() {
             return None;
         }
-        Action::ALL.into_iter().find(|other| {
-            *other != action && self.binding(*other).eq_ignore_ascii_case(binding)
-        })
+        Action::ALL
+            .into_iter()
+            .find(|other| *other != action && self.binding(*other).eq_ignore_ascii_case(binding))
     }
 }
 
@@ -250,7 +249,10 @@ mod tests {
     #[test]
     fn a_binding_used_by_another_action_is_a_conflict() {
         let mut bindings = KeyBindings::default();
-        assert_eq!(bindings.conflict(Action::Save, "mod-n"), Some(Action::NewRequest));
+        assert_eq!(
+            bindings.conflict(Action::Save, "mod-n"),
+            Some(Action::NewRequest)
+        );
         // The action's own binding is not a conflict with itself.
         assert_eq!(bindings.conflict(Action::Save, "mod-s"), None);
         // And a customized action conflicts with its new binding too.

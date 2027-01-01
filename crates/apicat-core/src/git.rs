@@ -29,7 +29,6 @@ fn git_command() -> Command {
     command
 }
 
-
 /// One changed file from `git status --porcelain`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitEntry {
@@ -276,10 +275,7 @@ fn temp_repo() -> PathBuf {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let serial = NEXT.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!(
-        "apicat-git-{}-{serial}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("apicat-git-{}-{serial}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("dir");
     run(&dir, &["init"]).expect("init");

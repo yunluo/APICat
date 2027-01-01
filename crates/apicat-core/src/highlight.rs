@@ -76,22 +76,13 @@ pub fn highlight(kind: HighlightKind, text: &str) -> Vec<HighlightSpan> {
         HighlightKind::Plain => plain(text),
         HighlightKind::Json => highlight_json(text),
         HighlightKind::Markup => highlight_markup(text),
-        HighlightKind::JavaScript => highlight_js_lines(text)
-            .into_iter()
-            .flatten()
-            .collect(),
+        HighlightKind::JavaScript => highlight_js_lines(text).into_iter().flatten().collect(),
         HighlightKind::Markdown => highlight_markdown_lines(text)
             .into_iter()
             .flatten()
             .collect(),
-        HighlightKind::Shell => highlight_shell_lines(text)
-            .into_iter()
-            .flatten()
-            .collect(),
-        HighlightKind::Python => highlight_python_lines(text)
-            .into_iter()
-            .flatten()
-            .collect(),
+        HighlightKind::Shell => highlight_shell_lines(text).into_iter().flatten().collect(),
+        HighlightKind::Python => highlight_python_lines(text).into_iter().flatten().collect(),
     }
 }
 
@@ -202,10 +193,49 @@ fn flush(spans: &mut Vec<HighlightSpan>, plain_run: String) -> String {
 
 /// The reserved words of JavaScript, colored like CodeMirror does.
 const JS_KEYWORDS: &[&str] = &[
-    "async", "await", "break", "case", "catch", "class", "const", "continue", "debugger", "default",
-    "delete", "do", "else", "export", "extends", "false", "finally", "for", "function", "get", "if",
-    "import", "in", "instanceof", "let", "new", "null", "of", "return", "set", "static", "super",
-    "switch", "this", "throw", "true", "try", "typeof", "undefined", "var", "void", "while", "with",
+    "async",
+    "await",
+    "break",
+    "case",
+    "catch",
+    "class",
+    "const",
+    "continue",
+    "debugger",
+    "default",
+    "delete",
+    "do",
+    "else",
+    "export",
+    "extends",
+    "false",
+    "finally",
+    "for",
+    "function",
+    "get",
+    "if",
+    "import",
+    "in",
+    "instanceof",
+    "let",
+    "new",
+    "null",
+    "of",
+    "return",
+    "set",
+    "static",
+    "super",
+    "switch",
+    "this",
+    "throw",
+    "true",
+    "try",
+    "typeof",
+    "undefined",
+    "var",
+    "void",
+    "while",
+    "with",
     "yield",
 ];
 
@@ -293,7 +323,9 @@ fn highlight_js_line(line: &str, in_block_comment: &mut bool) -> Vec<HighlightSp
         if c.is_ascii_digit() {
             let start = index;
             while index < chars.len()
-                && (chars[index].is_ascii_alphanumeric() || chars[index] == '.' || chars[index] == '_')
+                && (chars[index].is_ascii_alphanumeric()
+                    || chars[index] == '.'
+                    || chars[index] == '_')
             {
                 index += 1;
             }
@@ -393,7 +425,10 @@ fn highlight_markdown_line(line: &str, in_fence: &mut bool) -> Vec<HighlightSpan
     {
         Some(2)
     } else {
-        let digits = rest_trimmed.chars().take_while(|c| c.is_ascii_digit()).count();
+        let digits = rest_trimmed
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .count();
         if digits > 0 && rest_trimmed[digits..].starts_with(". ") {
             Some(digits + 2)
         } else {
@@ -794,7 +829,11 @@ mod tests {
         assert!(kinds.contains(&HighlightToken::Heading));
         assert!(kinds.contains(&HighlightToken::Code));
         assert!(kinds.contains(&HighlightToken::Link));
-        let text: String = lines.iter().flatten().map(|span| span.text.as_str()).collect();
+        let text: String = lines
+            .iter()
+            .flatten()
+            .map(|span| span.text.as_str())
+            .collect();
         assert!(text.contains("# Title"));
         assert!(text.contains("[text](http://x)"));
     }

@@ -26,8 +26,7 @@ use crate::model::{AuthMode, BodyKind, KeyValue, Request};
 pub fn import_insomnia(source: &Path, output_dir: &Path) -> Result<PathBuf> {
     let text =
         fs::read_to_string(source).with_context(|| format!("reading {}", source.display()))?;
-    let root = parse_document(&text)
-        .with_context(|| format!("parsing {}", source.display()))?;
+    let root = parse_document(&text).with_context(|| format!("parsing {}", source.display()))?;
     if is_v5(&root) {
         import_v5(&root, source, output_dir)
     } else {
@@ -105,7 +104,10 @@ fn import_v4(root: &Value, source: &Path, output_dir: &Path) -> Result<PathBuf> 
     let target = unique_dir(output_dir, &crate::collection::sanitize_file_name(&name));
     create_imported_collection(&target, &name)?;
 
-    let workspace_id = workspace.get("_id").and_then(Value::as_str).unwrap_or_default();
+    let workspace_id = workspace
+        .get("_id")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     let mut visited = HashSet::new();
     let result = (|| -> Result<()> {
         import_v4_children(resources, workspace_id, &target, &mut visited)?;
@@ -132,7 +134,10 @@ fn import_v4_children(
     for folder in resources.iter().filter(|resource| {
         type_of(resource) == "request_group" && parent_of(resource) == Some(parent)
     }) {
-        let folder_id = folder.get("_id").and_then(Value::as_str).unwrap_or_default();
+        let folder_id = folder
+            .get("_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         // Malformed exports can repeat an id or point a folder at itself.
         if !visited.insert(folder_id.to_string()) {
             continue;
@@ -305,10 +310,8 @@ fn resource_request(resource: &Value) -> Request {
                 if key.trim().is_empty() {
                     return None;
                 }
-                let mut row = KeyValue::new(
-                    key,
-                    normalize_variables(&text_value(header.get("value"))),
-                );
+                let mut row =
+                    KeyValue::new(key, normalize_variables(&text_value(header.get("value"))));
                 row.enabled = !disabled(header);
                 row.description = header
                     .get("description")
@@ -490,7 +493,9 @@ fn body_rows(body: &Value) -> Vec<KeyValue> {
 }
 
 fn disabled(row: &Value) -> bool {
-    row.get("disabled").and_then(Value::as_bool).unwrap_or(false)
+    row.get("disabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
 }
 
 fn text_value(value: Option<&Value>) -> String {
@@ -650,8 +655,7 @@ mod tests {
         let collection = crate::collection::load_collection(&root).expect("load");
         assert_eq!(collection.name(), "Insomnia Demo");
         let folder = root.join("Todos");
-        let request =
-            read_request(&folder.join("Create todo.yml")).expect("request");
+        let request = read_request(&folder.join("Create todo.yml")).expect("request");
         assert_eq!(request.method, "POST");
         assert_eq!(request.url, "{{host}}/todos");
         assert_eq!(request.query[0].key, "verbose");

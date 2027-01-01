@@ -74,14 +74,11 @@ mod tests {
 
     #[test]
     fn serializes_enabled_and_disabled_rows() {
-        let rows = vec![
-            KeyValue::new("name", "Bot"),
-            {
-                let mut row = KeyValue::new("page", "2");
-                row.enabled = false;
-                row
-            },
-        ];
+        let rows = vec![KeyValue::new("name", "Bot"), {
+            let mut row = KeyValue::new("page", "2");
+            row.enabled = false;
+            row
+        }];
         assert_eq!(serialize(&rows), "name:Bot\n//page:2");
     }
 

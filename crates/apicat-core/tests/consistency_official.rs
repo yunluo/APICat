@@ -11,7 +11,7 @@ use apicat_core::bru::{parse_request, write_request};
 fn official_dir() -> Option<PathBuf> {
     let dir = std::env::var("OFFICIAL_BRUNO_HOME")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("D:\\DOWNLOAD\\Compressed\\bruno-main\\bruno-main"));
+        .unwrap_or_else(|_| PathBuf::from("D:\\Python_Work\\ref\\bruno"));
     let dir = dir
         .join("packages")
         .join("bruno-lang")

@@ -35,4 +35,3 @@ pub(crate) fn cpui_appearance(mode: AppearanceMode) -> Appearance {
         AppearanceMode::Dark => Appearance::Dark,
     }
 }
-

@@ -13,7 +13,6 @@ impl ApicatApp {
         self.history.last_environment = self.environment.clone();
         let _ = self.history.save();
     }
-
 }
 
 impl ApicatApp {
@@ -76,10 +75,7 @@ impl ApicatApp {
             Ok(()) => {
                 let name = env.name.clone();
                 self.reload_collection();
-                self.set_status(
-                    trf("Saved environment {name}", &[("name", &name)]),
-                    false,
-                );
+                self.set_status(trf("Saved environment {name}", &[("name", &name)]), false);
                 true
             }
             Err(error) => {
@@ -94,7 +90,6 @@ impl ApicatApp {
             }
         }
     }
-
 }
 
 /// Splits an environment's rows into ordinary variables and the rows whose
@@ -116,10 +111,7 @@ pub(crate) fn split_secret_vars(
         }
     }
     for secret in secrets {
-        if !secret_rows
-            .iter()
-            .any(|row| row.key == secret.name)
-        {
+        if !secret_rows.iter().any(|row| row.key == secret.name) {
             secret_rows.push(KeyValue {
                 key: secret.name.clone(),
                 value: String::new(),
@@ -167,7 +159,11 @@ pub(crate) fn secret_table(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>, shown: &mu
             ui.row().w_fill().px(6).children(|ui| {
                 ui.text(tr("Value")).text_sm().font_bold();
             });
-            let icon = if *shown { IconName::EyeOff } else { IconName::Eye };
+            let icon = if *shown {
+                IconName::EyeOff
+            } else {
+                IconName::Eye
+            };
             if ui
                 .button("")
                 .icon(icon)
@@ -184,31 +180,39 @@ pub(crate) fn secret_table(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>, shown: &mu
     let mut remove = None;
     for (index, row) in rows.iter_mut().enumerate() {
         let blank_row = index + 1 == last_index;
-        ui.row().w_fill().h(36).gap(6).items_center().children(|ui| {
-            ui.row().w(28).justify_center().children(|ui| {
-                ui.checkbox(&mut row.enabled, "");
+        ui.row()
+            .w_fill()
+            .h(36)
+            .gap(6)
+            .items_center()
+            .children(|ui| {
+                ui.row().w(28).justify_center().children(|ui| {
+                    ui.checkbox(&mut row.enabled, "");
+                });
+                ui.text_input(&mut row.key).placeholder(tr("Name")).w(104);
+                let mut input = ui
+                    .text_input(&mut row.value)
+                    .placeholder(tr("Value"))
+                    .w_fill();
+                if !*shown {
+                    input = input.password();
+                }
+                drop(input);
+                if blank_row {
+                    ui.row().w(36).children(|_| {});
+                } else if ui
+                    .button("")
+                    .icon(IconName::Trash)
+                    .icon_only()
+                    .ghost()
+                    .small()
+                    .w(36)
+                    .tooltip(tr("Delete"))
+                    .clicked()
+                {
+                    remove = Some(index);
+                }
             });
-            ui.text_input(&mut row.key).placeholder(tr("Name")).w(104);
-            let mut input = ui.text_input(&mut row.value).placeholder(tr("Value")).w_fill();
-            if !*shown {
-                input = input.password();
-            }
-            drop(input);
-            if blank_row {
-                ui.row().w(36).children(|_| {});
-            } else if ui
-                .button("")
-                .icon(IconName::Trash)
-                .icon_only()
-                .ghost()
-                .small()
-                .w(36)
-                .tooltip(tr("Delete"))
-                .clicked()
-            {
-                remove = Some(index);
-            }
-        });
     }
     if let Some(index) = remove {
         rows.remove(index);
@@ -580,10 +584,7 @@ impl ApicatApp {
                     }
                 }
                 self.load_env_edit_vars();
-                self.set_status(
-                    trf("Environment {name} created", &[("name", &name)]),
-                    false,
-                );
+                self.set_status(trf("Environment {name} created", &[("name", &name)]), false);
                 true
             }
             Err(error) => {
@@ -665,6 +666,4 @@ impl ApicatApp {
             }
         }
     }
-
 }
-

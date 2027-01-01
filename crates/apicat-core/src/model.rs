@@ -119,7 +119,6 @@ impl WsMessage {
     }
 }
 
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum BodyKind {
@@ -368,10 +367,7 @@ mod tests {
         assert_eq!(fields[0].key, "token");
 
         // Empty values are placeholders from the editor, never data.
-        let mut blank = vec![
-            KeyValue::new("token", ""),
-            KeyValue::new("username", "u"),
-        ];
+        let mut blank = vec![KeyValue::new("token", ""), KeyValue::new("username", "u")];
         AuthMode::Bearer.prune_fields(&mut blank);
         assert!(blank.is_empty());
 
@@ -384,7 +380,12 @@ mod tests {
     #[test]
     fn oauth1_uses_the_official_dot_bru_spellings() {
         let keys = AuthMode::Oauth1.bru_field_keys();
-        for key in ["consumer_key", "token_secret", "signature_method", "add_params_to"] {
+        for key in [
+            "consumer_key",
+            "token_secret",
+            "signature_method",
+            "add_params_to",
+        ] {
             assert!(keys.contains(&key), "missing {key}");
         }
         // The other schemes keep the official camelCase or lowercase keys.

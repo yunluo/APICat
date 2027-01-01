@@ -65,8 +65,7 @@ fn version_rc() -> PathBuf {
          END\r\n\
          END\r\n"
     );
-    let path = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR is set"))
-        .join("version.rc");
+    let path = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR is set")).join("version.rc");
     std::fs::write(&path, rc).expect("version resource writes");
     println!("cargo:rerun-if-env-changed=CARGO_PKG_VERSION");
     path

@@ -96,9 +96,7 @@ fn flag_action(
     match token {
         "-A" | "--user-agent" => Some(Some("user-agent")),
         "-H" | "--header" => Some(Some("header")),
-        "-d" | "--data" | "--data-ascii" | "--data-urlencode" | "--data-raw" => {
-            Some(Some("data"))
-        }
+        "-d" | "--data" | "--data-ascii" | "--data-urlencode" | "--data-raw" => Some(Some("data")),
         "--data-binary" => {
             parts.data_binary = true;
             Some(Some("data"))
@@ -321,9 +319,7 @@ fn dispatch_body(
             .split('&')
             .filter(|part| !part.is_empty())
             .map(|part| match part.split_once('=') {
-                Some((name, value)) => {
-                    KeyValue::new(percent_decode(name), percent_decode(value))
-                }
+                Some((name, value)) => KeyValue::new(percent_decode(name), percent_decode(value)),
                 None => KeyValue::new(percent_decode(part), ""),
             })
             .collect();
@@ -346,10 +342,11 @@ fn set_header(headers: &mut Vec<KeyValue>, name: &str, value: &str) {
     if name.is_empty() {
         return;
     }
-    let found = headers
-        .iter()
-        .position(|row| row.key == name)
-        .or_else(|| headers.iter().position(|row| row.key.eq_ignore_ascii_case(name)));
+    let found = headers.iter().position(|row| row.key == name).or_else(|| {
+        headers
+            .iter()
+            .position(|row| row.key.eq_ignore_ascii_case(name))
+    });
     match found {
         Some(index) => headers[index].value = value.to_string(),
         None => headers.push(KeyValue::new(name, value)),
@@ -556,8 +553,8 @@ mod tests {
 
     #[test]
     fn joins_repeated_data_flags_and_reads_form_rows() {
-        let parsed = parse_curl("curl -d 'name=cat' -d 'age=3' https://example.com/form")
-            .expect("parse");
+        let parsed =
+            parse_curl("curl -d 'name=cat' -d 'age=3' https://example.com/form").expect("parse");
         assert_eq!(parsed.method, "POST");
         assert_eq!(parsed.body_kind, BodyKind::FormUrlEncoded);
         assert_eq!(
@@ -588,10 +585,7 @@ mod tests {
                 .expect("parse");
         assert_eq!(parsed.method, "POST");
         assert_eq!(parsed.body_kind, BodyKind::MultipartForm);
-        assert_eq!(
-            parsed.header_value("Content-Type"),
-            "multipart/form-data"
-        );
+        assert_eq!(parsed.header_value("Content-Type"), "multipart/form-data");
         assert_eq!(parsed.body_form[0].key, "name");
         assert_eq!(parsed.body_form[0].value, "cat");
         assert_eq!(parsed.body_form[1].value, "@file(/tmp/a.pdf)");
@@ -614,17 +608,13 @@ mod tests {
 
     #[test]
     fn xml_payloads_cookies_and_the_head_flag() {
-        let parsed = parse_curl(
-            "curl -I -b 'a=1; b=2' https://example.com/x",
-        )
-        .expect("parse");
+        let parsed = parse_curl("curl -I -b 'a=1; b=2' https://example.com/x").expect("parse");
         assert_eq!(parsed.method, "HEAD");
         assert_eq!(parsed.header_value("Cookie"), "a=1; b=2");
 
-        let xml = parse_curl(
-            "curl -H 'Content-Type: application/xml' -d '<a/>' https://example.com/x",
-        )
-        .expect("parse");
+        let xml =
+            parse_curl("curl -H 'Content-Type: application/xml' -d '<a/>' https://example.com/x")
+                .expect("parse");
         assert_eq!(xml.method, "POST");
         assert_eq!(xml.body_kind, BodyKind::Xml);
         assert_eq!(xml.body_text, "<a/>");
@@ -643,10 +633,9 @@ mod tests {
         let flat = parse_curl("curl -XPOST https://example.com -d 'a=1'").expect("parse");
         assert_eq!(flat.method, "POST");
 
-        let multiline = parse_curl(
-            "curl https://example.com \\\n  -H 'X-Tag: me\\'ow' \\\n  -d 'a=1'",
-        )
-        .expect("parse");
+        let multiline =
+            parse_curl("curl https://example.com \\\n  -H 'X-Tag: me\\'ow' \\\n  -d 'a=1'")
+                .expect("parse");
         assert_eq!(multiline.header_value("X-Tag"), "me'ow");
 
         let dollar = parse_curl("curl $'https://example.com/na\\u00efve'").expect("parse");
@@ -662,10 +651,8 @@ mod tests {
 
     #[test]
     fn a_windows_line_continuation_joins_the_tokens() {
-        let parsed = parse_curl(
-            "curl https://example.com \\\r\n  -X POST \\\r\n  -d 'a=1&b=%202'",
-        )
-        .expect("parse");
+        let parsed = parse_curl("curl https://example.com \\\r\n  -X POST \\\r\n  -d 'a=1&b=%202'")
+            .expect("parse");
         assert_eq!(parsed.method, "POST");
         assert_eq!(parsed.body_kind, BodyKind::FormUrlEncoded);
         assert_eq!(parsed.body_form[0].key, "a");
@@ -698,10 +685,9 @@ mod tests {
         assert_eq!(ndjson.body_kind, BodyKind::Text);
         assert_eq!(ndjson.body_text, "{\"a\":1}\n{\"a\":2}");
 
-        let plain = parse_curl(
-            "curl -H 'Content-Type: text/plain' -d 'just text' https://example.com",
-        )
-        .expect("parse");
+        let plain =
+            parse_curl("curl -H 'Content-Type: text/plain' -d 'just text' https://example.com")
+                .expect("parse");
         assert_eq!(plain.body_kind, BodyKind::Text);
         assert_eq!(plain.body_text, "just text");
 

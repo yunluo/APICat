@@ -195,7 +195,8 @@ fn import_request(name: &str, request: &Value) -> Result<Request> {
                 if key.trim().is_empty() {
                     return None;
                 }
-                let mut entry = KeyValue::new(key, row.get("value").and_then(Value::as_str).unwrap_or(""));
+                let mut entry =
+                    KeyValue::new(key, row.get("value").and_then(Value::as_str).unwrap_or(""));
                 entry.enabled = !row
                     .get("disabled")
                     .and_then(Value::as_bool)
@@ -327,8 +328,8 @@ fn params_list(value: Option<&Value>) -> Vec<KeyValue> {
                 .get("contentType")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            let is_file = row.get("type").and_then(Value::as_str) == Some("file")
-                || row.get("src").is_some();
+            let is_file =
+                row.get("type").and_then(Value::as_str) == Some("file") || row.get("src").is_some();
             let raw = row
                 .get("value")
                 .and_then(Value::as_str)
@@ -433,9 +434,7 @@ fn import_examples(item: &Value) -> Vec<RequestExample> {
         .collect()
 }
 
-fn example_request_body(
-    body: Option<&Value>,
-) -> (Option<String>, Option<String>, Vec<KeyValue>) {
+fn example_request_body(body: Option<&Value>) -> (Option<String>, Option<String>, Vec<KeyValue>) {
     let Some(body) = body else {
         return (None, None, Vec::new());
     };
@@ -461,10 +460,7 @@ fn example_request_body(
             (Some("file".to_string()), None, vec![row])
         }
         _ => {
-            let raw = body
-                .get("raw")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
+            let raw = body.get("raw").and_then(Value::as_str).unwrap_or_default();
             let language = body
                 .get("options")
                 .and_then(|options| options.get("raw"))
@@ -624,7 +620,10 @@ pub fn import_postman_environment(source: &Path, collection_root: &Path) -> Resu
         if key.is_empty() {
             continue;
         }
-        let enabled = value.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+        let enabled = value
+            .get("enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
         let mut row = KeyValue::new(
             key.clone(),
             value.get("value").and_then(Value::as_str).unwrap_or(""),
@@ -921,7 +920,10 @@ fn postman_example_body(request: &ExampleRequest) -> Option<Value> {
         body.insert(form_mode.to_string(), Value::Array(rows));
         return Some(Value::Object(body));
     }
-    let text = request.body_text.as_deref().filter(|text| !text.is_empty())?;
+    let text = request
+        .body_text
+        .as_deref()
+        .filter(|text| !text.is_empty())?;
     let language = match mode {
         "json" => "json",
         "xml" => "xml",
@@ -946,23 +948,18 @@ fn postman_example(example: &RequestExample) -> Value {
     );
     original.insert(
         "header".to_string(),
-        Value::Array(
-            example
-                .request
-                .headers
-                .iter()
-                .map(postman_header)
-                .collect(),
-        ),
+        Value::Array(example.request.headers.iter().map(postman_header).collect()),
     );
-    original.insert(
-        "url".to_string(),
-        json!({ "raw": example.request.url }),
-    );
+    original.insert("url".to_string(), json!({ "raw": example.request.url }));
     if let Some(body) = postman_example_body(&example.request) {
         original.insert("body".to_string(), body);
     }
-    let headers: Vec<Value> = example.response.headers.iter().map(postman_header).collect();
+    let headers: Vec<Value> = example
+        .response
+        .headers
+        .iter()
+        .map(postman_header)
+        .collect();
     let preview = match example.response.body_type.as_str() {
         "json" => "json",
         "xml" => "xml",
@@ -1072,7 +1069,10 @@ mod tests {
             .vars
             .iter()
             .any(|row| row.key == "disabled_var" && !row.enabled));
-        assert!(environment.secrets.iter().any(|secret| secret.name == "token"));
+        assert!(environment
+            .secrets
+            .iter()
+            .any(|secret| secret.name == "token"));
         assert!(environment
             .vars
             .iter()
@@ -1093,7 +1093,9 @@ mod tests {
         request.method = "POST".to_string();
         request.url = "{{host}}/todos".to_string();
         request.query.push(KeyValue::new("verbose", "1"));
-        request.headers.push(KeyValue::new("Accept", "application/json"));
+        request
+            .headers
+            .push(KeyValue::new("Accept", "application/json"));
         request.body_kind = BodyKind::Json;
         request.body_text = "{\"title\":\"buy milk\"}".to_string();
         request.auth_mode = AuthMode::Bearer;
@@ -1158,7 +1160,10 @@ mod tests {
             .find(|item| item["name"] == "Upload")
             .expect("upload item");
         assert_eq!(upload_json["request"]["auth"]["type"], "apikey");
-        assert_eq!(upload_json["request"]["auth"]["apikey"][2]["value"], "query");
+        assert_eq!(
+            upload_json["request"]["auth"]["apikey"][2]["value"],
+            "query"
+        );
         assert_eq!(upload_json["request"]["body"]["mode"], "formdata");
         let avatar_json = &upload_json["request"]["body"]["formdata"][1];
         assert_eq!(avatar_json["type"], "file");
@@ -1170,7 +1175,8 @@ mod tests {
         // saved examples.
         let json_path = source.join("export.json");
         fs::write(&json_path, &exported).expect("write export");
-        let reimport_out = env::temp_dir().join(format!("apicat-postman-reimport-{}", std::process::id()));
+        let reimport_out =
+            env::temp_dir().join(format!("apicat-postman-reimport-{}", std::process::id()));
         fs::remove_dir_all(&reimport_out).ok();
         fs::create_dir_all(&reimport_out).expect("dir");
         let reimported_root = import_postman(&json_path, &reimport_out).expect("reimport");
@@ -1191,7 +1197,10 @@ mod tests {
         assert_eq!(upload.body_form[0].value, "hi");
         assert_eq!(upload.body_form[1].kind.as_deref(), Some("file"));
         assert!(upload.body_form[1].value.contains("@file(/tmp/a.png)"));
-        assert!(upload.headers.iter().any(|row| row.key == "X-Debug" && !row.enabled));
+        assert!(upload
+            .headers
+            .iter()
+            .any(|row| row.key == "X-Debug" && !row.enabled));
         let get = find("Get todo");
         assert_eq!(get.examples.len(), 1);
         assert_eq!(get.examples[0].response.status, 201);

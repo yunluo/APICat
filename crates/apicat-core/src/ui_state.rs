@@ -101,7 +101,11 @@ impl UiState {
 impl CollectionUiState {
     /// Whether this stored state equals the given live state, i.e. persisting
     /// would write nothing new. Folder order is ignored.
-    pub fn matches(&self, collection_collapsed: bool, folders: &std::collections::BTreeSet<&str>) -> bool {
+    pub fn matches(
+        &self,
+        collection_collapsed: bool,
+        folders: &std::collections::BTreeSet<&str>,
+    ) -> bool {
         self.collection_collapsed == collection_collapsed
             && self.collapsed_folders.len() == folders.len()
             && self
@@ -114,7 +118,10 @@ impl CollectionUiState {
 /// Encodes a folder path relative to the collection root, with `/` separators.
 pub fn rel_path(root: &Path, folder: &Path) -> Option<String> {
     let rel = folder.strip_prefix(root).ok()?;
-    Some(rel.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"))
+    Some(
+        rel.to_string_lossy()
+            .replace(std::path::MAIN_SEPARATOR, "/"),
+    )
 }
 
 /// Resolves a stored relative path against the collection root.

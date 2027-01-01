@@ -154,7 +154,8 @@ pub(crate) fn request_tabs(request: &Request) -> Vec<(usize, String)> {
     let vars = count(&request.vars_pre) + count(&request.vars_post);
     let asserts = count(&request.asserts);
     let has_body = request.body_kind != BodyKind::None;
-    let has_script = !request.script_pre.trim().is_empty() || !request.script_post.trim().is_empty();
+    let has_script =
+        !request.script_pre.trim().is_empty() || !request.script_post.trim().is_empty();
     let has_tests = !request.tests.trim().is_empty();
 
     // Docs sits right after Auth (user preference); the tab index is the
@@ -397,7 +398,6 @@ impl ApicatApp {
             }
         }
     }
-
 }
 
 impl ApicatApp {
@@ -480,11 +480,7 @@ impl ApicatApp {
                         // frame, or the framework drops it after one frame.
                         ui.context_menu(&response).children(|ui| {
                             if ui
-                                .menu_item(tr(if pinned {
-                                    "Unpin tab"
-                                } else {
-                                    "Pin tab"
-                                }))
+                                .menu_item(tr(if pinned { "Unpin tab" } else { "Pin tab" }))
                                 .clicked()
                             {
                                 actions.push(TabAction::Pin(index, !pinned));
@@ -598,7 +594,6 @@ impl ApicatApp {
         let actions = actions;
         self.apply_tab_actions(ui, actions);
     }
-
 }
 
 /// The width of a request tab: its method badge, name, dirty dot and close
@@ -629,4 +624,3 @@ mod tests {
         }
     }
 }
-

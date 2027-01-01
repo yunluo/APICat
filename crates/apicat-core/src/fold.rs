@@ -161,12 +161,14 @@ fn members(inner: &str) -> usize {
 /// The elements HTML and XML readers take as empty even without a slash, so
 /// a document that leaves them open does not swallow its following siblings.
 const VOID_ELEMENTS: [&str; 14] = [
-    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param",
-    "source", "track", "wbr",
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
+    "track", "wbr",
 ];
 
 fn is_void_element(name: &str) -> bool {
-    VOID_ELEMENTS.iter().any(|void| name.eq_ignore_ascii_case(void))
+    VOID_ELEMENTS
+        .iter()
+        .any(|void| name.eq_ignore_ascii_case(void))
 }
 
 /// The folds of a markup text: an element whose open tag starts one line and
@@ -351,8 +353,7 @@ fn yaml_folds(text: &str) -> Vec<Fold> {
         offset += raw.len() + 1;
         let content = raw.trim_end();
         let trimmed = content.trim_start();
-        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed == "---" || trimmed == "..."
-        {
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed == "---" || trimmed == "..." {
             continue;
         }
         let indent = content.len() - trimmed.len();
@@ -497,10 +498,7 @@ mod tests {
         assert_eq!(placeholder(text, headers, FoldKind::Markup), "\u{2194}");
         let source = "{\n  \"a\": {\n  }\n}";
         let empty = folds(source);
-        assert_eq!(
-            placeholder(source, &empty[1], FoldKind::Json),
-            "\u{2194}"
-        );
+        assert_eq!(placeholder(source, &empty[1], FoldKind::Json), "\u{2194}");
     }
 
     #[test]
@@ -512,7 +510,10 @@ mod tests {
         assert_eq!((folds[1].start, folds[1].end), (2, 4));
         // The folded line keeps its open tag and the close tag stays after
         // the placeholder.
-        assert_eq!(&text[folds[0].open_at..folds[0].close_at], "\n  <item>\n    <name>x</name>\n  </item>\n");
+        assert_eq!(
+            &text[folds[0].open_at..folds[0].close_at],
+            "\n  <item>\n    <name>x</name>\n  </item>\n"
+        );
         assert_eq!(placeholder(text, &folds[0], FoldKind::Markup), "\u{2194}");
     }
 
@@ -552,7 +553,10 @@ mod tests {
         assert_eq!((folds[1].start, folds[1].end), (3, 5));
         assert_eq!((folds[2].start, folds[2].end), (6, 7));
         // The folded line keeps its key and gains the placeholder.
-        assert_eq!(&text[folds[0].open_at..folds[0].close_at], "\n  host: localhost\n  ports:\n    - 80\n    - 443");
+        assert_eq!(
+            &text[folds[0].open_at..folds[0].close_at],
+            "\n  host: localhost\n  ports:\n    - 80\n    - 443"
+        );
     }
 
     #[test]

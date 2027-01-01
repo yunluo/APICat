@@ -195,8 +195,7 @@ impl Settings {
             fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
         // Old versions wrote JSON; keep reading it for the migration path.
         let mut settings: Self = if is_json_path(path) {
-            serde_json::from_str(&text)
-                .with_context(|| format!("parsing {}", path.display()))?
+            serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))?
         } else {
             toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?
         };

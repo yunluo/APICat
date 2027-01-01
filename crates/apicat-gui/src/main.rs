@@ -8,28 +8,27 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::Arc;
 
 use crate::request::{request_panel, url_bar};
-use crate::response::{ResponseFormat, response_panel};
+use crate::response::{response_panel, ResponseFormat};
 use crate::theme::{build_theme, cpui_appearance};
 use apicat_core::collection::{
-    InsertPosition, all_requests, collection_file, create_collection,
-    create_collection_with_format, create_environment, create_folder_with,
-    create_request_from_curl, create_request_with, create_websocket_request_with,
-    delete_environment, delete_folder, delete_request, duplicate_item, folder_file,
-    load_collection, move_item, paste_item, read_request, rename_collection, rename_environment,
-    rename_folder, rename_request, sanitize_file_name, save_collection_config, save_defaults,
-    save_environment, save_request,
+    all_requests, collection_file, create_collection, create_collection_with_format,
+    create_environment, create_folder_with, create_request_from_curl, create_request_with,
+    create_websocket_request_with, delete_environment, delete_folder, delete_request,
+    duplicate_item, folder_file, load_collection, move_item, paste_item, read_request,
+    rename_collection, rename_environment, rename_folder, rename_request, sanitize_file_name,
+    save_collection_config, save_defaults, save_environment, save_request, InsertPosition,
 };
 use apicat_core::cookies;
 use apicat_core::curl::parse_curl;
 use apicat_core::docs::{
-    ExportContext, collection_markdown_with, exportable_requests, folder_export_collection,
+    collection_markdown_with, exportable_requests, folder_export_collection,
     request_export_collection, request_markdown, request_markdown_with, swagger_html,
-    with_environment,
+    with_environment, ExportContext,
 };
 use apicat_core::git;
 use apicat_core::highlight;
@@ -42,7 +41,7 @@ use apicat_core::model::{
 };
 use apicat_core::openapi::{export_openapi, import_openapi};
 use apicat_core::postman::{export_postman, import_postman, import_postman_environment};
-use apicat_core::runner::{RequestRun, RunOptions, RunSummary, run_path, run_single};
+use apicat_core::runner::{run_path, run_single, RequestRun, RunOptions, RunSummary};
 use apicat_core::search::search;
 use apicat_core::settings::{AppearanceMode, Settings, UiLanguage, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP};
 use apicat_core::sse::SseEvent;
@@ -66,8 +65,8 @@ mod theme;
 mod vars_sidebar;
 mod ws;
 use apicat_core::theme::{
-    ResolvedColors, ThemeSet, create_theme_file, entries as theme_entries, import_vscode,
-    themes_dir,
+    create_theme_file, entries as theme_entries, import_vscode, themes_dir, ResolvedColors,
+    ThemeSet,
 };
 use cpui::{
     Align, App, AppControl, Appearance, Color, FileDialog, FileDialogOutcome, IconName, Key,

@@ -202,8 +202,7 @@ impl ApicatApp {
                                 .map(|(_, value)| value.clone())
                         })
                         .unwrap_or_default();
-                    editor.response_format =
-                        ResponseFormat::for_content_type(&content_type);
+                    editor.response_format = ResponseFormat::for_content_type(&content_type);
                 }
                 let mut entry = HistoryEntry::new(
                     &collection_name,
@@ -248,6 +247,4 @@ impl ApicatApp {
             }
         }
     }
-
 }
-

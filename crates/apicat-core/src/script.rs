@@ -558,7 +558,15 @@ test("failure", function () { expect(1).to.equal(2); });
 bru.setVar("token", "abc");
 "#;
         let vars = Vars::new();
-        let out = run(script, &request(), None, &vars, &ScriptGlobals::default(), ".").unwrap();
+        let out = run(
+            script,
+            &request(),
+            None,
+            &vars,
+            &ScriptGlobals::default(),
+            ".",
+        )
+        .unwrap();
         assert_eq!(out.tests.len(), 2);
         assert!(out.tests[0].passed);
         assert!(!out.tests[1].passed);
@@ -594,13 +602,23 @@ req.setHeader("X-Trace", "1");
 req.setUrl("https://example.com/other");
 req.setBody("a=1");
 "#;
-        let out =
-            run(script, &request(), None, &Vars::new(), &ScriptGlobals::default(), ".").unwrap();
+        let out = run(
+            script,
+            &request(),
+            None,
+            &Vars::new(),
+            &ScriptGlobals::default(),
+            ".",
+        )
+        .unwrap();
         let request = out.request.expect("the script's request is returned");
         assert_eq!(request.url, "https://example.com/other");
         assert_eq!(request.body, ScriptBody::Text("a=1".into()));
         assert!(request.body_set);
-        assert_eq!(request.headers, vec![("X-Trace".to_string(), "1".to_string())]);
+        assert_eq!(
+            request.headers,
+            vec![("X-Trace".to_string(), "1".to_string())]
+        );
     }
 
     #[test]
@@ -625,8 +643,15 @@ req.setBody("a=1");
         let script = r#"
 req.setBody({ grant_type: "client_credentials" });
 "#;
-        let out =
-            run(script, &request(), None, &Vars::new(), &ScriptGlobals::default(), ".").unwrap();
+        let out = run(
+            script,
+            &request(),
+            None,
+            &Vars::new(),
+            &ScriptGlobals::default(),
+            ".",
+        )
+        .unwrap();
         let body = out.request.expect("the script's request is returned");
         assert_eq!(
             body.body,
@@ -672,8 +697,15 @@ body.push({ name: "tag", type: "text", value: ["one", "two"] });
 body.push({ name: "gone", type: "file", value: "" });
 req.setBody(body);
 "#;
-        let out =
-            run(script, &request, None, &Vars::new(), &ScriptGlobals::default(), ".").unwrap();
+        let out = run(
+            script,
+            &request,
+            None,
+            &Vars::new(),
+            &ScriptGlobals::default(),
+            ".",
+        )
+        .unwrap();
         assert!(out.tests[0].passed, "{:?}", out.tests);
         let request = out.request.expect("the script's request is returned");
         let mut upload = part("upload", "file", "/tmp/a.png");
@@ -709,7 +741,9 @@ req.setBody(body);
     fn reads_and_writes_global_env() {
         let mut globals = ScriptGlobals::default();
         globals.name = Some("staging".into());
-        globals.vars.insert("host".into(), "staging.example.com".into());
+        globals
+            .vars
+            .insert("host".into(), "staging.example.com".into());
         let script = r#"
 const seen = bru.getGlobalEnvVar("host");
 const named = bru.getGlobalEnvName();

@@ -26,10 +26,7 @@ pub fn app_data_dir() -> PathBuf {
     let root = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
     let current = root.join("APICat");
     let legacy = root.join("bruno-rust");
-    if !current.exists()
-        && legacy.exists()
-        && fs::rename(&legacy, &current).is_err()
-    {
+    if !current.exists() && legacy.exists() && fs::rename(&legacy, &current).is_err() {
         // Keep using the old folder if something still holds it open.
         return legacy;
     }

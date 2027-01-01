@@ -8,17 +8,15 @@ use std::time::Instant;
 use base64::Engine as _;
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 
-use crate::auth;
 use crate::assertion::Operator;
+use crate::auth;
 use crate::body::{file_row, FormContent, FormValue};
 use crate::collection::{all_requests, load_collection, requests_in};
 use crate::http::{
     self, AuthExecution, HttpOptions, HttpResponse, MultipartPart, PreparedBody, PreparedRequest,
 };
 use crate::model::{AuthMode, BodyKind, Collection, Item, KeyValue, Request};
-use crate::script::{
-    self, ScriptBody, ScriptFormPart, ScriptRequest, ScriptResponse, TestResult,
-};
+use crate::script::{self, ScriptBody, ScriptFormPart, ScriptRequest, ScriptResponse, TestResult};
 use crate::sse::SseEvent;
 use crate::vars::{self, Vars};
 
@@ -331,8 +329,7 @@ pub type DataRow = Vec<(String, String)>;
 /// objects; any other file is parsed as CSV with a header row. Returns an
 /// empty list when the file has no rows.
 pub fn load_data_rows(path: &Path) -> Result<Vec<DataRow>, RunError> {
-    let text =
-        std::fs::read_to_string(path).map_err(|error| RunError::Other(error.into()))?;
+    let text = std::fs::read_to_string(path).map_err(|error| RunError::Other(error.into()))?;
     // Excel's "CSV UTF-8" starts with a BOM; strip it so the first column
     // name survives.
     let text = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
@@ -343,9 +340,11 @@ pub fn load_data_rows(path: &Path) -> Result<Vec<DataRow>, RunError> {
     {
         let value: serde_json::Value =
             serde_json::from_str(&text).map_err(|error| RunError::Other(error.into()))?;
-        let rows = value
-            .as_array()
-            .ok_or_else(|| RunError::Other(anyhow::anyhow!("the data file must hold an array of objects")))?;
+        let rows = value.as_array().ok_or_else(|| {
+            RunError::Other(anyhow::anyhow!(
+                "the data file must hold an array of objects"
+            ))
+        })?;
         Ok(rows
             .iter()
             .map(|row| {
@@ -539,10 +538,7 @@ pub fn run_path(path: &Path, options: &RunOptions) -> Result<RunSummary, RunErro
                     ));
                     continue;
                 }
-                let data = data_rows
-                    .get(row_index)
-                    .cloned()
-                    .unwrap_or_default();
+                let data = data_rows.get(row_index).cloned().unwrap_or_default();
                 let run = execute_request(
                     &collection,
                     path,
@@ -579,10 +575,7 @@ pub fn run_path(path: &Path, options: &RunOptions) -> Result<RunSummary, RunErro
     let mut passed_runs = 0u32;
     'passes: for _pass in 0..iterations {
         for row_index in 0..row_count {
-            let data = data_rows
-                .get(row_index)
-                .cloned()
-                .unwrap_or_default();
+            let data = data_rows.get(row_index).cloned().unwrap_or_default();
             passed_runs += 1;
             for item in &targets {
                 let Some(request) = &item.request else {
@@ -899,14 +892,7 @@ fn execute_request(
         }
     }
 
-    let prepared = match prepare_request(
-        request,
-        &chain,
-        collection,
-        &vars,
-        &script_req,
-        options,
-    ) {
+    let prepared = match prepare_request(request, &chain, collection, &vars, &script_req, options) {
         Ok(prepared) => prepared,
         Err(error) => {
             run.error = Some(format!("building request: {error}"));
@@ -1093,7 +1079,10 @@ fn apply_script_outcome(
 /// Applies a script's `bru.setGlobalEnvVar` / `deleteGlobalEnvVar` writes to
 /// the script's view and persists them in the shared global-environment
 /// store, as the official app saves script global-environment changes.
-fn apply_global_updates(script_globals: &mut script::ScriptGlobals, outcome: &script::ScriptOutcome) {
+fn apply_global_updates(
+    script_globals: &mut script::ScriptGlobals,
+    outcome: &script::ScriptOutcome,
+) {
     if outcome.global_env_vars.is_empty() && outcome.global_env_remove.is_empty() {
         return;
     }
@@ -1460,18 +1449,12 @@ fn prepare_request(
             let consumer_key =
                 auth_field_first(&auth_fields, &["consumer_key", "consumerKey"], vars);
             if !consumer_key.is_empty() {
-                let consumer_secret = auth_field_first(
-                    &auth_fields,
-                    &["consumer_secret", "consumerSecret"],
-                    vars,
-                );
+                let consumer_secret =
+                    auth_field_first(&auth_fields, &["consumer_secret", "consumerSecret"], vars);
                 let access_token =
                     auth_field_first(&auth_fields, &["access_token", "accessToken"], vars);
-                let access_token_secret = auth_field_first(
-                    &auth_fields,
-                    &["token_secret", "accessTokenSecret"],
-                    vars,
-                );
+                let access_token_secret =
+                    auth_field_first(&auth_fields, &["token_secret", "accessTokenSecret"], vars);
                 let signature_method = {
                     let value = auth_field_first(
                         &auth_fields,
@@ -1910,8 +1893,8 @@ fn build_body(
         BodyKind::Json | BodyKind::Text | BodyKind::Xml | BodyKind::Sparql => {
             // A pre-request script's `req.setBody` replaces the text, whatever
             // the body type; a body it left alone is the request's own text.
-            let text = script_text(set)
-                .unwrap_or_else(|| vars::interpolate(&request.body_text, vars));
+            let text =
+                script_text(set).unwrap_or_else(|| vars::interpolate(&request.body_text, vars));
             (
                 PreparedBody::Text(text.into_bytes()),
                 Some(text_content_type(request.body_kind).to_string()),
@@ -1923,8 +1906,7 @@ fn build_body(
             // so does an object, which is encoded into pairs.
             let encoded = match set {
                 Some(ScriptBody::Json(value)) => encode_pairs(json_form_pairs(value)),
-                _ => script_text(set)
-                    .unwrap_or_else(|| form_body_text(&request.body_form, vars)),
+                _ => script_text(set).unwrap_or_else(|| form_body_text(&request.body_form, vars)),
             };
             (
                 PreparedBody::Text(encoded.into_bytes()),
@@ -2028,8 +2010,8 @@ fn resolve_path(root: &Path, path: &str) -> PathBuf {
 /// How many assertion patterns stay compiled at once.
 const REGEX_CACHE_LIMIT: usize = 64;
 
-fn regex_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, Option<regex_lite::Regex>>>
-{
+fn regex_cache(
+) -> &'static std::sync::Mutex<std::collections::HashMap<String, Option<regex_lite::Regex>>> {
     static CACHE: std::sync::OnceLock<
         std::sync::Mutex<std::collections::HashMap<String, Option<regex_lite::Regex>>>,
     > = std::sync::OnceLock::new();
@@ -2274,7 +2256,10 @@ fn numeric_value(actual: &Actual) -> Option<f64> {
 fn evaluate_check(actual: &Actual, operator: Operator, operand: &str) -> (bool, Option<String>) {
     let failure = |message: String| (false, Some(message));
     let mismatch = |expected: &str, actual: &Actual| {
-        (false, Some(format!("expected {expected:?}, got {}", actual.text())))
+        (
+            false,
+            Some(format!("expected {expected:?}, got {}", actual.text())),
+        )
     };
     let rhs = parse_rhs(operand);
     let pass = match operator {
@@ -2411,10 +2396,34 @@ fn evaluate_check(actual: &Actual, operator: Operator, operand: &str) -> (bool, 
             },
             _ => false,
         },
-        Operator::IsNumber => matches!(actual, Actual::Value { kind: JsonKind::Number, .. }),
-        Operator::IsString => matches!(actual, Actual::Value { kind: JsonKind::String, .. }),
-        Operator::IsBoolean => matches!(actual, Actual::Value { kind: JsonKind::Boolean, .. }),
-        Operator::IsArray => matches!(actual, Actual::Value { kind: JsonKind::Array, .. }),
+        Operator::IsNumber => matches!(
+            actual,
+            Actual::Value {
+                kind: JsonKind::Number,
+                ..
+            }
+        ),
+        Operator::IsString => matches!(
+            actual,
+            Actual::Value {
+                kind: JsonKind::String,
+                ..
+            }
+        ),
+        Operator::IsBoolean => matches!(
+            actual,
+            Actual::Value {
+                kind: JsonKind::Boolean,
+                ..
+            }
+        ),
+        Operator::IsArray => matches!(
+            actual,
+            Actual::Value {
+                kind: JsonKind::Array,
+                ..
+            }
+        ),
     };
     if pass {
         (true, None)
@@ -2438,15 +2447,13 @@ fn container_length(actual: &Actual) -> Option<usize> {
             text,
             kind: JsonKind::String,
         } => Some(text.chars().count()),
-        Actual::Value { text, .. } => {
-            serde_json::from_str::<serde_json::Value>(text)
-                .ok()
-                .and_then(|value| match value {
-                    serde_json::Value::Array(items) => Some(items.len()),
-                    serde_json::Value::Object(map) => Some(map.len()),
-                    _ => None,
-                })
-        }
+        Actual::Value { text, .. } => serde_json::from_str::<serde_json::Value>(text)
+            .ok()
+            .and_then(|value| match value {
+                serde_json::Value::Array(items) => Some(items.len()),
+                serde_json::Value::Object(map) => Some(map.len()),
+                _ => None,
+            }),
         _ => None,
     }
 }
@@ -2459,16 +2466,14 @@ fn is_empty(actual: &Actual) -> bool {
             text,
             kind: JsonKind::String,
         } => text.is_empty(),
-        Actual::Value { text, .. } => {
-            serde_json::from_str::<serde_json::Value>(text)
-                .ok()
-                .and_then(|value| match value {
-                    serde_json::Value::Array(items) => Some(items.is_empty()),
-                    serde_json::Value::Object(map) => Some(map.is_empty()),
-                    _ => None,
-                })
-                .unwrap_or(false)
-        }
+        Actual::Value { text, .. } => serde_json::from_str::<serde_json::Value>(text)
+            .ok()
+            .and_then(|value| match value {
+                serde_json::Value::Array(items) => Some(items.is_empty()),
+                serde_json::Value::Object(map) => Some(map.is_empty()),
+                _ => None,
+            })
+            .unwrap_or(false),
     }
 }
 
@@ -2597,12 +2602,7 @@ mod tests {
             );
             assert_eq!(sent, "set by the script");
             // Text a script left alone is not one it set.
-            let (sent, _) = sent_text(
-                &request,
-                &vars,
-                ScriptBody::Text("not set".into()),
-                false,
-            );
+            let (sent, _) = sent_text(&request, &vars, ScriptBody::Text("not set".into()), false);
             assert_eq!(sent, "stored");
             // An object goes out as JSON.
             let (sent, _) = sent_text(
@@ -2621,15 +2621,16 @@ mod tests {
         request.body_kind = BodyKind::None;
         let vars = Vars::new();
 
-        let body = build_body(&request, &vars, Path::new("."), &ScriptBody::default(), false)
-            .unwrap();
-        assert!(body.is_none());
-        let (sent, type_of) = sent_text(
+        let body = build_body(
             &request,
             &vars,
-            ScriptBody::Text("<a/>".into()),
-            true,
-        );
+            Path::new("."),
+            &ScriptBody::default(),
+            false,
+        )
+        .unwrap();
+        assert!(body.is_none());
+        let (sent, type_of) = sent_text(&request, &vars, ScriptBody::Text("<a/>".into()), true);
         assert_eq!(sent, "<a/>");
         assert_eq!(type_of, None);
         // An object is sent as JSON.
@@ -2654,13 +2655,7 @@ mod tests {
         let typed = KeyValue::new("typed", "hi @contentType(text/x-custom)");
         let mut off = KeyValue::new("off", "not sent");
         off.enabled = false;
-        request.body_form = vec![
-            note,
-            files,
-            typed,
-            off,
-            KeyValue::new("", "no name"),
-        ];
+        request.body_form = vec![note, files, typed, off, KeyValue::new("", "no name")];
         let vars = Vars::new();
 
         // A script sees one part per text and per file.
@@ -2682,10 +2677,9 @@ mod tests {
         assert_eq!(parts[3].content_type.as_deref(), Some("text/x-custom"));
 
         let root = Path::new("C:/demo");
-        let (body, content_type) =
-            build_body(&request, &vars, root, &ScriptBody::default(), false)
-                .unwrap()
-                .expect("a body is sent");
+        let (body, content_type) = build_body(&request, &vars, root, &ScriptBody::default(), false)
+            .unwrap()
+            .expect("a body is sent");
         let PreparedBody::Multipart(parts) = body else {
             panic!("the body is sent as multipart");
         };
@@ -2694,14 +2688,8 @@ mod tests {
         assert_eq!(parts[0].value.as_deref(), Some("a note"));
         assert_eq!(parts[0].content_type.as_deref(), Some("text/plain"));
         // A file path is relative to the collection root.
-        assert_eq!(
-            parts[1].file.as_deref(),
-            Some(root.join("a.png").as_path())
-        );
-        assert_eq!(
-            parts[2].file.as_deref(),
-            Some(root.join("b.png").as_path())
-        );
+        assert_eq!(parts[1].file.as_deref(), Some(root.join("a.png").as_path()));
+        assert_eq!(parts[2].file.as_deref(), Some(root.join("b.png").as_path()));
         assert_eq!(parts[3].value.as_deref(), Some("hi"));
         assert_eq!(parts[3].content_type.as_deref(), Some("text/x-custom"));
     }
@@ -2721,10 +2709,15 @@ mod tests {
             value: "./a.png".into(),
             content_type: Some("application/xml".into()),
         });
-        let (body, _) =
-            build_body(&request, &vars, Path::new("."), &ScriptBody::Multipart(parts), false)
-                .unwrap()
-                .expect("a body is sent");
+        let (body, _) = build_body(
+            &request,
+            &vars,
+            Path::new("."),
+            &ScriptBody::Multipart(parts),
+            false,
+        )
+        .unwrap()
+        .expect("a body is sent");
         let PreparedBody::Multipart(parts) = body else {
             panic!("the body is sent as multipart");
         };
@@ -2736,12 +2729,7 @@ mod tests {
         );
         assert_eq!(parts[1].content_type.as_deref(), Some("application/xml"));
         // A string a script sets goes out as it is.
-        let (sent, _) = sent_text(
-            &request,
-            &vars,
-            ScriptBody::Text("a=1".into()),
-            true,
-        );
+        let (sent, _) = sent_text(&request, &vars, ScriptBody::Text("a=1".into()), true);
         assert_eq!(sent, "a=1");
     }
 
@@ -2756,10 +2744,9 @@ mod tests {
         let vars = Vars::new();
         let root = Path::new("C:/demo");
 
-        let (body, content_type) =
-            build_body(&request, &vars, root, &ScriptBody::default(), false)
-                .unwrap()
-                .expect("a body is sent");
+        let (body, content_type) = build_body(&request, &vars, root, &ScriptBody::default(), false)
+            .unwrap()
+            .expect("a body is sent");
         let PreparedBody::File { path } = body else {
             panic!("the body is the file");
         };
@@ -2780,10 +2767,9 @@ mod tests {
         // Without a selected file the request has no body, and no type of
         // its own: the caller then falls back to the default for a file.
         request.body_form[1].enabled = false;
-        let (body, content_type) =
-            build_body(&request, &vars, root, &ScriptBody::default(), false)
-                .unwrap()
-                .expect("a body is returned");
+        let (body, content_type) = build_body(&request, &vars, root, &ScriptBody::default(), false)
+            .unwrap()
+            .expect("a body is returned");
         assert!(matches!(body, PreparedBody::None));
         assert_eq!(content_type, None);
     }
@@ -2888,7 +2874,11 @@ mod tests {
             ("contains 5", actual_number("12345"), false),
             ("notContains xyz", actual_string("hello"), true),
             ("length 5", actual_string("hello"), true),
-            ("length 2", Actual::value(r#"[1,2]"#.to_string(), JsonKind::Array), true),
+            (
+                "length 2",
+                Actual::value(r#"[1,2]"#.to_string(), JsonKind::Array),
+                true,
+            ),
             ("matches ^hel+o$", actual_string("hello"), true),
             ("matches /^wor.d$/", actual_string("world"), true),
             ("notMatches ^x", actual_string("hello"), true),
@@ -2897,7 +2887,11 @@ mod tests {
             ("between 200, 299", actual_number("204"), true),
             ("between 200, 299", actual_number("500"), false),
             ("isEmpty", actual_string(""), true),
-            ("isEmpty", Actual::value(r#"[]"#.to_string(), JsonKind::Array), true),
+            (
+                "isEmpty",
+                Actual::value(r#"[]"#.to_string(), JsonKind::Array),
+                true,
+            ),
             ("isEmpty", Actual::Null, true),
             ("isEmpty", actual_string("x"), false),
             ("isEmpty", actual_number("0"), false),
@@ -2907,10 +2901,22 @@ mod tests {
             ("isUndefined", Actual::Missing, true),
             ("isDefined", Actual::Null, true),
             ("isDefined", Actual::Missing, false),
-            ("isTruthy", Actual::value("true".to_string(), JsonKind::Boolean), true),
+            (
+                "isTruthy",
+                Actual::value("true".to_string(), JsonKind::Boolean),
+                true,
+            ),
             ("isTruthy", actual_string("yes"), false),
-            ("isFalsy", Actual::value("false".to_string(), JsonKind::Boolean), true),
-            ("isJson", Actual::value(r#"{"a":1}"#.to_string(), JsonKind::Object), true),
+            (
+                "isFalsy",
+                Actual::value("false".to_string(), JsonKind::Boolean),
+                true,
+            ),
+            (
+                "isJson",
+                Actual::value(r#"{"a":1}"#.to_string(), JsonKind::Object),
+                true,
+            ),
             (
                 "isJson",
                 Actual::value(r#"{"a":1}"#.to_string(), JsonKind::String),
@@ -2918,8 +2924,16 @@ mod tests {
             ),
             ("isNumber", actual_number("1.5"), true),
             ("isString", actual_string("1.5"), true),
-            ("isBoolean", Actual::value("true".to_string(), JsonKind::Boolean), true),
-            ("isArray", Actual::value("[]".to_string(), JsonKind::Array), true),
+            (
+                "isBoolean",
+                Actual::value("true".to_string(), JsonKind::Boolean),
+                true,
+            ),
+            (
+                "isArray",
+                Actual::value("[]".to_string(), JsonKind::Array),
+                true,
+            ),
         ];
         for (value, actual, expected) in cases {
             let (operator, operand) = Operator::parse(value);
@@ -2993,7 +3007,8 @@ mod tests {
 
     #[test]
     fn parses_csv_escapes_and_quoted_newlines() {
-        let rows = parse_csv_rows("name,note\nalice,\"line1\nline2\"\nbob,\"say \"\"hi\"\"\"\r\n").unwrap();
+        let rows = parse_csv_rows("name,note\nalice,\"line1\nline2\"\nbob,\"say \"\"hi\"\"\"\r\n")
+            .unwrap();
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0][0], ("name".to_string(), "alice".to_string()));
         assert_eq!(rows[0][1], ("note".to_string(), "line1\nline2".to_string()));
@@ -3003,7 +3018,13 @@ mod tests {
     #[test]
     fn parses_csv_without_trailing_newline_and_skips_blank_rows() {
         let rows = parse_csv_rows("a,b\n\n1,2").unwrap();
-        assert_eq!(rows, vec![vec![("a".to_string(), "1".to_string()), ("b".to_string(), "2".to_string())]]);
+        assert_eq!(
+            rows,
+            vec![vec![
+                ("a".to_string(), "1".to_string()),
+                ("b".to_string(), "2".to_string())
+            ]]
+        );
     }
 
     #[test]

@@ -77,9 +77,9 @@ impl WsIncoming {
     pub fn len(&self) -> usize {
         match self {
             WsIncoming::Text(text) => text.len(),
-            WsIncoming::Binary(bytes)
-            | WsIncoming::Ping(bytes)
-            | WsIncoming::Pong(bytes) => bytes.len(),
+            WsIncoming::Binary(bytes) | WsIncoming::Ping(bytes) | WsIncoming::Pong(bytes) => {
+                bytes.len()
+            }
         }
     }
 
@@ -228,17 +228,14 @@ struct Handshake {
 /// then the WebSocket handshake with the request's headers.
 fn open_socket(options: &WsConnectOptions) -> Result<Handshake> {
     let normalized = normalize_url(&options.url);
-    let url = url::Url::parse(&normalized)
-        .with_context(|| format!("invalid URL {}", options.url))?;
+    let url =
+        url::Url::parse(&normalized).with_context(|| format!("invalid URL {}", options.url))?;
     let secure = match url.scheme() {
         "ws" => false,
         "wss" => true,
         other => bail!("unsupported URL scheme {other}"),
     };
-    let host = url
-        .host_str()
-        .context("the URL has no host")?
-        .to_string();
+    let host = url.host_str().context("the URL has no host")?.to_string();
     let port = url
         .port_or_known_default()
         .unwrap_or(if secure { 443 } else { 80 });
@@ -393,8 +390,9 @@ fn proxy_route(secure: bool, host: &str) -> Result<Option<ProxyRoute>> {
         Some((name, value)) => Some(parse_proxy_url(&value, name)?),
         None => None,
     };
-    let mut bypass_list =
-        std::env::var("NO_PROXY").ok().or_else(|| std::env::var("no_proxy").ok());
+    let mut bypass_list = std::env::var("NO_PROXY")
+        .ok()
+        .or_else(|| std::env::var("no_proxy").ok());
     if route.is_none() {
         #[cfg(windows)]
         {
@@ -407,7 +405,7 @@ fn proxy_route(secure: bool, host: &str) -> Result<Option<ProxyRoute>> {
         }
     }
     match route {
-        Some(route) if host_is_bypassed(host, bypass_list.as_deref()) => Ok(None),
+        Some(_) if host_is_bypassed(host, bypass_list.as_deref()) => Ok(None),
         Some(route) => Ok(Some(route)),
         None => Ok(None),
     }
@@ -421,9 +419,9 @@ fn parse_proxy_url(value: &str, name: &str) -> Result<ProxyRoute> {
         .with_context(|| format!("invalid proxy address in {name}: {value}"))?;
     match url.scheme() {
         "http" => {}
-        other => bail!(
-            "the {other} proxy in {name} is not supported for WebSocket; use an http proxy"
-        ),
+        other => {
+            bail!("the {other} proxy in {name} is not supported for WebSocket; use an http proxy")
+        }
     }
     let host = url.host_str().context("the proxy address has no host")?;
     let port = url.port_or_known_default().unwrap_or(80);
@@ -452,7 +450,11 @@ fn windows_proxy(secure: bool) -> Option<(ProxyRoute, Option<String>)> {
     }
     let server = settings.get_string("ProxyServer").ok()?;
     let entry = if server.contains('=') {
-        let wanted = if secure { ["https", "secure"] } else { ["http"] };
+        let wanted: &[&str] = if secure {
+            &["https", "secure"]
+        } else {
+            &["http"]
+        };
         wanted.iter().find_map(|scheme| {
             server.split(';').find_map(|pair| {
                 let (name, value) = pair.split_once('=')?;
@@ -525,11 +527,7 @@ fn host_is_bypassed(host: &str, list: Option<&str>) -> bool {
 
 /// The plain TCP connection: direct when no proxy applies, with the same
 /// address iteration and timeouts as before.
-fn connect_direct(
-    host: &str,
-    port: u16,
-    handshake_timeout: Option<Duration>,
-) -> Result<TcpStream> {
+fn connect_direct(host: &str, port: u16, handshake_timeout: Option<Duration>) -> Result<TcpStream> {
     let addresses = (host, port)
         .to_socket_addrs()
         .with_context(|| format!("resolving {host}:{port}"))?;
@@ -578,8 +576,7 @@ fn connect_tunnel(
     let authority = format!("{host}:{port}");
     let mut request = format!("CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n");
     if let Some((user, pass)) = &proxy.auth {
-        let token = base64::engine::general_purpose::STANDARD
-            .encode(format!("{user}:{pass}"));
+        let token = base64::engine::general_purpose::STANDARD.encode(format!("{user}:{pass}"));
         request.push_str(&format!("Proxy-Authorization: Basic {token}\r\n"));
     }
     request.push_str("\r\n");
@@ -588,7 +585,9 @@ fn connect_tunnel(
     let mut response = Vec::new();
     let mut chunk = [0u8; 1024];
     loop {
-        let read = tcp.read(&mut chunk).context("reading the CONNECT response")?;
+        let read = tcp
+            .read(&mut chunk)
+            .context("reading the CONNECT response")?;
         if read == 0 {
             bail!("the proxy closed the connection during CONNECT");
         }
@@ -680,18 +679,34 @@ fn run(
 
         match socket.read() {
             Ok(Message::Text(text)) => {
-                send_event(events, notify, WsEvent::Message(WsIncoming::Text(text.to_string())));
+                send_event(
+                    events,
+                    notify,
+                    WsEvent::Message(WsIncoming::Text(text.to_string())),
+                );
             }
             Ok(Message::Binary(bytes)) => {
-                send_event(events, notify, WsEvent::Message(WsIncoming::Binary(bytes.to_vec())));
+                send_event(
+                    events,
+                    notify,
+                    WsEvent::Message(WsIncoming::Binary(bytes.to_vec())),
+                );
             }
             Ok(Message::Ping(payload)) => {
                 // tungstenite queued the pong reply; flush it out now.
                 let _ = socket.flush();
-                send_event(events, notify, WsEvent::Message(WsIncoming::Ping(payload.to_vec())));
+                send_event(
+                    events,
+                    notify,
+                    WsEvent::Message(WsIncoming::Ping(payload.to_vec())),
+                );
             }
             Ok(Message::Pong(payload)) => {
-                send_event(events, notify, WsEvent::Message(WsIncoming::Pong(payload.to_vec())));
+                send_event(
+                    events,
+                    notify,
+                    WsEvent::Message(WsIncoming::Pong(payload.to_vec())),
+                );
             }
             Ok(Message::Close(frame)) => {
                 let (code, reason) = match frame {
@@ -742,7 +757,8 @@ mod tests {
 
     #[test]
     fn a_proxy_url_with_userinfo_port_and_scheme_parses() {
-        let route = parse_proxy_url("http://user:pass@10.0.0.1:3128", "HTTPS_PROXY").expect("parses");
+        let route =
+            parse_proxy_url("http://user:pass@10.0.0.1:3128", "HTTPS_PROXY").expect("parses");
         assert_eq!(route.host, "10.0.0.1");
         assert_eq!(route.port, 3128);
         assert_eq!(route.auth, Some(("user".to_string(), "pass".to_string())));

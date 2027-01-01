@@ -13,15 +13,22 @@ use std::collections::HashMap;
 fn examples_tab(ui: &mut Ui<'_>, editor: &mut Editor) -> Option<usize> {
     let t = ui.theme();
     if editor.request.examples.is_empty() {
-        ui.column().w_fill().items_center().pt(60.0).gap(8.0).children(|ui| {
-            ui.icon(IconName::Bookmark)
-                .size(28)
-                .text_color(t.muted_foreground);
-            ui.text(tr("No examples yet")).font_bold();
-            ui.text(tr("Send a request and bookmark the response to keep it here."))
+        ui.column()
+            .w_fill()
+            .items_center()
+            .pt(60.0)
+            .gap(8.0)
+            .children(|ui| {
+                ui.icon(IconName::Bookmark)
+                    .size(28)
+                    .text_color(t.muted_foreground);
+                ui.text(tr("No examples yet")).font_bold();
+                ui.text(tr(
+                    "Send a request and bookmark the response to keep it here.",
+                ))
                 .muted()
                 .text_sm();
-        });
+            });
         return None;
     }
     let mut try_index = None;
@@ -44,42 +51,47 @@ fn examples_tab(ui: &mut Ui<'_>, editor: &mut Editor) -> Option<usize> {
         .collect();
     ui.scroll().w_fill().h_fill().children(|ui| {
         for (index, name, description, method, status, url) in rows {
-            ui.row().w_fill().py(4).gap(8).items_center().children(|ui| {
-                ui.text(method.clone())
-                    .mono()
-                    .font_bold()
-                    .text_color(method_color(&t, &method));
-                ui.column().gap(1).children(|ui| {
-                    ui.text(name).font_bold();
-                    if !description.is_empty() {
-                        ui.text(description).text_sm().muted().truncate();
+            ui.row()
+                .w_fill()
+                .py(4)
+                .gap(8)
+                .items_center()
+                .children(|ui| {
+                    ui.text(method.clone())
+                        .mono()
+                        .font_bold()
+                        .text_color(method_color(&t, &method));
+                    ui.column().gap(1).children(|ui| {
+                        ui.text(name).font_bold();
+                        if !description.is_empty() {
+                            ui.text(description).text_sm().muted().truncate();
+                        }
+                    });
+                    ui.spacer();
+                    if status > 0 {
+                        ui.text(status.to_string()).text_sm().muted();
+                    }
+                    if ui
+                        .button(tr("Try"))
+                        .small()
+                        .outline()
+                        .icon(IconName::Send)
+                        .clicked()
+                    {
+                        try_index = Some(index);
+                    }
+                    if ui
+                        .button("")
+                        .icon(IconName::Trash)
+                        .icon_only()
+                        .ghost()
+                        .small()
+                        .tooltip(tr("Delete"))
+                        .clicked()
+                    {
+                        remove = Some(index);
                     }
                 });
-                ui.spacer();
-                if status > 0 {
-                    ui.text(status.to_string()).text_sm().muted();
-                }
-                if ui
-                    .button(tr("Try"))
-                    .small()
-                    .outline()
-                    .icon(IconName::Send)
-                    .clicked()
-                {
-                    try_index = Some(index);
-                }
-                if ui
-                    .button("")
-                    .icon(IconName::Trash)
-                    .icon_only()
-                    .ghost()
-                    .small()
-                    .tooltip(tr("Delete"))
-                    .clicked()
-                {
-                    remove = Some(index);
-                }
-            });
             ui.text(url).text_sm().muted().truncate();
             ui.separator();
         }
@@ -108,7 +120,12 @@ pub(crate) fn method_color(theme: &cpui::Theme, method: &str) -> Color {
     }
 }
 
-pub(crate) fn kv_editor(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>, key_hint: &str, value_hint: &str) {
+pub(crate) fn kv_editor(
+    ui: &mut Ui<'_>,
+    rows: &mut Vec<KeyValue>,
+    key_hint: &str,
+    value_hint: &str,
+) {
     let t = ui.theme();
     let mut remove = None;
     for (index, row) in rows.iter_mut().enumerate() {
@@ -178,15 +195,13 @@ impl Default for TableFlags {
 
 /// Grid-style key/value editor with column headers, matching the official
 /// Params table (Name / Value / Description columns and an inline delete).
-pub(crate) fn kv_table(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>, key_hint: &str, value_hint: &str) {
-    let _ = kv_table_with(
-        ui,
-        rows,
-        key_hint,
-        value_hint,
-        None,
-        TableFlags::default(),
-    );
+pub(crate) fn kv_table(
+    ui: &mut Ui<'_>,
+    rows: &mut Vec<KeyValue>,
+    key_hint: &str,
+    value_hint: &str,
+) {
+    let _ = kv_table_with(ui, rows, key_hint, value_hint, None, TableFlags::default());
 }
 
 /// A key/value table like the official one: a header row, the rows and a
@@ -297,9 +312,7 @@ pub(crate) fn kv_table_with(
                     // default. Written back only once it changed, so a row the
                     // table merely shows is not an edit.
                     let mut content_type = row.content_type.clone().unwrap_or_default();
-                    ui.text_input(&mut content_type)
-                        .placeholder("Auto")
-                        .w(112);
+                    ui.text_input(&mut content_type).placeholder("Auto").w(112);
                     if content_type != row.content_type.clone().unwrap_or_default() {
                         row.content_type = (!content_type.is_empty()).then_some(content_type);
                     }
@@ -480,7 +493,6 @@ fn blank_assertion_value(value: &str) -> bool {
     )
 }
 
-
 /// The assertion operators grouped for the dropdown, so the 28 choices do
 /// not form one very long menu.
 const ASSERT_COMPARE: [apicat_core::assertion::Operator; 7] = [
@@ -617,7 +629,9 @@ pub(crate) fn assert_table(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>) {
                         });
                     }
                 });
-                ui.text_input(&mut operand).placeholder(tr("Value")).w_fill();
+                ui.text_input(&mut operand)
+                    .placeholder(tr("Value"))
+                    .w_fill();
                 ui.text_input(&mut description).w(142);
                 if ui
                     .button("")
@@ -898,222 +912,226 @@ pub(crate) fn request_panel(
             let inline = fit_tab_count(ui, &tabs, 0.0);
             overflow_tabs(ui, &mut editor.tab, &tabs, inline, |_ui| {});
         }
-        ui.scroll().w_fill().h_fill().children(|ui| match editor.tab {
-            0 => {
-                // The official Params tab titles the two tables "Query" and
-                // "Path" and puts "Bulk Edit" on the right of the first one.
-                ui.text(tr("Query")).text_sm().muted();
-                if editor.bulk_edit == 1 {
-                    bulk_editor(
-                        ui,
-                        &mut editor.bulk_text,
-                        &mut editor.request.query,
-                        &mut editor.bulk_parsed,
-                        &mut editor.bulk_edit,
-                    );
-                } else {
-                    let mut bulk = false;
-                    let set_var = kv_table_with(
-                        ui,
-                        &mut editor.request.query,
-                        tr("Name"),
-                        tr("Value"),
-                        Some(&mut bulk),
-                        TableFlags {
-                            set_var: true,
-                            ..TableFlags::default()
-                        },
-                    );
-                    if bulk {
-                        editor.bulk_edit = 1;
-                        editor.bulk_text = apicat_core::bulk::serialize(&editor.request.query);
-                        editor.bulk_parsed = editor.bulk_text.clone();
-                    }
-                    if let Some(row) = set_var {
-                        set_var_action = Some((row, 0));
-                    }
-                }
-                ui.spacer();
-                ui.row().gap(4).items_center().children(|ui| {
-                    ui.text(tr("Path")).text_sm().muted();
-                    if ui
-                        .button("")
-                        .icon(IconName::Help)
-                        .icon_only()
-                        .ghost()
-                        .small()
-                        .tooltip(tr("Path parameters are substituted into the URL"))
-                        .clicked()
-                    {}
-                });
-                // The official app shows the path table only when it has rows.
-                if !editor.request.path_params.is_empty() {
-                    let _ = kv_table_with(
-                        ui,
-                        &mut editor.request.path_params,
-                        tr("Name"),
-                        tr("Value"),
-                        None,
-                        TableFlags {
-                            checkbox: false,
-                            delete: false,
-                            add_row: false,
-                            set_var: false,
-                            ..TableFlags::default()
-                        },
-                    );
-                }
-            }
-            1 => {
-                if editor.request.is_websocket() {
-                    ws_action = crate::ws::ws_messages_tab(ui, editor, code_rows, find_want);
-                } else {
-                    body_tab(ui, editor, code_rows, find_want);
-                }
-            }
-            2 => {
-                // The official Headers tab is a plain table with the bulk
-                // editor link below it.
-                if editor.bulk_edit == 2 {
-                    bulk_editor(
-                        ui,
-                        &mut editor.bulk_text,
-                        &mut editor.request.headers,
-                        &mut editor.bulk_parsed,
-                        &mut editor.bulk_edit,
-                    );
-                } else {
-                    let mut bulk = false;
-                    let set_var = kv_table_with(
-                        ui,
-                        &mut editor.request.headers,
-                        tr("Name"),
-                        tr("Value"),
-                        Some(&mut bulk),
-                        TableFlags {
-                            set_var: true,
-                            ..TableFlags::default()
-                        },
-                    );
-                    if bulk {
-                        editor.bulk_edit = 2;
-                        editor.bulk_text = apicat_core::bulk::serialize(&editor.request.headers);
-                        editor.bulk_parsed = editor.bulk_text.clone();
-                    }
-                    if let Some(row) = set_var {
-                        set_var_action = Some((row, 1));
-                    }
-                }
-            }
-            3 => {
-                if auth_tab(ui, editor, inherited_auth.clone()) {
-                    open_collection_settings = true;
-                }
-            }
-            4 => {
-                // Two tables like the official Vars tab: values on pre request,
-                // expressions on post response.
-                ui.text(tr("Pre Request")).text_sm().muted().font_bold();
-                kv_table(ui, &mut editor.request.vars_pre, tr("Name"), tr("Value"));
-                ui.spacer();
-                ui.text(tr("Post Response")).text_sm().muted().font_bold();
-                kv_table(ui, &mut editor.request.vars_post, tr("Name"), tr("Value"));
-            }
-            5 => {
-                // Pre/post scripts as a sub-tab pair with a full-width editor,
-                // as in the official Script tab. The official editor is always
-                // editable, so there is no view/edit switch.
-                let dot = |label: &str, filled: bool| {
-                    if filled {
-                        format!("{label} •")
+        ui.scroll()
+            .w_fill()
+            .h_fill()
+            .children(|ui| match editor.tab {
+                0 => {
+                    // The official Params tab titles the two tables "Query" and
+                    // "Path" and puts "Bulk Edit" on the right of the first one.
+                    ui.text(tr("Query")).text_sm().muted();
+                    if editor.bulk_edit == 1 {
+                        bulk_editor(
+                            ui,
+                            &mut editor.bulk_text,
+                            &mut editor.request.query,
+                            &mut editor.bulk_parsed,
+                            &mut editor.bulk_edit,
+                        );
                     } else {
-                        label.to_string()
+                        let mut bulk = false;
+                        let set_var = kv_table_with(
+                            ui,
+                            &mut editor.request.query,
+                            tr("Name"),
+                            tr("Value"),
+                            Some(&mut bulk),
+                            TableFlags {
+                                set_var: true,
+                                ..TableFlags::default()
+                            },
+                        );
+                        if bulk {
+                            editor.bulk_edit = 1;
+                            editor.bulk_text = apicat_core::bulk::serialize(&editor.request.query);
+                            editor.bulk_parsed = editor.bulk_text.clone();
+                        }
+                        if let Some(row) = set_var {
+                            set_var_action = Some((row, 0));
+                        }
                     }
-                };
-                let script_tabs: Vec<(usize, String)> = vec![
-                    (
-                        0,
-                        dot(
-                            tr("Pre Request"),
-                            !editor.request.script_pre.trim().is_empty(),
-                        ),
-                    ),
-                    (
-                        1,
-                        dot(
-                            tr("Post Response"),
-                            !editor.request.script_post.trim().is_empty(),
-                        ),
-                    ),
-                ];
-                ui.tabs(&mut editor.script_tab, &script_tabs);
-                match editor.script_tab {
-                    0 => code_editor(
-                        ui,
-                        &mut editor.request.script_pre,
-                        code_rows,
-                        highlight::HighlightKind::JavaScript,
-                        "script_pre",
-                        &mut editor.code_scroll,
-                        &mut editor.find,
-                        find_want,
-                    ),
-                    _ => code_editor(
-                        ui,
-                        &mut editor.request.script_post,
-                        code_rows,
-                        highlight::HighlightKind::JavaScript,
-                        "script_post",
-                        &mut editor.code_scroll,
-                        &mut editor.find,
-                        find_want,
-                    ),
+                    ui.spacer();
+                    ui.row().gap(4).items_center().children(|ui| {
+                        ui.text(tr("Path")).text_sm().muted();
+                        if ui
+                            .button("")
+                            .icon(IconName::Help)
+                            .icon_only()
+                            .ghost()
+                            .small()
+                            .tooltip(tr("Path parameters are substituted into the URL"))
+                            .clicked()
+                        {}
+                    });
+                    // The official app shows the path table only when it has rows.
+                    if !editor.request.path_params.is_empty() {
+                        let _ = kv_table_with(
+                            ui,
+                            &mut editor.request.path_params,
+                            tr("Name"),
+                            tr("Value"),
+                            None,
+                            TableFlags {
+                                checkbox: false,
+                                delete: false,
+                                add_row: false,
+                                set_var: false,
+                                ..TableFlags::default()
+                            },
+                        );
+                    }
                 }
-            }
-            6 => {
-                ui.text(tr("Assertions")).text_sm().muted().font_bold();
-                assert_table(ui, &mut editor.request.asserts);
-            }
-            7 => {
-                // Tests is the same always-editable JavaScript editor as the
-                // official Tests tab.
-                code_editor(
-                    ui,
-                    &mut editor.request.tests,
-                    code_rows,
-                    highlight::HighlightKind::JavaScript,
-                    "tests",
-                    &mut editor.code_scroll,
-                    &mut editor.find,
-                    find_want,
-                );
-            }
-            8 => {
-                // The official Docs tab shows the rendered Markdown first and
-                // only swaps in the editor when the user asks to edit.
-                if editor.docs_preview {
-                    docs_preview(ui, &editor.request.docs);
-                } else {
+                1 => {
+                    if editor.request.is_websocket() {
+                        ws_action = crate::ws::ws_messages_tab(ui, editor, code_rows, find_want);
+                    } else {
+                        body_tab(ui, editor, code_rows, find_want);
+                    }
+                }
+                2 => {
+                    // The official Headers tab is a plain table with the bulk
+                    // editor link below it.
+                    if editor.bulk_edit == 2 {
+                        bulk_editor(
+                            ui,
+                            &mut editor.bulk_text,
+                            &mut editor.request.headers,
+                            &mut editor.bulk_parsed,
+                            &mut editor.bulk_edit,
+                        );
+                    } else {
+                        let mut bulk = false;
+                        let set_var = kv_table_with(
+                            ui,
+                            &mut editor.request.headers,
+                            tr("Name"),
+                            tr("Value"),
+                            Some(&mut bulk),
+                            TableFlags {
+                                set_var: true,
+                                ..TableFlags::default()
+                            },
+                        );
+                        if bulk {
+                            editor.bulk_edit = 2;
+                            editor.bulk_text =
+                                apicat_core::bulk::serialize(&editor.request.headers);
+                            editor.bulk_parsed = editor.bulk_text.clone();
+                        }
+                        if let Some(row) = set_var {
+                            set_var_action = Some((row, 1));
+                        }
+                    }
+                }
+                3 => {
+                    if auth_tab(ui, editor, inherited_auth.clone()) {
+                        open_collection_settings = true;
+                    }
+                }
+                4 => {
+                    // Two tables like the official Vars tab: values on pre request,
+                    // expressions on post response.
+                    ui.text(tr("Pre Request")).text_sm().muted().font_bold();
+                    kv_table(ui, &mut editor.request.vars_pre, tr("Name"), tr("Value"));
+                    ui.spacer();
+                    ui.text(tr("Post Response")).text_sm().muted().font_bold();
+                    kv_table(ui, &mut editor.request.vars_post, tr("Name"), tr("Value"));
+                }
+                5 => {
+                    // Pre/post scripts as a sub-tab pair with a full-width editor,
+                    // as in the official Script tab. The official editor is always
+                    // editable, so there is no view/edit switch.
+                    let dot = |label: &str, filled: bool| {
+                        if filled {
+                            format!("{label} •")
+                        } else {
+                            label.to_string()
+                        }
+                    };
+                    let script_tabs: Vec<(usize, String)> = vec![
+                        (
+                            0,
+                            dot(
+                                tr("Pre Request"),
+                                !editor.request.script_pre.trim().is_empty(),
+                            ),
+                        ),
+                        (
+                            1,
+                            dot(
+                                tr("Post Response"),
+                                !editor.request.script_post.trim().is_empty(),
+                            ),
+                        ),
+                    ];
+                    ui.tabs(&mut editor.script_tab, &script_tabs);
+                    match editor.script_tab {
+                        0 => code_editor(
+                            ui,
+                            &mut editor.request.script_pre,
+                            code_rows,
+                            highlight::HighlightKind::JavaScript,
+                            "script_pre",
+                            &mut editor.code_scroll,
+                            &mut editor.find,
+                            find_want,
+                        ),
+                        _ => code_editor(
+                            ui,
+                            &mut editor.request.script_post,
+                            code_rows,
+                            highlight::HighlightKind::JavaScript,
+                            "script_post",
+                            &mut editor.code_scroll,
+                            &mut editor.find,
+                            find_want,
+                        ),
+                    }
+                }
+                6 => {
+                    ui.text(tr("Assertions")).text_sm().muted().font_bold();
+                    assert_table(ui, &mut editor.request.asserts);
+                }
+                7 => {
+                    // Tests is the same always-editable JavaScript editor as the
+                    // official Tests tab.
                     code_editor(
                         ui,
-                        &mut editor.request.docs,
+                        &mut editor.request.tests,
                         code_rows,
-                        highlight::HighlightKind::Markdown,
-                        "docs",
+                        highlight::HighlightKind::JavaScript,
+                        "tests",
                         &mut editor.code_scroll,
                         &mut editor.find,
                         find_want,
                     );
                 }
-            }
-            10 => settings_tab(ui, editor, inherited_auth.clone()),
-            12 => {
-                if let Some(index) = examples_tab(ui, editor) {
-                    try_example_action = Some(index);
+                8 => {
+                    // The official Docs tab shows the rendered Markdown first and
+                    // only swaps in the editor when the user asks to edit.
+                    if editor.docs_preview {
+                        docs_preview(ui, &editor.request.docs);
+                    } else {
+                        code_editor(
+                            ui,
+                            &mut editor.request.docs,
+                            code_rows,
+                            highlight::HighlightKind::Markdown,
+                            "docs",
+                            &mut editor.code_scroll,
+                            &mut editor.find,
+                            find_want,
+                        );
+                    }
                 }
-            }
-            _ => history_tab(ui, editor, history),
-        });
+                10 => settings_tab(ui, editor, inherited_auth.clone()),
+                12 => {
+                    if let Some(index) = examples_tab(ui, editor) {
+                        try_example_action = Some(index);
+                    }
+                }
+                _ => history_tab(ui, editor, history),
+            });
     });
     if let Some((row, table)) = set_var_action {
         return EditorAction::SetAsVariable { row, table };
@@ -1142,13 +1160,20 @@ fn history_tab(ui: &mut Ui<'_>, editor: &Editor, history: &History) {
         .collect();
     if entries.is_empty() {
         // The official tab shows a centered note when there is nothing yet.
-        ui.column().w_fill().items_center().pt(60.0).gap(8.0).children(|ui| {
-            ui.icon(IconName::History).size(28).text_color(t.muted_foreground);
-            ui.text(tr("No request history yet")).font_bold();
-            ui.text(tr("Requests you send from this request will show up here."))
-                .muted()
-                .text_sm();
-        });
+        ui.column()
+            .w_fill()
+            .items_center()
+            .pt(60.0)
+            .gap(8.0)
+            .children(|ui| {
+                ui.icon(IconName::History)
+                    .size(28)
+                    .text_color(t.muted_foreground);
+                ui.text(tr("No request history yet")).font_bold();
+                ui.text(tr("Requests you send from this request will show up here."))
+                    .muted()
+                    .text_sm();
+            });
         return;
     }
     ui.scroll().w_fill().h_fill().children(|ui| {
@@ -1160,29 +1185,29 @@ fn history_tab(ui: &mut Ui<'_>, editor: &Editor, history: &History) {
                 Some(status) => (format!("{status} {}", entry.status_text), t.danger),
                 None => (tr("error").to_string(), t.danger),
             };
-            ui.row().w_fill().gap(8).py(6).items_center().children(|ui| {
-                ui.text(entry.method.clone())
-                    .mono()
-                    .font_bold()
-                    .text_color(method_color(&t, &entry.method));
-                ui.column().gap(1).w_fill().children(|ui| {
-                    ui.text(entry.url.clone()).truncate();
-                    ui.text(entry.sent_at.format("%Y-%m-%d %H:%M:%S").to_string())
-                        .text_sm()
-                        .muted();
+            ui.row()
+                .w_fill()
+                .gap(8)
+                .py(6)
+                .items_center()
+                .children(|ui| {
+                    ui.text(entry.method.clone())
+                        .mono()
+                        .font_bold()
+                        .text_color(method_color(&t, &entry.method));
+                    ui.column().gap(1).w_fill().children(|ui| {
+                        ui.text(entry.url.clone()).truncate();
+                        ui.text(entry.sent_at.format("%Y-%m-%d %H:%M:%S").to_string())
+                            .text_sm()
+                            .muted();
+                    });
+                    ui.text(label).text_sm().text_color(color);
                 });
-                ui.text(label).text_sm().text_color(color);
-            });
         }
     });
 }
 
-pub(crate) fn body_tab(
-    ui: &mut Ui<'_>,
-    editor: &mut Editor,
-    code_rows: u32,
-    find_want: bool,
-) {
+pub(crate) fn body_tab(ui: &mut Ui<'_>, editor: &mut Editor, code_rows: u32, find_want: bool) {
     match editor.request.body_kind {
         BodyKind::None => {
             // The official tab shows a plain muted "No Body" note; the type
@@ -1198,8 +1223,9 @@ pub(crate) fn body_tab(
                 _ => (highlight::HighlightKind::Plain, "body_text"),
             };
             // The syntax error of a structured body, shown under the editor.
-            let error = apicat_core::body::validate(editor.request.body_kind, &editor.request.body_text)
-                .err();
+            let error =
+                apicat_core::body::validate(editor.request.body_kind, &editor.request.body_text)
+                    .err();
             code_editor(
                 ui,
                 &mut editor.request.body_text,
@@ -1213,10 +1239,10 @@ pub(crate) fn body_tab(
             if let Some(error) = error {
                 let t = ui.theme();
                 ui.row().w_fill().gap(6).items_center().children(|ui| {
-                    ui.icon(IconName::Warning)
-                        .size(13)
+                    ui.icon(IconName::Warning).size(13).text_color(t.danger);
+                    ui.text(format_args!("{error}"))
+                        .text_sm()
                         .text_color(t.danger);
-                    ui.text(format_args!("{error}")).text_sm().text_color(t.danger);
                 });
             }
         }
@@ -1393,11 +1419,7 @@ pub(crate) fn auth_tab(
 
 /// One field of the auth form: the label above a full-width control, as in
 /// the official auth tab.
-fn auth_row(
-    ui: &mut Ui<'_>,
-    label: &str,
-    content: impl FnOnce(&mut Ui<'_>),
-) {
+fn auth_row(ui: &mut Ui<'_>, label: &str, content: impl FnOnce(&mut Ui<'_>)) {
     ui.column().w_fill().gap(4).children(|ui| {
         ui.text(label.to_string()).text_sm();
         content(ui);
@@ -1418,7 +1440,11 @@ fn secret_value(
             input = input.password();
         }
         input.w_fill();
-        let icon = if shown { IconName::EyeOff } else { IconName::Eye };
+        let icon = if shown {
+            IconName::EyeOff
+        } else {
+            IconName::Eye
+        };
         if ui
             .button("")
             .icon(icon)
@@ -1683,8 +1709,7 @@ pub(crate) fn auth_editor(
                     .w_fill()
                     .changed()
                 {
-                    *auth_field_mut(fields, "signature_method") =
-                        methods[method_index].to_string();
+                    *auth_field_mut(fields, "signature_method") = methods[method_index].to_string();
                 }
             });
             auth_row(ui, tr("Add params to"), |ui| {
@@ -1867,11 +1892,7 @@ pub(crate) fn settings_tab(
         .text_sm()
         .muted();
     ui.text(tr("Tags")).text_sm().muted().font_bold();
-    tags_editor(
-        ui,
-        &mut editor.request.tags,
-        &mut editor.tag_input,
-    );
+    tags_editor(ui, &mut editor.request.tags, &mut editor.tag_input);
     // Folder tags cascade into the request and the runner's filters see the
     // effective set, so show where the inherited ones come from.
     ui.separator();
@@ -1916,7 +1937,9 @@ pub(crate) fn settings_tab(
         ui.row().w_fill().gap(16).items_center().children(|ui| {
             ui.column().w_fill().children(|ui| {
                 ui.text(tr("URL Encoding")).text_sm();
-                ui.text(tr("Encode URL characters automatically.")).text_sm().muted();
+                ui.text(tr("Encode URL characters automatically."))
+                    .text_sm()
+                    .muted();
             });
             ui.checkbox(&mut encode, "");
         });
@@ -1943,9 +1966,11 @@ pub(crate) fn settings_tab(
         }
     });
     if ws {
-        ui.text(tr("The handshake times out after this; 0 disables the timeout."))
-            .text_sm()
-            .muted();
+        ui.text(tr(
+            "The handshake times out after this; 0 disables the timeout.",
+        ))
+        .text_sm()
+        .muted();
         ui.row().gap(8).items_center().children(|ui| {
             ui.text(tr("Keep-alive (ms)")).text_sm().muted();
             let mut keep_alive = editor
@@ -2001,4 +2026,3 @@ pub(crate) fn settings_tab(
         .muted()
         .text_color(t.muted_foreground);
 }
-

@@ -131,7 +131,12 @@ pub(crate) fn docs_preview(ui: &mut Ui<'_>, markdown: &str) {
                 paragraph.push(next.to_string());
                 i += 1;
             }
-            render_inline(ui, &paragraph.join(" "), t.font_size, InlineStyle::default());
+            render_inline(
+                ui,
+                &paragraph.join(" "),
+                t.font_size,
+                InlineStyle::default(),
+            );
         }
     });
 }
@@ -206,7 +211,9 @@ fn list_item(line: &str) -> Option<ListItem> {
             return None;
         }
         let after = &rest[digits..];
-        let text = after.strip_prefix(". ").or_else(|| after.strip_prefix(") "))?;
+        let text = after
+            .strip_prefix(". ")
+            .or_else(|| after.strip_prefix(") "))?;
         (ListMarker::Ordered(rest[..digits].to_string()), text)
     };
     let (marker, text) = match text {
@@ -299,8 +306,11 @@ fn render_list_item(ui: &mut Ui<'_>, item: &ListItem) {
                     ui.text(format!("{number}.")).text_color(t.muted_foreground);
                 }
                 ListMarker::Task(done) => {
-                    ui.text(if *done { "☑" } else { "☐" })
-                        .text_color(if *done { t.success } else { t.muted_foreground });
+                    ui.text(if *done { "☑" } else { "☐" }).text_color(if *done {
+                        t.success
+                    } else {
+                        t.muted_foreground
+                    });
                 }
             }
             render_inline(ui, &item.text, size, InlineStyle::default());
@@ -564,7 +574,9 @@ mod tests {
         let spans = parse_inline("a **b** c *d* `e` [f](https://x)", InlineStyle::default());
         assert_eq!(plain(&spans), "a b c d e f");
         assert!(spans.iter().any(|(text, style)| text == "b" && style.bold));
-        assert!(spans.iter().any(|(text, style)| text == "d" && style.italic));
+        assert!(spans
+            .iter()
+            .any(|(text, style)| text == "d" && style.italic));
         assert!(spans.iter().any(|(text, style)| text == "e" && style.code));
         assert!(spans.iter().any(|(text, style)| text == "f" && style.link));
     }

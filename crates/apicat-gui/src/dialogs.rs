@@ -2497,10 +2497,12 @@ impl ApicatApp {
                 number += 1;
                 name = format!("{} {number}", tr("Global environment"));
             }
-            self.global_envs.environments.push(apicat_core::Environment {
-                name,
-                ..apicat_core::Environment::default()
-            });
+            self.global_envs
+                .environments
+                .push(apicat_core::Environment {
+                    name,
+                    ..apicat_core::Environment::default()
+                });
             self.global_edit_index = self.global_envs.environments.len() - 1;
             self.save_global_envs();
             self.load_global_edit();

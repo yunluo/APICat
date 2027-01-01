@@ -255,7 +255,10 @@ fn trim_undo(steps: &mut Vec<UndoStep>) {
     while steps.len() > UNDO_STEPS {
         steps.remove(0);
     }
-    let mut total: usize = steps.iter().map(|step| step.old.len() + step.new.len()).sum();
+    let mut total: usize = steps
+        .iter()
+        .map(|step| step.old.len() + step.new.len())
+        .sum();
     while total > UNDO_BYTES && !steps.is_empty() {
         total -= steps[0].old.len() + steps[0].new.len();
         steps.remove(0);
@@ -368,7 +371,8 @@ fn split_spans(spans: Vec<HighlightSpan>) -> Vec<Vec<HighlightSpan>> {
 }
 
 /// The folded state of the read-only code areas, keyed by the area's name.
-pub(crate) type FoldedBlocks = std::collections::HashMap<&'static str, std::collections::BTreeSet<usize>>;
+pub(crate) type FoldedBlocks =
+    std::collections::HashMap<&'static str, std::collections::BTreeSet<usize>>;
 
 /// The spans of one line cut at a byte offset of the line's text: the part
 /// before the cut and the part from it on. A span the cut falls inside is
@@ -434,9 +438,7 @@ pub(crate) fn foldable_code(
             continue;
         }
         let fold_index = folds.partition_point(|fold| fold.start < number);
-        let fold = folds
-            .get(fold_index)
-            .filter(|fold| fold.start == number);
+        let fold = folds.get(fold_index).filter(|fold| fold.start == number);
         let is_collapsed = fold.is_some_and(|fold| collapsed.contains(&fold.start));
         // A folded block keeps its line: the source up to the opening
         // bracket, a link that stands for what is folded away, and the
@@ -444,8 +446,10 @@ pub(crate) fn foldable_code(
         let folded_line = fold.filter(|_| is_collapsed).map(|fold| {
             let closing = lines.get(fold.end - 1).map(Vec::as_slice).unwrap_or(&[]);
             let (before, _) = cut_spans(spans, fold.open_at.saturating_sub(start_of(index)));
-            let (_, after) =
-                cut_spans(closing, fold.close_at.saturating_sub(start_of(fold.end - 1)));
+            let (_, after) = cut_spans(
+                closing,
+                fold.close_at.saturating_sub(start_of(fold.end - 1)),
+            );
             (
                 before,
                 apicat_core::fold::placeholder(code, fold, fold_kind),
@@ -698,15 +702,22 @@ fn byte_at_col(line: &str, target: usize, tab: usize) -> usize {
 
 /// The column of the byte `at` within `line`.
 fn col_of_byte(line: &str, at: usize, tab: usize) -> usize {
-    line
-        .char_indices()
+    line.char_indices()
         .take_while(|(index, _)| *index < at)
         .fold(0, |col, (_, ch)| col + char_cols(ch, col, tab))
 }
 
 /// Places the caret at the pointer, given the row it is over and the column
 /// within the code area.
-fn caret_at(rows: &[Row], lines: &[String], y: f32, x: f32, advance: f32, char_w: f32, tab: usize) -> usize {
+fn caret_at(
+    rows: &[Row],
+    lines: &[String],
+    y: f32,
+    x: f32,
+    advance: f32,
+    char_w: f32,
+    tab: usize,
+) -> usize {
     if rows.is_empty() {
         return 0;
     }
@@ -933,10 +944,7 @@ pub(crate) fn code_editor(
                                 let inner = &text[a..b];
                                 p.text(
                                     font,
-                                    (
-                                        code_x0 + (row.indent + lead) as f32 * char_w,
-                                        y + dy / 2.0,
-                                    ),
+                                    (code_x0 + (row.indent + lead) as f32 * char_w, y + dy / 2.0),
                                     inner,
                                     token_color(&theme, span.token),
                                 );
@@ -975,7 +983,12 @@ pub(crate) fn code_editor(
                 if let Some(ime) = p.ime() {
                     let preedit = ime.preedit();
                     if !preedit.is_empty() {
-                        p.text(font, (x, y + (advance - line) / 2.0), preedit, theme.foreground);
+                        p.text(
+                            font,
+                            (x, y + (advance - line) / 2.0),
+                            preedit,
+                            theme.foreground,
+                        );
                         p.ime_caret(Rect::new(x, y, 1.0, advance));
                         return;
                     }
@@ -990,10 +1003,7 @@ pub(crate) fn code_editor(
         ui.focus(&response);
     }
     // Ctrl+F on the focused editor opens its find bar.
-    if find_want
-        && response.focused()
-        && find.as_ref().map(|state| state.key) != Some(key)
-    {
+    if find_want && response.focused() && find.as_ref().map(|state| state.key) != Some(key) {
         *find = Some(FindState {
             key,
             query: String::new(),
@@ -1078,10 +1088,7 @@ pub(crate) fn code_editor(
         } else if ui.input().down && state.dragging {
             // Past the edge the pointer still aims at the nearest character,
             // so a drag over a long line selects to its end.
-            let at = hit(
-                x.clamp(0.0, rect.w - 1.0),
-                y.clamp(0.0, rect.h - 1.0),
-            );
+            let at = hit(x.clamp(0.0, rect.w - 1.0), y.clamp(0.0, rect.h - 1.0));
             if at != state.caret {
                 state.caret = at;
             }
@@ -1244,8 +1251,7 @@ pub(crate) fn code_editor(
                 // The column within the segment, kept while moving up and
                 // down so a run of short rows does not pull the caret left.
                 let col = state.preferred.unwrap_or_else(|| {
-                    let within = (state.caret.saturating_sub(row.base))
-                        .clamp(row.start, row.end);
+                    let within = (state.caret.saturating_sub(row.base)).clamp(row.start, row.end);
                     col_of_byte(seg, within - row.start, tab)
                 });
                 state.preferred = Some(col);
@@ -1266,13 +1272,21 @@ pub(crate) fn code_editor(
                 }
             }
             Key::Home => {
-                state.caret = if command { 0 } else { line_start(code, state.caret) };
+                state.caret = if command {
+                    0
+                } else {
+                    line_start(code, state.caret)
+                };
                 if !shift {
                     state.anchor = state.caret;
                 }
             }
             Key::End => {
-                state.caret = if command { code.len() } else { line_end(code, state.caret) };
+                state.caret = if command {
+                    code.len()
+                } else {
+                    line_end(code, state.caret)
+                };
                 if !shift {
                     state.anchor = state.caret;
                 }
@@ -1388,9 +1402,7 @@ fn line_start(text: &str, at: usize) -> usize {
 
 /// The byte offset where the line holding `at` ends, before its newline.
 fn line_end(text: &str, at: usize) -> usize {
-    text[at..]
-        .find('\n')
-        .map_or(text.len(), |index| at + index)
+    text[at..].find('\n').map_or(text.len(), |index| at + index)
 }
 
 /// The find bar floating over the code area: the query, the match counter and
@@ -1768,7 +1780,11 @@ mod tests {
         assert_eq!(plain[1].indent, 2);
         let indented = layout_rows("    abcdefghij", 8);
         assert_eq!(indented[1].indent, 4);
-        let lines = vec!["{".to_string(), "  a: 1".to_string(), "    b: 2".to_string()];
+        let lines = vec![
+            "{".to_string(),
+            "  a: 1".to_string(),
+            "    b: 2".to_string(),
+        ];
         assert_eq!(indent_step(&lines, 4), 2);
     }
 

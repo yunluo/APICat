@@ -1,8 +1,8 @@
 //! The response pane: body, headers, timeline, tests and events.
 
 use super::*;
-use apicat_core::highlight::HighlightSpan;
 use crate::tabs::{overflow_tabs, response_tabs};
+use apicat_core::highlight::HighlightSpan;
 
 /// The representation the response body is shown in, matching the official
 /// response format selector.
@@ -85,9 +85,7 @@ impl ResponseFormat {
     /// JavaScript, matching tags for markup, and indentation for YAML.
     fn fold_kind(self) -> apicat_core::fold::FoldKind {
         match self {
-            ResponseFormat::Json | ResponseFormat::JavaScript => {
-                apicat_core::fold::FoldKind::Json
-            }
+            ResponseFormat::Json | ResponseFormat::JavaScript => apicat_core::fold::FoldKind::Json,
             ResponseFormat::Html | ResponseFormat::Xml => apicat_core::fold::FoldKind::Markup,
             ResponseFormat::Yaml => apicat_core::fold::FoldKind::Yaml,
             ResponseFormat::Raw | ResponseFormat::Hex | ResponseFormat::Base64 => {
@@ -228,7 +226,6 @@ fn hex_dump(bytes: &[u8]) -> String {
     out.trim_end().to_string()
 }
 
-
 pub(crate) fn response_panel(
     ui: &mut Ui<'_>,
     editor: &mut Editor,
@@ -259,7 +256,10 @@ pub(crate) fn response_panel(
     let mut body_cache = std::mem::take(&mut editor.body_cache);
     {
         let edited_format = editor.response_format;
-        let response = editor.response.as_ref().and_then(|run| run.response.as_ref());
+        let response = editor
+            .response
+            .as_ref()
+            .and_then(|run| run.response.as_ref());
         if let Some(response) = response {
             body_cache.ensure(response_generation, edited_format, response);
             body_cache.ensure_filter(&editor.response_search);
@@ -286,9 +286,7 @@ pub(crate) fn response_panel(
                 if sending {
                     ui.text(tr("Sending...")).text_sm().muted();
                 }
-                if !editor.events.is_empty()
-                    || response.is_some_and(|run| !run.events.is_empty())
-                {
+                if !editor.events.is_empty() || response.is_some_and(|run| !run.events.is_empty()) {
                     // The log is capped; the counter keeps the true total.
                     ui.text(format_args!("{events_total} {}", tr("events")))
                         .text_sm()
@@ -427,7 +425,9 @@ pub(crate) fn response_panel(
                     .justify_center()
                     .gap(16)
                     .children(|ui| {
-                        ui.icon(IconName::Send).size(110).text_color(t.border_strong);
+                        ui.icon(IconName::Send)
+                            .size(110)
+                            .text_color(t.border_strong);
                         ui.text(tr("No response yet. Press Send to make a request."))
                             .muted();
                         ui.row().gap(20).children(|ui| {
@@ -464,7 +464,10 @@ pub(crate) fn response_events(ui: &mut Ui<'_>, events: &[SseEvent], total: usize
     ui.scroll().h_fill().children(|ui| {
         for (index, event) in events.iter().enumerate() {
             ui.row().w_fill().gap(8).items_center().children(|ui| {
-                ui.text(format!("#{}", dropped + index + 1)).text_sm().muted().w(32);
+                ui.text(format!("#{}", dropped + index + 1))
+                    .text_sm()
+                    .muted()
+                    .w(32);
                 ui.text(event.event.as_str())
                     .text_sm()
                     .font_bold()
@@ -587,10 +590,7 @@ pub(crate) fn response_body(
                 }
                 if let Some(truncated) = &cache.truncated {
                     // Too large to number and color every frame.
-                    ui.text(truncated.as_str())
-                        .mono()
-                        .text_sm()
-                        .selectable();
+                    ui.text(truncated.as_str()).mono().text_sm().selectable();
                     return;
                 }
                 let needle = search.trim();
@@ -882,4 +882,3 @@ pub(crate) fn human_size(bytes: usize) -> String {
         format!("{:.2} MB", bytes as f64 / (1024.0 * 1024.0))
     }
 }
-

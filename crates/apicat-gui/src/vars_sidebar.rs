@@ -204,10 +204,7 @@ impl ApicatApp {
         let Some(request) = self.vars_request() else {
             return Vec::new();
         };
-        let mut texts: Vec<&str> = vec![
-            request.url.as_str(),
-            request.body_text.as_str(),
-        ];
+        let mut texts: Vec<&str> = vec![request.url.as_str(), request.body_text.as_str()];
         for rows in [
             &request.query,
             &request.path_params,
@@ -239,7 +236,13 @@ impl ApicatApp {
         let all = self.var_sections();
         let mut used: Vec<Section> = all
             .iter()
-            .map(|section| Section::new(section.title.clone(), section.name.clone(), section.kind.clone()))
+            .map(|section| {
+                Section::new(
+                    section.title.clone(),
+                    section.name.clone(),
+                    section.kind.clone(),
+                )
+            })
             .collect();
         let mut undefined = Section::new(tr("Not defined"), "undefined", SectionKind::Request);
         for name in self.used_references() {
@@ -274,180 +277,166 @@ impl ApicatApp {
 
     pub(crate) fn vars_sidebar(&mut self, ui: &mut Ui<'_>) {
         let t = ui.theme();
-        ui.column()
-            .w_fill()
-            .h_fill()
-            .bg(t.muted)
-            .children(|ui| {
-                ui.row()
-                    .w_fill()
-                    .px(8)
-                    .pt(6)
-                    .pb(2)
-                    .gap(4)
-                    .items_center()
-                    .children(|ui| {
-                        ui.icon(IconName::Braces)
-                            .size(14)
-                            .text_color(t.muted_foreground);
-                        ui.text(tr("Variables")).text_sm().font_bold();
-                        ui.spacer();
-                        if ui
-                            .button("")
-                            .icon(IconName::Close)
-                            .icon_only()
-                            .ghost()
-                            .small()
-                            .tooltip(tr("Close"))
-                            .clicked()
-                        {
-                            self.vars_sidebar_open = false;
-                        }
-                    });
-                ui.row().w_fill().px(8).py(4).gap(4).children(|ui| {
-                    for (tab, label) in [(0, tr("Used in request")), (1, tr("All variables"))] {
-                        let clicked = if self.vars_sidebar_tab == tab {
-                            ui.button(label).small().primary().clicked()
-                        } else {
-                            ui.button(label).small().ghost().clicked()
-                        };
-                        if clicked {
-                            self.vars_sidebar_tab = tab;
-                        }
+        ui.column().w_fill().h_fill().bg(t.muted).children(|ui| {
+            ui.row()
+                .w_fill()
+                .px(8)
+                .pt(6)
+                .pb(2)
+                .gap(4)
+                .items_center()
+                .children(|ui| {
+                    ui.icon(IconName::Braces)
+                        .size(14)
+                        .text_color(t.muted_foreground);
+                    ui.text(tr("Variables")).text_sm().font_bold();
+                    ui.spacer();
+                    if ui
+                        .button("")
+                        .icon(IconName::Close)
+                        .icon_only()
+                        .ghost()
+                        .small()
+                        .tooltip(tr("Close"))
+                        .clicked()
+                    {
+                        self.vars_sidebar_open = false;
                     }
                 });
-                let sections = match self.vars_sidebar_tab {
-                    0 => self.used_sections(),
-                    _ => self.var_sections(),
-                };
-                let mut set_var_open: Option<(String, String)> = None;
-                let mut runtime_remove: Option<String> = None;
-                ui.scroll().h_fill().children(|ui| {
-                    for section in &sections {
+            ui.row().w_fill().px(8).py(4).gap(4).children(|ui| {
+                for (tab, label) in [(0, tr("Used in request")), (1, tr("All variables"))] {
+                    let clicked = if self.vars_sidebar_tab == tab {
+                        ui.button(label).small().primary().clicked()
+                    } else {
+                        ui.button(label).small().ghost().clicked()
+                    };
+                    if clicked {
+                        self.vars_sidebar_tab = tab;
+                    }
+                }
+            });
+            let sections = match self.vars_sidebar_tab {
+                0 => self.used_sections(),
+                _ => self.var_sections(),
+            };
+            let mut set_var_open: Option<(String, String)> = None;
+            let mut runtime_remove: Option<String> = None;
+            ui.scroll().h_fill().children(|ui| {
+                for section in &sections {
+                    ui.row()
+                        .w_fill()
+                        .px(8)
+                        .pt(8)
+                        .pb(2)
+                        .gap(4)
+                        .items_center()
+                        .children(|ui| {
+                            ui.text(format!("{} ({})", section.title, section.rows.len()))
+                                .text_sm()
+                                .muted()
+                                .font_bold();
+                        });
+                    let shown = self.vars_shown.get(&section.name).copied().unwrap_or(false);
+                    for row in &section.rows {
+                        let mut value = row.value.clone();
                         ui.row()
                             .w_fill()
                             .px(8)
-                            .pt(8)
-                            .pb(2)
+                            .py(1)
                             .gap(4)
                             .items_center()
                             .children(|ui| {
-                                ui.text(format!("{} ({})", section.title, section.rows.len()))
-                                    .text_sm()
-                                    .muted()
-                                    .font_bold();
-                            });
-                        let shown = self
-                            .vars_shown
-                            .get(&section.name)
-                            .copied()
-                            .unwrap_or(false);
-                        for row in &section.rows {
-                            let mut value = row.value.clone();
-                            ui.row()
-                                .w_fill()
-                                .px(8)
-                                .py(1)
-                                .gap(4)
-                                .items_center()
-                                .children(|ui| {
-                                    ui.row().w(110).children(|ui| {
-                                        ui.text(short_name(&row.key)).text_sm();
-                                    });
-                                    let mut input = ui
-                                        .text_input(&mut value)
-                                        .placeholder("value")
-                                        .w_fill();
-                                    if row.read_only {
-                                        input = input.read_only();
-                                    }
-                                    if row.secret && !shown {
-                                        input = input.password();
-                                    }
-                                    drop(input);
-                                    if row.secret
-                                        && ui
-                                            .button("")
-                                            .icon(if shown {
-                                                IconName::EyeOff
-                                            } else {
-                                                IconName::Eye
-                                            })
-                                            .icon_only()
-                                            .ghost()
-                                            .small()
-                                            .tooltip(tr("Show values"))
-                                            .clicked()
-                                    {
-                                        let entry = self
-                                            .vars_shown
-                                            .entry(section.name.clone())
-                                            .or_insert(false);
-                                        *entry = !*entry;
-                                    }
-                                    if section.name == "undefined"
-                                        && ui
-                                            .button("")
-                                            .icon(IconName::Plus)
-                                            .icon_only()
-                                            .ghost()
-                                            .small()
-                                            .tooltip(tr("Set as variable"))
-                                            .clicked()
-                                    {
-                                        set_var_open = Some((row.key.clone(), String::new()));
-                                    }
-                                    if section.name == "runtime"
-                                        && ui
-                                            .button("")
-                                            .icon(IconName::Trash)
-                                            .icon_only()
-                                            .ghost()
-                                            .small()
-                                            .tooltip(tr("Delete"))
-                                            .clicked()
-                                    {
-                                        runtime_remove = Some(row.key.clone());
-                                    }
+                                ui.row().w(110).children(|ui| {
+                                    ui.text(short_name(&row.key)).text_sm();
                                 });
-                            // The edited value lands back in its scope.
-                            if !row.read_only && value != row.value {
-                                self.apply_var_edit(&section.kind, &row.key, value);
-                            }
+                                let mut input =
+                                    ui.text_input(&mut value).placeholder("value").w_fill();
+                                if row.read_only {
+                                    input = input.read_only();
+                                }
+                                if row.secret && !shown {
+                                    input = input.password();
+                                }
+                                drop(input);
+                                if row.secret
+                                    && ui
+                                        .button("")
+                                        .icon(if shown {
+                                            IconName::EyeOff
+                                        } else {
+                                            IconName::Eye
+                                        })
+                                        .icon_only()
+                                        .ghost()
+                                        .small()
+                                        .tooltip(tr("Show values"))
+                                        .clicked()
+                                {
+                                    let entry = self
+                                        .vars_shown
+                                        .entry(section.name.clone())
+                                        .or_insert(false);
+                                    *entry = !*entry;
+                                }
+                                if section.name == "undefined"
+                                    && ui
+                                        .button("")
+                                        .icon(IconName::Plus)
+                                        .icon_only()
+                                        .ghost()
+                                        .small()
+                                        .tooltip(tr("Set as variable"))
+                                        .clicked()
+                                {
+                                    set_var_open = Some((row.key.clone(), String::new()));
+                                }
+                                if section.name == "runtime"
+                                    && ui
+                                        .button("")
+                                        .icon(IconName::Trash)
+                                        .icon_only()
+                                        .ghost()
+                                        .small()
+                                        .tooltip(tr("Delete"))
+                                        .clicked()
+                                {
+                                    runtime_remove = Some(row.key.clone());
+                                }
+                            });
+                        // The edited value lands back in its scope.
+                        if !row.read_only && value != row.value {
+                            self.apply_var_edit(&section.kind, &row.key, value);
                         }
                     }
-                    if sections.is_empty() {
-                        ui.row().w_fill().px(8).py(10).children(|ui| {
-                            ui.text(tr("No variables.")).text_sm().muted();
-                        });
-                    }
-                });
-                if let Some(key) = runtime_remove {
-                    self.runtime_vars.retain(|(name, _)| name != &key);
                 }
-                if let Some((name, value)) = set_var_open {
-                    self.set_var = Some(SetVarState {
-                        value,
-                        name,
-                        scope: 0,
-                        secret: false,
-                        replace: false,
-                        origin: None,
+                if sections.is_empty() {
+                    ui.row().w_fill().px(8).py(10).children(|ui| {
+                        ui.text(tr("No variables.")).text_sm().muted();
                     });
-                    ui.open_dialog("set-as-variable");
                 }
             });
+            if let Some(key) = runtime_remove {
+                self.runtime_vars.retain(|(name, _)| name != &key);
+            }
+            if let Some((name, value)) = set_var_open {
+                self.set_var = Some(SetVarState {
+                    value,
+                    name,
+                    scope: 0,
+                    secret: false,
+                    replace: false,
+                    origin: None,
+                });
+                ui.open_dialog("set-as-variable");
+            }
+        });
     }
 
     /// Writes an edited value back to the scope it came from.
     fn apply_var_edit(&mut self, kind: &SectionKind, key: &str, value: String) {
         match kind {
             SectionKind::Runtime => {
-                if let Some(slot) = self
-                    .runtime_vars
-                    .iter_mut()
-                    .find(|(name, _)| name == key)
-                {
+                if let Some(slot) = self.runtime_vars.iter_mut().find(|(name, _)| name == key) {
                     slot.1 = value;
                 }
             }
@@ -475,8 +464,7 @@ impl ApicatApp {
                 let Some(item) = collection.find_mut(dir) else {
                     return;
                 };
-                let Some(row) = item.defaults.vars_pre.iter_mut().find(|row| row.key == key)
-                else {
+                let Some(row) = item.defaults.vars_pre.iter_mut().find(|row| row.key == key) else {
                     return;
                 };
                 row.value = value;

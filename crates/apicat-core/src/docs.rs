@@ -87,13 +87,11 @@ pub fn exportable_requests(collection: &Collection) -> usize {
             .filter(|item| !item.name.starts_with('.'))
             .map(|item| match item.kind {
                 ItemKind::Folder => count(&item.children),
-                ItemKind::Request => {
-                    usize::from(
-                        item.request
-                            .as_ref()
-                            .is_some_and(|request| !request.is_websocket()),
-                    )
-                }
+                ItemKind::Request => usize::from(
+                    item.request
+                        .as_ref()
+                        .is_some_and(|request| !request.is_websocket()),
+                ),
             })
             .sum()
     }
@@ -175,9 +173,9 @@ pub fn with_environment(collection: &Collection, environment: Option<&str>) -> C
         .collect();
     let mut defaults = collection.defaults.clone();
     // A secret wins at runtime, so the plain value of the same name goes.
-    defaults.vars_pre.retain(|row| {
-        !secrets.iter().any(|secret| secret == row.key.trim())
-    });
+    defaults
+        .vars_pre
+        .retain(|row| !secrets.iter().any(|secret| secret == row.key.trim()));
     for row in &env.vars {
         if !row.enabled || row.key.trim().is_empty() {
             continue;
@@ -220,12 +218,18 @@ fn base_url_of(collection: &Collection, vars: &crate::vars::Vars) -> Option<Stri
                 continue;
             };
             let url = crate::vars::interpolate(request.url.trim(), vars);
-            let Some(rest) = url.strip_prefix("http://").or_else(|| url.strip_prefix("https://"))
+            let Some(rest) = url
+                .strip_prefix("http://")
+                .or_else(|| url.strip_prefix("https://"))
             else {
                 continue;
             };
             let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-            let scheme = if url.starts_with("https://") { "https" } else { "http" };
+            let scheme = if url.starts_with("https://") {
+                "https"
+            } else {
+                "http"
+            };
             out.push(format!("{scheme}://{}", &rest[..end]));
         }
     }
@@ -327,7 +331,9 @@ fn write_item(
     };
     // The saved messages belong to the socket's own export; the collection
     // file describes the HTTP API only.
-    sections.push(request_section(title, request, level, false, context, &auth));
+    sections.push(request_section(
+        title, request, level, false, context, &auth,
+    ));
 }
 
 fn heading(level: usize) -> String {
@@ -343,11 +349,7 @@ pub fn request_markdown(title: &str, request: &Request) -> String {
 
 /// The request's Markdown with the variables and base URL the caller
 /// resolved, so the URLs and the cURL examples read as they are served.
-pub fn request_markdown_with(
-    title: &str,
-    request: &Request,
-    context: &ExportContext,
-) -> String {
+pub fn request_markdown_with(title: &str, request: &Request, context: &ExportContext) -> String {
     let auth = (request.auth_mode, request.auth_fields.clone());
     format!(
         "{}\n",
@@ -370,7 +372,11 @@ fn request_section(
     let mut head = format!(
         "{} {}",
         heading(level),
-        if title.trim().is_empty() { "Request" } else { title.trim() }
+        if title.trim().is_empty() {
+            "Request"
+        } else {
+            title.trim()
+        }
     );
     let url = request.url.trim();
     if !url.is_empty() {
@@ -419,12 +425,7 @@ fn request_section(
 /// A `## title` table of the enabled rows with an inferred type per row, or
 /// `None` when there is none. A path parameter is required by the contract;
 /// the others are optional.
-fn params_markdown(
-    title: &str,
-    rows: &[KeyValue],
-    level: usize,
-    required: bool,
-) -> Option<String> {
+fn params_markdown(title: &str, rows: &[KeyValue], level: usize, required: bool) -> Option<String> {
     let rows: Vec<&KeyValue> = enabled_rows(rows);
     if rows.is_empty() {
         return None;
@@ -468,11 +469,7 @@ fn auth_markdown(auth: &InheritedAuth, level: usize) -> Option<String> {
                 mode.label()
             );
             for (name, value) in rows {
-                section.push_str(&format!(
-                    "\n| {} | {} |",
-                    md_cell(&name),
-                    md_cell(&value)
-                ));
+                section.push_str(&format!("\n| {} | {} |", md_cell(&name), md_cell(&value)));
             }
             Some(section)
         }
@@ -523,14 +520,20 @@ fn auth_fields_of(mode: &AuthMode, fields: &[KeyValue]) -> Vec<(String, String)>
         AuthMode::Oauth1 => vec![
             ("username".to_string(), field("username")),
             ("consumer_key".to_string(), field("consumer_key")),
-            ("consumer_secret".to_string(), secret(&field("consumer_secret"))),
+            (
+                "consumer_secret".to_string(),
+                secret(&field("consumer_secret")),
+            ),
             ("access_token".to_string(), secret(&field("access_token"))),
             ("token_secret".to_string(), secret(&field("token_secret"))),
             ("signature_method".to_string(), field("signature_method")),
         ],
         AuthMode::AwsV4 => vec![
             ("accessKeyId".to_string(), field("accessKeyId")),
-            ("secretAccessKey".to_string(), secret(&field("secretAccessKey"))),
+            (
+                "secretAccessKey".to_string(),
+                secret(&field("secretAccessKey")),
+            ),
             ("sessionToken".to_string(), secret(&field("sessionToken"))),
             ("service".to_string(), field("service")),
             ("region".to_string(), field("region")),
@@ -606,10 +609,7 @@ fn body_markdown(request: &Request, level: usize) -> Option<String> {
             } else {
                 text.to_string()
             };
-            let mut section = format!(
-                "{}\n\n```{language}\n{text}\n```",
-                head(language)
-            );
+            let mut section = format!("{}\n\n```{language}\n{text}\n```", head(language));
             // A JSON body also gets its fields listed, the way an interface
             // document names them.
             if request.body_kind == BodyKind::Json {
@@ -648,10 +648,7 @@ fn body_markdown(request: &Request, level: usize) -> Option<String> {
                 return None;
             }
             Some(match content_type {
-                Some(content_type) => format!(
-                    "{}\n\n`{path}` ({content_type})",
-                    head("file")
-                ),
+                Some(content_type) => format!("{}\n\n`{path}` ({content_type})", head("file")),
                 None => format!("{}\n\n`{path}`", head("file")),
             })
         }
@@ -790,7 +787,10 @@ fn curl_markdown(request: &Request, level: usize, context: &ExportContext) -> Op
         parts.push(format!("  -d {}", shell_quote(&body)));
     }
     let command = parts.join(" \\\n");
-    Some(format!("{} cURL\n\n```bash\n{command}\n```", heading(level)))
+    Some(format!(
+        "{} cURL\n\n```bash\n{command}\n```",
+        heading(level)
+    ))
 }
 
 /// The header a request's authentication adds. The secret stays a
@@ -802,13 +802,13 @@ fn auth_header_of(request: &Request) -> Vec<(String, String)> {
             "Authorization".to_string(),
             "Basic <credentials>".to_string(),
         )],
-        AuthMode::Bearer => vec![(
-            "Authorization".to_string(),
-            "Bearer <token>".to_string(),
-        )],
+        AuthMode::Bearer => vec![("Authorization".to_string(), "Bearer <token>".to_string())],
         AuthMode::ApiKey => {
             let key = request.auth_field("key");
-            if request.auth_field("placement").eq_ignore_ascii_case("queryparams") {
+            if request
+                .auth_field("placement")
+                .eq_ignore_ascii_case("queryparams")
+            {
                 // A query key travels in the URL, not in a header.
                 Vec::new()
             } else if key.trim().is_empty() {
@@ -872,7 +872,13 @@ fn responses_markdown(request: &Request, level: usize) -> Option<String> {
         }
         let body = example.response.body.trim_end();
         if !body.is_empty() {
-            let language = match example.response.body_type.trim().to_ascii_lowercase().as_str() {
+            let language = match example
+                .response
+                .body_type
+                .trim()
+                .to_ascii_lowercase()
+                .as_str()
+            {
                 "json" => "json",
                 "xml" => "xml",
                 _ => "text",
@@ -1103,7 +1109,9 @@ mod tests {
         let markdown = collection_markdown(&collection(items, "The todo service."));
         assert!(markdown.starts_with("# Todo API\n\nThe todo service."));
         assert!(markdown.contains("## Todos\n\nEverything about todos."));
-        assert!(markdown.contains("### Create todo\n\n`POST` `{{host}}/todos`\n\nCreates one todo."));
+        assert!(
+            markdown.contains("### Create todo\n\n`POST` `{{host}}/todos`\n\nCreates one todo.")
+        );
         assert!(markdown.contains("## List todos\n\n`GET` `{{host}}/todos`\n\nReturns every todo."));
         assert!(markdown.ends_with('\n'));
     }
@@ -1134,12 +1142,15 @@ mod tests {
     #[test]
     fn exports_one_request_as_markdown() {
         let markdown = request_markdown("Create todo", &sample_request());
-        assert!(markdown.starts_with("# Create todo\n\n`POST` `{{host}}/todos?dry=<run>`\n\nCreates one todo.\n"));
+        assert!(markdown.starts_with(
+            "# Create todo\n\n`POST` `{{host}}/todos?dry=<run>`\n\nCreates one todo.\n"
+        ));
         assert!(markdown.contains("## Query parameters\n\n| Name | Type | Required | Example | Description |\n| --- | --- | --- | --- | --- |\n| dry | string | no | <run> |  |"));
         assert!(!markdown.contains("not sent"), "disabled rows stay out");
         assert!(markdown.contains("## Headers\n\n| Name | Type | Required | Example | Description |\n| --- | --- | --- | --- | --- |\n| X-Trace | string | no | a\\|b | tracing |"));
         assert!(markdown.contains("## Path parameters\n\n| Name | Type | Required | Example | Description |\n| --- | --- | --- | --- | --- |\n| id | integer | yes | 42 |  |"));
-        assert!(markdown.contains("## Request body (json)\n\n```json\n{\n  \"title\": \"milk\"\n}\n```"));
+        assert!(markdown
+            .contains("## Request body (json)\n\n```json\n{\n  \"title\": \"milk\"\n}\n```"));
         assert!(markdown.ends_with('\n'));
 
         // An empty title falls back to Request.
@@ -1170,9 +1181,15 @@ mod tests {
             base_url: Some("https://api.example.com".to_string()),
         };
         let markdown = request_markdown_with("Create todo", &request, &context);
-        assert!(markdown.contains("## cURL\n\n```bash\ncurl -X POST 'https://api.example.com/todos'"));
+        assert!(
+            markdown.contains("## cURL\n\n```bash\ncurl -X POST 'https://api.example.com/todos'")
+        );
         assert!(markdown.contains("-H 'X-Trace: a|b'"), "{}", markdown);
-        assert!(markdown.contains("-d '{\n  \"title\": \"milk\"\n}'"), "{}", markdown);
+        assert!(
+            markdown.contains("-d '{\n  \"title\": \"milk\"\n}'"),
+            "{}",
+            markdown
+        );
     }
 
     #[test]
@@ -1218,8 +1235,7 @@ mod tests {
 
         let resolved = with_environment(&collection, Some("Local"));
         assert_eq!(
-            resolved.defaults.vars_pre[0].value,
-            "https://local.example.com",
+            resolved.defaults.vars_pre[0].value, "https://local.example.com",
             "the environment wins"
         );
         // A secret keeps its placeholder, so its value never leaves the app.
@@ -1270,10 +1286,17 @@ mod tests {
         assert!(markdown.contains("**denied**\n\n| Header | Value |\n| --- | --- |\n| Content-Type | application/json |\n\n```json\n{\n  \"error\": \"denied\"\n}\n```"));
 
         // The spec export groups the same examples by status code.
-        let doc = export_openapi_value(&request_export_collection("Todo", &request, &collection(Vec::new(), "")));
+        let doc = export_openapi_value(&request_export_collection(
+            "Todo",
+            &request,
+            &collection(Vec::new(), ""),
+        ));
         let responses = &doc["paths"]["/todos"]["post"]["responses"];
         assert_eq!(responses["200"]["description"], "OK");
-        assert_eq!(responses["200"]["content"]["application/json"]["example"], "created");
+        assert_eq!(
+            responses["200"]["content"]["application/json"]["example"],
+            "created"
+        );
         assert_eq!(responses["403"]["description"], "Forbidden");
     }
 
@@ -1289,8 +1312,13 @@ mod tests {
         second.response.status = 200;
         second.response.body = "second body".to_string();
         request.examples = vec![first, second];
-        let doc = export_openapi_value(&request_export_collection("Todo", &request, &collection(Vec::new(), "")));
-        let media = &doc["paths"]["/todos"]["get"]["responses"]["200"]["content"]["application/json"];
+        let doc = export_openapi_value(&request_export_collection(
+            "Todo",
+            &request,
+            &collection(Vec::new(), ""),
+        ));
+        let media =
+            &doc["paths"]["/todos"]["get"]["responses"]["200"]["content"]["application/json"];
         assert_eq!(media["examples"]["first page"]["value"], "first body");
         assert_eq!(media["examples"]["example 2"]["value"], "second body");
     }
@@ -1343,7 +1371,10 @@ mod tests {
         let mut socket = Request::new_websocket("Chat");
         socket.url = "ws://host/chat".to_string();
         socket.ws_messages = vec![WsMessage::new("hello", "json")];
-        let items = vec![request_item("List todos", request), request_item("Chat", socket)];
+        let items = vec![
+            request_item("List todos", request),
+            request_item("Chat", socket),
+        ];
         let html = swagger_html(&collection(items, "The todo service."));
         assert!(html.starts_with("<!doctype html>"));
         assert!(html.contains("<title>Todo API — API documentation</title>"));
@@ -1377,7 +1408,10 @@ mod tests {
                     ..RequestDefaults::default()
                 },
                 request: None,
-                children: vec![request_item("Create todo", request), request_item("Chat", socket)],
+                children: vec![
+                    request_item("Create todo", request),
+                    request_item("Chat", socket),
+                ],
             }],
             "The todo service.",
         );
@@ -1396,7 +1430,10 @@ mod tests {
         let inner = folder.items[0].children[0].request.clone().unwrap();
         let single = request_export_collection("Create todo", &inner, &folder);
         assert_eq!(single.name(), "Create todo");
-        assert!(single.defaults.docs.is_empty(), "collection docs do not describe one request");
+        assert!(
+            single.defaults.docs.is_empty(),
+            "collection docs do not describe one request"
+        );
         assert_eq!(exportable_requests(&single), 1);
 
         // The sockets stay out of the count that names the export.

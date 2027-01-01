@@ -358,7 +358,15 @@ fn read_body_rows(token: &str, rows: &mut [KeyValue]) {
                 FormContent::Files(paths) => {
                     // `@file()` is a file body row that has no file yet.
                     let kept = token != "file" || !paths.is_empty();
-                    (if kept { row.value.clone() } else { String::new() }, content_type, "file")
+                    (
+                        if kept {
+                            row.value.clone()
+                        } else {
+                            String::new()
+                        },
+                        content_type,
+                        "file",
+                    )
                 }
             }
         };
@@ -464,7 +472,10 @@ fn annotation_value(annotation: &str, name: &str) -> Option<String> {
     }
     if let Some(quoted) = arg.strip_prefix('"').and_then(|arg| arg.strip_suffix('"')) {
         Some(unescape_double_quoted(quoted))
-    } else if let Some(quoted) = arg.strip_prefix('\'').and_then(|arg| arg.strip_suffix('\'')) {
+    } else if let Some(quoted) = arg
+        .strip_prefix('\'')
+        .and_then(|arg| arg.strip_suffix('\''))
+    {
         Some(quoted.to_string())
     } else {
         Some(arg.to_string())
@@ -502,15 +513,11 @@ fn escape_double_quoted(value: &str) -> String {
 /// Escapes a description's own delimiters so it survives inside a `'''`
 /// block, as in the official writer.
 fn escape_multiline_description(value: &str) -> String {
-    value
-        .replace("\\'", "\\\\'")
-        .replace("'''", "\\'\\'\\'")
+    value.replace("\\'", "\\\\'").replace("'''", "\\'\\'\\'")
 }
 
 fn unescape_multiline_description(value: &str) -> String {
-    value
-        .replace("\\'\\'\\'", "'''")
-        .replace("\\\\'", "\\'")
+    value.replace("\\'\\'\\'", "'''").replace("\\\\'", "\\'")
 }
 
 /// Reads a request from .bru text. Unknown or newer sections are ignored rather than rejected.
@@ -578,9 +585,7 @@ pub fn parse_request(text: &str) -> Request {
                 // Zero is a meaningful timeout ("no timeout", as the Settings
                 // tab documents), so it survives a save, like the official
                 // parser keeps it.
-                req.timeout_ms = entry_value(&section.entries, "timeout")
-                    .parse::<u64>()
-                    .ok();
+                req.timeout_ms = entry_value(&section.entries, "timeout").parse::<u64>().ok();
                 req.keep_alive_ms = entry_value(&section.entries, "keepAliveInterval")
                     .parse::<u64>()
                     .ok()
@@ -913,11 +918,7 @@ pub fn write_request(req: &Request) -> String {
     let ws = req.kind == RequestKind::Ws;
     out.push_str("meta {\n");
     out.push_str(&format!("  name: {}\n", format_value(&req.name)));
-    out.push_str(if ws {
-        "  type: ws\n"
-    } else {
-        "  type: http\n"
-    });
+    out.push_str(if ws { "  type: ws\n" } else { "  type: http\n" });
     if let Some(seq) = req.seq {
         out.push_str(&format!("  seq: {}\n", seq));
     }
@@ -1414,7 +1415,11 @@ fn write_examples(out: &mut String, examples: &[crate::model::RequestExample]) {
         nested_kv(out, "headers", &request.headers);
         match request.mode.as_deref() {
             Some("form-urlencoded") | Some("multipart-form") | Some("file") => {
-                nested_kv(out, &format!("body:{}", request.mode.clone().unwrap()), &request.body_form);
+                nested_kv(
+                    out,
+                    &format!("body:{}", request.mode.clone().unwrap()),
+                    &request.body_form,
+                );
             }
             _ => {
                 if let Some(text) = request
@@ -1892,7 +1897,11 @@ tests {
         let doc = parse_doc(input);
         assert!(doc.section("body:json").is_none());
         let req = parse_request(input);
-        assert!(req.script_pre.contains("body:json {"), "{:?}", req.script_pre);
+        assert!(
+            req.script_pre.contains("body:json {"),
+            "{:?}",
+            req.script_pre
+        );
         let again = parse_request(&write_request(&req));
         assert_eq!(again.script_pre, req.script_pre);
     }
@@ -1944,14 +1953,20 @@ body:multipart-form {
         assert_eq!(rows[0].content_type.as_deref(), Some("text/plain"));
         assert!(!rows[1].enabled);
         assert_eq!(rows[2].kind.as_deref(), Some("file"));
-        assert_eq!(rows[2].value, "@file(./a.png|./b.png) @contentType(image/png)");
+        assert_eq!(
+            rows[2].value,
+            "@file(./a.png|./b.png) @contentType(image/png)"
+        );
         assert_eq!(rows[2].content_type.as_deref(), Some("image/png"));
         assert_eq!(rows[3].value, "Line1\nLine2");
         assert_eq!(rows[3].content_type.as_deref(), Some("text/plain"));
 
         // The type is written back as the annotation the official format has.
         let text = write_request(&req);
-        assert!(text.contains("  note: hi @contentType(text/plain)\n"), "{text}");
+        assert!(
+            text.contains("  note: hi @contentType(text/plain)\n"),
+            "{text}"
+        );
         assert!(text.contains("  ~off: skipped\n"), "{text}");
         assert!(
             text.contains("  upload: @file(./a.png|./b.png) @contentType(image/png)\n"),
@@ -2209,14 +2224,21 @@ example {
 
         let first = &req.examples[0];
         assert_eq!(first.name, "JSON API Example");
-        assert_eq!(first.description.as_deref(), Some("An example using JSON format"));
+        assert_eq!(
+            first.description.as_deref(),
+            Some("An example using JSON format")
+        );
         assert_eq!(first.request.url, "https://api.example.com/json");
         assert_eq!(first.request.method, "post");
         assert_eq!(first.request.mode.as_deref(), Some("json"));
         assert_eq!(first.request.query.len(), 1);
         assert_eq!(first.request.query[0].key, "limit");
         assert_eq!(first.request.headers[0].key, "accept");
-        assert!(first.request.body_text.as_deref().is_some_and(|body| body.contains("\"nested\"")));
+        assert!(first
+            .request
+            .body_text
+            .as_deref()
+            .is_some_and(|body| body.contains("\"nested\"")));
         assert_eq!(first.response.status, 201);
         assert_eq!(first.response.status_text, "Created");
         assert_eq!(first.response.body_type, "json");
@@ -2251,7 +2273,9 @@ example {
         assert_eq!(request.ws_messages[0].name, "greeting");
         assert_eq!(request.ws_messages[0].kind, "json");
         assert!(request.ws_messages[0].selected);
-        assert!(request.ws_messages[0].content.contains("\"hello\": \"world\""));
+        assert!(request.ws_messages[0]
+            .content
+            .contains("\"hello\": \"world\""));
         assert_eq!(request.ws_messages[1].content, "ping");
         assert!(!request.ws_messages[1].selected);
 

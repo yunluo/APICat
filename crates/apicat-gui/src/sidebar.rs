@@ -22,13 +22,9 @@ fn hover_row(t: &Theme) -> Color {
 /// cell with a hairline at its right edge, as in the official tree.
 fn indent_guides(ui: &mut Ui<'_>, depth: usize, color: Color) {
     for _ in 0..depth {
-        ui.row()
-            .w(16.0)
-            .h(ROW_HEIGHT)
-            .justify_end()
-            .children(|ui| {
-                ui.column().w(1.0).h_fill().bg(color);
-            });
+        ui.row().w(16.0).h(ROW_HEIGHT).justify_end().children(|ui| {
+            ui.column().w(1.0).h_fill().bg(color);
+        });
     }
 }
 
@@ -64,315 +60,271 @@ impl ApicatApp {
         let mut hovered_dots = HashSet::new();
         // The width comes from the draggable divider in the main layout; the
         // column fills the pane it is given.
-        ui.column()
-            .w_fill()
-            .h_fill()
-            .bg(t.muted)
-            .children(|ui| {
-                // Header: the title and the actions share one row, as in the
-                // official app. The search field takes the title's place.
-                if self.sidebar_search_open {
-                    ui.row()
-                        .w_fill()
-                        .px(8)
-                        .pt(6)
-                        .pb(2)
-                        .gap(4)
-                        .items_center()
-                        .children(|ui| {
-                            ui.icon(IconName::Search).size(14).text_color(t.muted_foreground);
-                            ui.text_input(&mut self.search)
-                                .placeholder(tr("Search requests"))
-                                .w_fill();
-                            if ui
-                                .button("")
-                                .icon(IconName::Close)
-                                .icon_only()
-                                .ghost()
-                                .small()
-                                .tooltip(tr("Close"))
-                                .clicked()
-                            {
-                                self.sidebar_search_open = false;
-                                self.search.clear();
-                            }
-                        });
-                } else {
-                    ui.row()
-                        .w_fill()
-                        .px(8)
-                        .pt(6)
-                        .pb(2)
-                        .gap(4)
-                        .items_center()
-                        .children(|ui| {
-                            ui.icon(IconName::Cube).size(14).text_color(t.muted_foreground);
-                            ui.text(tr("Collections")).text_sm().font_bold();
-                            ui.spacer();
-                            if ui
-                                .button("")
-                                .icon(IconName::Search)
-                                .icon_only()
-                                .ghost()
-                                .small()
-                                .tooltip(tr("Search requests"))
-                                .clicked()
-                            {
-                                self.sidebar_search_open = true;
-                            }
-                            if ui
-                                .button("")
-                                .icon(IconName::Plus)
-                                .icon_only()
-                                .ghost()
-                                .small()
-                                .tooltip(tr("New collection"))
-                                .clicked()
-                            {
-                                self.new_collection_name = "My API".to_string();
-                                ui.open_dialog("new-collection");
-                            }
-                            // CPUI's More icon draws tiny circles that vanish in
-                            // icon-only buttons; a literal vertical ellipsis
-                            // matches the official sidebar.
-                            let more = ui
-                                .button("⋮")
-                                .ghost()
-                                .small()
-                                .tooltip(tr("More actions"))
-                                .response();
-                            ui.dropdown_menu(&more).children(|ui| {
-                                if ui.menu_item(tr("Open collection...")).clicked() {
-                                    ui.show_file_dialog(
-                                        "open-collection",
-                                        FileDialog::open_folder().title(tr("Open collection")),
-                                    );
-                                }
-                                if ui.menu_item(tr("New folder")).clicked() {
-                                    self.begin_new_item(true);
-                                    ui.open_dialog("new-item");
-                                }
-                                if ui.menu_item(tr("Global search")).clicked() {
-                                    self.global_search_open = true;
-                                    ui.open_dialog("global-search");
-                                }
-                                ui.menu_separator();
-                                if ui.menu_item(tr("New collection...")).clicked() {
-                                    ui.open_dialog("new-collection");
-                                }
-                                if ui.menu_item(tr("Refresh collection")).clicked() {
-                                    self.reload_collection();
-                                }
-                                ui.menu_separator();
-                                if ui.menu_item(tr("Collection settings")).clicked() {
-                                    self.open_settings(ui, SettingsTarget::Collection);
-                                }
-                                if ui.menu_item(tr("Import Postman collection...")).clicked() {
-                                    ui.show_file_dialog(
-                                        "import-postman",
-                                        FileDialog::open_file()
-                                            .title(tr("Import Postman collection"))
-                                            .filter("Postman collection", &["json"]),
-                                    );
-                                }
-                                if ui.menu_item(tr("Import OpenAPI document...")).clicked() {
-                                    ui.show_file_dialog(
-                                        "import-openapi",
-                                        FileDialog::open_file()
-                                            .title(tr("Import OpenAPI document"))
-                                            .filter("OpenAPI document", &["json", "yaml", "yml"]),
-                                    );
-                                }
-                                if ui.menu_item(tr("Import OpenAPI from URL...")).clicked() {
-                                    self.import_url.clear();
-                                    ui.open_dialog("import-openapi-url");
-                                }
-                                if ui.menu_item(tr("Import Insomnia collection...")).clicked() {
-                                    ui.show_file_dialog(
-                                        "import-insomnia",
-                                        FileDialog::open_file()
-                                            .title(tr("Import Insomnia collection"))
-                                            .filter("Insomnia collection", &["json", "yaml", "yml"]),
-                                    );
-                                }
-                                if self.collection.is_some()
-                                    && ui.menu_item(tr("Import Postman environment...")).clicked()
-                                {
-                                    ui.show_file_dialog(
-                                        "import-postman-env",
-                                        FileDialog::open_file()
-                                            .title(tr("Import Postman environment"))
-                                            .filter("Postman environment", &["json"]),
-                                    );
-                                }
-                                if ui.menu_item(tr("Run collection")).clicked() {
-                                    let target = self
-                                        .collection
-                                        .as_ref()
-                                        .map(|collection| collection.root.clone());
-                                    if let Some(target) = target {
-                                        let label = self
-                                            .collection
-                                            .as_ref()
-                                            .map(|collection| collection.name().to_string())
-                                            .unwrap_or_else(|| "Collection".to_string());
-                                        self.open_run_config(ui, target, label);
-                                    }
-                                }
-                                if ui.menu_item(tr("Export documentation...")).clicked() {
-                                    self.export_docs(ui);
-                                }
-                                if ui.menu_item(tr("Export HTML documentation...")).clicked() {
-                                    self.export_docs_html(ui);
-                                }
-                                if ui.menu_item(tr("Export Postman collection...")).clicked() {
-                                    self.export_postman(ui);
-                                }
-                                if ui.menu_item(tr("Export OpenAPI spec...")).clicked() {
-                                    self.export_openapi(ui);
-                                }
-                                if ui.menu_item(tr("History")).clicked() {
-                                    ui.open_dialog("history");
-                                }
-                                if ui.menu_item(tr("Environments")).clicked() {
-                                    self.begin_env_edit();
-                                }
-                                ui.menu_separator();
-                                if ui.menu_item(tr("Git...")).clicked() {
-                                    self.git_loaded = false;
-                                    self.git_error = None;
-                                    self.git_status = None;
-                                    ui.open_dialog("git");
-                                }
-                            });
-                        });
-                }
-                // Tree. Rows only read the collection; actions are collected
-                // and applied after the tree is drawn, so nothing is cloned.
-                let items: &[Item] = self
-                    .collection
-                    .as_ref()
-                    .map(|collection| collection.items.as_slice())
-                    .unwrap_or(&[]);
-                let collection_name = self
-                    .collection
-                    .as_ref()
-                    .map(|collection| collection.name().to_string())
-                    .unwrap_or_default();
-                let mut selected = self.selected.clone();
-                let mut collapsed = std::mem::take(&mut self.collapsed);
-                let mut open = !self.collection_collapsed;
-                let mut action: Option<SidebarAction> = None;
-                let search = self.search.to_lowercase();
-                let (_, scroll_response) = ui
-                    .scroll()
+        ui.column().w_fill().h_fill().bg(t.muted).children(|ui| {
+            // Header: the title and the actions share one row, as in the
+            // official app. The search field takes the title's place.
+            if self.sidebar_search_open {
+                ui.row()
                     .w_fill()
-                    .h_fill()
-                    .children_with_response(|ui| {
-                        // The collection itself is the tree's root row, as in the
-                        // official sidebar: a chevron and the collection name.
-                        let (_, root_response) = ui
-                            .row()
-                            .w_fill()
-                            .h(ROW_HEIGHT)
-                            .pl(8.0)
-                            .gap(4)
-                            .items_center()
-                            .hover(|style| style.bg(hover_row(&t)))
-                            .children_with_response(|ui| {
-                                ui.icon(if open {
-                                    IconName::ChevronDown
-                                } else {
-                                    IconName::ChevronRight
-                                })
-                                .size(16)
-                                .text_color(Color::hex(0xa0a0a0));
-                                ui.text(collection_name.clone()).truncate();
-                            });
-                        if root_response.clicked() {
-                            open = !open;
-                        }
-                        // The menu is declarative: it must be declared every
-                        // frame, or the framework drops it after one frame.
-                        ui.context_menu(&root_response).children(|ui| {
-                            if ui.menu_item(tr("New request")).clicked() {
-                                action =
-                                    Some(SidebarAction::NewRequest(collection_root.clone()));
-                            }
-                            if ui.menu_item(tr("New folder")).clicked() {
-                                action =
-                                    Some(SidebarAction::NewFolder(collection_root.clone()));
-                            }
-                            ui.menu_separator();
-                            if ui.menu_item(tr("Run collection")).clicked() {
-                                action = Some(SidebarAction::RunCollection);
-                            }
-                            if ui.menu_item(tr("Export documentation...")).clicked() {
-                                action = Some(SidebarAction::ExportCollectionMarkdown);
-                            }
-                            if ui.menu_item(tr("Export HTML documentation...")).clicked() {
-                                action = Some(SidebarAction::ExportCollectionHtml);
-                            }
-                            if ui.menu_item(tr("Export Postman collection...")).clicked() {
-                                action = Some(SidebarAction::ExportCollectionPostman);
-                            }
-                            if ui.menu_item(tr("Export OpenAPI spec...")).clicked() {
-                                action = Some(SidebarAction::ExportCollectionOpenApi);
-                            }
-                            if ui.menu_item(tr("Paste")).clicked() {
-                                action = Some(SidebarAction::Paste(collection_root.clone()));
-                            }
-                            ui.menu_separator();
-                            if ui.menu_item(tr("Show in folder")).clicked() {
-                                action = Some(SidebarAction::ShowInFolder(
-                                    collection_root.clone(),
-                                ));
-                            }
-                            if ui.menu_item(tr("Collection settings")).clicked() {
-                                action = Some(SidebarAction::CollectionSettings);
-                            }
-                            if ui.menu_item(tr("Refresh collection")).clicked() {
-                                action = Some(SidebarAction::Refresh);
-                            }
-                        });
-                        if search.is_empty() {
-                            if let Some(dragged) = ui
-                                .drop_target::<DraggedItem>(&root_response)
-                                .drop()
-                            {
-                                if dragged.path != collection_root {
-                                    action = Some(SidebarAction::Move {
-                                        source: dragged.path,
-                                        is_folder: dragged.is_folder,
-                                        target_dir: collection_root.clone(),
-                                        position: InsertPosition::End,
-                                    });
-                                }
-                            }
-                        }
-                        if items.is_empty() {
-                            ui.row().w_fill().h(ROW_HEIGHT).pl(24.0).children(|ui| {
-                                ui.text(tr("No requests yet.")).muted().text_sm();
-                            });
-                        } else if open {
-                            render_level(
-                                ui,
-                                items,
-                                1,
-                                &mut collapsed,
-                                &mut selected,
-                                &search,
-                                &mut action,
-                                &shown_dots,
-                                &mut open_menu,
-                                &mut hovered_dots,
-                            );
+                    .px(8)
+                    .pt(6)
+                    .pb(2)
+                    .gap(4)
+                    .items_center()
+                    .children(|ui| {
+                        ui.icon(IconName::Search)
+                            .size(14)
+                            .text_color(t.muted_foreground);
+                        ui.text_input(&mut self.search)
+                            .placeholder(tr("Search requests"))
+                            .w_fill();
+                        if ui
+                            .button("")
+                            .icon(IconName::Close)
+                            .icon_only()
+                            .ghost()
+                            .small()
+                            .tooltip(tr("Close"))
+                            .clicked()
+                        {
+                            self.sidebar_search_open = false;
+                            self.search.clear();
                         }
                     });
-                // The blank area below the tree also accepts a drag, moving
-                // the item back to the collection root.
+            } else {
+                ui.row()
+                    .w_fill()
+                    .px(8)
+                    .pt(6)
+                    .pb(2)
+                    .gap(4)
+                    .items_center()
+                    .children(|ui| {
+                        ui.icon(IconName::Cube)
+                            .size(14)
+                            .text_color(t.muted_foreground);
+                        ui.text(tr("Collections")).text_sm().font_bold();
+                        ui.spacer();
+                        if ui
+                            .button("")
+                            .icon(IconName::Search)
+                            .icon_only()
+                            .ghost()
+                            .small()
+                            .tooltip(tr("Search requests"))
+                            .clicked()
+                        {
+                            self.sidebar_search_open = true;
+                        }
+                        if ui
+                            .button("")
+                            .icon(IconName::Plus)
+                            .icon_only()
+                            .ghost()
+                            .small()
+                            .tooltip(tr("New collection"))
+                            .clicked()
+                        {
+                            self.new_collection_name = "My API".to_string();
+                            ui.open_dialog("new-collection");
+                        }
+                        // CPUI's More icon draws tiny circles that vanish in
+                        // icon-only buttons; a literal vertical ellipsis
+                        // matches the official sidebar.
+                        let more = ui
+                            .button("⋮")
+                            .ghost()
+                            .small()
+                            .tooltip(tr("More actions"))
+                            .response();
+                        ui.dropdown_menu(&more).children(|ui| {
+                            if ui.menu_item(tr("Open collection...")).clicked() {
+                                ui.show_file_dialog(
+                                    "open-collection",
+                                    FileDialog::open_folder().title(tr("Open collection")),
+                                );
+                            }
+                            if ui.menu_item(tr("New folder")).clicked() {
+                                self.begin_new_item(true);
+                                ui.open_dialog("new-item");
+                            }
+                            if ui.menu_item(tr("Global search")).clicked() {
+                                self.global_search_open = true;
+                                ui.open_dialog("global-search");
+                            }
+                            ui.menu_separator();
+                            if ui.menu_item(tr("New collection...")).clicked() {
+                                ui.open_dialog("new-collection");
+                            }
+                            if ui.menu_item(tr("Refresh collection")).clicked() {
+                                self.reload_collection();
+                            }
+                            ui.menu_separator();
+                            if ui.menu_item(tr("Collection settings")).clicked() {
+                                self.open_settings(ui, SettingsTarget::Collection);
+                            }
+                            if ui.menu_item(tr("Import Postman collection...")).clicked() {
+                                ui.show_file_dialog(
+                                    "import-postman",
+                                    FileDialog::open_file()
+                                        .title(tr("Import Postman collection"))
+                                        .filter("Postman collection", &["json"]),
+                                );
+                            }
+                            if ui.menu_item(tr("Import OpenAPI document...")).clicked() {
+                                ui.show_file_dialog(
+                                    "import-openapi",
+                                    FileDialog::open_file()
+                                        .title(tr("Import OpenAPI document"))
+                                        .filter("OpenAPI document", &["json", "yaml", "yml"]),
+                                );
+                            }
+                            if ui.menu_item(tr("Import OpenAPI from URL...")).clicked() {
+                                self.import_url.clear();
+                                ui.open_dialog("import-openapi-url");
+                            }
+                            if ui.menu_item(tr("Import Insomnia collection...")).clicked() {
+                                ui.show_file_dialog(
+                                    "import-insomnia",
+                                    FileDialog::open_file()
+                                        .title(tr("Import Insomnia collection"))
+                                        .filter("Insomnia collection", &["json", "yaml", "yml"]),
+                                );
+                            }
+                            if self.collection.is_some()
+                                && ui.menu_item(tr("Import Postman environment...")).clicked()
+                            {
+                                ui.show_file_dialog(
+                                    "import-postman-env",
+                                    FileDialog::open_file()
+                                        .title(tr("Import Postman environment"))
+                                        .filter("Postman environment", &["json"]),
+                                );
+                            }
+                            if ui.menu_item(tr("Run collection")).clicked() {
+                                let target = self
+                                    .collection
+                                    .as_ref()
+                                    .map(|collection| collection.root.clone());
+                                if let Some(target) = target {
+                                    let label = self
+                                        .collection
+                                        .as_ref()
+                                        .map(|collection| collection.name().to_string())
+                                        .unwrap_or_else(|| "Collection".to_string());
+                                    self.open_run_config(ui, target, label);
+                                }
+                            }
+                            if ui.menu_item(tr("Export documentation...")).clicked() {
+                                self.export_docs(ui);
+                            }
+                            if ui.menu_item(tr("Export HTML documentation...")).clicked() {
+                                self.export_docs_html(ui);
+                            }
+                            if ui.menu_item(tr("Export Postman collection...")).clicked() {
+                                self.export_postman(ui);
+                            }
+                            if ui.menu_item(tr("Export OpenAPI spec...")).clicked() {
+                                self.export_openapi(ui);
+                            }
+                            if ui.menu_item(tr("History")).clicked() {
+                                ui.open_dialog("history");
+                            }
+                            if ui.menu_item(tr("Environments")).clicked() {
+                                self.begin_env_edit();
+                            }
+                            ui.menu_separator();
+                            if ui.menu_item(tr("Git...")).clicked() {
+                                self.git_loaded = false;
+                                self.git_error = None;
+                                self.git_status = None;
+                                ui.open_dialog("git");
+                            }
+                        });
+                    });
+            }
+            // Tree. Rows only read the collection; actions are collected
+            // and applied after the tree is drawn, so nothing is cloned.
+            let items: &[Item] = self
+                .collection
+                .as_ref()
+                .map(|collection| collection.items.as_slice())
+                .unwrap_or(&[]);
+            let collection_name = self
+                .collection
+                .as_ref()
+                .map(|collection| collection.name().to_string())
+                .unwrap_or_default();
+            let mut selected = self.selected.clone();
+            let mut collapsed = std::mem::take(&mut self.collapsed);
+            let mut open = !self.collection_collapsed;
+            let mut action: Option<SidebarAction> = None;
+            let search = self.search.to_lowercase();
+            let (_, scroll_response) = ui.scroll().w_fill().h_fill().children_with_response(|ui| {
+                // The collection itself is the tree's root row, as in the
+                // official sidebar: a chevron and the collection name.
+                let (_, root_response) = ui
+                    .row()
+                    .w_fill()
+                    .h(ROW_HEIGHT)
+                    .pl(8.0)
+                    .gap(4)
+                    .items_center()
+                    .hover(|style| style.bg(hover_row(&t)))
+                    .children_with_response(|ui| {
+                        ui.icon(if open {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronRight
+                        })
+                        .size(16)
+                        .text_color(Color::hex(0xa0a0a0));
+                        ui.text(collection_name.clone()).truncate();
+                    });
+                if root_response.clicked() {
+                    open = !open;
+                }
+                // The menu is declarative: it must be declared every
+                // frame, or the framework drops it after one frame.
+                ui.context_menu(&root_response).children(|ui| {
+                    if ui.menu_item(tr("New request")).clicked() {
+                        action = Some(SidebarAction::NewRequest(collection_root.clone()));
+                    }
+                    if ui.menu_item(tr("New folder")).clicked() {
+                        action = Some(SidebarAction::NewFolder(collection_root.clone()));
+                    }
+                    ui.menu_separator();
+                    if ui.menu_item(tr("Run collection")).clicked() {
+                        action = Some(SidebarAction::RunCollection);
+                    }
+                    if ui.menu_item(tr("Export documentation...")).clicked() {
+                        action = Some(SidebarAction::ExportCollectionMarkdown);
+                    }
+                    if ui.menu_item(tr("Export HTML documentation...")).clicked() {
+                        action = Some(SidebarAction::ExportCollectionHtml);
+                    }
+                    if ui.menu_item(tr("Export Postman collection...")).clicked() {
+                        action = Some(SidebarAction::ExportCollectionPostman);
+                    }
+                    if ui.menu_item(tr("Export OpenAPI spec...")).clicked() {
+                        action = Some(SidebarAction::ExportCollectionOpenApi);
+                    }
+                    if ui.menu_item(tr("Paste")).clicked() {
+                        action = Some(SidebarAction::Paste(collection_root.clone()));
+                    }
+                    ui.menu_separator();
+                    if ui.menu_item(tr("Show in folder")).clicked() {
+                        action = Some(SidebarAction::ShowInFolder(collection_root.clone()));
+                    }
+                    if ui.menu_item(tr("Collection settings")).clicked() {
+                        action = Some(SidebarAction::CollectionSettings);
+                    }
+                    if ui.menu_item(tr("Refresh collection")).clicked() {
+                        action = Some(SidebarAction::Refresh);
+                    }
+                });
                 if search.is_empty() {
-                    if let Some(dragged) = ui.drop_target::<DraggedItem>(&scroll_response).drop() {
+                    if let Some(dragged) = ui.drop_target::<DraggedItem>(&root_response).drop() {
                         if dragged.path != collection_root {
                             action = Some(SidebarAction::Move {
                                 source: dragged.path,
@@ -383,36 +335,69 @@ impl ApicatApp {
                         }
                     }
                 }
-                self.collection_collapsed = !open;
-                self.collapsed = collapsed;
-                if let Some(path) = selected {
-                    if self.selected.as_ref() != Some(&path) {
-                        self.open_request(path);
-                    }
-                }
-                if let Some(action) = action {
-                    self.apply_sidebar_action(ui, action);
-                }
-                if let Some((path, is_folder)) = ui
-                    .drag_payload::<DraggedItem>()
-                    .map(|dragged| (dragged.path.clone(), dragged.is_folder))
-                {
-                    let name = self.display_name(&path);
-                    ui.drag_preview(|ui| {
-                        let muted = ui.theme().muted_foreground;
-                        ui.row().gap(6).items_center().children(|ui| {
-                            ui.icon(if is_folder {
-                                IconName::Folder
-                            } else {
-                                IconName::File
-                            })
-                            .size(14)
-                            .text_color(muted);
-                            ui.text(name).text_sm();
-                        });
+                if items.is_empty() {
+                    ui.row().w_fill().h(ROW_HEIGHT).pl(24.0).children(|ui| {
+                        ui.text(tr("No requests yet.")).muted().text_sm();
                     });
+                } else if open {
+                    render_level(
+                        ui,
+                        items,
+                        1,
+                        &mut collapsed,
+                        &mut selected,
+                        &search,
+                        &mut action,
+                        &shown_dots,
+                        &mut open_menu,
+                        &mut hovered_dots,
+                    );
                 }
             });
+            // The blank area below the tree also accepts a drag, moving
+            // the item back to the collection root.
+            if search.is_empty() {
+                if let Some(dragged) = ui.drop_target::<DraggedItem>(&scroll_response).drop() {
+                    if dragged.path != collection_root {
+                        action = Some(SidebarAction::Move {
+                            source: dragged.path,
+                            is_folder: dragged.is_folder,
+                            target_dir: collection_root.clone(),
+                            position: InsertPosition::End,
+                        });
+                    }
+                }
+            }
+            self.collection_collapsed = !open;
+            self.collapsed = collapsed;
+            if let Some(path) = selected {
+                if self.selected.as_ref() != Some(&path) {
+                    self.open_request(path);
+                }
+            }
+            if let Some(action) = action {
+                self.apply_sidebar_action(ui, action);
+            }
+            if let Some((path, is_folder)) = ui
+                .drag_payload::<DraggedItem>()
+                .map(|dragged| (dragged.path.clone(), dragged.is_folder))
+            {
+                let name = self.display_name(&path);
+                ui.drag_preview(|ui| {
+                    let muted = ui.theme().muted_foreground;
+                    ui.row().gap(6).items_center().children(|ui| {
+                        ui.icon(if is_folder {
+                            IconName::Folder
+                        } else {
+                            IconName::File
+                        })
+                        .size(14)
+                        .text_color(muted);
+                        ui.text(name).text_sm();
+                    });
+                });
+            }
+        });
         self.sidebar_dots = hovered_dots;
         self.sidebar_menu_open = open_menu;
     }
@@ -786,17 +771,17 @@ impl ApicatApp {
             });
         match written {
             Ok(()) => self.set_status(export_status_text(1, path), false),
-            Err(error) => self.set_status(
-                trf("Could not export: {error}", &[("error", &error)]),
-                true,
-            ),
+            Err(error) => {
+                self.set_status(trf("Could not export: {error}", &[("error", &error)]), true)
+            }
         }
     }
 
     /// Writes the folder export a dialog confirmed. The status carries the
     /// request count, so a folder of sockets only does not read as a
     /// success with contents.
-    pub(crate) fn write_folder_export(&mut self, path: &Path, html: bool) {        let Some((started_html, source)) = self.export_folder.take() else {
+    pub(crate) fn write_folder_export(&mut self, path: &Path, html: bool) {
+        let Some((started_html, source)) = self.export_folder.take() else {
             return;
         };
         if started_html != html {
@@ -824,7 +809,10 @@ impl ApicatApp {
         match std::fs::write(path, text) {
             Ok(()) => self.set_status(export_status_text(exportable_requests(&docs), path), false),
             Err(error) => self.set_status(
-                trf("Could not export: {error}", &[("error", &error.to_string())]),
+                trf(
+                    "Could not export: {error}",
+                    &[("error", &error.to_string())],
+                ),
                 true,
             ),
         }
@@ -874,12 +862,7 @@ pub(crate) fn render_level(
 
 /// The menu of a folder row, shared by its right-click menu and the `⋮`
 /// button at the end of the row.
-fn folder_menu(
-    ui: &mut Ui<'_>,
-    item: &Item,
-    open: bool,
-    action: &mut Option<SidebarAction>,
-) {
+fn folder_menu(ui: &mut Ui<'_>, item: &Item, open: bool, action: &mut Option<SidebarAction>) {
     if ui.menu_item(tr("New request")).clicked() {
         *action = Some(SidebarAction::NewRequest(item.path.clone()));
     }
@@ -1021,7 +1004,9 @@ pub(crate) fn render_row(
             .h(ROW_HEIGHT)
             .items_center()
             .when(is_selected, |row| row.bg(selected_row(&t)))
-            .when(!is_selected, |row| row.hover(|style| style.bg(hover_row(&t))))
+            .when(!is_selected, |row| {
+                row.hover(|style| style.bg(hover_row(&t)))
+            })
             .children_with_response(|ui| {
                 indent_guides(ui, depth, t.border);
                 ui.row()
@@ -1086,27 +1071,22 @@ pub(crate) fn render_row(
             folder_menu(ui, item, open, action);
         });
         if open {
-            let (_, children_response) = ui
-                .column()
-                .w_fill()
-                .children_with_response(|ui| {
-                    render_level(
-                        ui,
-                        &item.children,
-                        depth + 1,
-                        collapsed,
-                        selected,
-                        search,
-                        action,
-                        shown_dots,
-                        open_menu,
-                        hovered_dots,
-                    );
-                });
+            let (_, children_response) = ui.column().w_fill().children_with_response(|ui| {
+                render_level(
+                    ui,
+                    &item.children,
+                    depth + 1,
+                    collapsed,
+                    selected,
+                    search,
+                    action,
+                    shown_dots,
+                    open_menu,
+                    hovered_dots,
+                );
+            });
             if search.is_empty() {
-                if let Some(dragged) =
-                    ui.drop_target::<DraggedItem>(&children_response).drop()
-                {
+                if let Some(dragged) = ui.drop_target::<DraggedItem>(&children_response).drop() {
                     if dragged.path != item.path {
                         *action = Some(SidebarAction::Move {
                             source: dragged.path,
@@ -1262,13 +1242,10 @@ pub(crate) fn reveal_in_folder(path: &Path) -> Result<(), String> {
         command.arg(target);
         command
     };
-    command
-        .spawn()
-        .map(|_| ())
-        .map_err(|error| {
-            trf(
-                "Could not open the folder: {error}",
-                &[("error", &error.to_string())],
-            )
-        })
+    command.spawn().map(|_| ()).map_err(|error| {
+        trf(
+            "Could not open the folder: {error}",
+            &[("error", &error.to_string())],
+        )
+    })
 }

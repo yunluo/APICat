@@ -256,8 +256,8 @@ impl Snippet {
         let mut headers = self.headers.clone();
         match &self.auth {
             Auth::Basic { user, pass } => {
-                let token = base64::engine::general_purpose::STANDARD
-                    .encode(format!("{user}:{pass}"));
+                let token =
+                    base64::engine::general_purpose::STANDARD.encode(format!("{user}:{pass}"));
                 headers.push(("Authorization".to_string(), format!("Basic {token}")));
             }
             Auth::Bearer(token) => {
@@ -353,7 +353,10 @@ fn build_body(request: &Request, vars: &Vars) -> (Body, Option<String>) {
                 .find(|row| row.enabled)
                 .map(|row| {
                     let (path, content_type) = file_row(row);
-                    (interp(&path), content_type.map(|content_type| interp(&content_type)))
+                    (
+                        interp(&path),
+                        content_type.map(|content_type| interp(&content_type)),
+                    )
                 })
                 .unwrap_or_default();
             let content_type = content_type
@@ -379,8 +382,7 @@ fn encode_pair(key: &str, value: &str) -> String {
 }
 
 fn encode_path(value: &str) -> String {
-    percent_encoding::utf8_percent_encode(value, percent_encoding::NON_ALPHANUMERIC)
-        .to_string()
+    percent_encoding::utf8_percent_encode(value, percent_encoding::NON_ALPHANUMERIC).to_string()
 }
 
 fn encode_form(fields: &[(String, String)]) -> String {
@@ -508,24 +510,31 @@ fn shell_curl(s: &Snippet) -> String {
         format!("  --url {}", shell_quote(&s.url)),
     ];
     for (name, value) in &s.headers {
-        parts.push(format!("  --header {}", shell_quote(&format!("{name}: {value}"))));
+        parts.push(format!(
+            "  --header {}",
+            shell_quote(&format!("{name}: {value}"))
+        ));
     }
     if let Auth::Basic { user, pass } = &s.auth {
-        parts.push(format!("  --user {}", shell_quote(&format!("{user}:{pass}"))));
+        parts.push(format!(
+            "  --user {}",
+            shell_quote(&format!("{user}:{pass}"))
+        ));
     } else if let Auth::Bearer(token) = &s.auth {
         parts.push(format!(
             "  --header {}",
             shell_quote(&format!("Authorization: Bearer {token}"))
         ));
     } else if let Auth::ApiKeyHeader { name, value } = &s.auth {
-        parts.push(format!("  --header {}", shell_quote(&format!("{name}: {value}"))));
+        parts.push(format!(
+            "  --header {}",
+            shell_quote(&format!("{name}: {value}"))
+        ));
     }
     match &s.body {
         Body::None => {}
         Body::Text { text, .. } => parts.push(format!("  --data {}", shell_quote(text))),
-        Body::Form(fields) => {
-            parts.push(format!("  --data {}", shell_quote(&encode_form(fields))))
-        }
+        Body::Form(fields) => parts.push(format!("  --data {}", shell_quote(&encode_form(fields)))),
         Body::Multipart(fields) => {
             for field in fields {
                 let value = match &field.value {
@@ -535,9 +544,10 @@ fn shell_curl(s: &Snippet) -> String {
                 parts.push(format!("  --form {}", shell_quote(&value)));
             }
         }
-        Body::Binary { path, .. } => {
-            parts.push(format!("  --data-binary {}", shell_quote(&format!("@{path}"))))
-        }
+        Body::Binary { path, .. } => parts.push(format!(
+            "  --data-binary {}",
+            shell_quote(&format!("@{path}"))
+        )),
     }
     parts.join(" \\\n")
 }
@@ -625,9 +635,7 @@ fn javascript_fetch(s: &Snippet) -> String {
             form_prelude.push('\n');
             body_line = "  body: form,\n".to_string();
         }
-        Body::Binary { path, .. } => {
-            body_line = format!("  body: fileInput.files[0], // {path}\n")
-        }
+        Body::Binary { path, .. } => body_line = format!("  body: fileInput.files[0], // {path}\n"),
     }
     let headers = s.headers_with_auth();
     let mut options = String::from("const options = {\n");
@@ -706,7 +714,9 @@ fn javascript_axios(s: &Snippet, node: bool) -> String {
                 .map(|(key, value)| format!("    {}: {}", js_string(key), js_string(value)))
                 .collect::<Vec<_>>()
                 .join(",\n");
-            out.push_str(&format!("  data: new URLSearchParams({{\n{params}\n  }}),\n"));
+            out.push_str(&format!(
+                "  data: new URLSearchParams({{\n{params}\n  }}),\n"
+            ));
         }
         Body::Multipart(_) => out.push_str("  data: form,\n"),
         Body::Binary { path, .. } => {
@@ -814,9 +824,7 @@ fn python_requests(s: &Snippet) -> String {
     if has_payload {
         match &s.body {
             Body::Binary { .. } => call.push_str(", data=payload"),
-            Body::Multipart(_) if !files.is_empty() => {
-                call.push_str(", data=payload, files=files")
-            }
+            Body::Multipart(_) if !files.is_empty() => call.push_str(", data=payload, files=files"),
             _ => call.push_str(", data=payload"),
         }
     }
@@ -838,7 +846,10 @@ fn go_native(s: &Snippet) -> String {
     match &s.body {
         Body::None => {}
         Body::Text { text, .. } => {
-            out.push_str(&format!("\tpayload := strings.NewReader({})\n\n", backtick_string(text)));
+            out.push_str(&format!(
+                "\tpayload := strings.NewReader({})\n\n",
+                backtick_string(text)
+            ));
         }
         Body::Form(fields) => {
             out.push_str(&format!(
@@ -917,7 +928,9 @@ fn rust_reqwest(s: &Snippet) -> String {
         Body::Form(fields) => {
             let entries = fields
                 .iter()
-                .map(|(key, value)| format!("            ({}, {}),", dq_string(key), dq_string(value)))
+                .map(|(key, value)| {
+                    format!("            ({}, {}),", dq_string(key), dq_string(value))
+                })
                 .collect::<Vec<_>>()
                 .join("\n");
             call.push_str(&format!("        .form(&[\n{entries}\n        ])\n"));
@@ -982,13 +995,19 @@ fn java_okhttp(s: &Snippet) -> String {
         Body::Form(fields) => {
             out.push_str("RequestBody body = new FormBody.Builder()\n");
             for (key, value) in fields {
-                out.push_str(&format!("  .add({}, {})\n", dq_string(key), dq_string(value)));
+                out.push_str(&format!(
+                    "  .add({}, {})\n",
+                    dq_string(key),
+                    dq_string(value)
+                ));
             }
             out.push_str("  .build();\n\n");
             builder.push_str(&format!("  .method({}, body)\n", dq_string(&s.method)));
         }
         Body::Multipart(fields) => {
-            out.push_str("RequestBody body = new MultipartBody.Builder()\n  .setType(MultipartBody.FORM)\n");
+            out.push_str(
+                "RequestBody body = new MultipartBody.Builder()\n  .setType(MultipartBody.FORM)\n",
+            );
             for field in fields {
                 match &field.value {
                     FieldValue::Text(text) => out.push_str(&format!(
@@ -1024,8 +1043,14 @@ fn java_okhttp(s: &Snippet) -> String {
 fn csharp_http_client(s: &Snippet) -> String {
     let mut out = String::from("using var client = new HttpClient();\n\n");
     out.push_str("var request = new HttpRequestMessage\n{\n");
-    out.push_str(&format!("    Method = new HttpMethod({}),\n", dq_string(&s.method)));
-    out.push_str(&format!("    RequestUri = new Uri({}),\n", dq_string(&s.url)));
+    out.push_str(&format!(
+        "    Method = new HttpMethod({}),\n",
+        dq_string(&s.method)
+    ));
+    out.push_str(&format!(
+        "    RequestUri = new Uri({}),\n",
+        dq_string(&s.url)
+    ));
     match &s.body {
         Body::None => {}
         Body::Text { text, .. } => {
@@ -1102,10 +1127,7 @@ fn php_curl(s: &Snippet) -> String {
     let mut out = String::from("<?php\n$curl = curl_init();\n\ncurl_setopt_array($curl, [\n");
     out.push_str(&format!("  CURLOPT_URL => {},\n", q(&s.url)));
     out.push_str("  CURLOPT_RETURNTRANSFER => true,\n");
-    out.push_str(&format!(
-        "  CURLOPT_CUSTOMREQUEST => {},\n",
-        q(&s.method)
-    ));
+    out.push_str(&format!("  CURLOPT_CUSTOMREQUEST => {},\n", q(&s.method)));
     let headers = s.headers_with_auth();
     let headers: Vec<_> = headers
         .iter()
@@ -1117,10 +1139,7 @@ fn php_curl(s: &Snippet) -> String {
     if !headers.is_empty() {
         out.push_str("  CURLOPT_HTTPHEADER => [\n");
         for (name, value) in &headers {
-            out.push_str(&format!(
-                "    {},\n",
-                q(&format!("{name}: {value}"))
-            ));
+            out.push_str(&format!("    {},\n", q(&format!("{name}: {value}"))));
         }
         out.push_str("  ],\n");
     }
@@ -1139,11 +1158,9 @@ fn php_curl(s: &Snippet) -> String {
             out.push_str("  CURLOPT_POSTFIELDS => [\n");
             for field in fields {
                 match &field.value {
-                    FieldValue::Text(text) => out.push_str(&format!(
-                        "    {} => {},\n",
-                        q(&field.name),
-                        q(text)
-                    )),
+                    FieldValue::Text(text) => {
+                        out.push_str(&format!("    {} => {},\n", q(&field.name), q(text)))
+                    }
                     FieldValue::File(path) => out.push_str(&format!(
                         "    {} => new CURLFile({}),\n",
                         q(&field.name),
@@ -1171,7 +1188,9 @@ fn ruby_net_http(s: &Snippet) -> String {
         out.push_str("require 'net/http/post/multipart'\n");
     }
     out.push_str(&format!("\nuri = URI({})\n", q(&s.url)));
-    out.push_str("http = Net::HTTP.new(uri.host, uri.port)\nhttp.use_ssl = uri.scheme == 'https'\n\n");
+    out.push_str(
+        "http = Net::HTTP.new(uri.host, uri.port)\nhttp.use_ssl = uri.scheme == 'https'\n\n",
+    );
     let class = if matches!(s.body, Body::Multipart(_)) {
         "Net::HTTP::Post::Multipart".to_string()
     } else {
@@ -1210,7 +1229,10 @@ fn ruby_net_http(s: &Snippet) -> String {
                 )),
             }
         }
-        format!("request = {class}.new(uri, {{\n{}\n}})\n", entries.join(",\n"))
+        format!(
+            "request = {class}.new(uri, {{\n{}\n}})\n",
+            entries.join(",\n")
+        )
     } else {
         format!("request = {class}.new(uri)\n")
     };
@@ -1219,11 +1241,7 @@ fn ruby_net_http(s: &Snippet) -> String {
         if sets_own_type && name.eq_ignore_ascii_case("content-type") {
             continue;
         }
-        request.push_str(&format!(
-            "request[{}] = {}\n",
-            q(&name),
-            q(&value)
-        ));
+        request.push_str(&format!("request[{}] = {}\n", q(&name), q(&value)));
     }
     match &s.body {
         Body::None => {}
@@ -1234,20 +1252,13 @@ fn ruby_net_http(s: &Snippet) -> String {
             request.push_str("request.set_form_data({\n");
             for (index, (key, value)) in fields.iter().enumerate() {
                 let comma = if index + 1 == fields.len() { "" } else { "," };
-                request.push_str(&format!(
-                    "  {} => {}{comma}\n",
-                    q(key),
-                    q(value)
-                ));
+                request.push_str(&format!("  {} => {}{comma}\n", q(key), q(value)));
             }
             request.push_str("})\n");
         }
         Body::Multipart(_) => {}
         Body::Binary { path, .. } => {
-            request.push_str(&format!(
-                "request.body = File.binread({})\n",
-                q(path)
-            ));
+            request.push_str(&format!("request.body = File.binread({})\n", q(path)));
         }
     }
     out.push_str(&request);
@@ -1464,5 +1475,4 @@ mod tests {
             );
         }
     }
-
 }

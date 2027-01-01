@@ -364,7 +364,11 @@ pub fn create_environment(root: &Path, name: &str) -> Result<PathBuf> {
     let stem = sanitize_file_name(name);
     let dir = root.join("environments");
     fs::create_dir_all(&dir)?;
-    let extension = if is_yaml_collection(root) { "yml" } else { "bru" };
+    let extension = if is_yaml_collection(root) {
+        "yml"
+    } else {
+        "bru"
+    };
     let path = dir.join(format!("{stem}.{extension}"));
     ensure!(!path.exists(), "an environment named {name} already exists");
     let env = Environment {
@@ -386,7 +390,11 @@ pub fn save_imported_environment(
 ) -> Result<PathBuf> {
     let dir = root.join("environments");
     fs::create_dir_all(&dir)?;
-    let extension = if is_yaml_collection(root) { "yml" } else { "bru" };
+    let extension = if is_yaml_collection(root) {
+        "yml"
+    } else {
+        "bru"
+    };
     let display = if name.trim().is_empty() {
         "Environment".to_string()
     } else {
@@ -472,8 +480,11 @@ pub fn save_defaults(path: &Path, defaults: &RequestDefaults, is_collection: boo
 pub fn save_collection_config(root: &Path, config: &CollectionConfig) -> Result<()> {
     if let Some(path) = yaml_collection_file(root) {
         let existing = fs::read_to_string(&path).unwrap_or_default();
-        crate::fsutil::write_atomic(&path, opencollection::write_collection_config(&existing, config))
-            .with_context(|| format!("writing {}", path.display()))?;
+        crate::fsutil::write_atomic(
+            &path,
+            opencollection::write_collection_config(&existing, config),
+        )
+        .with_context(|| format!("writing {}", path.display()))?;
     } else {
         crate::fsutil::write_atomic(
             &root.join("bruno.json"),
@@ -730,11 +741,7 @@ pub fn create_websocket_request(dir: &Path, name: &str) -> Result<PathBuf> {
 
 /// Creates a folder, whose directory may differ from the name shown in the
 /// sidebar, as the official new-folder dialog allows.
-pub fn create_folder_with(
-    dir: &Path,
-    name: &str,
-    directory_name: Option<&str>,
-) -> Result<PathBuf> {
+pub fn create_folder_with(dir: &Path, name: &str, directory_name: Option<&str>) -> Result<PathBuf> {
     let stem = file_stem_or_name(directory_name, name);
     ensure_not_reserved(&stem)?;
     let mut path = dir.join(&stem);
@@ -757,7 +764,6 @@ pub fn create_folder_with(
 pub fn create_folder(dir: &Path, name: &str) -> Result<PathBuf> {
     create_folder_with(dir, name, None)
 }
-
 
 /// Creates a collection folder with bruno.json, collection.bru, an environment and a sample.
 pub fn create_collection(root: &Path, name: &str) -> Result<()> {
@@ -1016,11 +1022,7 @@ fn unique_item_path(dir: &Path, source: &Path) -> PathBuf {
 /// Moves a request or folder into `target_dir`, optionally at a position
 /// among its siblings, and renumbers the siblings' `seq` so the tree order
 /// sticks. Returns the item's new path.
-pub fn move_item(
-    source: &Path,
-    target_dir: &Path,
-    position: InsertPosition,
-) -> Result<PathBuf> {
+pub fn move_item(source: &Path, target_dir: &Path, position: InsertPosition) -> Result<PathBuf> {
     ensure!(source.exists(), "the item to move does not exist");
     ensure!(target_dir.is_dir(), "the destination is not a folder");
     if source.is_dir() {
@@ -1034,9 +1036,8 @@ pub fn move_item(
         source.to_path_buf()
     } else {
         let target = unique_item_path(target_dir, source);
-        fs::rename(source, &target).with_context(|| {
-            format!("moving {} to {}", source.display(), target.display())
-        })?;
+        fs::rename(source, &target)
+            .with_context(|| format!("moving {} to {}", source.display(), target.display()))?;
         target
     };
     // Rewrite every sibling's sequence in the new order. This reads the tree
@@ -1225,10 +1226,13 @@ pub fn save_item_seq(item: &Item) -> Result<()> {
 /// folder itself keeps its name on disk).
 pub fn rename_collection(root: &Path, new_name: &str) -> Result<()> {
     if let Some(path) = yaml_collection_file(root) {
-        let existing = fs::read_to_string(&path)
-            .with_context(|| format!("reading {}", path.display()))?;
-        crate::fsutil::write_atomic(&path, opencollection::rename_collection(&existing, new_name))
-            .with_context(|| format!("writing {}", path.display()))?;
+        let existing =
+            fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+        crate::fsutil::write_atomic(
+            &path,
+            opencollection::rename_collection(&existing, new_name),
+        )
+        .with_context(|| format!("writing {}", path.display()))?;
         return Ok(());
     }
     let config_path = root.join("bruno.json");
@@ -1279,7 +1283,11 @@ mod manage_tests {
         let root = temp_collection();
         fs::create_dir_all(root.join(".bruno")).expect("dot folder");
         let collection = load_collection(&root).expect("load");
-        let names: Vec<&str> = collection.items.iter().map(|item| item.name.as_str()).collect();
+        let names: Vec<&str> = collection
+            .items
+            .iter()
+            .map(|item| item.name.as_str())
+            .collect();
         assert_eq!(names, vec!["Group", "Get todo", "First"]);
         fs::remove_dir_all(&root).ok();
     }
@@ -1354,7 +1362,9 @@ mod manage_tests {
         assert!(create_request_with(&root, "Keep", "GET", "", Some("folder")).is_err());
         assert!(create_websocket_request_with(&root, "folder", "ws://localhost", None).is_err());
         assert!(create_folder_with(&root, "Collection", None).is_err());
-        assert!(create_request_from_curl(&root, "folder", "curl https://example.com", None).is_err());
+        assert!(
+            create_request_from_curl(&root, "folder", "curl https://example.com", None).is_err()
+        );
         fs::remove_dir_all(&root).ok();
     }
 
@@ -1461,11 +1471,15 @@ mod manage_tests {
             .expect("group");
         assert!(group.children.iter().any(|item| item.name == "First"));
 
-        let back = move_item(&moved, &root, InsertPosition::Before(todo.clone()))
-            .expect("move back");
+        let back =
+            move_item(&moved, &root, InsertPosition::Before(todo.clone())).expect("move back");
         assert_eq!(back, first);
         let collection = load_collection(&root).expect("reload");
-        let names: Vec<&str> = collection.items.iter().map(|item| item.name.as_str()).collect();
+        let names: Vec<&str> = collection
+            .items
+            .iter()
+            .map(|item| item.name.as_str())
+            .collect();
         assert_eq!(names, vec!["Group", "First", "Get todo"]);
 
         // A folder can move into another folder, but not into itself.
@@ -1552,15 +1566,25 @@ mod manage_tests {
         assert_eq!(collection.config.name, "YAML Demo");
         assert_eq!(collection.defaults.headers.len(), 1);
         assert_eq!(collection.environments[0].name, "Local");
-        let names: Vec<&str> = collection.items.iter().map(|item| item.name.as_str()).collect();
+        let names: Vec<&str> = collection
+            .items
+            .iter()
+            .map(|item| item.name.as_str())
+            .collect();
         assert_eq!(names, vec!["Group", "Get item"]);
         let nested = &collection.items[0].children[0];
         assert_eq!(nested.name, "Post item");
-        assert_eq!(nested.request.as_ref().expect("request").body_kind, crate::model::BodyKind::Json);
+        assert_eq!(
+            nested.request.as_ref().expect("request").body_kind,
+            crate::model::BodyKind::Json
+        );
 
         // New items follow the YAML format of the collection.
         let created = create_request(&root, "New request").expect("create request");
-        assert_eq!(created.extension().and_then(|ext| ext.to_str()), Some("yml"));
+        assert_eq!(
+            created.extension().and_then(|ext| ext.to_str()),
+            Some("yml")
+        );
         let folder = create_folder(&root, "New folder").expect("create folder");
         assert!(folder.join("folder.yml").is_file());
         let renamed = rename_request(&created, "Renamed").expect("rename request");

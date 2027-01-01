@@ -39,8 +39,7 @@ pub fn import_openapi(source: &Path, output_dir: &Path) -> Result<PathBuf> {
 /// fetched from a URL. `source_name` labels parse errors and names the
 /// collection when the document has no `info.title`.
 pub fn import_openapi_text(text: &str, source_name: &str, output_dir: &Path) -> Result<PathBuf> {
-    let root: Value =
-        parse_document(text).with_context(|| format!("parsing {source_name}"))?;
+    let root: Value = parse_document(text).with_context(|| format!("parsing {source_name}"))?;
     let title = root
         .get("info")
         .and_then(|info| info.get("title"))
@@ -78,7 +77,11 @@ pub fn import_openapi_text(text: &str, source_name: &str, output_dir: &Path) -> 
             }
         }
     }
-    crate::collection::save_defaults(&crate::collection::collection_file(&target), &defaults, true)?;
+    crate::collection::save_defaults(
+        &crate::collection::collection_file(&target),
+        &defaults,
+        true,
+    )?;
 
     let result = (|| -> Result<()> {
         let mut made_folders: Vec<(String, PathBuf)> = Vec::new();
@@ -548,20 +551,16 @@ fn apply_parameter(root: &Value, parameter: &Value, request: &mut Request) {
         Some("query") => {
             if !request.query.iter().any(|row| row.key == name) {
                 let mut row = KeyValue::new(name, value);
-                row.enabled = parameter
-                    .get("x-apicat-disabled")
-                    .and_then(Value::as_bool)
-                    != Some(true);
+                row.enabled =
+                    parameter.get("x-apicat-disabled").and_then(Value::as_bool) != Some(true);
                 request.query.push(row);
             }
         }
         Some("header") => {
             if !request.headers.iter().any(|row| row.key == name) {
                 let mut row = KeyValue::new(name, value);
-                row.enabled = parameter
-                    .get("x-apicat-disabled")
-                    .and_then(Value::as_bool)
-                    != Some(true);
+                row.enabled =
+                    parameter.get("x-apicat-disabled").and_then(Value::as_bool) != Some(true);
                 request.headers.push(row);
             }
         }
@@ -605,9 +604,7 @@ fn apply_swagger_body(root: &Value, item: &Value, operation: &Value, request: &m
         .find(|parameter| parameter.get("in").and_then(Value::as_str) == Some("body"))
     {
         request.body_kind = BodyKind::Json;
-        let schema = body
-            .get("schema")
-            .map(|schema| resolve_ref(root, schema));
+        let schema = body.get("schema").map(|schema| resolve_ref(root, schema));
         request.body_text = example_from_schema(schema);
         return;
     }
@@ -663,9 +660,7 @@ fn apply_request_body(root: &Value, operation: &Value, request: &mut Request) {
         .unwrap_or(media_type)
         .trim()
         .to_ascii_lowercase();
-    let schema = spec
-        .get("schema")
-        .map(|schema| resolve_ref(root, schema));
+    let schema = spec.get("schema").map(|schema| resolve_ref(root, schema));
     if base == "application/json" || base.ends_with("+json") {
         request.body_kind = BodyKind::Json;
         request.body_text =
@@ -731,8 +726,8 @@ fn form_body_rows(root: &Value, schema: Option<&Value>, multipart: bool) -> Vec<
         .iter()
         .map(|(name, property)| {
             let property = resolve_ref(root, property);
-            let is_file = multipart
-                && property.get("format").and_then(Value::as_str) == Some("binary");
+            let is_file =
+                multipart && property.get("format").and_then(Value::as_str) == Some("binary");
             let raw = property
                 .get("example")
                 .or_else(|| property.get("default"))
@@ -929,11 +924,7 @@ fn export_openapi_items(
                 operation_server = Some(entry);
             }
         }
-        let path_only = raw_path
-            .split(['?', '#'])
-            .next()
-            .unwrap_or("/")
-            .to_string();
+        let path_only = raw_path.split(['?', '#']).next().unwrap_or("/").to_string();
         let (path, placeholders) = openapi_path(&path_only);
         let method = request.method.trim().to_ascii_lowercase();
         if method.is_empty() {
@@ -968,10 +959,7 @@ fn export_openapi_items(
                     .unwrap_or_default();
                 variants.push(operation.clone());
                 if let Value::Object(existing) = existing {
-                    existing.insert(
-                        "x-apicat-variants".to_string(),
-                        Value::Array(variants),
-                    );
+                    existing.insert("x-apicat-variants".to_string(), Value::Array(variants));
                 }
                 let mut index = 2;
                 loop {
@@ -1060,44 +1048,40 @@ pub fn inferred_type(value: &str) -> &'static str {
     "string"
 }
 
-fn export_parameters(
-    request: &Request,
-    placeholders: &[String],
-    raw_path: &str,
-) -> Vec<Value> {    let mut out = Vec::new();
+fn export_parameters(request: &Request, placeholders: &[String], raw_path: &str) -> Vec<Value> {
+    let mut out = Vec::new();
     let mut seen: HashSet<(String, String)> = HashSet::new();
-    let mut push =
-        |location: &str,
-         name: &str,
-         value: &str,
-         required: bool,
-         enabled: bool,
-         description: Option<&str>| {
-            if name.trim().is_empty() || !seen.insert((location.to_string(), name.to_string())) {
-                return;
-            }
-            let mut entry = json!({
-                "name": name,
-                "in": location,
-                "required": required,
-                // The model keeps no per-row type, so Swagger UI's type column
-                // reads the same inference the Markdown export's Type column
-                // shows.
-                "schema": { "type": inferred_type(value) }
-            });
-            if !value.is_empty() {
-                entry["example"] = json!(value);
-            }
-            if !enabled {
-                // `required` is about the API contract; keep the row's enabled
-                // state in a vendor extension so disabled rows round-trip.
-                entry["x-apicat-disabled"] = json!(true);
-            }
-            if let Some(description) = description.filter(|text| !text.trim().is_empty()) {
-                entry["description"] = json!(description);
-            }
-            out.push(entry);
-        };
+    let mut push = |location: &str,
+                    name: &str,
+                    value: &str,
+                    required: bool,
+                    enabled: bool,
+                    description: Option<&str>| {
+        if name.trim().is_empty() || !seen.insert((location.to_string(), name.to_string())) {
+            return;
+        }
+        let mut entry = json!({
+            "name": name,
+            "in": location,
+            "required": required,
+            // The model keeps no per-row type, so Swagger UI's type column
+            // reads the same inference the Markdown export's Type column
+            // shows.
+            "schema": { "type": inferred_type(value) }
+        });
+        if !value.is_empty() {
+            entry["example"] = json!(value);
+        }
+        if !enabled {
+            // `required` is about the API contract; keep the row's enabled
+            // state in a vendor extension so disabled rows round-trip.
+            entry["x-apicat-disabled"] = json!(true);
+        }
+        if let Some(description) = description.filter(|text| !text.trim().is_empty()) {
+            entry["description"] = json!(description);
+        }
+        out.push(entry);
+    };
     for row in &request.query {
         push(
             "query",
@@ -1215,11 +1199,7 @@ fn form_schema(request: &Request, multipart: bool) -> Value {
             property["format"] = json!("binary");
         }
         let (path, annotated_type) = split_file_annotation(&row.value);
-        let example = if is_file {
-            path
-        } else {
-            row.value.clone()
-        };
+        let example = if is_file { path } else { row.value.clone() };
         if !example.trim().is_empty() {
             property["example"] = json!(example);
         }
@@ -1454,10 +1434,7 @@ fn server_entry(url: &str) -> Value {
 
 /// Splits a request URL into a base URL (when one is known) and a path,
 /// resolving `{{var}}` prefixes through the collection variables.
-fn split_request_url(
-    url: &str,
-    variables: &HashMap<String, String>,
-) -> (Option<String>, String) {
+fn split_request_url(url: &str, variables: &HashMap<String, String>) -> (Option<String>, String) {
     let url = url.trim();
     if let Some(rest) = url.strip_prefix("{{") {
         if let Some(end) = rest.find("}}") {
@@ -1480,9 +1457,7 @@ fn split_request_url(
     }
     if let Some(separator) = url.find("://") {
         let after = &url[separator + 3..];
-        let end = after
-            .find(['/', '?', '#'])
-            .unwrap_or(after.len());
+        let end = after.find(['/', '?', '#']).unwrap_or(after.len());
         let origin = format!("{}{}", &url[..separator + 3], &after[..end]);
         let rest = &after[end..];
         let path = if rest.is_empty() {
@@ -1755,7 +1730,8 @@ paths:
 
     #[test]
     fn operation_parameters_override_path_level_ones() {
-        let source = env::temp_dir().join(format!("apicat-openapi-params-{}.yaml", std::process::id()));
+        let source =
+            env::temp_dir().join(format!("apicat-openapi-params-{}.yaml", std::process::id()));
         let yaml = r##"
 openapi: 3.0.3
 info:
@@ -1781,7 +1757,8 @@ paths:
       responses: {}
 "##;
         fs::write(&source, yaml).expect("write");
-        let output = env::temp_dir().join(format!("apicat-openapi-params-out-{}", std::process::id()));
+        let output =
+            env::temp_dir().join(format!("apicat-openapi-params-out-{}", std::process::id()));
         fs::remove_dir_all(&output).ok();
         fs::create_dir_all(&output).expect("dir");
         let root = import_openapi(&source, &output).expect("import");
@@ -1808,7 +1785,8 @@ paths:
 
     #[test]
     fn resolves_local_component_references() {
-        let source = env::temp_dir().join(format!("apicat-openapi-ref-{}.yaml", std::process::id()));
+        let source =
+            env::temp_dir().join(format!("apicat-openapi-ref-{}.yaml", std::process::id()));
         let yaml = r##"
 openapi: 3.0.3
 info:
@@ -1881,8 +1859,7 @@ components:
         xml.headers.push(disabled_header);
         save_request(&root.join("Xml.yml"), &xml).expect("save");
 
-        let mut text =
-            read_request(&create_request(&root, "Text").expect("create")).expect("read");
+        let mut text = read_request(&create_request(&root, "Text").expect("create")).expect("read");
         text.url = "https://example.com/text".to_string();
         text.body_kind = BodyKind::Text;
         text.body_text = "hello".to_string();
@@ -1890,8 +1867,7 @@ components:
         text.set_auth_field("token", "token");
         save_request(&root.join("Text.yml"), &text).expect("save");
 
-        let mut form =
-            read_request(&create_request(&root, "Form").expect("create")).expect("read");
+        let mut form = read_request(&create_request(&root, "Form").expect("create")).expect("read");
         form.url = "https://example.com/form".to_string();
         form.body_kind = BodyKind::FormUrlEncoded;
         form.body_form = vec![KeyValue::new("a", "1"), KeyValue::new("b", "2")];
@@ -1911,8 +1887,7 @@ components:
         multipart.body_form = vec![KeyValue::new("note", "hi"), upload];
         save_request(&root.join("Multipart.yml"), &multipart).expect("save");
 
-        let mut file =
-            read_request(&create_request(&root, "File").expect("create")).expect("read");
+        let mut file = read_request(&create_request(&root, "File").expect("create")).expect("read");
         file.url = "https://example.com/file".to_string();
         file.body_kind = BodyKind::File;
         let mut file_row = KeyValue::new("file", "@file(/tmp/data.bin)");
@@ -1922,7 +1897,8 @@ components:
 
         let collection = crate::collection::load_collection(&root).expect("load");
         let document = export_openapi(&collection);
-        let output = env::temp_dir().join(format!("apicat-openapi-bodies-out-{}", std::process::id()));
+        let output =
+            env::temp_dir().join(format!("apicat-openapi-bodies-out-{}", std::process::id()));
         fs::remove_dir_all(&output).ok();
         fs::create_dir_all(&output).expect("dir");
         let imported_root =
@@ -1993,8 +1969,17 @@ components:
         let value: Value = serde_yaml::from_str(&document).expect("yaml");
         let operation = &value["paths"]["/items"]["get"];
         assert_eq!(operation["summary"], "First");
-        assert_eq!(operation["x-apicat-variants"].as_array().expect("variants").len(), 2);
-        assert_eq!(operation["x-apicat-variants"][0]["servers"][0]["url"], "https://two.example.com");
+        assert_eq!(
+            operation["x-apicat-variants"]
+                .as_array()
+                .expect("variants")
+                .len(),
+            2
+        );
+        assert_eq!(
+            operation["x-apicat-variants"][0]["servers"][0]["url"],
+            "https://two.example.com"
+        );
         // A request that shares a method and path also gets a path of its
         // own, so a reader of the specification sees all of them.
         let variant = &value["paths"]["/items-2"]["get"];
@@ -2002,7 +1987,8 @@ components:
         assert_eq!(variant["x-apicat-variant-of"], "/items");
         assert_eq!(value["paths"]["/items-3"]["get"]["summary"], "Third");
 
-        let output = env::temp_dir().join(format!("apicat-openapi-hosts-out-{}", std::process::id()));
+        let output =
+            env::temp_dir().join(format!("apicat-openapi-hosts-out-{}", std::process::id()));
         fs::remove_dir_all(&output).ok();
         fs::create_dir_all(&output).expect("dir");
         let imported_root = import_openapi_text(&document, "Hosts", &output).expect("reimport");
@@ -2027,9 +2013,7 @@ components:
                 .iter()
                 .map(|item| match item.kind {
                     crate::model::ItemKind::Folder => count_requests(&item.children),
-                    crate::model::ItemKind::Request => {
-                        usize::from(item.request.is_some())
-                    }
+                    crate::model::ItemKind::Request => usize::from(item.request.is_some()),
                 })
                 .sum()
         }
@@ -2044,7 +2028,8 @@ components:
 
     #[test]
     fn exports_an_openapi_document() {
-        let source = env::temp_dir().join(format!("apicat-openapi-export-{}.yaml", std::process::id()));
+        let source =
+            env::temp_dir().join(format!("apicat-openapi-export-{}.yaml", std::process::id()));
         let yaml = r##"
 openapi: 3.0.3
 info:
@@ -2075,7 +2060,8 @@ paths:
                   type: string
 "##;
         fs::write(&source, yaml).expect("write");
-        let output = env::temp_dir().join(format!("apicat-openapi-export-out-{}", std::process::id()));
+        let output =
+            env::temp_dir().join(format!("apicat-openapi-export-out-{}", std::process::id()));
         fs::remove_dir_all(&output).ok();
         fs::create_dir_all(&output).expect("dir");
         let root = import_openapi(&source, &output).expect("import");
@@ -2097,12 +2083,15 @@ paths:
             .iter()
             .any(|parameter| parameter["in"] == "path" && parameter["name"] == "id"));
         let post = &paths["/todos"]["post"];
-        assert!(post["requestBody"]["content"]["application/json"]["schema"]["properties"]
-            .get("title")
-            .is_some());
+        assert!(
+            post["requestBody"]["content"]["application/json"]["schema"]["properties"]
+                .get("title")
+                .is_some()
+        );
 
         // The exported document can be imported again.
-        let second = env::temp_dir().join(format!("apicat-openapi-reimport-{}", std::process::id()));
+        let second =
+            env::temp_dir().join(format!("apicat-openapi-reimport-{}", std::process::id()));
         fs::remove_dir_all(&second).ok();
         fs::create_dir_all(&second).expect("dir");
         import_openapi_text(&exported, "Exported", &second).expect("re-import");

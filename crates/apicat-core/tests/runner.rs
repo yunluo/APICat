@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
 
-use base64::Engine as _;
 use apicat_core::runner::{run_path, RunOptions};
+use base64::Engine as _;
 
 fn temp_collection() -> PathBuf {
     let dir = std::env::temp_dir().join(format!("apicat-runner-test-{}", uuid::Uuid::new_v4()));
@@ -978,7 +978,10 @@ fn merges_variable_scopes_in_official_precedence() {
         name: "G".into(),
         vars: {
             use apicat_core::KeyValue;
-            vec![KeyValue::new("scope", "global"), KeyValue::new("g-only", "gval")]
+            vec![
+                KeyValue::new("scope", "global"),
+                KeyValue::new("g-only", "gval"),
+            ]
         },
         ..apicat_core::Environment::default()
     });
@@ -1058,7 +1061,10 @@ fn skips_prompt_variable_requests_in_a_batch() {
     let run = &summary.runs[0];
     assert!(run.skipped);
     assert!(!run.success);
-    assert!(run.error.as_deref().is_some_and(|error| error.contains("prompt")));
+    assert!(run
+        .error
+        .as_deref()
+        .is_some_and(|error| error.contains("prompt")));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1078,10 +1084,7 @@ fn filters_requests_by_tags() {
         "meta {\n  tags: [\n    api\n  ]\n}\n",
     )
     .unwrap();
-    for (name, tags) in [
-        ("TaggedA", "  tags: [\n    a\n  ]"),
-        ("Untagged", ""),
-    ] {
+    for (name, tags) in [("TaggedA", "  tags: [\n    a\n  ]"), ("Untagged", "")] {
         let meta = if tags.is_empty() {
             String::new()
         } else {
@@ -1122,11 +1125,19 @@ fn filters_requests_by_tags() {
 
     let mut names = run(&["a"], &[]);
     names.sort();
-    assert_eq!(names, vec!["TaggedA"], "include matches the request's own tag");
+    assert_eq!(
+        names,
+        vec!["TaggedA"],
+        "include matches the request's own tag"
+    );
 
     let mut names = run(&[], &["api"]);
     names.sort();
-    assert_eq!(names, vec!["TaggedA", "Untagged"], "exclude drops the folder subtree");
+    assert_eq!(
+        names,
+        vec!["TaggedA", "Untagged"],
+        "exclude drops the folder subtree"
+    );
 
     let names = run(&["missing"], &[]);
     assert!(names.is_empty(), "an unknown include tag matches nothing");

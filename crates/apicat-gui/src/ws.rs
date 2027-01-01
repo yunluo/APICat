@@ -200,11 +200,7 @@ impl WsState {
 /// Sends `text` over the open session and logs it, or logs why it could not.
 fn send_over(state: &mut WsState, text: String) {
     let Some(session) = state.session.as_ref().filter(|_| state.connected) else {
-        state.push(
-            WsDirection::Error,
-            "ERROR",
-            "not connected".to_string(),
-        );
+        state.push(WsDirection::Error, "ERROR", "not connected".to_string());
         return;
     };
     match session.send_text(text.clone()) {
@@ -266,8 +262,7 @@ impl ApicatApp {
         match prepared {
             Ok(connect) => {
                 let (sender, receiver) = mpsc::channel();
-                let session =
-                    WsSession::connect(connect.clone(), sender, move || waker.wake());
+                let session = WsSession::connect(connect.clone(), sender, move || waker.wake());
                 if let Some(editor) = self.editors.get_mut(index) {
                     editor.ws.reset_response();
                     editor.ws.session = Some(session);
@@ -284,14 +279,13 @@ impl ApicatApp {
                         trf("connecting to {url}", &[("url", &connect.url)]),
                     );
                 }
-                self.set_status(
-                    trf("Connecting to {url}", &[("url", &connect.url)]),
-                    false,
-                );
+                self.set_status(trf("Connecting to {url}", &[("url", &connect.url)]), false);
             }
             Err(error) => {
                 if let Some(editor) = self.editors.get_mut(index) {
-                    editor.ws.push(WsDirection::Error, "ERROR", format!("{error:#}"));
+                    editor
+                        .ws
+                        .push(WsDirection::Error, "ERROR", format!("{error:#}"));
                 }
                 self.set_status(format!("{error:#}"), true);
             }
@@ -435,9 +429,11 @@ impl ApicatApp {
                 }
                 editor.ws.connected_request_url.clear();
                 editor.ws.connecting = false;
-                editor
-                    .ws
-                    .push(WsDirection::Info, "INFO", tr("URL changed; closing").to_string());
+                editor.ws.push(
+                    WsDirection::Info,
+                    "INFO",
+                    tr("URL changed; closing").to_string(),
+                );
             }
             // The receiver is taken out so applying an event can mutably
             // borrow the same state; it goes back unless the thread ended.
@@ -491,7 +487,11 @@ impl ApicatApp {
             .enumerate()
             .filter_map(|(index, editor)| {
                 if editor.ws.connected {
-                    editor.ws.pending_send.take().map(|message| (index, message))
+                    editor
+                        .ws
+                        .pending_send
+                        .take()
+                        .map(|message| (index, message))
                 } else {
                     None
                 }
@@ -505,11 +505,7 @@ impl ApicatApp {
     /// Sends the selected message with the answers of a prompt dialog: the
     /// connection opens with them or, when already open, the message goes
     /// out at once.
-    pub(crate) fn ws_send_after_prompts(
-        &mut self,
-        prompts: Vec<(String, String)>,
-        waker: Waker,
-    ) {
+    pub(crate) fn ws_send_after_prompts(&mut self, prompts: Vec<(String, String)>, waker: Waker) {
         let Some(index) = self.active_tab else {
             return;
         };
@@ -618,12 +614,10 @@ pub(crate) fn ws_messages_tab(
         {
             action = EditorAction::WsDeleteMessage(editor.ws.message_index);
         }
-        let formattable = editor.request.ws_messages.iter().any(|message| {
-            matches!(
-                message.kind.to_ascii_lowercase().as_str(),
-                "json" | "xml"
-            )
-        });
+        let formattable =
+            editor.request.ws_messages.iter().any(|message| {
+                matches!(message.kind.to_ascii_lowercase().as_str(), "json" | "xml")
+            });
         if ui
             .button("")
             .icon(IconName::Braces)
@@ -689,9 +683,7 @@ pub(crate) fn ws_messages_tab(
         "xml" => highlight::HighlightKind::Markup,
         _ => highlight::HighlightKind::Plain,
     };
-    let error = if kind == highlight::HighlightKind::Json
-        && !message.content.trim().is_empty()
-    {
+    let error = if kind == highlight::HighlightKind::Json && !message.content.trim().is_empty() {
         apicat_core::body::validate(BodyKind::Json, &message.content).err()
     } else {
         None
@@ -708,10 +700,10 @@ pub(crate) fn ws_messages_tab(
     );
     if let Some(error) = error {
         ui.row().w_fill().gap(6).items_center().children(|ui| {
-            ui.icon(IconName::Warning)
-                .size(13)
+            ui.icon(IconName::Warning).size(13).text_color(t.danger);
+            ui.text(format_args!("{error}"))
+                .text_sm()
                 .text_color(t.danger);
-            ui.text(format_args!("{error}")).text_sm().text_color(t.danger);
         });
     }
     action
@@ -777,28 +769,21 @@ pub(crate) fn ws_response_panel(ui: &mut Ui<'_>, editor: &mut Editor) -> Respons
                     editor.ws.reset_response();
                 }
             });
-            let tabs = [
-                (0usize, tr("Messages")),
-                (1, tr("Headers")),
-            ];
+            let tabs = [(0usize, tr("Messages")), (1, tr("Headers"))];
             ui.tabs(&mut editor.ws.response_tab, &tabs).line();
             match editor.ws.response_tab {
                 1 => ws_headers_tab(ui, &editor.ws.handshake_headers, editor.ws.handshake_status),
                 _ => {
                     // The log follows the newest message until the reader
                     // scrolls away.
-                    ui.scroll()
-                        .w_fill()
-                        .h_fill()
-                        .stick_to_end()
-                        .children(|ui| {
-                            if editor.ws.log.is_empty() {
-                                ui.text(tr("No messages yet")).muted();
-                            }
-                            for entry in &editor.ws.log {
-                                ws_entry(ui, entry);
-                            }
-                        });
+                    ui.scroll().w_fill().h_fill().stick_to_end().children(|ui| {
+                        if editor.ws.log.is_empty() {
+                            ui.text(tr("No messages yet")).muted();
+                        }
+                        for entry in &editor.ws.log {
+                            ws_entry(ui, entry);
+                        }
+                    });
                     ui.row().w_fill().gap(6).items_center().children(|ui| {
                         let input = ui
                             .text_input(&mut editor.ws.draft)
@@ -873,13 +858,8 @@ fn ws_entry(ui: &mut Ui<'_>, entry: &WsEntry) {
         ui.row().w_fill().gap(8).items_center().children(|ui| {
             ui.icon(icon).size(12).text_color(color);
             ui.text(entry.at.as_str()).text_sm().mono().muted();
-            ui.text(entry.kind)
-                .text_sm()
-                .mono()
-                .text_color(color);
-            ui.text(format_args!("{} B", entry.len))
-                .text_sm()
-                .muted();
+            ui.text(entry.kind).text_sm().mono().text_color(color);
+            ui.text(format_args!("{} B", entry.len)).text_sm().muted();
         });
         ui.text(entry.text.as_str())
             .mono()

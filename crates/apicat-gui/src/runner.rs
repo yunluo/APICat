@@ -92,7 +92,10 @@ impl ApicatApp {
         if runner.running || self.rerun_rx.is_some() {
             return;
         }
-        let Some(run) = runner.summary.as_ref().and_then(|summary| summary.runs.get(index))
+        let Some(run) = runner
+            .summary
+            .as_ref()
+            .and_then(|summary| summary.runs.get(index))
         else {
             return;
         };
@@ -115,10 +118,7 @@ impl ApicatApp {
         }
         let (sender, receiver) = mpsc::channel();
         self.rerun_rx = Some(receiver);
-        self.set_status(
-            trf("Running {name}...", &[("name", &request.name)]),
-            false,
-        );
+        self.set_status(trf("Running {name}...", &[("name", &request.name)]), false);
         let verify_tls = self.settings.verify_tls;
         std::thread::spawn(move || {
             let options = RunOptions {
@@ -197,11 +197,7 @@ impl ApicatApp {
                 // run, like the official app keeps them on the collection.
                 for run in &summary.runs {
                     for (key, value) in &run.runtime_vars {
-                        match self
-                            .runtime_vars
-                            .iter_mut()
-                            .find(|(name, _)| name == key)
-                        {
+                        match self.runtime_vars.iter_mut().find(|(name, _)| name == key) {
                             Some(slot) => slot.1 = value.clone(),
                             None => self.runtime_vars.push((key.clone(), value.clone())),
                         }
@@ -232,7 +228,6 @@ impl ApicatApp {
             }
         }
     }
-
 }
 
 impl ApicatApp {
@@ -312,12 +307,7 @@ impl ApicatApp {
                 });
                 ui.text(tr("Data file")).text_sm().muted();
                 ui.row().gap(8).items_center().children(|ui| {
-                    if ui
-                        .button(tr("Choose file..."))
-                        .small()
-                        .outline()
-                        .clicked()
-                    {
+                    if ui.button(tr("Choose file...")).small().outline().clicked() {
                         ui.show_file_dialog(
                             "run-data-file",
                             FileDialog::open_file()
@@ -348,7 +338,12 @@ impl ApicatApp {
                     if ui.button(tr("Cancel")).outline().clicked() {
                         cancel = true;
                     }
-                    if ui.button(tr("Run")).primary().icon(IconName::Play).clicked() {
+                    if ui
+                        .button(tr("Run"))
+                        .primary()
+                        .icon(IconName::Play)
+                        .clicked()
+                    {
                         start = true;
                     }
                 });
@@ -391,16 +386,13 @@ impl ApicatApp {
                 0
             }
         };
-        let environment = state
-            .env_index
-            .checked_sub(1)
-            .and_then(|index| {
-                self.collection
-                    .as_ref()?
-                    .environments
-                    .get(index)
-                    .map(|env| env.name.clone())
-            });
+        let environment = state.env_index.checked_sub(1).and_then(|index| {
+            self.collection
+                .as_ref()?
+                .environments
+                .get(index)
+                .map(|env| env.name.clone())
+        });
         // Comma-separated tag filters, as typed in the dialog.
         let split_tags = |text: &str| -> Vec<String> {
             text.split(',')
@@ -595,27 +587,29 @@ impl ApicatApp {
                 });
             } else if running {
                 ui.spacer();
-                ui.text(tr("Running the requests. Results appear when the run finishes."))
-                    .muted()
-                    .text_sm();
+                ui.text(tr(
+                    "Running the requests. Results appear when the run finishes.",
+                ))
+                .muted()
+                .text_sm();
                 ui.spacer();
             }
             ui.spacer();
-                let rerun = ui
-                    .row()
-                    .w_fill()
-                    .px(10)
-                    .pb(10)
-                    .justify_end()
-                    .gap(8)
-                    .children(|ui| {
-                        ui.button(tr("Run again"))
-                            .small()
-                            .outline()
-                            .icon(IconName::Play)
-                            .disabled(running || self.rerun_rx.is_some())
-                            .clicked()
-                    });
+            let rerun = ui
+                .row()
+                .w_fill()
+                .px(10)
+                .pb(10)
+                .justify_end()
+                .gap(8)
+                .children(|ui| {
+                    ui.button(tr("Run again"))
+                        .small()
+                        .outline()
+                        .icon(IconName::Play)
+                        .disabled(running || self.rerun_rx.is_some())
+                        .clicked()
+                });
             rerun
         });
         if cancel_requested {
@@ -643,6 +637,4 @@ impl ApicatApp {
         }
         let _ = running;
     }
-
 }
-

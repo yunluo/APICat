@@ -16,7 +16,11 @@ pub struct BodyError {
 
 impl std::fmt::Display for BodyError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "line {}, column {}: {}", self.line, self.column, self.message)
+        write!(
+            f,
+            "line {}, column {}: {}",
+            self.line, self.column, self.message
+        )
     }
 }
 
@@ -455,12 +459,7 @@ fn split_annotation(value: &str) -> (&str, Option<&str>) {
 /// The paths of a `@file(a|b)` value, or `None` for any other value.
 fn file_paths(value: &str) -> Option<Vec<&str>> {
     let paths = value.strip_prefix("@file(")?.strip_suffix(')')?;
-    Some(
-        paths
-            .split('|')
-            .filter(|path| !path.is_empty())
-            .collect(),
-    )
+    Some(paths.split('|').filter(|path| !path.is_empty()).collect())
 }
 
 /// The value that stores a file path with its content type.
@@ -524,7 +523,10 @@ mod tests {
     fn valid_xml_passes() {
         assert_eq!(validate(BodyKind::Xml, "<a><b/></a>"), Ok(()));
         assert_eq!(
-            validate(BodyKind::Xml, "<?xml version=\"1.0\"?><a><!-- c --><b/></a>"),
+            validate(
+                BodyKind::Xml,
+                "<?xml version=\"1.0\"?><a><!-- c --><b/></a>"
+            ),
             Ok(())
         );
     }
@@ -602,7 +604,8 @@ mod tests {
 
     #[test]
     fn format_xml_indents_and_keeps_declarations() {
-        let xml = "<?xml version=\"1.0\"?>\n<note to=\"a\">\n  <body>hello\nworld</body>\n</note>\n";
+        let xml =
+            "<?xml version=\"1.0\"?>\n<note to=\"a\">\n  <body>hello\nworld</body>\n</note>\n";
         assert_eq!(
             format_xml(xml).as_deref(),
             Some("<?xml version=\"1.0\"?>\n<note to=\"a\">\n  <body>hello world</body>\n</note>")
