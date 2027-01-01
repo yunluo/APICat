@@ -434,7 +434,6 @@ fn hans(key: &str) -> Option<&'static str> {
         // Response pane
         "Response" => "响应",
         "Timeline" => "时间线",
-        "Sending..." => "发送中…",
         "Generate Code" => "生成代码",
         "Interpolate variables" => "插值变量",
         "Copied to clipboard" => "已复制到剪贴板",
@@ -1426,7 +1425,6 @@ fn hant(key: &str) -> Option<&'static str> {
         }
         "Response" => "回應",
         "Timeline" => "時間軸",
-        "Sending..." => "傳送中…",
         "Generate Code" => "產生程式碼",
         "Interpolate variables" => "插值變數",
         "Copied to clipboard" => "已複製到剪貼簿",

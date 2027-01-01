@@ -2,10 +2,56 @@
 
 use super::*;
 
+/// DWM draws the active window frame 1/9 of the way from the system accent
+/// towards the gray of its brightest channel. Matching that tint lets the
+/// top edge blend into the frame Windows paints on the other three edges.
+#[cfg(any(windows, test))]
+fn accent_frame_rgb(accent: u32) -> u32 {
+    let r = (accent >> 16) & 0xff;
+    let g = (accent >> 8) & 0xff;
+    let b = accent & 0xff;
+    let peak = r.max(g).max(b);
+    let tint = |channel: u32| (8 * channel + peak + 4) / 9;
+    (tint(r) << 16) | (tint(g) << 8) | tint(b)
+}
+
+/// The active window frame color Windows draws on the left, right and bottom
+/// edges. CPUI removes the top non-client border, so the title bar draws a
+/// matching 1px line when this window is in front.
+#[cfg(windows)]
+fn active_window_border(ui: &Ui<'_>) -> Option<Color> {
+    use cpui::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use std::ffi::c_void;
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetForegroundWindow() -> *mut c_void;
+        fn GetSysColor(index: i32) -> u32;
+    }
+    const COLOR_HIGHLIGHT: i32 = 13;
+    let window = ui.window_handle().ok()?;
+    let RawWindowHandle::Win32(handle) = window.as_raw() else {
+        return None;
+    };
+    let hwnd = handle.hwnd.get() as *mut c_void;
+    if unsafe { GetForegroundWindow() } != hwnd {
+        return None;
+    }
+    // GetSysColor returns 0x00BBGGRR.
+    let accent = unsafe { GetSysColor(COLOR_HIGHLIGHT) };
+    let rgb = ((accent & 0xff) << 16) | (accent & 0xff00) | ((accent >> 16) & 0xff);
+    Some(Color::hex(accent_frame_rgb(rgb)))
+}
+
 impl ApicatApp {
     pub(crate) fn title_bar(&mut self, ui: &mut Ui<'_>) {
         let t = ui.theme();
 
+        #[cfg(windows)]
+        let top_border = if ui.window_maximized() {
+            None
+        } else {
+            active_window_border(ui)
+        };
         ui.row()
             .w_fill()
             .h(TITLE_BAR_HEIGHT)
@@ -209,6 +255,16 @@ impl ApicatApp {
                         ui.close_window();
                     }
                 });
+                #[cfg(windows)]
+                if let Some(color) = top_border {
+                    ui.row()
+                        .absolute()
+                        .top(0)
+                        .inset_x(0)
+                        .h(1.0)
+                        .bg(color)
+                        .children(|_| {});
+                }
             });
     }
 
@@ -665,5 +721,15 @@ impl ApicatApp {
                         .muted();
                 });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accent_frame_matches_the_windows_border_tint() {
+        assert_eq!(accent_frame_rgb(0x0078d7), 0x1883d7);
     }
 }

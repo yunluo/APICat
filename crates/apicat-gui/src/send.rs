@@ -86,8 +86,7 @@ impl ApicatApp {
         self.rx = Some(receiver);
         if let Some(editor) = self.editors.get_mut(index) {
             // The previous response stays on screen while the request runs,
-            // so the pane keeps its layout instead of jumping around; the
-            // header shows the sending note until the new run lands.
+            // so the pane keeps its layout instead of jumping around.
             editor.events.clear();
             editor.events_total = 0;
         }

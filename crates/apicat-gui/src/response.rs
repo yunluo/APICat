@@ -348,9 +348,6 @@ pub(crate) fn response_panel(
             if active_tab == 0 && response.is_some() {
                 groups.push(text_width(ui, small_font, format.label()) + 44.0);
             }
-            if sending {
-                groups.push(text_width(ui, small_font, tr("Sending...")) + 2.0);
-            }
             if let Some(label) = &events_label {
                 groups.push(text_width(ui, small_font, label) + 2.0);
             }
@@ -400,7 +397,6 @@ pub(crate) fn response_panel(
                         response_tab,
                         &mut format,
                         response,
-                        sending,
                         events_label.as_deref(),
                         has_body,
                         &mut action,
@@ -421,7 +417,6 @@ pub(crate) fn response_panel(
                                 response_tab,
                                 &mut format,
                                 response,
-                                sending,
                                 events_label.as_deref(),
                                 has_body,
                                 &mut action,
@@ -457,20 +452,17 @@ pub(crate) fn response_panel(
             } else if has_events {
                 response_events(ui, &editor.events, events_total);
             } else if sending {
-                // While the request runs, a quiet loading note replaces the
-                // empty state: the full paper-plane pane would flash in and
-                // out on every send, sliding the whole layout.
+                // While the first request runs, keep only the quiet loader
+                // icon in place of the empty state; no sending caption is drawn.
                 ui.column()
                     .w_fill()
                     .h_fill()
                     .items_center()
                     .justify_center()
-                    .gap(12)
                     .children(|ui| {
                         ui.icon(IconName::Loader)
                             .size(36)
                             .text_color(t.border_strong);
-                        ui.text(tr("Sending...")).muted();
                     });
             } else {
                 // Official Placeholder: 150px send icon in the surface2 tone
@@ -597,17 +589,16 @@ pub(crate) fn numbered_line(
     });
 }
 
-/// The right-hand side of the response tab row: format selector, sending and
-/// event notes, status/time/size and the official action order Copy, Save as
-/// example, Download, Clear. The pieces are grouped so the row keeps tight
-/// gaps like the official header instead of spacing every icon apart.
+/// The right-hand side of the response tab row: format selector, event note,
+/// status/time/size and the official action order Copy, Save as example,
+/// Download, Clear. The pieces are grouped so the row keeps tight gaps like
+/// the official header instead of spacing every icon apart.
 #[allow(clippy::too_many_arguments)]
 fn response_header_controls(
     ui: &mut Ui<'_>,
     response_tab: &mut usize,
     format: &mut ResponseFormat,
     response: Option<&std::sync::Arc<RequestRun>>,
-    sending: bool,
     events_label: Option<&str>,
     has_body: bool,
     action: &mut ResponseAction,
@@ -615,9 +606,6 @@ fn response_header_controls(
     let t = ui.theme();
     if *response_tab == 0 && response.is_some() {
         format_selector(ui, format);
-    }
-    if sending {
-        ui.text(tr("Sending...")).text_sm().muted();
     }
     if let Some(label) = events_label {
         ui.text(label).text_sm().muted();
