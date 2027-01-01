@@ -236,6 +236,7 @@ dependencies = [
  "regex-lite",
  "reqwest",
  "reqwest_cookie_store",
+ "roxmltree",
  "rsa",
  "serde",
  "serde_json",

@@ -979,6 +979,12 @@ fn merge_cookies(jar: Option<&CookieStoreMutex>, path: Option<&Path>, request_ur
     // The pooled client for the ordinary send+store path keeps its own jar
     // in memory; fold the merged cookies into it so the next default send
     // sees what this one stored.
+    reload_cookie_jars(path);
+}
+
+/// Reloads the pooled clients' in-memory jars after the cookie file changed
+/// outside a send, such as a `bru.cookies` script write or the cookie manager.
+pub(crate) fn reload_cookie_jars(path: &Path) {
     if let Ok(cache) = client_cache().lock() {
         for built in cache.values() {
             if built.cookie_path.as_deref() != Some(path) {

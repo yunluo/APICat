@@ -445,6 +445,16 @@ impl ApicatApp {
             self.vars_sidebar_open = !self.vars_sidebar_open;
         }
         if ui
+            .button("")
+            .icon(IconName::KeyValue)
+            .icon_only()
+            .ghost()
+            .tooltip(tr("Cookies"))
+            .clicked()
+        {
+            self.open_cookie_manager(ui);
+        }
+        if ui
             .button(tr("Runner"))
             .ghost()
             .icon(IconName::Play)

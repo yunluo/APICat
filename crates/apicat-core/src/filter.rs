@@ -13,6 +13,34 @@ pub fn filter_json(json: &Value, path: &str) -> Option<String> {
     serde_json::to_string_pretty(&selected).ok()
 }
 
+/// The scalar type an XPath expression evaluated to, so assertions keep the
+/// right comparison type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum XPathKind {
+    String,
+    Number,
+    Boolean,
+}
+
+/// Evaluates `expression` over `xml` as the string-value used by
+/// `res.xpath(...)` assertions and captures.
+pub fn xpath_typed(xml: &str, expression: &str) -> Option<(String, XPathKind)> {
+    let document = xpath::Document::parse(xml).ok()?;
+    let compiled = xpath::XPath::compile(expression).ok()?;
+    let value = compiled.evaluate(&document).ok()?;
+    // An empty node-set means the path is missing, like an undefined JSON
+    // field, rather than an empty string that `isDefined` would accept.
+    if matches!(&value, xpath::Value::Nodes(nodes) if nodes.is_empty()) {
+        return None;
+    }
+    let kind = match &value {
+        xpath::Value::Number(_) => XPathKind::Number,
+        xpath::Value::Boolean(_) => XPathKind::Boolean,
+        xpath::Value::Nodes(_) | xpath::Value::String(_) => XPathKind::String,
+    };
+    Some((value.to_xpath_string(), kind))
+}
+
 /// Evaluates `expression` as XPath 1.0 over `xml` and returns the selected
 /// result for the XML response view: matched elements/comments/PIs keep their
 /// XML source (re-indented with the same formatter as the response body),

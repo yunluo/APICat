@@ -12,7 +12,7 @@ APICat 是一个用 Rust 编写的 API 客户端，兼容 [Bruno](https://www.us
 - **`.bru` 与 OpenCollection YAML**：读取和写回请求、文件夹、集合、环境变量与集合配置；打开目录时自动识别 `bruno.json` 或 `opencollection.yml`，新建集合可选择 YAML 格式。
 - **YAML 为主力格式**：新建集合默认使用 OpenCollection YAML；请求/文件夹的 tags、响应示例、环境、默认请求配置等均按官方 filestore 的 YAML 语义读写，已知命令与字段原样保留。
 - **HTTP 请求**：GET / POST / PUT / PATCH / DELETE / OPTIONS / HEAD / TRACE / CONNECT，支持查询参数、路径参数、请求头和多种请求体。地址栏对齐官方 QueryUrl：方法 + URL 带边框输入组、官方方法配色、纯文本发送按钮、"+ 自定义" 行内方法编辑（Enter/失焦提交，Esc 取消）、Generate Code/Save 操作；粘贴 `curl ...` 命令会把方法、URL、请求头、请求体和认证导入当前请求。
-- **请求体**：JSON、文本、XML、SPARQL、`x-www-form-urlencoded`、`multipart/form-data`、单文件上传。
+- **请求体**：JSON、文本、XML、SPARQL、`x-www-form-urlencoded`、`multipart/form-data`、单文件上传；multipart 与 File/Binary 支持系统文件选择器、文件 chip 和拖放文件到请求体区域。
 - **鉴权**：Basic、Bearer Token、API Key（Header 或查询参数）、Digest（401 质询）、OAuth 1.0（HMAC-SHA1/SHA-256/SHA-512、RSA-SHA1/SHA-256/SHA-512，支持 PKCS#8/PKCS#1 PEM 或 `@file(路径)` 私钥、PLAINTEXT）、OAuth 2.0（客户端凭证与密码授权，支持令牌/刷新请求附加参数、刷新令牌、`id_token` 来源与 `expires_in` 缓存；授权码/隐式授权的字段可编辑并可往返读写，但交互式授权流程未执行）、NTLMv2、AWS Signature v4、WSSE、Akamai EdgeGrid，并支持从文件夹/集合继承。
 - **变量**：递归解析 `{{变量}}`，支持全局环境、集合、文件夹、环境、请求和运行时变量，以及 `process.env` 与官方 `{{$...}}` 模拟数据变量（时间戳、UUID、人物/公司/金融/网络/系统/lorem 等）、对象点/方括号嵌套路径、JSON 请求体与 WebSocket JSON 消息里动态变量值的转义；集合根目录的 `.env*` 文件在打开集合时自动读入 `{{process.env.NAME}}` 与脚本的 `process.env`。
 - **Prompt 变量 `{{?名称}}`**：发送时弹窗逐项询问值（取消则本次不发送），值不落盘、每次发送重新询问；集合运行器中含 prompt 变量的请求按官方做法跳过并标注。
@@ -28,7 +28,7 @@ APICat 是一个用 Rust 编写的 API 客户端，兼容 [Bruno](https://www.us
 - **可视化文档编辑**：请求 Docs 标签直接以渲染后的 Markdown 编辑（标题、粗体/斜体/删除线、链接、列表与任务框、引用、语法高亮代码块、表格），带格式工具栏与撤销/重做；所有修改实时写回存储的 Markdown，右上角可在富文本与 Markdown 源码之间切换。集合/文件夹设置中的文档同样支持可视化编辑，集合菜单可把整棵树的文档导出为 Markdown 文件。
 - **侧栏树与搜索**：文件夹按名称再按 seq、请求按 seq 排序，对齐官方 Bruno；空集合与展开的空文件夹提供 "+ Add request" 菜单（HTTP/WebSocket），带示例的请求可展开示例子行，点击折叠的集合/文件夹行会展开，打开或激活请求会自动展开其祖先文件夹。搜索框位于标题下方，打开自动聚焦，带匹配计数与请求名称高亮，匹配请求名称/URL（文件夹仅通过命中的后代请求显示）。请求和文件夹可以拖入任意文件夹或拖回集合根节点，同层拖动可调整顺序；点击集合或文件夹行打开设置，箭头按钮负责折叠；右键菜单采用官方文案（New Request、New Folder、Run、Clone、Copy、Paste、Rename、Reveal in File Explorer、Settings、Delete），集合菜单仍保留部分 APICat 导入导出项。侧栏宽度可拖拽调整，行尾的 `⋮` 操作按钮（含集合根行）在鼠标悬浮该行时出现。
 - **偏好设置**：General 按官方分组（Requests：带 Beta 标记的 HTTP 版本与请求超时；Certificates：SSL/TLS 证书校验开关，默认关闭以兼容内网自签证书；Cookies & Authorization：自动保存/发送 Cookie 开关；Auto Save：启用开关与延迟），其后是 APICat 自有语言/启动/历史分组；另有 Themes、Display（Font Size / Interface Zoom / Code Editor Font）、Keybindings、About 标签；保存在可执行文件旁的 `settings.toml`（旧版 `%APPDATA%` 中的 JSON 设置会在首次启动时自动迁移）。
-- **集合运行器**：运行集合或文件夹前先在对话框中选择环境、迭代次数、请求间延迟和可选的 CSV/JSON 数据文件（每行注入一组变量，总轮数为迭代次数 × 数据行数）；Runner 标签页汇总通过/失败/跳过与耗时，提供官方风格 "Filter by:" All / Passed / Failed / Skipped 计数筛选，数据驱动时按迭代编号显示，运行中可随时取消（"Cancel Execution"），结束后 "Run Again" 重复原配置。
+- **集合运行器**：运行集合或文件夹前先在对话框中选择环境、迭代次数、请求间延迟和可选的 CSV/JSON 数据文件（每行注入一组变量，总轮数为迭代次数 × 数据行数）；按运行目标记住上次配置，并可在对话框内保存/加载/删除命名预设；Runner 标签页汇总通过/失败/跳过与耗时，提供官方风格 "Filter by:" All / Passed / Failed / Skipped 计数筛选，数据驱动时按迭代编号显示，运行中可随时取消（"Cancel Execution"），结束后 "Run Again" 重复原配置，并可通过「导出报告」保存 JUnit XML、JSON 或 HTML 报告。
 - **右下角 Toast 通知**：保存、复制、导入等操作的反馈同时以右下角浮动通知显示（成功绿色、错误红色），几秒后自动消失。
 - **全局搜索**：`Ctrl+K` 或侧栏搜索按钮，跨请求搜索名称、URL、查询参数、请求头、请求体、变量和文档，点击结果直接打开对应请求。
 - **集合切换器**：标题栏集合菜单可打开或新建集合，也可在最近集合之间切换；切换前会提示保存或放弃未保存的请求更改。
@@ -36,6 +36,8 @@ APICat 是一个用 Rust 编写的 API 客户端，兼容 [Bruno](https://www.us
 - **代码编辑器**：自绘编辑区（同 Winc 的做法）——语法高亮、行号、长行软折行，光标/选区/点击与字形精确对齐；支持 Ctrl+Z / Ctrl+Y 撤销重做、Ctrl+A/C/X/V、上下键跨折行段移动；`Ctrl+F` 在编辑器右上角弹出悬浮查找条（匹配计数、上一个/下一个、当前匹配高亮并自动滚动到视野）而不挤压编辑区；双击选词、三击选行。
 - **响应高亮与格式切换**：JSON/XML/HTML/JavaScript 响应语法高亮，格式列表对齐官方 JSON/HTML/XML/JavaScript/Raw/Hex/Base64；按需求只保留源码视图，不再提供渲染预览。
 - **响应过滤**：右下角悬浮漏斗点击后在正文上方原地展开且不挤压正文；JSON 响应使用 JSONPath（匹配值输出为带缩进的 JSON 数组，官方占位符 `$.store.books..author`），XML 响应使用 XPath 1.0（官方占位符 `/store/books//author`）；关闭时清空并折叠，非法过滤表达式回退为完整响应。
+- **响应字段提取**：JSON/XML 响应工具栏的「响应字段」按钮打开字段面板，可搜索并选择字段、复制路径、一键添加 Assert 行（`res.body...` 或 `res.xpath(...)`）或提取为响应后变量（`$res.body...` / `$res.xpath(...)`）。XML 的 `res.xpath(...)` 断言与变量由 XPath 1.0 引擎求值并保留数字/布尔类型。
+- **Cookie 管理器**：状态栏 Cookies 按钮打开管理器，可按域名搜索、添加/编辑/删除 Cookie、按域名或全部清空（均有确认），显示 Secure/HttpOnly 标记；脚本提供官方 `bru.cookies`（含 `jar()`）读写集合同一个 Cookie 罐。
 - **响应体折叠**：JSON 与 JavaScript 按括号折叠（链接显示对象或数组的成员数），XML/HTML 按匹配标签折叠（跳过引号、注释和 CDATA，空元素不展开）；折叠行保留源码（`"headers": {↤6↦},`、`<div>↔</div>`），点标记或链接都能展开。
 - **请求体格式化与校验**：Prettify 格式化 JSON（多行美化）与 XML（同名元素合到一行）；实时校验以红字在编辑区下方提示 JSON 行列错误与 XML 标签嵌套错误。
 - **环境管理**：新建、重命名、删除环境并编辑其变量；Secrets 页可增删改密钥变量（值默认圆点掩码，眼睛按钮切换明文）；环境编辑器还列出并可创建 `.env` 文件。
@@ -114,7 +116,7 @@ GitHub Actions 会在 Windows、Linux 和 macOS 上运行测试；推送 `v*` �
 - 文档导出：集合、文件夹与单个请求都能导出 Markdown 或 HTML。Markdown 含 Base URL、每个请求的方法与文档、参数表（名称/类型/是否必填/示例/说明）、认证小节（密钥打码）、请求体与 JSON 字段表、保存的响应示例以及一段可直接复制的 cURL（认证值留占位符）；HTML 是内嵌 swagger-ui-dist 与 OpenAPI 3 spec 的单文件 Swagger UI 页面（离线可用、支持锚点定位与 Try it out，base URL 按当前环境解析）。集合菜单、文件夹菜单与侧栏请求菜单分别提供 **导出文档… / 导出 HTML 文档…**（请求菜单为 **导出为 Markdown… / 导出为 HTML…**）。
 - 标题栏：左侧是应用菜单和集合下拉（打开/新建集合、切换最近集合、新建请求/文件夹、集合设置、导入导出、运行集合等，位置同官方的工作区下拉），中间是 🐱 emoji（直接用 emoji 字体当 logo）和标题，右侧是偏好设置（`Ctrl+,`）、主题切换、历史与请求/响应布局切换（左右/上下）；没有单独的集合工具栏。侧栏标题栏采用官方 "Collections" 标题与 Search requests / Create collection / Open or Import collection / More actions 按钮。
 - 偏好设置：General Settings（Requests / Certificates / Cookies & Authorization / Auto Save 分组，下方为 Application）、Themes、Display（Font Size / Interface Zoom / Code Editor Font）、Keybindings 与 About，以右侧面板打开，标签横向排列。
-- 状态栏：采用官方侧栏底色并带顶部细线；左端为环境下拉、变量侧栏 / 运行器按钮与临时状态文字；右端为 Git 按钮、请求数、分隔线与版本号。界面缩放位于偏好设置 → Display（80%–150%）；请求/响应布局切换位于标题栏。代码字体在下次启动时生效。
+- 状态栏：采用官方侧栏底色并带顶部细线；左端为环境下拉、变量侧栏 / Cookie / 运行器按钮与临时状态文字；右端为 Git 按钮、请求数、分隔线与版本号。界面缩放位于偏好设置 → Display（80%–150%）；请求/响应布局切换位于标题栏。代码字体在下次启动时生效。
 - 快捷键（Windows/Linux 为 `Ctrl`，macOS 为 `⌘`）：`Ctrl+S` 保存、`Ctrl+N` 新建请求、`Ctrl+Enter` 发送、`Ctrl+W` 关闭标签、`Ctrl+Tab` / `Ctrl+Shift+Tab` 切换标签、`Ctrl+K` 全局搜索、`Ctrl+T` 更新 Git（拉取）、`Ctrl+Shift+K` 推送、`Alt+0` 提交窗口、`Alt+9` Git 窗口、`Ctrl+,` 偏好设置（`Alt+0` / `Alt+9` 在 macOS 为 `⌘0` / `⌘9`）；完整清单与改键见偏好设置的「快捷键」页。
 - Git 面板：显示变更文件，逐个暂存/撤销暂存/丢弃（丢弃需确认）、点击文件查看该文件的 diff（增删行着色），获取 / 拉取 / 推送，冲突文件会在顶部提示；后台任务运行时在 Close 旁显示处理中提示且不改变弹窗高度；分支管理不在这里做，面板只显示当前分支。
 - 发送请求在后台线程执行，UI 不会卡住；结果会写入本地历史。

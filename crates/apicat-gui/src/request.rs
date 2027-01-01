@@ -186,6 +186,147 @@ fn table_text_cell_when(
     }
 }
 
+fn file_stem_name(path: &std::path::Path) -> String {
+    let stem = path
+        .file_stem()
+        .or_else(|| path.file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if stem.trim().is_empty() {
+        "file".to_string()
+    } else {
+        stem
+    }
+}
+
+/// The multipart Value cell: a file chip for `@file(...)` rows with a file
+/// picker, or a normal text input with a paperclip picker beside it.
+fn multipart_value_cell(
+    ui: &mut Ui<'_>,
+    width: f32,
+    row: &mut KeyValue,
+    index: usize,
+    blank: bool,
+) {
+    let form = apicat_core::body::FormValue::of(row);
+    let is_file = form.is_file();
+    let files: Vec<String> = match form.content {
+        apicat_core::body::FormContent::Files(paths) => {
+            paths.iter().map(|path| (*path).to_string()).collect()
+        }
+        apicat_core::body::FormContent::Text(_) => Vec::new(),
+    };
+    let dialog_key = ("multipart-file", index);
+    let mut choose = false;
+    let mut clear = false;
+    ui.row()
+        .w(width)
+        .h(35.0)
+        .items_center()
+        .px(6.0)
+        .gap(4.0)
+        .children(|ui| {
+            if is_file {
+                let first = files.first().map(String::as_str).unwrap_or("");
+                let mut label = if first.is_empty() {
+                    tr("Choose file...").to_string()
+                } else {
+                    let name = std::path::Path::new(first)
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or(first);
+                    truncate_chars(name, 20)
+                };
+                if files.len() > 1 {
+                    label.push_str(&format!(" +{}", files.len() - 1));
+                }
+                let tooltip = if files.is_empty() {
+                    tr("Choose file...").to_string()
+                } else {
+                    files.join("\n")
+                };
+                // The value column shrinks on narrow panes; show the name chip
+                // only when it has room, otherwise just the paperclip icon
+                // with the full path in the tooltip.
+                let mut chip = ui
+                    .button(if width >= 120.0 { label } else { String::new() })
+                    .small()
+                    .ghost()
+                    .icon(IconName::Paperclip)
+                    .tooltip(tooltip);
+                if width >= 120.0 {
+                    chip = chip.w_fill();
+                } else {
+                    chip = chip.icon_only();
+                }
+                if chip.clicked() {
+                    choose = true;
+                }
+                if ui
+                    .button("")
+                    .icon(IconName::Close)
+                    .icon_only()
+                    .ghost()
+                    .small()
+                    .tooltip(tr("Remove"))
+                    .clicked()
+                {
+                    clear = true;
+                }
+            } else {
+                let (input, cell_response) = ui
+                    .row()
+                    .w_fill()
+                    .h(35.0)
+                    .items_center()
+                    .children_with_response(|ui| {
+                        ui.text_input(&mut row.value)
+                            .placeholder(if blank { "" } else { tr("Value or file") })
+                            .unframed()
+                            .w_fill()
+                            .response()
+                    });
+                if cell_response.clicked() {
+                    ui.focus(&input);
+                }
+                if ui
+                    .button("")
+                    .icon(IconName::Paperclip)
+                    .icon_only()
+                    .ghost()
+                    .small()
+                    .tooltip(tr("Choose file"))
+                    .clicked()
+                {
+                    choose = true;
+                }
+            }
+        });
+    if clear {
+        row.value.clear();
+        row.kind = None;
+    }
+    if choose {
+        ui.show_file_dialog(
+            dialog_key,
+            FileDialog::open_files().title(tr("Choose file")),
+        );
+    }
+    if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome(dialog_key) {
+        if !paths.is_empty() {
+            let joined = paths
+                .iter()
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("|");
+            row.value = apicat_core::body::file_annotation(&joined, "");
+            if row.key.is_empty() {
+                row.key = file_stem_name(&paths[0]);
+            }
+        }
+    }
+}
+
 /// One fixed-width header cell of the grid table.
 fn table_header_cell(ui: &mut Ui<'_>, width: Option<f32>, label: &str, t: &Theme) {
     let mut cell = ui.row().h(35.0).items_center().px(10.0);
@@ -292,6 +433,9 @@ pub(crate) struct TableFlags {
     /// Path parameter names come from the URL and stay read-only, as in the
     /// official Path table.
     pub read_only_key: bool,
+    /// Multipart value cells show file chips and a file picker for `@file(...)`
+    /// values.
+    pub file_values: bool,
 }
 
 impl Default for TableFlags {
@@ -303,6 +447,7 @@ impl Default for TableFlags {
             set_var: false,
             content_type: false,
             read_only_key: false,
+            file_values: false,
         }
     }
 }
@@ -443,7 +588,11 @@ pub(crate) fn kv_table_with(
                         table_text_cell(ui, Some(key_w), &mut row.key, key_hint);
                     }
                     table_divider(ui, &t);
-                    table_text_cell(ui, Some(value_w), &mut row.value, value_hint);
+                    if flags.file_values {
+                        multipart_value_cell(ui, value_w, row, index, blank);
+                    } else {
+                        table_text_cell(ui, Some(value_w), &mut row.value, value_hint);
+                    }
                     if flags.set_var {
                         table_divider(ui, &t);
                         if blank {
@@ -1945,6 +2094,68 @@ pub(crate) fn request_panel(
 }
 
 pub(crate) fn body_tab(ui: &mut Ui<'_>, editor: &mut Editor, code_rows: u32, find_want: bool) {
+    let accepts_files = matches!(
+        editor.request.body_kind,
+        BodyKind::MultipartForm | BodyKind::File
+    );
+    if accepts_files {
+        let dropped: Vec<PathBuf> = ui
+            .dropped_files()
+            .iter()
+            .filter(|path| path.is_file())
+            .cloned()
+            .collect();
+        if !dropped.is_empty() {
+            let rows = &mut editor.request.body_form;
+            match editor.request.body_kind {
+                BodyKind::MultipartForm => {
+                    while rows
+                        .last()
+                        .is_some_and(|row| row.key.is_empty() && row.value.is_empty())
+                    {
+                        rows.pop();
+                    }
+                    for path in dropped {
+                        let key = file_stem_name(&path);
+                        rows.push(KeyValue::new(
+                            key,
+                            apicat_core::body::file_annotation(&path.to_string_lossy(), ""),
+                        ));
+                    }
+                }
+                BodyKind::File => {
+                    for row in rows.iter_mut() {
+                        row.enabled = false;
+                    }
+                    for (index, path) in dropped.iter().enumerate() {
+                        let mut row = KeyValue::new(
+                            "file",
+                            apicat_core::body::file_annotation(&path.to_string_lossy(), ""),
+                        );
+                        row.enabled = index == 0;
+                        rows.push(row);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if ui.files_hovering() {
+            let t = ui.theme();
+            ui.row()
+                .w_fill()
+                .p(8)
+                .gap(6)
+                .items_center()
+                .border(1, t.accent)
+                .rounded(t.radius_sm)
+                .children(|ui| {
+                    ui.icon(IconName::File).size(14).text_color(t.accent);
+                    ui.text(tr("Drop files here to attach them"))
+                        .text_sm()
+                        .text_color(t.accent);
+                });
+        }
+    }
     match editor.request.body_kind {
         BodyKind::None => {
             // The official tab shows a plain muted "No Body" note; the type
@@ -1999,6 +2210,7 @@ pub(crate) fn body_tab(ui: &mut Ui<'_>, editor: &mut Editor, code_rows: u32, fin
                 None,
                 TableFlags {
                     content_type: true,
+                    file_values: true,
                     ..TableFlags::default()
                 },
             );
@@ -2056,7 +2268,35 @@ fn file_body_table(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>) {
             .gap(6)
             .items_center()
             .children(|ui| {
-                ui.text_input(&mut row.key).placeholder(tr("File")).w_fill();
+                let file_dialog_key = ("file-body", index);
+                let mut choose_file = false;
+                ui.row().w_fill().gap(4).items_center().children(|ui| {
+                    ui.text_input(&mut row.key).placeholder(tr("File")).w_fill();
+                    if ui
+                        .button("")
+                        .icon(IconName::Paperclip)
+                        .icon_only()
+                        .ghost()
+                        .small()
+                        .tooltip(tr("Choose file"))
+                        .clicked()
+                    {
+                        choose_file = true;
+                    }
+                });
+                if choose_file {
+                    ui.show_file_dialog(
+                        file_dialog_key,
+                        FileDialog::open_file().title(tr("Choose file")),
+                    );
+                }
+                if let Some(FileDialogOutcome::Chosen(paths)) =
+                    ui.file_dialog_outcome(file_dialog_key)
+                {
+                    if let Some(path) = paths.first() {
+                        row.key = path.to_string_lossy().into_owned();
+                    }
+                }
                 ui.text_input(&mut row.value).placeholder("Auto").w(160);
                 ui.row().w(64).justify_center().children(|ui| {
                     let mut selected = row.enabled;

@@ -25,6 +25,7 @@ regex-lite.workspace = true
 reqwest.workspace = true
 reqwest_cookie_store.workspace = true
 rsa.workspace = true
+roxmltree.workspace = true
 cookie_store.workspace = true
 serde.workspace = true
 serde_json.workspace = true

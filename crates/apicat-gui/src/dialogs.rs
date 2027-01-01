@@ -212,6 +212,9 @@ impl ApicatApp {
         self.import_url_dialog(ui);
         self.rename_env_dialog(ui);
         self.history_sheet(ui);
+        self.response_fields_sheet(ui);
+        self.cookie_manager_sheet(ui);
+        self.cookie_confirm_dialogs(ui);
         self.global_search_dialog(ui);
         self.close_tab_dialog(ui);
         self.rename_item_dialog(ui);

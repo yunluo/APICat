@@ -42,6 +42,7 @@ use apicat_core::model::{
 use apicat_core::openapi::{export_openapi, import_openapi};
 use apicat_core::postman::{export_postman, import_postman, import_postman_environment};
 use apicat_core::runner::{run_path, run_single, RequestRun, RunOptions, RunSummary};
+use apicat_core::runner_configs::{RunnerConfigRecord, RunnerConfigs};
 use apicat_core::search::search;
 use apicat_core::settings::{AppearanceMode, Settings, UiLanguage, ZOOM_MAX, ZOOM_MIN};
 use apicat_core::sse::SseEvent;
@@ -50,6 +51,7 @@ mod i18n;
 mod chrome;
 mod code_editor;
 mod collection;
+mod cookie_ui;
 mod dialogs;
 mod docs_editor;
 mod env_editor;
@@ -59,6 +61,7 @@ mod markdown;
 use docs_editor::DocsEditorState;
 mod request;
 mod response;
+mod response_fields;
 mod runner;
 mod send;
 mod sidebar;
@@ -164,6 +167,8 @@ enum ResponseAction {
     Download(String),
     /// Save the current request and response as an example.
     SaveExample,
+    /// Open the response field picker for assertions and variables.
+    OpenFields,
     /// Drop the shown response, as the official Clear response action does.
     Clear,
 }
@@ -401,6 +406,14 @@ enum SendMessage {
     },
 }
 
+/// The format of an exported collection-run report.
+#[derive(Clone, Copy)]
+enum ReportFormat {
+    JUnit,
+    Json,
+    Html,
+}
+
 /// A finished background git job.
 enum GitJob {
     /// Status, recent log and conflicts; `None` status means the folder is
@@ -474,6 +487,10 @@ struct RunConfigState {
     delay_ms: String,
     data_file: Option<PathBuf>,
     tags: TagFilterDraft,
+    /// Saved presets for this collection target, loaded when the dialog opens.
+    presets: Vec<RunnerConfigRecord>,
+    preset_name: String,
+    selected_preset: Option<String>,
 }
 
 /// One toast of the corner stack: the oldest sits on top, the newest at the
@@ -537,6 +554,10 @@ struct ApicatApp {
     runner: Option<RunnerState>,
     /// The runner dialog's draft while it is open.
     run_config: Option<RunConfigState>,
+    /// Saved runner configurations and presets.
+    runner_configs: RunnerConfigs,
+    /// The report format chosen before the save dialog closes.
+    pending_report: Option<ReportFormat>,
     global_search_open: bool,
     global_search_query: String,
     /// The cached global-search hits and the query they answer, so the open
@@ -591,6 +612,10 @@ struct ApicatApp {
     settings_proxy_port: String,
     settings_certs: ClientCertificateSettings,
     settings_cookies: Vec<cookies::CookieSummary>,
+    /// The response field picker sheet, when it was opened for a response.
+    response_fields: Option<response_fields::ResponseFieldsState>,
+    /// The cookie manager sheet's state.
+    cookie_manager: cookie_ui::CookieManagerState,
     sending: bool,
     sending_path: Option<PathBuf>,
     /// Shared with the running request so it can abort itself.
@@ -834,6 +859,8 @@ impl ApicatApp {
             pending_delete: None,
             runner: None,
             run_config: None,
+            runner_configs: RunnerConfigs::load(),
+            pending_report: None,
             runner_active: false,
             runner_rx: None,
             rerun_rx: None,
@@ -870,6 +897,8 @@ impl ApicatApp {
             settings_proxy_port: String::new(),
             settings_certs: ClientCertificateSettings::default(),
             settings_cookies: Vec::new(),
+            response_fields: None,
+            cookie_manager: cookie_ui::CookieManagerState::default(),
             new_item_kind: 0,
             new_item_name: String::new(),
             new_item_parent: PathBuf::from("."),
@@ -1687,6 +1716,7 @@ impl ApicatApp {
                 );
             }
             ResponseAction::SaveExample => self.begin_save_example(ui),
+            ResponseAction::OpenFields => self.open_response_fields(ui),
             ResponseAction::Clear => {
                 if let Some(editor) = self.active_editor_mut() {
                     editor.response = None;
@@ -1907,6 +1937,20 @@ impl App for ApicatApp {
         {
             if let Some(source) = paths.first() {
                 self.import_postman_env(source);
+            }
+        }
+        if let Some(outcome) = ui.file_dialog_outcome("runner-report") {
+            match outcome {
+                FileDialogOutcome::Chosen(paths) => {
+                    let path = paths.first().cloned();
+                    if let (Some(path), Some(format)) = (path, self.pending_report) {
+                        self.write_runner_report(&path, format);
+                    }
+                    self.pending_report = None;
+                }
+                _ => {
+                    self.pending_report = None;
+                }
             }
         }
         if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("save-response") {

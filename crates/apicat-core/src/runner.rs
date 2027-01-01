@@ -932,6 +932,7 @@ fn build_script_globals(
         folder_vars,
         request_vars: enabled_var_map(&request.vars_pre),
         collection_name: collection.name().to_string(),
+        cookies: crate::cookies::list(&collection.root),
     }
 }
 
@@ -1132,6 +1133,7 @@ fn execute_request(
                     &mut script_globals,
                     outcome,
                     true,
+                    Some(&collection.root),
                 );
                 if !errors.is_empty() {
                     // A pre-request script error aborts the request: the
@@ -1263,6 +1265,7 @@ fn execute_request(
                     &mut script_globals,
                     outcome,
                     false,
+                    Some(&collection.root),
                 );
             }
             Err(error) => run.logs.push(format!("script error: {error}")),
@@ -1306,6 +1309,7 @@ fn execute_request(
                     &mut script_globals,
                     outcome,
                     false,
+                    Some(&collection.root),
                 );
             }
             Err(error) => run.logs.push(format!("tests error: {error}")),
@@ -1338,6 +1342,7 @@ fn apply_script_outcome(
     script_globals: &mut script::ScriptGlobals,
     outcome: script::ScriptOutcome,
     allow_skip: bool,
+    cookie_root: Option<&Path>,
 ) {
     apply_global_updates(script_globals, &outcome);
     run.logs.extend(outcome.logs);
@@ -1416,6 +1421,15 @@ fn apply_script_outcome(
         run.stop_run = true;
     } else if outcome.next_request.is_some() {
         run.next_request = outcome.next_request;
+    }
+    if !outcome.cookie_changes.is_empty() {
+        if let Some(root) = cookie_root {
+            if let Err(error) = crate::cookies::apply_changes(root, &outcome.cookie_changes) {
+                run.logs.push(format!("cookie update error: {error}"));
+            }
+            crate::http::reload_cookie_jars(&crate::cookies::path(root));
+            script_globals.cookies = crate::cookies::list(root);
+        }
     }
 }
 
@@ -2769,6 +2783,22 @@ fn resolve_response_value(
     else {
         return Actual::Missing;
     };
+    // Extension over the official JSON path lookup: `res.xpath(/store/book)`
+    // reads an XML response through the same XPath engine as the response
+    // filter. Generated XML assertions and captures use this form.
+    if let Some(expression) = key
+        .strip_prefix("xpath(")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        return match crate::filter::xpath_typed(&response.text, expression.trim()) {
+            Some((text, crate::filter::XPathKind::Number)) => Actual::value(text, JsonKind::Number),
+            Some((text, crate::filter::XPathKind::Boolean)) => {
+                Actual::value(text, JsonKind::Boolean)
+            }
+            Some((text, crate::filter::XPathKind::String)) => Actual::value(text, JsonKind::String),
+            None => Actual::Missing,
+        };
+    }
     match key {
         "status" => Actual::value(response.status.to_string(), JsonKind::Number),
         "statusText" | "status_text" => {
@@ -3647,6 +3677,40 @@ mod tests {
         assert!(!passed);
         let (passed, _) = evaluate_check(&actual, Operator::Eq, "anything");
         assert!(!passed);
+    }
+
+    #[test]
+    fn xml_xpath_expressions_resolve_for_assertions_and_captures() {
+        let response = HttpResponse {
+            status: 200,
+            status_text: "OK".to_string(),
+            headers: Vec::new(),
+            body: br#"<catalog><book id="b1"><title>A</title></book><book id="b2"><title>B</title></book></catalog>"#.to_vec(),
+            text: r#"<catalog><book id="b1"><title>A</title></book><book id="b2"><title>B</title></book></catalog>"#.to_string(),
+            duration_ms: 0,
+            final_url: String::new(),
+            events: Vec::new(),
+            truncated: false,
+            timeline: ResponseTimeline {
+                dns_ms: 0,
+                tcp_ms: 0,
+                wait_ms: 0,
+                download_ms: 0,
+            },
+        };
+        let actual = resolve_response_value("res.xpath(/catalog/book[2]/title)", &response, None);
+        assert!(evaluate_check(&actual, Operator::Eq, "B").0);
+        let count = resolve_response_value("res.xpath(count(//book))", &response, None);
+        assert!(evaluate_check(&count, Operator::Eq, "2").0);
+        let captured = resolve_value_expression(
+            "$res.xpath(/catalog/book[1]/@id)",
+            &response,
+            None,
+            &Vars::new(),
+        );
+        assert_eq!(captured.as_deref(), Some("b1"));
+        let missing = resolve_response_value("res.xpath(/catalog/none)", &response, None);
+        assert!(evaluate_check(&missing, Operator::IsUndefined, "").0);
     }
 
     #[test]

@@ -364,9 +364,11 @@ pub(crate) fn response_panel(
                 status_items += 2;
                 status_width += 8.0 * (status_items - 1) as f32;
                 groups.push(status_width);
+                let fields_button =
+                    has_body && matches!(format, ResponseFormat::Json | ResponseFormat::Xml);
                 let action_count = if active_tab != 2 {
                     if has_body {
-                        4
+                        4 + usize::from(fields_button)
                     } else {
                         1
                     }
@@ -632,6 +634,18 @@ fn response_header_controls(
         if *response_tab != 2 {
             ui.row().gap(4).items_center().children(|ui| {
                 if has_body {
+                    if matches!(*format, ResponseFormat::Json | ResponseFormat::Xml)
+                        && ui
+                            .button("")
+                            .icon(IconName::ListTree)
+                            .icon_only()
+                            .ghost()
+                            .small()
+                            .tooltip(tr("Extract field to assertion or variable"))
+                            .clicked()
+                    {
+                        *action = ResponseAction::OpenFields;
+                    }
                     if ui
                         .button("")
                         .icon(IconName::Copy)

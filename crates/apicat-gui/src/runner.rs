@@ -3,6 +3,39 @@
 use super::*;
 use crate::request::method_color;
 
+fn split_runner_tags(text: &str) -> Vec<String> {
+    text.split(',')
+        .map(|tag| tag.trim().to_string())
+        .filter(|tag| !tag.is_empty())
+        .collect()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn make_runner_record(
+    collection: &Path,
+    target: &Path,
+    name: &str,
+    environment: Option<String>,
+    iterations: u32,
+    delay_ms: u64,
+    data_file: Option<PathBuf>,
+    include_tags: Vec<String>,
+    exclude_tags: Vec<String>,
+) -> RunnerConfigRecord {
+    let (collection, relative) = RunnerConfigs::target_key(collection, target);
+    RunnerConfigRecord {
+        name: name.to_string(),
+        collection,
+        target: relative,
+        environment,
+        iterations,
+        delay_ms,
+        data_file,
+        include_tags,
+        exclude_tags,
+    }
+}
+
 impl ApicatApp {
     /// Opens the run dialog for a target, as the official runner does before
     /// it starts.
@@ -11,14 +44,63 @@ impl ApicatApp {
             self.set_status(tr("A run is already in progress"), true);
             return;
         }
+        let root = self
+            .collection
+            .as_ref()
+            .map(|collection| collection.root.clone());
+        let (last, presets) = match root.as_ref() {
+            Some(root) => {
+                let (_, relative) = RunnerConfigs::target_key(root, &target);
+                (
+                    self.runner_configs.last_for(root, &relative).cloned(),
+                    self.runner_configs
+                        .presets_for(root, &relative)
+                        .into_iter()
+                        .cloned()
+                        .collect(),
+                )
+            }
+            None => (None, Vec::new()),
+        };
+        let env_index = last
+            .as_ref()
+            .and_then(|record| record.environment.as_ref())
+            .and_then(|name| {
+                self.collection
+                    .as_ref()?
+                    .environments
+                    .iter()
+                    .position(|environment| &environment.name == name)
+                    .map(|index| index + 1)
+            })
+            .unwrap_or(self.env_index);
+        let iterations = last
+            .as_ref()
+            .map(|record| record.iterations.max(1).to_string())
+            .unwrap_or_else(|| "1".to_string());
+        let delay_ms = last
+            .as_ref()
+            .map(|record| record.delay_ms.to_string())
+            .unwrap_or_else(|| "0".to_string());
+        let data_file = last.as_ref().and_then(|record| record.data_file.clone());
+        let tags = last
+            .as_ref()
+            .map(|record| TagFilterDraft {
+                include: record.include_tags.join(", "),
+                exclude: record.exclude_tags.join(", "),
+            })
+            .unwrap_or_default();
         self.run_config = Some(RunConfigState {
             target,
             label,
-            env_index: self.env_index,
-            iterations: "1".to_string(),
-            delay_ms: "0".to_string(),
-            data_file: None,
-            tags: TagFilterDraft::default(),
+            env_index,
+            iterations,
+            delay_ms,
+            data_file,
+            tags,
+            presets,
+            preset_name: String::new(),
+            selected_preset: None,
         });
         ui.open_dialog("run-config");
     }
@@ -271,6 +353,9 @@ impl ApicatApp {
             .unwrap_or_default();
         let mut start = false;
         let mut cancel = false;
+        let mut load_preset: Option<String> = None;
+        let mut save_preset = false;
+        let mut delete_preset = false;
         let Some(state) = self.run_config.as_mut() else {
             return;
         };
@@ -278,6 +363,35 @@ impl ApicatApp {
             .title(tr("Run collection"))
             .children(|ui| {
                 ui.text(state.label.clone()).muted().text_sm();
+                ui.row().gap(8).items_center().children(|ui| {
+                    ui.text(tr("Presets")).text_sm().muted();
+                    let preset_label = state
+                        .selected_preset
+                        .clone()
+                        .unwrap_or_else(|| tr("No preset").to_string());
+                    let trigger = ui.button(preset_label).outline().small().response();
+                    ui.dropdown_menu(&trigger).children(|ui| {
+                        if ui.menu_item(tr("No preset")).clicked() {
+                            load_preset = Some(String::new());
+                        }
+                        for preset in &state.presets {
+                            if ui.menu_item(preset.name.clone()).clicked() {
+                                load_preset = Some(preset.name.clone());
+                            }
+                        }
+                    });
+                    ui.text_input(&mut state.preset_name)
+                        .placeholder(tr("Preset name"))
+                        .w(170.0);
+                    if ui.button(tr("Save preset")).small().outline().clicked() {
+                        save_preset = true;
+                    }
+                    if state.selected_preset.is_some()
+                        && ui.button(tr("Delete")).small().ghost().clicked()
+                    {
+                        delete_preset = true;
+                    }
+                });
                 // The environment, a dropdown like the toolbar's.
                 let label = state
                     .env_index
@@ -369,6 +483,144 @@ impl ApicatApp {
                 state.data_file = paths.first().cloned();
             }
         }
+        if let Some(name) = load_preset {
+            if let Some(state) = self.run_config.as_mut() {
+                if name.is_empty() {
+                    state.selected_preset = None;
+                    state.preset_name.clear();
+                } else if let Some(preset) = state
+                    .presets
+                    .iter()
+                    .find(|preset| preset.name == name)
+                    .cloned()
+                {
+                    state.env_index = preset
+                        .environment
+                        .as_ref()
+                        .and_then(|environment| {
+                            environments
+                                .iter()
+                                .position(|candidate| candidate == environment)
+                                .map(|index| index + 1)
+                        })
+                        .unwrap_or(0);
+                    state.iterations = preset.iterations.max(1).to_string();
+                    state.delay_ms = preset.delay_ms.to_string();
+                    state.data_file = preset.data_file.clone();
+                    state.tags.include = preset.include_tags.join(", ");
+                    state.tags.exclude = preset.exclude_tags.join(", ");
+                    state.preset_name = preset.name.clone();
+                    state.selected_preset = Some(preset.name);
+                }
+            }
+        }
+        let root = self
+            .collection
+            .as_ref()
+            .map(|collection| collection.root.clone());
+        if save_preset {
+            let draft = self.run_config.as_ref().map(|state| {
+                let name = state.preset_name.trim().to_string();
+                let environment = state
+                    .env_index
+                    .checked_sub(1)
+                    .and_then(|index| environments.get(index))
+                    .cloned();
+                let iterations = state
+                    .iterations
+                    .trim()
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|count| *count > 0)
+                    .unwrap_or(1);
+                let delay_ms = state.delay_ms.trim().parse::<u64>().unwrap_or(0);
+                (
+                    state.target.clone(),
+                    name,
+                    environment,
+                    iterations,
+                    delay_ms,
+                    state.data_file.clone(),
+                    split_runner_tags(&state.tags.include),
+                    split_runner_tags(&state.tags.exclude),
+                )
+            });
+            if let (
+                Some(root),
+                Some((
+                    target,
+                    name,
+                    environment,
+                    iterations,
+                    delay_ms,
+                    data_file,
+                    include_tags,
+                    exclude_tags,
+                )),
+            ) = (root.as_ref(), draft)
+            {
+                if name.is_empty() {
+                    self.set_status(tr("Enter a preset name"), true);
+                } else {
+                    let record = make_runner_record(
+                        root,
+                        &target,
+                        &name,
+                        environment,
+                        iterations,
+                        delay_ms,
+                        data_file,
+                        include_tags,
+                        exclude_tags,
+                    );
+                    self.runner_configs.save_preset(record);
+                    let _ = self.runner_configs.save();
+                    let (collection, relative) = RunnerConfigs::target_key(root, &target);
+                    let presets = self
+                        .runner_configs
+                        .presets_for(&collection, &relative)
+                        .into_iter()
+                        .cloned()
+                        .collect();
+                    if let Some(state) = self.run_config.as_mut() {
+                        state.presets = presets;
+                        state.selected_preset = Some(name.clone());
+                        state.preset_name = name.clone();
+                    }
+                    self.set_status(trf("Preset saved: {name}", &[("name", &name)]), false);
+                }
+            }
+        }
+        if delete_preset {
+            let draft = self.run_config.as_ref().and_then(|state| {
+                let name = state
+                    .selected_preset
+                    .clone()
+                    .unwrap_or_else(|| state.preset_name.trim().to_string());
+                if name.is_empty() {
+                    None
+                } else {
+                    Some((state.target.clone(), name))
+                }
+            });
+            if let (Some(root), Some((target, name))) = (root.as_ref(), draft) {
+                let (collection, relative) = RunnerConfigs::target_key(root, &target);
+                self.runner_configs
+                    .delete_preset(&collection, &relative, &name);
+                let _ = self.runner_configs.save();
+                let presets = self
+                    .runner_configs
+                    .presets_for(&collection, &relative)
+                    .into_iter()
+                    .cloned()
+                    .collect();
+                if let Some(state) = self.run_config.as_mut() {
+                    state.presets = presets;
+                    state.selected_preset = None;
+                }
+                self.set_status(trf("Preset deleted: {name}", &[("name", &name)]), false);
+            }
+        }
         if cancel {
             self.run_config = None;
             ui.close_dialog("run-config");
@@ -410,20 +662,33 @@ impl ApicatApp {
                 .map(|env| env.name.clone())
         });
         // Comma-separated tag filters, as typed in the dialog.
-        let split_tags = |text: &str| -> Vec<String> {
-            text.split(',')
-                .map(|tag| tag.trim().to_string())
-                .filter(|tag| !tag.is_empty())
-                .collect()
-        };
         let config = RunConfig {
             environment,
             iterations,
             delay_ms,
             data_file: state.data_file.clone(),
-            include_tags: split_tags(&state.tags.include),
-            exclude_tags: split_tags(&state.tags.exclude),
+            include_tags: split_runner_tags(&state.tags.include),
+            exclude_tags: split_runner_tags(&state.tags.exclude),
         };
+        if let Some(root) = self
+            .collection
+            .as_ref()
+            .map(|collection| collection.root.clone())
+        {
+            let record = make_runner_record(
+                &root,
+                &state.target,
+                "",
+                config.environment.clone(),
+                config.iterations,
+                config.delay_ms,
+                config.data_file.clone(),
+                config.include_tags.clone(),
+                config.exclude_tags.clone(),
+            );
+            self.runner_configs.remember_last(record);
+            let _ = self.runner_configs.save();
+        }
         let waker = ui.waker();
         self.start_runner(state.target, state.label, config, waker);
     }
@@ -434,6 +699,7 @@ impl ApicatApp {
         let running = self.runner.as_ref().is_some_and(|runner| runner.running);
         let mut cancel_requested = false;
         let mut rerun_index: Option<usize> = None;
+        let mut export_report: Option<ReportFormat> = None;
         let rerun = ui.column().w_fill().h_fill().bg(t.surface).children(|ui| {
             let Some(runner) = self.runner.as_mut() else {
                 return false;
@@ -661,6 +927,25 @@ impl ApicatApp {
                 .justify_end()
                 .gap(8)
                 .children(|ui| {
+                    if !running && runner.summary.is_some() {
+                        let trigger = ui
+                            .button(tr("Export report"))
+                            .small()
+                            .outline()
+                            .icon(IconName::Download)
+                            .response();
+                        ui.dropdown_menu(&trigger).children(|ui| {
+                            if ui.menu_item("JUnit XML").clicked() {
+                                export_report = Some(ReportFormat::JUnit);
+                            }
+                            if ui.menu_item("JSON").clicked() {
+                                export_report = Some(ReportFormat::Json);
+                            }
+                            if ui.menu_item("HTML").clicked() {
+                                export_report = Some(ReportFormat::Html);
+                            }
+                        });
+                    }
                     ui.button(tr("Run Again"))
                         .small()
                         .outline()
@@ -689,10 +974,56 @@ impl ApicatApp {
                 self.start_runner(target, label, config, waker);
             }
         }
+        if let Some(format) = export_report {
+            self.pending_report = Some(format);
+            let file_name = match format {
+                ReportFormat::JUnit => "run-report.xml",
+                ReportFormat::Json => "run-report.json",
+                ReportFormat::Html => "run-report.html",
+            };
+            ui.show_file_dialog(
+                "runner-report",
+                FileDialog::save_file()
+                    .title(tr("Export run report"))
+                    .file_name(file_name),
+            );
+        }
         if let Some(index) = rerun_index {
             let waker = ui.waker();
             self.rerun_request(index, waker);
         }
         let _ = running;
+    }
+
+    pub(crate) fn write_runner_report(&mut self, path: &Path, format: ReportFormat) {
+        let Some(summary) = self
+            .runner
+            .as_ref()
+            .and_then(|runner| runner.summary.as_ref())
+        else {
+            self.set_status(tr("No run results to export"), true);
+            return;
+        };
+        let text = match format {
+            ReportFormat::JUnit => apicat_core::report::junit_xml(summary),
+            ReportFormat::Json => apicat_core::report::json_report(summary),
+            ReportFormat::Html => apicat_core::report::html_report(summary),
+        };
+        match apicat_core::fsutil::write_atomic(path, text.as_bytes()) {
+            Ok(()) => self.set_status(
+                trf(
+                    "Run report saved to {path}",
+                    &[("path", &path.display().to_string())],
+                ),
+                false,
+            ),
+            Err(error) => self.set_status(
+                trf(
+                    "Could not save run report: {error}",
+                    &[("error", &error.to_string())],
+                ),
+                true,
+            ),
+        }
     }
 }

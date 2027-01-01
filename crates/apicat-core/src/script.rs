@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::cookies::{CookieChange, CookieSummary};
 use crate::vars::Vars;
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -190,6 +191,8 @@ pub struct ScriptGlobals {
     pub folder_vars: HashMap<String, String>,
     pub request_vars: HashMap<String, String>,
     pub collection_name: String,
+    /// The collection cookie jar as seen by `bru.cookies`.
+    pub cookies: Vec<CookieSummary>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -219,6 +222,8 @@ pub struct ScriptOutcome {
     pub request: Option<ScriptRequest>,
     /// `res.setBody(...)` in this script, as the value it left.
     pub response_body: Option<serde_json::Value>,
+    /// `bru.cookies` changes applied to the collection cookie jar.
+    pub cookie_changes: Vec<CookieChange>,
 }
 
 impl ScriptOutcome {
@@ -243,6 +248,7 @@ struct Input<'a> {
     request_vars: HashMap<String, String>,
     collection_name: String,
     cwd: String,
+    cookies: &'a [CookieSummary],
 }
 
 #[derive(Deserialize, Default)]
@@ -283,6 +289,8 @@ struct Output {
     res_body_set: bool,
     #[serde(default)]
     res_body: serde_json::Value,
+    #[serde(default)]
+    cookie_changes: Vec<CookieChange>,
 }
 
 /// Runs a script. Empty scripts are a no-op.
@@ -327,6 +335,7 @@ pub fn run(
         request_vars: globals.request_vars.clone(),
         collection_name: globals.collection_name.clone(),
         cwd: cwd.to_string(),
+        cookies: &globals.cookies,
     };
     let input_json = serde_json::to_string(&input)?;
     // The script runs between the prelude and the epilogue, so the epilogue
@@ -392,6 +401,7 @@ fn evaluate(source: &str) -> Result<ScriptOutcome> {
         } else {
             None
         },
+        cookie_changes: out.cookie_changes,
     })
 }
 
@@ -403,7 +413,7 @@ globalThis.__apicat_out = {
   global_env_vars: {}, global_env_remove: [],
   tests: [], errors: [], logs: [],
   stop: false, skip: false, next_request: null, next_request_stop: false, request: null,
-  res_body_set: false, res_body: null
+  res_body_set: false, res_body: null, cookie_changes: []
 };
 // Set by `req.setBody`, which the epilogue reports with the request.
 globalThis.__apicat_body_set = false;
@@ -1045,7 +1055,272 @@ globalThis.__apicat_body_set = false;
     store[key] = value;
     out.collection_vars[key] = storedText(value);
   };
+  // ---- Cookies -----------------------------------------------------------
+  const cookieState = (input.cookies || []).map((cookie) => ({
+    key: cookie.key,
+    value: cookie.value,
+    domain: cookie.domain || "",
+    path: cookie.path || "/",
+    secure: !!cookie.secure,
+    httpOnly: !!cookie.httpOnly,
+    expires: cookie.expires === undefined ? null : cookie.expires
+  }));
+  const cookieUrlParts = (raw) => {
+    const text = String(raw === undefined || raw === null ? "" : raw).trim();
+    const parts = parseUrlParts(text);
+    return {
+      host: String(parts.host || "").toLowerCase(),
+      pathname: parts.pathname || "/",
+      secure: text.toLowerCase().indexOf("https://") === 0
+    };
+  };
+  const cookieMatchesUrl = (cookie, parts) => {
+    const domain = String(cookie.domain || "").toLowerCase();
+    const host = parts.host;
+    if (!domain) return false;
+    let domainOk = false;
+    if (domain.charAt(0) === ".") {
+      domainOk = host === domain.slice(1) || host.endsWith(domain);
+    } else {
+      domainOk = host === domain || host.endsWith("." + domain);
+    }
+    if (!domainOk) return false;
+    const path = String(cookie.path || "/");
+    if (path === "/") return true;
+    return parts.pathname === path || parts.pathname.indexOf(path.endsWith("/") ? path : path + "/") === 0;
+  };
+  const cookieClone = (cookie) => ({
+    key: cookie.key,
+    value: cookie.value,
+    domain: cookie.domain,
+    path: cookie.path,
+    secure: !!cookie.secure,
+    httpOnly: !!cookie.httpOnly,
+    expires: cookie.expires === undefined ? null : cookie.expires
+  });
+  const cookieCurrentUrl = () => interpolate(globalThis.req.url || "");
+  const cookiesFor = (url) => {
+    const parts = cookieUrlParts(url);
+    return cookieState.filter((cookie) => cookieMatchesUrl(cookie, parts));
+  };
+  const callCookieCallback = (callback, error, value) => {
+    if (typeof callback === "function") callback(error || null, value);
+  };
+  const cookieDefaultPath = (rawUrl) => {
+    const parts = cookieUrlParts(rawUrl);
+    const pathname = parts.pathname || "/";
+    const end = pathname.lastIndexOf("/");
+    return end > 0 ? pathname.slice(0, end) : "/";
+  };
+  const normalizeCookieExpires = (value) => {
+    if (value === undefined || value === null || value === "Infinity") return null;
+    if (typeof value === "number" && isFinite(value)) {
+      return Math.floor(value > 1e12 ? value / 1000 : value);
+    }
+    if (typeof value === "string") {
+      const time = Date.parse(value);
+      return isNaN(time) ? null : Math.floor(time / 1000);
+    }
+    try {
+      if (typeof value.getTime === "function") return Math.floor(value.getTime() / 1000);
+    } catch (_) {}
+    return null;
+  };
+  const cookieInputFrom = (obj, url) => {
+    if (!obj || typeof obj !== "object") return null;
+    const key = obj.key === undefined || obj.key === null ? "" : String(obj.key);
+    if (!key) return null;
+    const parts = cookieUrlParts(url);
+    const domain = obj.domain === undefined || obj.domain === null || String(obj.domain) === ""
+      ? parts.host
+      : String(obj.domain);
+    const path = obj.path === undefined || obj.path === null || String(obj.path) === ""
+      ? cookieDefaultPath(url)
+      : String(obj.path);
+    const maxAgeValue = obj.maxAge === undefined || obj.maxAge === null ? null : Number(obj.maxAge);
+    return {
+      key: key,
+      value: obj.value === undefined || obj.value === null ? "" : String(obj.value),
+      domain: domain,
+      path: path,
+      secure: !!obj.secure,
+      httpOnly: !!obj.httpOnly,
+      expires: normalizeCookieExpires(obj.expires),
+      maxAge: maxAgeValue !== null && isFinite(maxAgeValue) ? Math.floor(maxAgeValue) : null,
+      sameSite: obj.sameSite === undefined || obj.sameSite === null ? null : String(obj.sameSite)
+    };
+  };
+  const cookieChangeRemove = (cookie) => {
+    out.cookie_changes.push({ op: "remove", domain: cookie.domain, path: cookie.path, name: cookie.key });
+  };
+  const removeCookieObjects = (list) => {
+    for (const cookie of list) {
+      const index = cookieState.findIndex((entry) =>
+        entry.key === cookie.key && entry.domain === cookie.domain && entry.path === cookie.path);
+      if (index >= 0) cookieState.splice(index, 1);
+      cookieChangeRemove(cookie);
+    }
+  };
+  const jarSetCookie = (rawUrl, nameOrCookie, valueOrCallback, maybeCallback) => {
+    let obj = nameOrCookie;
+    let callback = maybeCallback;
+    if (typeof nameOrCookie === "string") {
+      obj = { key: nameOrCookie, value: valueOrCallback === undefined || valueOrCallback === null ? "" : valueOrCallback };
+      callback = maybeCallback;
+    } else if (typeof valueOrCallback === "function") {
+      callback = valueOrCallback;
+    }
+    const url = interpolate(String(rawUrl === undefined || rawUrl === null ? "" : rawUrl));
+    const input = cookieInputFrom(obj, url);
+    if (!input) {
+      const error = new Error("cookieObj must have a key");
+      if (typeof callback === "function") return callCookieCallback(callback, error);
+      throw error;
+    }
+    const index = cookieState.findIndex((entry) =>
+      entry.key === input.key && entry.domain.toLowerCase() === input.domain.toLowerCase() && entry.path === input.path);
+    const stored = {
+      key: input.key, value: input.value, domain: input.domain, path: input.path,
+      secure: !!input.secure, httpOnly: !!input.httpOnly, expires: input.expires
+    };
+    if (index >= 0) cookieState[index] = stored;
+    else cookieState.push(stored);
+    out.cookie_changes.push({ op: "set", url: url, cookie: input });
+    if (typeof callback === "function") callCookieCallback(callback, null);
+  };
+  const jarDeleteCookie = (rawUrl, name, callback) => {
+    const url = interpolate(String(rawUrl === undefined || rawUrl === null ? "" : rawUrl));
+    const parts = cookieUrlParts(url);
+    const matches = cookiesFor(url).filter((cookie) => cookie.key === String(name));
+    if (!matches.length) {
+      callCookieCallback(callback, null);
+      return;
+    }
+    let chosen = matches.find((cookie) => cookie.path === parts.pathname);
+    if (!chosen) {
+      chosen = matches.slice().sort((a, b) => String(b.path).length - String(a.path).length)[0];
+    }
+    removeCookieObjects([chosen]);
+    callCookieCallback(callback, null);
+  };
+  const jarDeleteCookies = (rawUrl, callback) => {
+    const url = interpolate(String(rawUrl === undefined || rawUrl === null ? "" : rawUrl));
+    removeCookieObjects(cookiesFor(url));
+    callCookieCallback(callback, null);
+  };
+  const cookieListForUrl = (url) => cookiesFor(url).map(cookieClone);
+  const cookieGetForUrl = (url, name) => {
+    const matches = cookiesFor(url).filter((cookie) => cookie.key === String(name));
+    return matches.length ? cookieClone(matches[matches.length - 1]) : undefined;
+  };
+  const makeCookieJar = () => ({
+    getCookie(url, name, callback) {
+      const result = cookieGetForUrl(url, name);
+      const value = result === undefined ? null : result;
+      callCookieCallback(callback, null, value);
+      return value;
+    },
+    getCookies(url, callback) {
+      const result = cookieListForUrl(url);
+      callCookieCallback(callback, null, result);
+      return result;
+    },
+    setCookie(url, nameOrCookie, valueOrCallback, maybeCallback) {
+      return jarSetCookie(url, nameOrCookie, valueOrCallback, maybeCallback);
+    },
+    setCookies(url, cookies, callback) {
+      if (Array.isArray(cookies)) {
+        for (const cookie of cookies) jarSetCookie(url, cookie);
+      }
+      callCookieCallback(callback, null);
+    },
+    hasCookie(url, name, callback) {
+      const result = cookiesFor(url).some((cookie) => cookie.key === String(name));
+      callCookieCallback(callback, null, result);
+      return result;
+    },
+    deleteCookie(url, name, callback) {
+      jarDeleteCookie(url, name, callback);
+    },
+    deleteCookies(url, callback) {
+      jarDeleteCookies(url, callback);
+    },
+    clear(callback) {
+      cookieState.length = 0;
+      out.cookie_changes.push({ op: "clear_all" });
+      callCookieCallback(callback, null);
+    }
+  });
+  const currentCookieList = () => cookieListForUrl(cookieCurrentUrl());
+  const currentCookieItem = (name) => {
+    const matches = cookiesFor(cookieCurrentUrl()).filter((cookie) => cookie.key === String(name));
+    return matches.length ? matches[matches.length - 1] : undefined;
+  };
+  const cookieListApi = {
+    get(name) {
+      const cookie = currentCookieItem(name);
+      return cookie ? cookie.value : undefined;
+    },
+    one(name) {
+      const cookie = currentCookieItem(name);
+      return cookie ? cookieClone(cookie) : undefined;
+    },
+    all() { return currentCookieList(); },
+    idx(index) { return currentCookieList()[Number(index)]; },
+    count() { return currentCookieList().length; },
+    has(nameOrItem, value) {
+      const name = isObject(nameOrItem) ? nameOrItem.key : nameOrItem;
+      const matches = cookiesFor(cookieCurrentUrl()).filter((cookie) => cookie.key === String(name));
+      if (!matches.length) return false;
+      if (arguments.length > 1) return matches.some((cookie) => cookie.value === value);
+      return true;
+    },
+    find(fn, context) { return currentCookieList().find((cookie, index) => fn.call(context, cookie, index)); },
+    filter(fn, context) { return currentCookieList().filter((cookie, index) => fn.call(context, cookie, index)); },
+    indexOf(item) {
+      const list = currentCookieList();
+      if (typeof item === "string") return list.findIndex((cookie) => cookie.key === item);
+      return list.findIndex((cookie) => deepEqual(cookie, item));
+    },
+    each(fn, context) { currentCookieList().forEach((cookie, index) => fn.call(context, cookie, index)); },
+    map(fn, context) { return currentCookieList().map((cookie, index) => fn.call(context, cookie, index)); },
+    reduce(fn, initial, context) {
+      const list = currentCookieList();
+      if (arguments.length > 1 && initial !== undefined) {
+        return list.reduce((acc, cookie, index) => fn.call(context, acc, cookie, index), initial);
+      }
+      return list.reduce((acc, cookie, index) => fn.call(context, acc, cookie, index));
+    },
+    toObject() {
+      const object = {};
+      for (const cookie of cookiesFor(cookieCurrentUrl())) object[cookie.key] = cookie.value;
+      return object;
+    },
+    toString() {
+      return cookiesFor(cookieCurrentUrl()).map((cookie) => cookie.key + "=" + cookie.value).join("; ");
+    },
+    toJSON() { return currentCookieList(); },
+    upsert(cookieObj, callback) {
+      const url = cookieCurrentUrl();
+      const input = cookieInputFrom(cookieObj, url);
+      if (!input) {
+        const error = new Error("cookieObj must be a non-null object");
+        if (typeof callback === "function") return callCookieCallback(callback, error);
+        throw error;
+      }
+      jarSetCookie(url, cookieObj);
+      callCookieCallback(callback, null);
+    },
+    add(cookieObj, callback) { return cookieListApi.upsert(cookieObj, callback); },
+    append(cookieObj, callback) { return cookieListApi.upsert(cookieObj, callback); },
+    remove(name, callback) { jarDeleteCookie(cookieCurrentUrl(), name, callback); },
+    delete(name, callback) { return cookieListApi.remove(name, callback); },
+    clear(callback) { jarDeleteCookies(cookieCurrentUrl(), callback); },
+    jar() { return makeCookieJar(); }
+  };
+
   globalThis.bru = {
+    cookies: cookieListApi,
     setVar: setVar,
     getVar(name) {
       assertVariableName(name);
@@ -1470,6 +1745,56 @@ bru.setVar("token", "abc");
         )
         .unwrap();
         assert!(out.tests[0].passed, "{:?}", out.tests);
+    }
+
+    #[test]
+    fn cookie_api_reads_and_writes_the_jar() {
+        let globals = ScriptGlobals {
+            cookies: vec![crate::cookies::CookieSummary {
+                name: "sid".to_string(),
+                value: "abc".to_string(),
+                domain: "example.com".to_string(),
+                path: "/".to_string(),
+                secure: false,
+                http_only: false,
+                expires: None,
+            }],
+            ..ScriptGlobals::default()
+        };
+        let script = r#"
+test("reads", function () {
+  expect(bru.cookies.get("sid")).to.equal("abc");
+  expect(bru.cookies.has("sid")).to.be.true;
+  expect(bru.cookies.count()).to.equal(1);
+  expect(bru.cookies.toObject().sid).to.equal("abc");
+  expect(bru.cookies.toString()).to.equal("sid=abc");
+});
+bru.cookies.upsert({ key: "lang", value: "zh" });
+bru.cookies.remove("sid");
+const jar = bru.cookies.jar();
+test("jar", function () {
+  expect(jar.getCookie("https://example.com/", "lang").value).to.equal("zh");
+  jar.setCookie("https://other.test/path", "x", "1");
+  expect(jar.hasCookie("https://other.test/path", "x")).to.be.true;
+  jar.deleteCookie("https://other.test/path", "x");
+  expect(jar.hasCookie("https://other.test/path", "x")).to.be.false;
+});
+"#;
+        let out = run(script, &request(), None, &Vars::new(), &globals, ".").unwrap();
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        assert!(out.tests.iter().all(|test| test.passed), "{:?}", out.tests);
+        assert!(out.cookie_changes.iter().any(|change| matches!(
+            change,
+            CookieChange::Set { cookie, .. } if cookie.name == "lang" && cookie.value == "zh"
+        )));
+        assert!(out.cookie_changes.iter().any(|change| matches!(
+            change,
+            CookieChange::Remove { name, .. } if name == "sid"
+        )));
+        assert!(out.cookie_changes.iter().any(|change| matches!(
+            change,
+            CookieChange::Remove { name, .. } if name == "x"
+        )));
     }
 
     #[test]
