@@ -244,6 +244,9 @@ struct Editor {
     tab: usize,
     response_tab: usize,
     response_search: String,
+    /// Whether the floating response filter shows its input, as the official
+    /// per-tab `responseFilterExpanded`; collapsed by default.
+    response_filter_expanded: bool,
     response: Option<Arc<RequestRun>>,
     /// The selected representation of the response body.
     response_format: ResponseFormat,
@@ -339,6 +342,7 @@ impl Editor {
             tab,
             response_tab: 0,
             response_search: String::new(),
+            response_filter_expanded: false,
             response: None,
             response_format: ResponseFormat::Json,
             body_cache: crate::response::ResponseBodyCache::default(),

@@ -80,6 +80,12 @@ impl ResponseFormat {
         }
     }
 
+    /// Whether this format accepts the response filter: JSONPath for JSON,
+    /// XPath for XML.
+    fn accepts_filter(self) -> bool {
+        matches!(self, ResponseFormat::Json | ResponseFormat::Xml)
+    }
+
     /// The block syntax the folded body follows: brackets for JSON and
     /// JavaScript, matching tags for markup.
     fn fold_kind(self) -> apicat_core::fold::FoldKind {
@@ -111,13 +117,11 @@ pub(crate) fn formatted_body(response: &HttpResponse, format: ResponseFormat) ->
     }
 }
 
-/// The computed view of one response body: the formatted text, its per-line
-/// highlight spans, its fold ranges and its line filter results. Formatted
-/// once per response and format, then reused on every frame.
+/// One rendered response body: the formatted text, its per-line highlight
+/// spans and its fold ranges. Built once per response/format and once per
+/// active filter query, then reused on every frame.
 #[derive(Default)]
-pub(crate) struct ResponseBodyCache {
-    generation: u64,
-    format: Option<ResponseFormat>,
+struct BodyView {
     body: String,
     char_count: usize,
     /// Set when the body is over the highlight limit: the truncated preview.
@@ -126,10 +130,48 @@ pub(crate) struct ResponseBodyCache {
     flat_spans: Vec<HighlightSpan>,
     folds: Vec<apicat_core::fold::Fold>,
     line_starts: Vec<usize>,
+}
+
+impl BodyView {
+    fn build(format: ResponseFormat, body: String) -> Self {
+        let mut view = Self {
+            char_count: body.chars().count(),
+            body,
+            ..Self::default()
+        };
+        if view.char_count > 200_000 {
+            view.truncated = Some(truncate_for_display(&view.body));
+        } else {
+            let kind = format.highlight_kind();
+            view.lines = crate::code_editor::highlighted_lines(kind, &view.body);
+            if view.lines.len() <= 5_000 {
+                view.folds = apicat_core::fold::folds_for(format.fold_kind(), &view.body);
+                let mut at = 0usize;
+                for line in view.body.split('\n') {
+                    view.line_starts.push(at);
+                    at += line.len() + 1;
+                }
+            } else {
+                view.flat_spans = highlight::highlight(kind, &view.body);
+            }
+        }
+        view
+    }
+}
+
+/// The cached base view of the response body plus the filtered view built
+/// from the floating response filter (JSONPath for JSON, XPath for XML).
+#[derive(Default)]
+pub(crate) struct ResponseBodyCache {
+    generation: u64,
+    format: Option<ResponseFormat>,
+    base: BodyView,
+    /// The parsed JSON of the base body, parsed on the first JSONPath query
+    /// and kept for later query changes.
+    base_json: Option<serde_json::Value>,
+    base_json_parsed: bool,
+    filtered: Option<BodyView>,
     filter_query: String,
-    filter_total: usize,
-    filter_matches: Vec<(usize, String)>,
-    filter_dirty: bool,
 }
 
 impl ResponseBodyCache {
@@ -139,54 +181,49 @@ impl ResponseBodyCache {
         }
         self.generation = generation;
         self.format = Some(format);
-        self.body = formatted_body(response, format);
-        self.char_count = self.body.chars().count();
-        self.lines.clear();
-        self.flat_spans.clear();
-        self.folds.clear();
-        self.line_starts.clear();
-        self.truncated = None;
-        if self.char_count > 200_000 {
-            self.truncated = Some(truncate_for_display(&self.body));
-        } else {
-            let kind = format.highlight_kind();
-            self.lines = crate::code_editor::highlighted_lines(kind, &self.body);
-            if self.lines.len() <= 5_000 {
-                self.folds = apicat_core::fold::folds_for(format.fold_kind(), &self.body);
-                let mut at = 0usize;
-                for line in self.body.split('\n') {
-                    self.line_starts.push(at);
-                    at += line.len() + 1;
-                }
-            } else {
-                self.flat_spans = highlight::highlight(kind, &self.body);
-            }
-        }
+        let body = formatted_body(response, format);
+        self.base_json = None;
+        self.base_json_parsed = false;
+        self.base = BodyView::build(format, body);
+        self.filtered = None;
         self.filter_query.clear();
-        self.filter_dirty = true;
     }
 
-    fn ensure_filter(&mut self, search: &str) {
-        let needle = search.trim();
-        if !self.filter_dirty && self.filter_query == needle {
+    fn ensure_filter(&mut self, format: ResponseFormat, search: &str) {
+        let query = if format.accepts_filter() {
+            search.trim()
+        } else {
+            ""
+        };
+        if self.filter_query == query {
             return;
         }
-        self.filter_query = needle.to_string();
-        self.filter_dirty = false;
-        self.filter_matches.clear();
-        self.filter_total = 0;
-        if needle.is_empty() {
+        self.filter_query = query.to_string();
+        self.filtered = None;
+        if query.is_empty() {
             return;
         }
-        let lower = needle.to_lowercase();
-        let mut total = 0usize;
-        for (index, line) in self.body.lines().enumerate() {
-            total += 1;
-            if line.to_lowercase().contains(&lower) {
-                self.filter_matches.push((index, line.to_string()));
+        let filtered = match format {
+            ResponseFormat::Json => {
+                if !self.base_json_parsed {
+                    self.base_json_parsed = true;
+                    self.base_json =
+                        serde_json::from_str::<serde_json::Value>(&self.base.body).ok();
+                }
+                self.base_json
+                    .as_ref()
+                    .and_then(|json| apicat_core::filter::filter_json(json, query))
             }
-        }
-        self.filter_total = total;
+            ResponseFormat::Xml => apicat_core::filter::filter_xml(&self.base.body, query),
+            _ => None,
+        };
+        // An invalid path or document keeps the unfiltered body, matching the
+        // official code's catch fallback.
+        self.filtered = filtered.map(|body| BodyView::build(format, body));
+    }
+
+    fn view(&self) -> &BodyView {
+        self.filtered.as_ref().unwrap_or(&self.base)
     }
 }
 
@@ -257,7 +294,7 @@ pub(crate) fn response_panel(
             .and_then(|run| run.response.as_ref());
         if let Some(response) = response {
             body_cache.ensure(response_generation, edited_format, response);
-            body_cache.ensure_filter(&editor.response_search);
+            body_cache.ensure_filter(edited_format, &editor.response_search);
         } else {
             body_cache.generation = 0;
             body_cache.format = None;
@@ -392,19 +429,6 @@ pub(crate) fn response_panel(
                         });
                 }
             }
-            if *response_tab == 0 && has_body && !has_events {
-                // The line filter follows the body rather than sharing the tab
-                // row, where it would crowd the official status and actions.
-                ui.row()
-                    .w_fill()
-                    .justify_end()
-                    .items_center()
-                    .children(|ui| {
-                        ui.text_input(&mut editor.response_search)
-                            .placeholder(tr("Filter lines"))
-                            .w(160);
-                    });
-            }
             if format != editor.response_format {
                 editor.response_format = format;
             }
@@ -419,7 +443,8 @@ pub(crate) fn response_panel(
                                 run,
                                 &body_cache,
                                 format,
-                                &editor.response_search,
+                                &mut editor.response_search,
+                                &mut editor.response_filter_expanded,
                                 &mut editor.folded,
                             );
                         }
@@ -694,19 +719,27 @@ fn format_selector(ui: &mut Ui<'_>, format: &mut ResponseFormat) {
     });
 }
 
-/// The response body, in a bordered card: source with a line-number gutter
-/// and syntax highlighting. The body is always shown as source; there is no
-/// rendered preview mode.
+/// The response body: source with a line-number gutter and syntax
+/// highlighting. The body is always shown as source; there is no rendered
+/// preview mode.
+///
+/// For JSON/XML responses the official QueryResultFilter floats at the
+/// bottom-right over the body instead of taking a row above it, so the
+/// response never shifts down when the filter is shown or hidden. The text
+/// comes from the cache's base or filtered view.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn response_body(
     ui: &mut Ui<'_>,
     run: &RequestRun,
     cache: &ResponseBodyCache,
     format: ResponseFormat,
-    search: &str,
+    search: &mut String,
+    filter_expanded: &mut bool,
     folded: &mut crate::code_editor::FoldedBlocks,
 ) {
     let t = ui.theme();
     let line_height = (t.font_size * 1.4).round();
+    let view = cache.view();
     // Official QueryResult: the response editor fills the pane on the theme
     // base background with no separate card border (CodeEditor's border is
     // the same color as its background) and no inner padding.
@@ -720,79 +753,131 @@ pub(crate) fn response_body(
                     ui.text(error).text_color(t.danger);
                     ui.separator();
                 }
-                if cache.body.trim().is_empty() {
+                if view.body.trim().is_empty() {
                     return;
                 }
-                if let Some(truncated) = &cache.truncated {
+                if let Some(truncated) = &view.truncated {
                     // Too large to number and color every frame.
                     ui.text(truncated.as_str()).mono().text_sm().selectable();
                     return;
                 }
-                let needle = search.trim();
-                if needle.is_empty() {
-                    // One row per line keeps the gutter aligned; a very large
-                    // body falls back to the single colored paragraph.
-                    if cache.lines.len() <= 5_000 && !cache.lines.is_empty() {
-                        // The blocks of a structured body can be folded away.
-                        crate::code_editor::foldable_code(
-                            ui,
-                            &cache.body,
-                            format.highlight_kind(),
-                            format.fold_kind(),
-                            "response_body",
-                            folded,
-                            &cache.lines,
-                            &cache.folds,
-                            &cache.line_starts,
-                        );
-                    } else if !cache.flat_spans.is_empty() {
-                        ui.rich_text::<()>(|rt| {
-                            for span in &cache.flat_spans {
-                                rt.text(&span.text)
-                                    .mono()
-                                    .text_color(crate::code_editor::token_color(&t, span.token));
-                            }
-                        })
-                        .line_height(line_height)
-                        .text_size(t.font_size);
-                    } else {
-                        // Lines were built on demand from the cached body.
-                        for (index, spans) in cache.lines.iter().enumerate() {
-                            numbered_line(ui, index + 1, spans, &t, 30.0, line_height);
+                // One row per line keeps the gutter aligned; a very large
+                // body falls back to the single colored paragraph.
+                if view.lines.len() <= 5_000 && !view.lines.is_empty() {
+                    // The blocks of a structured body can be folded away.
+                    crate::code_editor::foldable_code(
+                        ui,
+                        &view.body,
+                        format.highlight_kind(),
+                        format.fold_kind(),
+                        "response_body",
+                        folded,
+                        &view.lines,
+                        &view.folds,
+                        &view.line_starts,
+                    );
+                } else if !view.flat_spans.is_empty() {
+                    ui.rich_text::<()>(|rt| {
+                        for span in &view.flat_spans {
+                            rt.text(&span.text)
+                                .mono()
+                                .text_color(crate::code_editor::token_color(&t, span.token));
                         }
+                    })
+                    .line_height(line_height)
+                    .text_size(t.font_size);
+                } else {
+                    // Lines were built on demand from the cached body.
+                    for (index, spans) in view.lines.iter().enumerate() {
+                        numbered_line(ui, index + 1, spans, &t, 30.0, line_height);
                     }
-                    return;
-                }
-                let total = cache.filter_total;
-                ui.text(trf(
-                    "{count}/{total} lines match “{query}”",
-                    &[
-                        ("count", &cache.filter_matches.len().to_string()),
-                        ("total", &total.to_string()),
-                        ("query", needle),
-                    ],
-                ))
-                .text_sm()
-                .muted();
-                ui.separator();
-                let gutter = gutter_width(t.font_size, total);
-                for (index, line) in cache.filter_matches.iter().take(500) {
-                    let spans = [HighlightSpan {
-                        text: line.clone(),
-                        token: highlight::HighlightToken::Text,
-                    }];
-                    numbered_line(ui, index + 1, &spans, &t, gutter, line_height);
-                }
-                if cache.filter_matches.len() > 500 {
-                    ui.text(trf(
-                        "… and {count} more lines",
-                        &[("count", &(cache.filter_matches.len() - 500).to_string())],
-                    ))
-                    .text_sm()
-                    .muted();
                 }
             });
+            if format.accepts_filter() {
+                response_filter(ui, search, filter_expanded, format);
+            }
         });
+}
+
+/// Official QueryResultFilter: a funnel at the bottom-right over the response
+/// body that expands into a filter input over the body, and clears the filter
+/// when closed. It floats over the content instead of taking a layout row, so
+/// the response body never moves down. The placeholder and tooltip follow the
+/// official JSONPath/XPath modes.
+fn response_filter(
+    ui: &mut Ui<'_>,
+    search: &mut String,
+    expanded: &mut bool,
+    format: ResponseFormat,
+) {
+    let t = ui.theme();
+    let (placeholder, tooltip) = match format {
+        ResponseFormat::Json => ("$.store.books..author", tr("Filter with JSONPath")),
+        ResponseFormat::Xml => ("/store/books//author", tr("Filter with XPath")),
+        _ => return,
+    };
+    let mut toggle = false;
+    ui.row()
+        .absolute()
+        .inset_x(0)
+        .bottom(0)
+        .px(8)
+        .py(16)
+        .gap(8)
+        .items_center()
+        .justify_end()
+        .children(|ui| {
+            if *expanded {
+                // Official StyledWrapper `.response-filter input`: theme base
+                // background, 1px theme border2 (border_strong) and small
+                // radius; CPUI's framed input uses the card surface instead.
+                let (input, frame) = ui
+                    .row()
+                    .w_fill()
+                    .ml(56)
+                    .h(30)
+                    .px(8)
+                    .items_center()
+                    .bg(t.background)
+                    .border(1, t.border_strong)
+                    .rounded(t.radius_sm)
+                    .children_with_response(|ui| {
+                        ui.text_input(search)
+                            .placeholder(placeholder)
+                            .unframed()
+                            .w_fill()
+                            .response()
+                    });
+                if frame.clicked() {
+                    ui.focus(&input);
+                }
+                if ui
+                    .button("")
+                    .icon(IconName::Close)
+                    .icon_only()
+                    .ghost()
+                    .tooltip(tr("Close"))
+                    .clicked()
+                {
+                    toggle = true;
+                }
+            } else if ui
+                .button("")
+                .icon(IconName::Filter)
+                .icon_only()
+                .ghost()
+                .tooltip(tooltip)
+                .clicked()
+            {
+                toggle = true;
+            }
+        });
+    if toggle {
+        if *expanded {
+            search.clear();
+        }
+        *expanded = !*expanded;
+    }
 }
 
 pub(crate) fn response_headers(ui: &mut Ui<'_>, run: &RequestRun) {

@@ -58,7 +58,7 @@
 | 请求页签 | HTTP 官方顺序 Params/Body/Headers/Auth/Vars/Script/Assert/Tests/Docs/Settings；WebSocket 顺序 Message/Headers/Auth/Settings/Docs；官方指示（计数/圆点，WS Message/Settings 无指示，继承认证参与 Auth 圆点）；默认页签按 `getDefaultRequestPaneTab`（设置了请求体且无启用参数时打开 Body，否则 Params）；Script 无 Pre Request 时默认 Post Response；移除 History 标签 | App 标签/Enable App 未做；Examples 标签仅在有示例时作为 APICat 额外标签保留（官方为 ResponseExample 编辑器；此处侧栏子行点击打开 Examples 标签）；脚本/测试错误圆点状态未提供 |
 | URL 栏与请求体 | 官方 HTTP/WS 占位符、Save 仅在有未保存更改时可用、Generate Code 空 URL 提示 "URL is required"；方法列表官方顺序并补 CONNECT 及 "+ Add Custom" 自定义方法输入（自动大写、Enter/失焦提交、Esc 取消）；对齐官方 QueryUrl/WsQueryUrl 外框（`pt-3 pb-4 px-4` 外层、带边框 URL 输入组、无箭头且随方法色着色悬停的方法选择器、图标操作、纯文本 Send 按钮）；支持 cURL 粘贴导入与 URL 去空白；Body 模式选择器强调色标签/14px 箭头，菜单 Form/Raw/Other 分组、Prettify；Params/Headers/Vars/Assert/Path/表单采用官方网格表格（表头底色、35px 行高、网格线、无边框输入、复选框/删除列宽、文字链接式 Bulk Edit/Key-Value Edit）；File/Binary 采用 File/Content-Type/Selected 单选/Description + Add File；Path 名称只读并采用官方帮助文案；Post Response Vars 列表头/占位改为 Expr；断言运算符改为官方平铺顺序、equals/notEquals 文案、一元运算符禁用操作数 | multipart 上传按钮/文件 chips 仍缺；表格列宽拖拽调整、行拖拽排序与列宽持久化未做；移除旧的断言分组菜单以对齐官方平铺下拉 |
 | 认证编辑 | 模式菜单官方顺序与文案（AWS Sig v4、NTLM Auth、WSSE Auth；触发器 AWS Sig V4 / WSSE Auth / NTLM）；无说明句的紧凑强调色模式选择器；最宽 400px 输入框与紧凑下拉；API Key Add To + Header/Query Params/Query Param；No Auth 为纯文案；OAuth2 官方图标分区、140px 标签/16px 间距行、字段大小写、auto fetch/refresh 默认值与禁用规则、附加参数网格表；OAuth1 分区/顺序/文案、可折叠 Advanced、Upload File 文件 chip；EdgeGrid 顺序/文案/Advanced Settings/提示与 Base URL 请求回退；Inherit 来源行 + 只读字段与设置/复制链接；集合/文件夹认证说明与集合菜单不含 Inherit | OAuth2 令牌查看、Get Access Token/Refresh Token/Clear Cache、系统浏览器设置；OAuth2 交互式授权/PKCE 执行；OAuth1 掩码 PEM 输入；敏感字段警告 |
-| 响应区 | 标签 Response / Headers(+计数) / Timeline / Tests(+计数)，移除 Cookies/Events 标签（SSE 事件显示在 Response）；响应式标签栏包含格式选择、状态配色（1xx/2xx 绿，其余红）、12px 粗体非等宽状态文案、`Nms`/`N.NNs` 耗时与 `512B`/`1.00KB`+ 大小（官方 8px 间距）、官方顺序 Copy/Save/Download/Clear 操作及提示（窗格变窄时右侧控件折到第二行，对齐官方 ResponsiveTabs）；响应区采用主题底色、`px-4` 左右内边距、1rem 标签内容间距与 1rem 底部内边距；响应体铺满且无独立边框卡片；响应头采用官方圆角带边框网格表（表头行、网格线、奇数行斑马纹）；空态采用 150px 纸飞机图标、距顶部 20% 位置与左右两列快捷键；Response 标签下按行过滤输入框位于标签栏下方；保存示例对话框标题 Save Response as Example；Tests "No tests found" 与 Tests/Assertions 汇总和图标；格式列表移除 YAML；移除空响应占位文案；空 body/headers 不再显示自造占位；WebSocket 响应区沿用相同底色/内边距/间距外框 | Timeline 仍为简化摘要（无筛选 chips/事件卡片/子标签/Clear Timeline）；无响应布局切换/更多操作菜单；格式选择器缺官方格式图标/勾选标记与预览开关；响应过滤仍为按行而非 JSONPath/XPath；预览渲染按需求省略；大响应警告未做；发送中 Cancel 按需求省略 |
+| 响应区 | 标签 Response / Headers(+计数) / Timeline / Tests(+计数)，移除 Cookies/Events 标签（SSE 事件显示在 Response）；响应式标签栏包含格式选择、状态配色（1xx/2xx 绿，其余红）、12px 粗体非等宽状态文案、`Nms`/`N.NNs` 耗时与 `512B`/`1.00KB`+ 大小（官方 8px 间距）、官方顺序 Copy/Save/Download/Clear 操作及提示（窗格变窄时右侧控件折到第二行，对齐官方 ResponsiveTabs）；响应区采用主题底色、`px-4` 左右内边距、1rem 标签内容间距与 1rem 底部内边距；响应体铺满且无独立边框卡片；响应头采用官方圆角带边框网格表（表头行、网格线、奇数行斑马纹）；空态采用 150px 纸飞机图标、距顶部 20% 位置与左右两列快捷键；响应体右下角悬浮过滤控件（默认折叠为漏斗图标，点击悬浮展开且不挤压正文，关闭清空过滤；JSON 响应使用 JSONPath，XML 响应使用 XPath）；保存示例对话框标题 Save Response as Example；Tests "No tests found" 与 Tests/Assertions 汇总和图标；格式列表移除 YAML；移除空响应占位文案；空 body/headers 不再显示自造占位；WebSocket 响应区沿用相同底色/内边距/间距外框 | Timeline 仍为简化摘要（无筛选 chips/事件卡片/子标签/Clear Timeline）；无响应布局切换/更多操作菜单；格式选择器缺官方格式图标/勾选标记与预览开关；预览渲染按需求省略；大响应警告未做；发送中 Cancel 按需求省略 |
 | WebSocket | 请求页官方标签顺序/指示、空态 "No WebSocket messages available"、Add Message/Delete/Prettify All 提示、Raw 分组下 JSON/XML/TEXT、图标式 Connect/Close Connection；官方 WsQueryUrl 外框（带边框 URL 输入组、WS 颜色标签、Save/Connect 图标、2px 连接状态条、纯文本 Send）以及和 HTTP 响应区一致的响应外框（底色、`px-4`、1rem 间距）；响应 Messages/Headers(+计数)/Timeline 标签、握手状态/耗时在标签行、Headers Name/Value + "No headers received"、"No messages yet."、移除一次性发送框 | 手风琴消息行/双击改名/行内悬停发送布局未对齐；响应日志展开/格式/复制未对齐；WS 状态文案简化为状态码；WS 响应 Headers/Timeline 表未改为网格样式 |
 | 设置 / 框架 | 集合标签官方顺序 Overview/Headers/Vars/Auth/Script/Tests/Settings（Docs 移入 Overview；文件夹标签 Headers/Script/Test/Vars/Auth/Docs/Settings 默认 Headers，文件夹 Settings = Tags）；Headers/Vars 使用 Name/Value/Description 表格 + Bulk Edit；Script 子标签；请求标签右键官方文案/动作（New Request/Clone Request/Revert Changes/Close/Close Others/Close to the Left/Close to the Right/Close Saved/Close All）并移除 pin；侧栏头部官方 Search/Create collection/Open or Import/More 按钮且搜索框位于标题下方（自动聚焦、匹配计数、清空按钮），树排序与空态 "+ Add request" 菜单对齐官方，点击集合/文件夹行展开并打开设置、箭头折叠、请求示例子行、菜单官方文案；变量侧栏默认 Used in request、计数、官方分组标题、隐藏空分组；环境编辑器官方大小写/文案；运行器 Filter by 按钮与 Cancel Execution/Run Again | 官方 CollectionHeader、状态栏按钮（Search/Cookies/Dev Tools/Notifications/GitHub）、工作区模型、API Specs/Mock Servers 分区未做；标签预览斜体/双击固定/中键关闭、拖拽排序、滚动箭头未做；集合/文件夹设置仍为对话框全局保存；偏好设置仍为对话框横向标签并缺官方标签/字段；环境导入/搜索/导出/行操作、变量行内定义/复制/对象展开/跳转未对齐；运行器请求选择面板/响应预览未对齐；侧栏 More 菜单排序/全部关闭/终端/全部保存未对齐；树拖拽悬停指示、多选批量操作与示例行菜单/编辑器未对齐 |
 
@@ -96,7 +96,7 @@
 - 请求区：Params/Vars 分区标题改为 11px 弱化文字与 12px 间距，并移除把后续分区推到窗口底部的 spacer；表格采用官方 EditableTable 网格样式（圆角带边框容器、表头底色、35px 行高、1px 网格线、无边框输入且整格可点击聚焦、25px 复选框列、57px 删除列、占位空白行、右对齐文字链接 Bulk Edit）；移除 Assertions 标题以对齐官方纯表格；Body 模式选择器改为强调色标签与 14px 弱化箭头且无边框。
 - 响应区：响应体铺满底色且移除边框卡片；Headers 标签改为官方圆角带边框 Name/Value 网格表（4px/8px 内边距与奇数行斑马纹）；状态文案改为 12px 粗体非等宽，与耗时/大小保持 8px 间距；静态空态改为 surface2 色调的 150px 纸飞机图标、距顶部 20% 与左右等分快捷键列；WebSocket 响应区沿用相同底色/内边距/间距外框。
 - 验证：`cargo fmt --all -- --check`、`cargo build`（无警告）与 `cargo test --workspace`；在运行中的应用上以浅色与深色主题实测 HTTP 地址栏、方法菜单及 "+ Add Custom" 的 Enter/Esc、cURL 粘贴、Params/Headers/Assert/Vars 表格、真实响应的正文与响应头、WebSocket 地址栏/响应外框。
-- 仍存差距：multipart 文件选择器/chips；表格列宽拖拽调整、行拖拽排序与列宽持久化；响应格式选择器缺官方格式图标/勾选标记与预览开关（预览按需求省略）；响应过滤仍为按行而非 JSONPath/XPath；自定义方法输入文字使用前景色而非方法色（CPUI 文本输入不支持单独文字颜色）；WS 响应 Headers/Timeline 表尚未改为网格样式。
+- 仍存差距：multipart 文件选择器/chips；表格列宽拖拽调整、行拖拽排序与列宽持久化；响应格式选择器缺官方格式图标/勾选标记与预览开关（预览按需求省略）；自定义方法输入文字使用前景色而非方法色（CPUI 文本输入不支持单独文字颜色）；WS 响应 Headers/Timeline 表尚未改为网格样式。
 
 ## 底部状态栏检查（2027-01-01）
 
@@ -145,13 +145,26 @@
 - 验证：`cargo fmt --all -- --check`、`cargo build`（无警告）、`cargo test --workspace`（335 项测试）。在浅色/深色与中文界面下实测 Inherit 只读字段与来源链接（打开集合设置 Auth）、Basic、API Key、OAuth1 HMAC 与 RSA（展开 Advanced、Upload File 选择 `key.pem` 显示文件 chip，保存文件输出 `placement: body` 与 `private_key: @file(key.pem)`）、OAuth2 授权码（切换密码凭证、Additional Parameters 令牌页、添加参数空行）、隐式、EdgeGrid 及集合设置 Auth。
 - 仍存差距：未实现 OAuth2 令牌查看器、Get Access Token / Refresh Token / Clear Cache 按钮与 System Browser 设置；授权码/隐式交互流程及 PKCE 执行仍不支持；OAuth1 PEM 为普通多行文本，无官方默认掩码的眼睛开关（CPUI 不支持掩码多行输入），且仍接受旧式 `@file(...)` 文本；未实现密钥明文旁的敏感字段警告；缺少官方 OAuth2 “Use system browser for OAuth” 行；附加参数因按段存储，重新加载后按 Send In 分组；密码输入使用 CPUI 圆点而非官方掩码层。
 
+## 响应过滤检查（2027-01-01）
+
+对照官方 `ResponsePane/QueryResult/{index,StyledWrapper,QueryResultFilter/index}.js`、`utils/common/index.js`（`formatResponse`、`applyJSONPathFilter`）与 Redux `tabs` slice，检查 `crates/apicat-gui/src/{response,main}.rs` 与 `apicat-core/src/filter.rs` 并修复：
+
+- 位置与可见性：移除响应标签栏下方的行过滤输入行。过滤控件对齐官方 `QueryResultFilter`：绝对定位于响应体右下角，不占据布局空间，显示或隐藏都不会把响应内容下移；在 Response 标签下对 JSON（官方 `queryFilterEnabled` 条件）与 XML 响应显示，其他格式与 SSE 事件下隐藏。
+- 折叠/展开状态：默认折叠只显示漏斗图标；点击后在正文上方原地展开输入框与关闭（X）图标；关闭时清空查询并重新折叠。查询文本与展开标记保存在每个标签独立的 `Editor` 中，对应官方 Redux 的每标签 `responseFilter`/`responseFilterExpanded`。
+- 样式：输入框采用 30px 高的 `theme.background` 外框、1px `theme.border_strong`（theme border2）边框与 `radius_sm`，对齐官方 `.response-filter input` 覆写；漏斗/X 使用 ghost 图标按钮与主题弱化前景色。
+- 语义：JSON 通过 `apicat_core::filter::filter_json`（`jsonpath_lib2`）执行 JSONPath，将匹配值输出为带 2 空格缩进的 JSON 数组（对齐官方 `JSONPath(...)` + `safeStringifyJSON(..., true)`），非法路径按官方 catch 行为回退为未过滤正文；XML 通过 `apicat_core::filter::filter_xml`（`xpath` over `roxmltree`）执行 XPath 1.0，元素/注释/处理指令保留 XML 源码并由 `format_xml` 重新缩进，属性保留 `name="value"`，文本节点返回文本，标量结果使用 XPath 字符串转换，非法文档或表达式同样回退。占位符与提示采用官方文案：`$.store.books..author` / “Filter with JSONPath” 与 `/store/books//author` / “Filter with XPath”。
+- 缓存：`ResponseBodyCache` 保存基础 `BodyView` 与可选过滤 `BodyView`（正文、高亮、折叠）；JSON 在首次使用过滤时解析一次，仅在查询或格式变化时重建视图，不逐帧计算。
+- 国际化：简繁中文新增 “Filter with JSONPath” 与 “Filter with XPath”，移除旧的 “Filter lines” 与匹配计数文案；占位符采用官方代码示例。
+- 验证：`cargo fmt --all -- --check`、`cargo build`（无警告）、`cargo test --workspace`（338 项测试）。在浅色/深色主题与中英文界面下运行应用检查：右下角默认显示折叠漏斗且不占行；JSON 示例响应以 `$.slideshow.slides..title` 过滤得到高亮/可折叠的 JSON 数组 `["Wake up to WonderWidgets!", "Overview"]`；XML 示例响应以 `//slide/title` 过滤得到格式化 `<title>` 元素；关闭清空并恢复完整正文；切换到 Raw 后漏斗隐藏且布局稳定。
+- 仍存差距：官方当前代码仅对 JSON 启用过滤，APICat 额外对 XML 响应启用官方已有的 XPath 文案/占位；`jsonpath_lib2` 支持标准 JSONPath（递归下降、过滤、切片、并集等），但不支持 `jsonpath-plus` 的全部脚本/父节点扩展；XPath 除 `xml` 前缀外未绑定命名空间前缀，此类表达式会回退为完整正文。
+
 ## APICat 已有而官方没有/不同的点
 
 - 请求页 **Examples** 标签：官方从侧栏子行打开独立 ResponseExample 编辑器；此处已有侧栏子行（点击打开请求内 Examples 标签），并仅在有示例时保留请求内列表标签。
 - 请求 **History**：APICat 在标题栏与应用菜单保留历史弹窗；官方无请求内 History 标签（此处已移除）。
 - 主题系统（JSON 主题文件、VS Code 配色导入）、三语界面：官方为英文 + 少量 i18n。
 - Runner 批次取消：运行器有 Cancel Execution；单请求取消按钮已按需求移除。
-- 响应过滤按行（APICat）vs 官方 JSONPath/XPath 过滤。
+- 响应过滤：APICat 对 XML 响应也启用官方已有的 XPath 模式（官方当前代码仅对 JSON 启用过滤，XML/XPath 文案未被使用）；JSON 使用官方 JSONPath 语义。
 
 ## 建议排期（下一批起）
 

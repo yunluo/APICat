@@ -14,6 +14,7 @@ chrono.workspace = true
 dirs.workspace = true
 hex.workspace = true
 hmac.workspace = true
+jsonpath_lib.workspace = true
 md4.workspace = true
 md-5.workspace = true
 native-tls.workspace = true
@@ -33,6 +34,7 @@ toml.workspace = true
 tungstenite.workspace = true
 url.workspace = true
 uuid.workspace = true
+xpath.workspace = true
 
 # The Windows proxy settings reqwest itself reads; listed again so the
 # WebSocket connection and the client cache key can watch the same values.

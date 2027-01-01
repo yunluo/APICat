@@ -228,6 +228,7 @@ dependencies = [
  "dirs",
  "hex",
  "hmac",
+ "jsonpath_lib2",
  "md-5",
  "md4",
  "native-tls",
@@ -247,6 +248,7 @@ dependencies = [
  "url",
  "uuid",
  "windows-registry",
+ "xpath",
 ]
 
 [[package]]
@@ -2137,6 +2139,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "jsonpath_lib2"
+version = "0.3.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c22580fc8fafb2e3a0734906239e767ea5cebd9fbba1143518d4e6fa8d2a5811"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3266,6 +3278,15 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "roxmltree"
+version = "0.21.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]
@@ -4943,6 +4964,15 @@ name = "xkeysym"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b9cc00251562a284751c9973bace760d86c0276c471b4be569fe6b068ee97a56"
+
+[[package]]
+name = "xpath"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6244f6323959693aaf44184609afa401b2dad43a1c415141e00842c2e7e32873"
+dependencies = [
+ "roxmltree",
+]
 
 [[package]]
 name = "yeslogic-fontconfig-sys"

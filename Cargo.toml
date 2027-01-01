@@ -20,6 +20,7 @@ cpui-render = "0.2.1"
 dirs = "6"
 hex = "0.4"
 hmac = "0.12"
+jsonpath_lib = { package = "jsonpath_lib2", version = "0.3" }
 md4 = "0.10"
 md-5 = "0.10"
 native-tls = "0.2"
@@ -42,6 +43,7 @@ uuid = { version = "1", features = ["v4"] }
 # The Windows proxy settings reqwest itself reads; APICat watches the same
 # values for the client cache key and the WebSocket connection.
 windows-registry = "0.6"
+xpath = "0.2"
 
 [profile.release]
 # Performance-first release profile: full optimization with thin LTO (fat LTO

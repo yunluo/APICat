@@ -93,7 +93,7 @@
 |---|---|---|---|---|
 | Status code / time / size | ✅ | ✅ official status colors (1xx/2xx green, 3xx/4xx/5xx red), `Nms`/`N.NNs` duration, `512B`/`1.00KB`/`1.00MB`/`1.00GB` size, tab-row placement | ✅ | — |
 | Response body display (line numbers + highlight + format switch) | ✅ | ✅ JSON/HTML/XML/JavaScript/Raw/Hex/Base64, source view; YAML removed from the selector to match the official option list | ✅ | — |
-| In-response search/filter | ✅ | ✅ line filter + match count | ✅ | — |
+| In-response search/filter | ✅ | ✅ official floating bottom-right filter control (collapsed funnel by default, expands over the body without layout shift, clears on close): JSONPath on JSON responses (matched values as a pretty-printed JSON array, official placeholder/tooltip, invalid paths fall back to the full body) and XPath 1.0 on XML responses (matched nodes/attributes/text/scalars, official placeholder/tooltip); JSON is gated as official, XML/XPath is enabled using the official copy | ✅ | — |
 | Copy / download response | ✅ | ✅ copy + save-dialog download | ✅ | — |
 | JSON/XML folding | ✅ | ✅ response folding in the official style: ▾/▸ marker right of the line number, folded line keeps the source with `↤N↦` (member count for JSON objects/arrays) or `↔` placeholder, clicking the marker or placeholder expands; JSON by brackets, XML/HTML by tags (skips comments/CDATA/attribute quotes, void elements); the editing area does not fold | ✅ | — |
 | Preview formats (HTML/image/PDF rendering) | ✅ | cancelled by request, source view only | ❌ | — |

@@ -96,4 +96,4 @@
 | 开关 | Raw/Preview 切换 | 格式选择器（JSON/XML/HTML/JavaScript/YAML/Raw/Hex/Base64） | ✅ 对应（仅源码视图） |
 | 图片预览 | ResponsePane 支持 image | 按需求取消：image/audio/video/pdf/zip/octet-stream 默认以 Base64 源码显示 | ❌ 按需求不做 |
 | HTML 渲染 | 预览用 iframe | 无 webview，不支持 | ❌ |
-| 行过滤 | 无此功能 | 保留（按行匹配计数） | ➕ 我们额外 |
+| 响应过滤 | `QueryResultFilter`：JSON 用 `jsonpath-plus` 执行 JSONPath（`Filter with JSONPath`、`$.store.books..author`），匹配值格式化为 JSON 数组；XML/XPath 文案存在（`Filter with XPath`、`/store/books//author`）但当前源码仅对 JSON 启用过滤 | JSON 用 `jsonpath_lib2` 执行 JSONPath（2 空格缩进 JSON 数组，非法路径回退完整正文）；XML 用 `xpath`/`roxmltree` 执行 XPath 1.0（格式化匹配节点、`name="value"` 属性、文本与标量值，非法文档/表达式回退）；右下角悬浮控件对 JSON 与 XML 均启用 | ✅ JSON 对齐；XML XPath 按官方文案启用 |
