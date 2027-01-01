@@ -2367,8 +2367,16 @@ fn toolbar(ui: &mut Ui<'_>, state: &DocsEditorState) -> Option<ToolbarAction> {
         5 => tr("Heading 5"),
         _ => tr("Heading 6"),
     };
-    let heading_w = 34.0 + heading_label.chars().count() as f32 * 6.5;
-    let table_w = if active.in_table { 74.0 } else { 0.0 };
+    // Measure the labels instead of assuming a per-character width, so CJK
+    // translations and the platform's font faces do not push the toolbar
+    // past the available width.
+    let small_font = Font::ui(t.font_size_sm);
+    let heading_w = ui.font_system().measure(small_font, heading_label).ceil() + 34.0;
+    let table_w = if active.in_table {
+        ui.font_system().measure(small_font, tr("Table")).ceil() + 52.0
+    } else {
+        0.0
+    };
     let item_w = 26.0;
     // Keep one slot for the overflow button when not every action fits.
     let fits = ((available - heading_w - table_w - 10.0) / item_w)

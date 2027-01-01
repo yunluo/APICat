@@ -1,8 +1,12 @@
 //! Keyboard shortcuts: the action catalogue and the user's overrides.
 //!
-//! The default bindings follow the official Bruno app on Windows. A user
-//! override only stores the actions that differ from the default, so an
-//! empty table means "everything as shipped".
+//! The default bindings follow the official Bruno app on Windows. The Git
+//! section follows PyCharm's default keymap instead: Update Project is
+//! `mod-t`, Push is `mod-shift-k`, and the window actions use PyCharm's
+//! `Alt+9` / `Alt+0` outside macOS and `Cmd+9` / `Cmd+0` there. PyCharm's
+//! Commit shortcut `Ctrl+K` is not used because Global Search already holds
+//! it in Bruno. A user override only stores the actions that differ from
+//! the default, so an empty table means "everything as shipped".
 //!
 //! Shortcuts are stored as text in the CPUI format (`mod-shift-s`, where
 //! `mod` is Command on macOS and Control elsewhere), so the GUI can hand
@@ -36,13 +40,19 @@ pub enum Action {
     EditEnvironment,
     // Search
     GlobalSearch,
+    // Git
+    GitUpdate,
+    GitCommitWindow,
+    GitPush,
+    GitFetch,
+    GitShowWindow,
     // Others
     OpenPreferences,
 }
 
 impl Action {
     /// Every action in the order the preferences page lists them.
-    pub const ALL: [Action; 18] = [
+    pub const ALL: [Action; 23] = [
         Action::Save,
         Action::CloseTab,
         Action::CloseAllTabs,
@@ -60,6 +70,11 @@ impl Action {
         Action::OpenCollection,
         Action::EditEnvironment,
         Action::GlobalSearch,
+        Action::GitUpdate,
+        Action::GitCommitWindow,
+        Action::GitPush,
+        Action::GitFetch,
+        Action::GitShowWindow,
         Action::OpenPreferences,
     ];
 
@@ -83,6 +98,11 @@ impl Action {
             Action::OpenCollection => "openCollection",
             Action::EditEnvironment => "editEnvironment",
             Action::GlobalSearch => "globalSearch",
+            Action::GitUpdate => "gitUpdate",
+            Action::GitCommitWindow => "gitCommitWindow",
+            Action::GitPush => "gitPush",
+            Action::GitFetch => "gitFetch",
+            Action::GitShowWindow => "gitShowWindow",
             Action::OpenPreferences => "openPreferences",
         }
     }
@@ -107,6 +127,11 @@ impl Action {
             Action::OpenCollection => "Open Collection Folder",
             Action::EditEnvironment => "Edit Environment",
             Action::GlobalSearch => "Global Search",
+            Action::GitUpdate => "Update Project",
+            Action::GitCommitWindow => "Show Commit Window",
+            Action::GitPush => "Push",
+            Action::GitFetch => "Fetch",
+            Action::GitShowWindow => "Show Git Window",
             Action::OpenPreferences => "Open Preferences",
         }
     }
@@ -128,6 +153,11 @@ impl Action {
             | Action::OpenCollection
             | Action::EditEnvironment => "Collections & Environment",
             Action::GlobalSearch => "Search",
+            Action::GitUpdate
+            | Action::GitCommitWindow
+            | Action::GitPush
+            | Action::GitFetch
+            | Action::GitShowWindow => "Git",
             Action::OpenPreferences => "Others",
         }
     }
@@ -152,6 +182,25 @@ impl Action {
             Action::OpenCollection => "mod-shift-o",
             Action::EditEnvironment => "mod-e",
             Action::GlobalSearch => "mod-k",
+            Action::GitUpdate => "mod-t",
+            Action::GitCommitWindow => {
+                if cfg!(target_os = "macos") {
+                    "mod-0"
+                } else {
+                    "alt-0"
+                }
+            }
+            Action::GitPush => "mod-shift-k",
+            // PyCharm has no default shortcut for Fetch; leave it for the
+            // user to assign.
+            Action::GitFetch => "",
+            Action::GitShowWindow => {
+                if cfg!(target_os = "macos") {
+                    "mod-9"
+                } else {
+                    "alt-9"
+                }
+            }
             Action::OpenPreferences => "mod-,",
         }
     }
@@ -269,13 +318,39 @@ mod tests {
         let mut bindings = std::collections::BTreeSet::new();
         for action in Action::ALL {
             assert!(tokens.insert(action.token()), "duplicate token");
-            assert!(
-                bindings.insert(action.default_binding()),
-                "duplicate default for {:?}",
-                action
-            );
+            let default = action.default_binding();
+            if !default.is_empty() {
+                assert!(bindings.insert(default), "duplicate default for {action:?}");
+            }
             assert!(!action.label().is_empty());
             assert!(!action.section().is_empty());
+        }
+    }
+
+    #[test]
+    fn git_shortcuts_follow_the_pycharm_keymap() {
+        let bindings = KeyBindings::default();
+        assert_eq!(bindings.binding(Action::GitUpdate), "mod-t");
+        assert_eq!(bindings.binding(Action::GitPush), "mod-shift-k");
+        assert_eq!(bindings.binding(Action::GitFetch), "");
+        let (show_git, show_commit) = if cfg!(target_os = "macos") {
+            ("mod-9", "mod-0")
+        } else {
+            ("alt-9", "alt-0")
+        };
+        assert_eq!(bindings.binding(Action::GitShowWindow), show_git);
+        assert_eq!(bindings.binding(Action::GitCommitWindow), show_commit);
+        // Ctrl+K stays Global Search (official Bruno), so no Git action
+        // takes it by default; the commit window uses Alt+0 instead.
+        for action in [
+            Action::GitUpdate,
+            Action::GitCommitWindow,
+            Action::GitPush,
+            Action::GitFetch,
+            Action::GitShowWindow,
+        ] {
+            assert_ne!(bindings.binding(action), "mod-k");
+            assert_eq!(action.section(), "Git");
         }
     }
 

@@ -556,6 +556,9 @@ struct ApicatApp {
     git_log: Vec<String>,
     git_error: Option<String>,
     git_message: String,
+    /// The Show Commit Window shortcut asks the Git dialog to focus its
+    /// commit message once the repository status has loaded.
+    git_focus_commit: bool,
     git_busy: bool,
     git_loaded: bool,
     git_rx: Option<Receiver<GitJob>>,
@@ -838,6 +841,7 @@ impl ApicatApp {
             git_log: Vec::new(),
             git_error: None,
             git_message: String::new(),
+            git_focus_commit: false,
             git_busy: false,
             git_loaded: false,
             git_rx: None,
@@ -1159,6 +1163,24 @@ impl ApicatApp {
             Action::Prettify => self.prettify_body(),
             Action::CopyItem | Action::PasteItem | Action::CloneItem | Action::RenameItem => {
                 self.sidebar_shortcut(action, ui);
+            }
+            Action::GitUpdate | Action::GitFetch | Action::GitPush => {
+                let kind = match action {
+                    Action::GitUpdate => "pull",
+                    Action::GitFetch => "fetch",
+                    _ => "push",
+                };
+                self.run_git_shortcut(ui, kind);
+            }
+            Action::GitShowWindow | Action::GitCommitWindow => {
+                if self.collection.is_some() {
+                    if action == Action::GitCommitWindow {
+                        self.git_focus_commit = true;
+                    }
+                    self.open_git_dialog(ui);
+                } else {
+                    self.set_status(tr("Open a collection first"), true);
+                }
             }
             _ => {}
         }

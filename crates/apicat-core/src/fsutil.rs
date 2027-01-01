@@ -193,18 +193,16 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn relative_paths_keep_case_distinct_names_apart() {
+        // Use paths that do not exist, so canonicalizing cannot merge their
+        // case on a case-insensitive volume (the macOS default). POSIX path
+        // comparison must still keep `keys` and `Keys` apart.
         let root = std::env::temp_dir().join(format!("apicat-case-{}", std::process::id()));
         let lower = root.join("keys");
-        let upper = root.join("Keys");
-        fs::create_dir_all(&lower).expect("dir");
-        fs::create_dir_all(&upper).expect("dir");
-        let file = upper.join("key.pem");
-        fs::write(&file, "x").expect("write");
+        let file = root.join("Keys").join("key.pem");
         let relative = relative_path(&lower, &file);
         assert!(
             relative.starts_with("..") && relative.ends_with("Keys/key.pem"),
             "{relative}"
         );
-        fs::remove_dir_all(&root).ok();
     }
 }

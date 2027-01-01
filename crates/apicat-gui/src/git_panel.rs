@@ -22,6 +22,46 @@ fn is_staged(status: &str) -> bool {
 }
 
 impl ApicatApp {
+    /// Opens the Git dialog with a fresh status load, as the title bar
+    /// menu, the sidebar menu and the status bar button do.
+    pub(crate) fn open_git_dialog(&mut self, ui: &mut Ui<'_>) {
+        self.git_loaded = false;
+        self.git_error = None;
+        self.git_status = None;
+        ui.open_dialog("git");
+    }
+
+    /// Runs a Git operation triggered by a shortcut (`pull` for Update
+    /// Project, `fetch` or `push`) on the background thread. The result is
+    /// reported by `poll_git` through the status bar and toast, exactly as
+    /// a button in the Git dialog does.
+    pub(crate) fn run_git_shortcut(&mut self, ui: &mut Ui<'_>, kind: &'static str) {
+        let Some(root) = self
+            .collection
+            .as_ref()
+            .map(|collection| collection.root.clone())
+        else {
+            self.set_status(tr("Open a collection first"), true);
+            return;
+        };
+        if self.git_busy {
+            self.set_status(tr("A git operation is already in progress"), true);
+            return;
+        }
+        self.set_status_quiet(trf("Running git {kind}...", &[("kind", tr(kind))]), false);
+        self.start_git_job(ui.waker(), kind, move || {
+            if !git::is_repo(&root) {
+                return Err(tr("This folder is not a git repository yet.").to_string());
+            }
+            let result = match kind {
+                "fetch" => git::fetch(&root),
+                "push" => git::push(&root),
+                _ => git::pull(&root),
+            };
+            result.map_err(|error| error.to_string())
+        });
+    }
+
     /// Loads (or reloads) the git status and recent log on a background
     /// thread, so a slow repository never freezes the window.
     pub(crate) fn refresh_git(&mut self, waker: Waker) {
@@ -153,6 +193,7 @@ impl ApicatApp {
             self.git_log = Vec::new();
             self.git_loaded = false;
             self.git_error = None;
+            self.git_focus_commit = false;
             // A job from an earlier visit is ignored: its receiver is dropped.
             self.git_rx = None;
             self.git_busy = false;
@@ -329,12 +370,20 @@ impl ApicatApp {
                     });
                     ui.separator();
                     ui.text(tr("Commit message")).text_sm().muted().font_bold();
-                    // A commit message is usually more than one line.
-                    ui.textarea(&mut self.git_message)
+                    // A commit message is usually more than one line. The
+                    // Show Commit Window shortcut focuses it once the status
+                    // has loaded and the box first appears.
+                    let focus_message = std::mem::take(&mut self.git_focus_commit);
+                    let mut message = ui
+                        .textarea(&mut self.git_message)
                         .placeholder(tr("What changed?"))
                         .mono()
                         .multiline(5)
                         .w_fill();
+                    if focus_message {
+                        message = message.autofocus();
+                    }
+                    drop(message);
                     ui.row().w_fill().gap(6).children(|ui| {
                         if ui
                             .button(tr("Stage all"))

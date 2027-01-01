@@ -526,6 +526,11 @@ fn hans(key: &str) -> Option<&'static str> {
         "A run is in progress; wait for it to finish" => "有运行在进行中，请等待结束",
         // Git
         "Git" => "Git",
+        "Update Project" => "更新项目",
+        "Show Commit Window" => "显示提交窗口",
+        "Show Git Window" => "显示 Git 窗口",
+        "Running git {kind}..." => "正在执行 git {kind}…",
+        "A git operation is already in progress" => "已有 Git 操作在进行中",
         "Commit message" => "提交信息",
         "What changed?" => "改了什么？",
         "Stage all" => "全部暂存",
@@ -539,9 +544,6 @@ fn hans(key: &str) -> Option<&'static str> {
         "Save the open request automatically" => "自动保存当前请求",
         "After" => "等待",
         "milliseconds without changes" => "毫秒无改动后保存",
-        "The request is saved quietly; Ctrl+S still saves at once." => {
-            "请求会静默保存；Ctrl+S 仍可立即保存。"
-        }
         "Tick the files to commit" => "勾选要提交的文件",
         "Discard changes" => "丢弃更改",
         "Throw the changes of {path} away?" => "丢弃 {path} 的更改？",
@@ -800,7 +802,7 @@ fn hans(key: &str) -> Option<&'static str> {
         "No active global environment" => "没有激活的全局环境",
         "Send the request first" => "请先发送请求",
         "Enter an example name" => "请输入示例名称",
-        "Example saved; Ctrl+S writes the request file" => "示例已保存；Ctrl+S 会写入请求文件",
+        "Example saved; {shortcut} writes the request file" => "示例已保存；{shortcut} 会写入请求文件",
         "Enter a name for the request" => "请输入请求名称",
         "Already exists: {path}" => "已存在：{path}",
         "Saved {name}" => "已保存 {name}",
@@ -1550,6 +1552,11 @@ fn hant(key: &str) -> Option<&'static str> {
         "A run is already in progress" => "已有執行進行中",
         "A run is in progress; wait for it to finish" => "有執行進行中，請等待結束",
         "Git" => "Git",
+        "Update Project" => "更新專案",
+        "Show Commit Window" => "顯示提交視窗",
+        "Show Git Window" => "顯示 Git 視窗",
+        "Running git {kind}..." => "正在執行 git {kind}…",
+        "A git operation is already in progress" => "已有 Git 操作進行中",
         "Commit message" => "提交訊息",
         "What changed?" => "改了什麼？",
         "Stage all" => "全部暫存",
@@ -1563,9 +1570,6 @@ fn hant(key: &str) -> Option<&'static str> {
         "Save the open request automatically" => "自動儲存目前請求",
         "After" => "等待",
         "milliseconds without changes" => "毫秒無改動後儲存",
-        "The request is saved quietly; Ctrl+S still saves at once." => {
-            "請求會靜默儲存；Ctrl+S 仍可立即儲存。"
-        }
         "Tick the files to commit" => "勾選要提交的檔案",
         "Discard changes" => "捨棄變更",
         "Throw the changes of {path} away?" => "捨棄 {path} 的變更？",
@@ -1818,7 +1822,7 @@ fn hant(key: &str) -> Option<&'static str> {
         "No active global environment" => "沒有啟用的全域環境",
         "Send the request first" => "請先傳送請求",
         "Enter an example name" => "請輸入範例名稱",
-        "Example saved; Ctrl+S writes the request file" => "範例已儲存；Ctrl+S 會寫入請求檔案",
+        "Example saved; {shortcut} writes the request file" => "範例已儲存；{shortcut} 會寫入請求檔案",
         "Enter a name for the request" => "請輸入請求名稱",
         "Already exists: {path}" => "已存在：{path}",
         "Saved {name}" => "已儲存 {name}",

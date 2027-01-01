@@ -13,9 +13,12 @@ pub(crate) fn text(shortcut: Shortcut) -> Option<String> {
     shortcut.to_text()
 }
 
-/// The text of a binding, or an empty string when it cannot be read.
+/// The text of a binding as the interface shows it: `Ctrl+S` on Windows and
+/// Linux, `⌘S` on macOS, or an empty string when it cannot be read.
 pub(crate) fn binding_text(binding: &str) -> String {
-    parse(binding).and_then(text).unwrap_or_default()
+    parse(binding)
+        .map(|shortcut| shortcut.to_string())
+        .unwrap_or_default()
 }
 
 /// The shortcut a captured key press stands for, if it can be a shortcut
@@ -27,4 +30,20 @@ pub(crate) fn shortcut_from_input(input: &cpui::Input) -> Option<Shortcut> {
         return None;
     }
     Some(shortcut)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn binding_text_shows_the_platform_shortcut_label() {
+        let expected = if cfg!(target_os = "macos") {
+            "⌘S"
+        } else {
+            "Ctrl+S"
+        };
+        assert_eq!(binding_text("mod-s"), expected);
+        assert_eq!(binding_text("not-a-shortcut"), "");
+    }
 }

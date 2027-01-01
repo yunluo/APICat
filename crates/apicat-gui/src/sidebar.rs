@@ -396,10 +396,7 @@ impl ApicatApp {
                             }
                             ui.menu_separator();
                             if ui.menu_item(tr("Git...")).clicked() {
-                                self.git_loaded = false;
-                                self.git_error = None;
-                                self.git_status = None;
-                                ui.open_dialog("git");
+                                self.open_git_dialog(ui);
                             }
                         });
                     });

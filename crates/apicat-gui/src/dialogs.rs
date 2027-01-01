@@ -3018,7 +3018,18 @@ impl ApicatApp {
             },
         });
         ui.close_dialog("save-example");
-        self.set_status(tr("Example saved; Ctrl+S writes the request file"), false);
+        let save = crate::keybindings::binding_text(
+            self.settings
+                .keybindings
+                .binding(apicat_core::keybindings::Action::Save),
+        );
+        self.set_status(
+            trf(
+                "Example saved; {shortcut} writes the request file",
+                &[("shortcut", &save)],
+            ),
+            false,
+        );
     }
 
     fn confirm_save_transient(&mut self) {

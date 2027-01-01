@@ -33,7 +33,7 @@ Reference: official `bruno-app/src/utils/common/path.js` (`path.win32` / `path.p
 
 | Item | Official | Ours | Result |
 |---|---|---|---|
-| Relative path comparison | Windows paths compare case-insensitively, POSIX paths case-sensitively | `fsutil::relative_path` folds case only on Windows and returns the original target when roots differ (no `\\?\` verbatim prefix) | ✅ |
+| Relative path comparison | Windows paths compare case-insensitively, POSIX paths case-sensitively | `fsutil::relative_path` folds case only on Windows and returns the original target when roots differ (no `\\?\` verbatim prefix); existing paths are canonicalized first, and the regression test compares missing paths so it runs on the default case-insensitive macOS volume too | ✅ |
 | Stored request file paths | Some fields (OAuth1 key, multipart file, client certificates) keep native separators; Bruno's path utility notes POSIX `/` for cross-platform config files | `fsutil::resolve_relative_path` resolves `@file(...)`, OAuth1 keys and client certificates against the collection root; on macOS/Linux a missing literal path with `\` retries with `/` separators; OAuth1 key chips show the last segment for either separator | ✅ |
 | 32-bit arithmetic | — | NTLM target-info offset uses `checked_add`; VS Code theme size is compared as `u64` before narrowing to `usize`; folder `seq` conversion saturates instead of truncating | ✅ |
 | Non-Windows build hygiene | — | Windows-only imports/branches are cfg-gated; the WebSocket proxy mutability warnings and build-script `PathBuf` import no longer fire off Windows | ✅ |

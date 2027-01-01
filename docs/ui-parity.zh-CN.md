@@ -191,6 +191,24 @@
 - 与官方 TipTap 的差距：行内图片以链接样式的 alt 文本显示而非图片；原始 HTML 块不可编辑；Ctrl+A 仅选中当前块而非整篇文档；不支持跨块选区、表格列宽拖拽/对齐设置、代码块语言选择/复制按钮、链接悬停/复制弹层与拖放；撤销会把连续输入和相邻删除合并为一组（比 ProseMirror 粗）。
 - 验证：`cargo fmt --all -- --check`、`cargo build`（无警告）、`cargo test --workspace`；离屏 CPUI 输入测试覆盖点击定位编辑、中文输入、Enter 拆分/Backspace 合并、撤销重做、工具栏粗体/斜体/列表/引用/代码块/链接、表格单元格编辑与 Tab 增行、表格行列操作，以及所有块在窄宽度下的渲染；离屏渲染快照在浅色主题下目视检查（单行工具栏、表格列、语法高亮代码块、任务勾选框）。
 
+## 跨平台复查（2027-01-02）
+
+远程 CI 中 `Test (macOS x64)` 失败，而 Linux/Windows 测试与 Windows/Linux/macOS 各架构构建均通过，据此复查：
+
+- 修复 macOS 测试失败：`fsutil::tests::relative_paths_keep_case_distinct_names_apart` 原先并排创建 `keys/` 与 `Keys/`，默认大小写不敏感的 macOS 卷会把它们合并为同一目录。测试改为比较不存在的路径，既验证 POSIX 大小写敏感规则，又不依赖卷特性；生产代码 `relative_path` 行为不变（存在的路径仍先 canonicalize）。
+- 快捷键偏好页原先显示存储形式 `mod-s` 而不是快捷键标签；`binding_text` 改用 CPUI 的平台显示（Windows/Linux 为 `Ctrl+S`，macOS 为 `⌘S`）。“示例已保存”状态提示与翻译改用当前 Save 绑定生成的 `{shortcut}`，不再写死 `Ctrl+S`，并移除未使用的同款旧文案。
+- 可视化 Docs 工具栏改为用 `Font::ui` 度量标题与表格菜单标签宽度后再决定可见动作数量，避免中文/繁体标签以及 macOS/Linux 字体下低估宽度导致溢出按钮被裁切。
+- 验证：`cargo fmt --all -- --check`、`cargo build`（无警告）、`cargo test --workspace`（357 项全部通过）、`cargo check --workspace --all-targets`（`i686-pc-windows-msvc` 与 `aarch64-apple-darwin`，无警告）。本机无法运行 macOS 测试；测试修复针对观察到的 macOS CI 失败，macOS 上 `binding_text` 的 `⌘S` 断言依赖 `cfg(target_os = "macos")`。
+
+## Git 快捷键检查（2027-01-02）
+
+对照 PyCharm 默认键位（Global VCS actions）与官方 Bruno 的 `providers/Hotkeys/keyMappings.js`（官方没有 Git 快捷键）：
+
+- 偏好设置 → 快捷键新增 Git 分区，按 PyCharm 风格映射：更新项目（`mod-t`，Windows/Linux 为 Ctrl+T、macOS 为 ⌘T）执行 `git pull`；显示提交窗口（Windows/Linux 为 `Alt+0`，macOS 为 `⌘0`）打开 Git 窗口并在状态加载后聚焦提交信息框；推送（`mod-shift-k`，Ctrl+Shift+K / ⌘⇧K）执行 `git push`；获取默认未绑定（PyCharm 也没有默认键），可自行录入；显示 Git 窗口（Windows/Linux 为 `Alt+9`，macOS 为 `⌘9`）打开 Git 窗口且不抢焦点。
+- PyCharm 的 Commit... `Ctrl+K` 故意未使用：官方 Bruno 与 APICat 已将 `Ctrl+K` 绑定为全局搜索。回滚（`Ctrl+Alt+Z`）与 VCS Operations 弹层未加入，因为 APICat 的 Git 面板只提供逐文件 Discard（带确认）且没有操作弹层。
+- 快捷键在后台线程执行（`run_git_shortcut` 检查是否已打开集合、是否有任务在运行、是否为 Git 仓库），完成与失败都通过状态栏/Toast 反馈，与 Git 对话框按钮路径一致；菜单、侧栏和状态栏入口共用 `open_git_dialog`。
+- 验证：`cargo fmt --all -- --check`、`cargo build`（无警告）、`cargo test --workspace`（358 项全部通过）、`cargo check --workspace --all-targets`（`i686-pc-windows-msvc` 与 `aarch64-apple-darwin`，无警告）。本地用临时 Git 集合验证：Ctrl+T 拉取了远端提交，Ctrl+Shift+K 成功推送本地提交到测试远端，Alt+0 打开 Git 窗口并聚焦提交信息框，Alt+9 打开 Git 窗口但不聚焦，快捷键页显示 Git 分区（Ctrl+T / Alt+0 / Ctrl+Shift+K / 未设置 / Alt+9）并可录制与重置“获取”。
+
 ## 建议排期（下一批起）
 
 1. 编辑器补全（CodeMirror 级别）

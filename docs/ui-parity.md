@@ -191,6 +191,24 @@ Compared `crates/apicat-gui/src/{markdown,docs_editor,request,dialogs}.rs` with 
 - Remaining gaps vs official TipTap: inline images render as link-styled alt text rather than pictures; raw HTML blocks are not editable; Ctrl+A selects the current block instead of the whole document; no multi-block selection, table column resizing/alignment UI, code-block language picker/copy button, link hover/copy popover or drag/drop; undo groups a typing burst with adjacent deletes (coarser than ProseMirror).
 - Verification: `cargo fmt --all -- --check`, `cargo build` (no warnings), `cargo test --workspace`; offscreen CPUI input tests cover click-to-caret editing, CJK typing, Enter split/Backspace merge, undo/redo, toolbar bold/italic/list/quote/code block/link, table cell editing/Tab row growth/table row-column operations, and narrow-width rendering of every block; an offscreen snapshot was checked visually in light theme (single-row toolbar, table columns, syntax-highlighted code block, task checkbox).
 
+## Cross-platform follow-up review (2027-01-02)
+
+Prompted by the remote CI run where `Test (macOS x64)` failed while the Linux/Windows tests and every Windows/Linux/macOS build job passed:
+
+- Fixed the macOS test failure: `fsutil::tests::relative_paths_keep_case_distinct_names_apart` created `keys/` and `Keys/` side by side, which the default case-insensitive macOS volume merges into one folder. The test now compares missing paths, so it exercises the POSIX case-sensitive rule without depending on the volume; production `relative_path` behavior is unchanged (existing paths are canonicalized first).
+- The Keybindings preferences table showed the stored form `mod-s` instead of a shortcut label. `binding_text` now uses CPUI's platform display (`Ctrl+S` on Windows/Linux, `⌘S` on macOS); the save-example status message and its translation use the current Save binding through the same label instead of a hardcoded `Ctrl+S`, and the unused hardcoded phrase was removed.
+- The visual Docs toolbar measures the heading and table menu labels with `Font::ui` metrics before deciding how many actions fit, so Chinese/Traditional Chinese labels and macOS/Linux font faces do not under-reserve width and clip the overflow button.
+- Verification: `cargo fmt --all -- --check`, `cargo build` (no warnings), `cargo test --workspace` (357 passed), `cargo check --workspace --all-targets` for `i686-pc-windows-msvc` and `aarch64-apple-darwin` (no warnings). macOS cannot be run locally; the fix targets the observed macOS CI failure and the macOS `⌘S` expectation is gated by `cfg(target_os = "macos")`.
+
+## Git keyboard shortcuts review (2027-01-02)
+
+Reference: PyCharm default keymap (Global VCS actions) and official Bruno `providers/Hotkeys/keyMappings.js`, which has no Git actions:
+
+- Added a Git section to Preferences → Keybindings following PyCharm: Update Project (`mod-t`, Ctrl+T / ⌘T) runs `git pull`; Show Commit Window (`Alt+0` on Windows/Linux, `⌘0` on macOS) opens the Git dialog and focuses the commit message once the status loads; Push (`mod-shift-k`, Ctrl+Shift+K / ⌘⇧K) runs `git push`; Fetch is listed without a default shortcut (PyCharm has none) and can be recorded; Show Git Window (`Alt+9` on Windows/Linux, `⌘9` on macOS) opens the Git dialog without taking focus.
+- PyCharm's Commit... `Ctrl+K` is intentionally not used: official Bruno and APICat already bind `Ctrl+K` to Global Search. Rollback (`Ctrl+Alt+Z`) and the VCS Operations popup are not added because APICat's Git panel offers per-file Discard with confirmation and no operations popup.
+- Shortcuts run on the background thread (`run_git_shortcut` checks for an open collection, a busy job and a repository) and report through the status bar/toast exactly like the Git dialog buttons; the menu, sidebar and status bar open paths share `open_git_dialog`.
+- Verification: `cargo fmt --all -- --check`, `cargo build` (no warnings), `cargo test --workspace` (358 passed), `cargo check --workspace --all-targets` for `i686-pc-windows-msvc` and `aarch64-apple-darwin` (no warnings). Local run on a temporary Git collection verified Ctrl+T pulled a remote commit, Ctrl+Shift+K pushed a local commit to the test remote, Alt+0 opened Git with the commit message focused, Alt+9 opened Git without focusing it, and the Keybindings page showed the Git section with Ctrl+T / Alt+0 / Ctrl+Shift+K / Not set / Alt+9 and allowed recording and resetting Fetch.
+
 ## Suggested schedule (next batches)
 
 1. Editor completion (CodeMirror-level)

@@ -32,7 +32,7 @@ APICat 是一个用 Rust 编写的 API 客户端，兼容 [Bruno](https://www.us
 - **右下角 Toast 通知**：保存、复制、导入等操作的反馈同时以右下角浮动通知显示（成功绿色、错误红色），几秒后自动消失。
 - **全局搜索**：`Ctrl+K` 或侧栏搜索按钮，跨请求搜索名称、URL、查询参数、请求头、请求体、变量和文档，点击结果直接打开对应请求。
 - **集合切换器**：标题栏集合菜单可打开或新建集合，也可在最近集合之间切换；切换前会提示保存或放弃未保存的请求更改。
-- **快捷键**：18 个可自定义动作（标签、侧栏、请求、集合与环境、搜索、其它六个分区），默认键与官方 Windows 版一致；偏好设置的“快捷键”页可点击录入新组合，冲突时提示占用方，支持行级与全部重置，改键保存在 `settings.toml`。
+- **快捷键**：23 个可自定义动作（标签、侧栏、请求、集合与环境、搜索、Git、其它七个分区）。非 Git 动作默认键与官方 Windows 版一致（`mod` 在 macOS 上对应 Command）；Git 分区参考 PyCharm 默认键位：更新项目 `Ctrl+T`（拉取）、显示提交窗口 `Alt+0`（macOS 为 `⌘0`）、推送 `Ctrl+Shift+K`、显示 Git 窗口 `Alt+9`（macOS 为 `⌘9`），获取默认未绑定。`Ctrl+K` 仍保留为全局搜索，因此提交窗口使用 `Alt+0` 而非 PyCharm 的 `Ctrl+K` 提交。快捷键标签按平台显示（Windows/Linux 为 `Ctrl+S`，macOS 为 `⌘S`）；偏好设置的“快捷键”页可点击录入新组合，冲突时提示占用方，支持行级与全部重置，改键保存在 `settings.toml`。
 - **代码编辑器**：自绘编辑区（同 Winc 的做法）——语法高亮、行号、长行软折行，光标/选区/点击与字形精确对齐；支持 Ctrl+Z / Ctrl+Y 撤销重做、Ctrl+A/C/X/V、上下键跨折行段移动；`Ctrl+F` 在编辑器右上角弹出悬浮查找条（匹配计数、上一个/下一个、当前匹配高亮并自动滚动到视野）而不挤压编辑区；双击选词、三击选行。
 - **响应高亮与格式切换**：JSON/XML/HTML/JavaScript 响应语法高亮，格式列表对齐官方 JSON/HTML/XML/JavaScript/Raw/Hex/Base64；按需求只保留源码视图，不再提供渲染预览。
 - **响应过滤**：右下角悬浮漏斗点击后在正文上方原地展开且不挤压正文；JSON 响应使用 JSONPath（匹配值输出为带缩进的 JSON 数组，官方占位符 `$.store.books..author`），XML 响应使用 XPath 1.0（官方占位符 `/store/books//author`）；关闭时清空并折叠，非法过滤表达式回退为完整响应。
@@ -115,7 +115,7 @@ GitHub Actions 会在 Windows、Linux 和 macOS 上运行测试；推送 `v*` �
 - 标题栏：左侧是应用菜单和集合下拉（打开/新建集合、切换最近集合、新建请求/文件夹、集合设置、导入导出、运行集合等，位置同官方的工作区下拉），中间是 🐱 emoji（直接用 emoji 字体当 logo）和标题，右侧是偏好设置（`Ctrl+,`）、主题切换、历史与请求/响应布局切换（左右/上下）；没有单独的集合工具栏。侧栏标题栏采用官方 "Collections" 标题与 Search requests / Create collection / Open or Import collection / More actions 按钮。
 - 偏好设置：General Settings（Requests / Certificates / Cookies & Authorization / Auto Save 分组，下方为 Application）、Themes、Display（Font Size / Interface Zoom / Code Editor Font）、Keybindings 与 About，以右侧面板打开，标签横向排列。
 - 状态栏：采用官方侧栏底色并带顶部细线；左端为环境下拉、变量侧栏 / 运行器按钮与临时状态文字；右端为 Git 按钮、请求数、分隔线与版本号。界面缩放位于偏好设置 → Display（80%–150%）；请求/响应布局切换位于标题栏。代码字体在下次启动时生效。
-- 快捷键：`Ctrl+S` 保存、`Ctrl+N` 新建请求、`Ctrl+Enter` 发送、`Ctrl+W` 关闭标签、`Ctrl+Tab` / `Ctrl+Shift+Tab` 切换标签、`Ctrl+K` 全局搜索、`Ctrl+,` 偏好设置；完整清单与改键见偏好设置的「快捷键」页。
+- 快捷键（Windows/Linux 为 `Ctrl`，macOS 为 `⌘`）：`Ctrl+S` 保存、`Ctrl+N` 新建请求、`Ctrl+Enter` 发送、`Ctrl+W` 关闭标签、`Ctrl+Tab` / `Ctrl+Shift+Tab` 切换标签、`Ctrl+K` 全局搜索、`Ctrl+T` 更新 Git（拉取）、`Ctrl+Shift+K` 推送、`Alt+0` 提交窗口、`Alt+9` Git 窗口、`Ctrl+,` 偏好设置（`Alt+0` / `Alt+9` 在 macOS 为 `⌘0` / `⌘9`）；完整清单与改键见偏好设置的「快捷键」页。
 - Git 面板：显示变更文件，逐个暂存/撤销暂存/丢弃（丢弃需确认）、点击文件查看该文件的 diff（增删行着色），获取 / 拉取 / 推送，冲突文件会在顶部提示；后台任务运行时在 Close 旁显示处理中提示且不改变弹窗高度；分支管理不在这里做，面板只显示当前分支。
 - 发送请求在后台线程执行，UI 不会卡住；结果会写入本地历史。
 
