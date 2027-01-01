@@ -2,6 +2,8 @@ name: CI
 
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v*'
   workflow_dispatch:
@@ -15,7 +17,12 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Incremental compilation adds overhead and cache size on fresh CI runners.
+  CARGO_INCREMENTAL: "0"
 
+# Tag runs can restore caches from the default branch, so pushes to main warm
+# the dependency caches used by release tags. Tests and the release build run
+# in parallel; publishing waits for both.
 jobs:
   test:
     name: Test (Windows x64)
@@ -25,21 +32,31 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-bin: false
+          cache-on-failure: true
+          # Tag caches cannot be restored by other tags; only main pushes
+          # persist caches, and tags restore them from the default branch.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Run tests
         run: cargo test --workspace --locked
 
   build:
     name: Release build (Windows x64)
     runs-on: windows-latest
-    needs: test
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-bin: false
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build release
         run: cargo build --release -p apicat-gui --locked
       - name: Stage and zip APICat.exe
+        if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
           # The archive holds one top-level folder named after the release
@@ -50,13 +67,26 @@ jobs:
           Compress-Archive -Path $stage `
             -DestinationPath "dist/APICat-${{ github.ref_name }}-windows-x64.zip" -Force
       - name: Upload APICat zip artifact
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@v4
         with:
           name: APICat-windows-x64
           path: dist/APICat-*.zip
           if-no-files-found: error
+
+  release:
+    name: Publish GitHub release
+    needs: [test, build]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download APICat zip artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: APICat-windows-x64
+          path: dist
       - name: Publish GitHub release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
