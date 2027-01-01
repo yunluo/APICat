@@ -230,7 +230,13 @@ fn hans(key: &str) -> Option<&'static str> {
         "Headers" => "请求头",
         "Body" => "请求体",
         "Auth" => "认证",
-        "Auth inherited from" => "继承自以下来源的认证",
+        "Auth inherited from" => "认证继承自",
+        "Configures authentication for the entire collection. This applies to all requests using the Inherit option in the Auth tab." => {
+            "配置整个集合的认证。对 Auth 标签中选择 Inherit 的所有请求生效。"
+        }
+        "Configures authentication for the entire folder. This applies to all requests using the Inherit option in the Auth tab." => {
+            "配置整个文件夹的认证。对 Auth 标签中选择 Inherit 的所有请求生效。"
+        }
         "Vars" => "变量",
         "Script" => "脚本",
         "Assert" => "断言",
@@ -392,6 +398,7 @@ fn hans(key: &str) -> Option<&'static str> {
         "Request Body" => "请求体",
         "Basic Auth Header" => "Basic 认证请求头",
         "Add token to" => "令牌添加位置",
+        "Add Token to" => "令牌添加位置",
         "Query Param Key" => "查询参数键",
         "Header Prefix" => "请求头前缀",
         "Token Source" => "令牌来源",
@@ -697,7 +704,7 @@ fn hans(key: &str) -> Option<&'static str> {
         }
         "Max Redirects" => "最大重定向次数",
         "Set a limit for the number of redirects to follow" => "设置允许跟随的重定向次数上限",
-        "Set maximum time to wait before aborting the request." => "设置在终止请求前的最大等待时间。",
+        "Set maximum time to wait before aborting the request" => "设置在终止请求前的最大等待时间",
         "Leave empty to inherit the Preferences timeout; 0 disables the timeout." => {
             "留空则继承偏好设置中的超时时间；0 表示不超时。"
         }
@@ -957,6 +964,25 @@ fn hans(key: &str) -> Option<&'static str> {
         "Add Params To" => "参数添加位置",
         "Add To" => "添加到",
         "Override" => "覆盖",
+        "Defaults to the request URL if not specified." => "未指定时默认使用请求 URL。",
+        "A unique nonce is required per request. Defaults to an auto-generated UUID v4 if not provided." => "每个请求都需要唯一 nonce；未提供时默认自动生成 UUID v4。",
+        "UTC timestamp of when the request is signed (yyyyMMddTHH:mm:ss+0000). Defaults to current time if not provided." => "请求签名时的 UTC 时间戳（yyyyMMddTHH:mm:ss+0000）；未提供时默认使用当前时间。",
+        "Comma-separated list of headers to include in the signature." => "参与签名的请求头列表，以逗号分隔。",
+        "Maximum message body size to include in the signature, in bytes. Defaults to 131072." => "计入签名的最大消息体字节数，默认 131072。",
+        "If left empty, Bruno automatically generates a secure random value to help protect against CSRF attacks." => "留空时，Bruno 会自动生成安全随机值以帮助防御 CSRF 攻击。",
+        "Automatically fetch a new token when you try to access a resource and don't have one." => "访问资源而尚无令牌时自动获取新令牌。",
+        "Automatically refresh your token using the refresh URL when it expires." => "令牌过期时使用刷新 URL 自动刷新。",
+        "Automatically fetch a new token when the current one expires." => "当前令牌过期时自动获取新令牌。",
+        "Upload File" => "上传文件",
+        "Select File" => "选择文件",
+        "Clear file" => "清除文件",
+        "Body placement requires a form-urlencoded body. Non-form payloads will be replaced with OAuth parameters." => "Body 放置方式需要 form-urlencoded 请求体，非表单负载将被替换为 OAuth 参数。",
+        "{mode} is not supported by WebSockets. Using no auth instead." => "{mode} 不受 WebSocket 支持，将改为不使用认证。",
+        "Advanced Options" => "高级选项",
+        "URL Query Key" => "URL 查询键",
+        "Inherited from Preferences" => "继承自偏好设置",
+        "Inherit from Preferences ({timeout} ms)" => "从偏好设置继承（{timeout} 毫秒）",
+        "Override the Preferences timeout ({timeout} ms) for this request" => "为本请求覆盖偏好设置的超时时间（{timeout} 毫秒）",
         "Add File" => "添加文件",
         "File" => "文件",
         "Selected" => "已选",
@@ -1197,7 +1223,13 @@ fn hant(key: &str) -> Option<&'static str> {
         "Headers" => "標頭",
         "Body" => "主體",
         "Auth" => "驗證",
-        "Auth inherited from" => "繼承自以下來源的認證",
+        "Auth inherited from" => "驗證繼承自",
+        "Configures authentication for the entire collection. This applies to all requests using the Inherit option in the Auth tab." => {
+            "設定整個集合的驗證。對 Auth 標籤中選擇 Inherit 的所有請求生效。"
+        }
+        "Configures authentication for the entire folder. This applies to all requests using the Inherit option in the Auth tab." => {
+            "設定整個資料夾的驗證。對 Auth 標籤中選擇 Inherit 的所有請求生效。"
+        }
         "Vars" => "變數",
         "Script" => "腳本",
         "Assert" => "斷言",
@@ -1360,6 +1392,7 @@ fn hant(key: &str) -> Option<&'static str> {
         "Request Body" => "請求主體",
         "Basic Auth Header" => "Basic 驗證標頭",
         "Add token to" => "權杖加入位置",
+        "Add Token to" => "權杖加入位置",
         "Query Param Key" => "查詢參數鍵",
         "Header Prefix" => "標頭前綴",
         "Token Source" => "權杖來源",
@@ -1655,7 +1688,7 @@ fn hant(key: &str) -> Option<&'static str> {
         }
         "Max Redirects" => "最大重新導向次數",
         "Set a limit for the number of redirects to follow" => "設定允許跟隨的重新導向次數上限",
-        "Set maximum time to wait before aborting the request." => "設定在終止請求前的最大等待時間。",
+        "Set maximum time to wait before aborting the request" => "設定在終止請求前的最大等待時間",
         "Leave empty to inherit the Preferences timeout; 0 disables the timeout." => {
             "留空則繼承偏好設定中的逾時時間；0 表示不逾時。"
         }
@@ -1915,6 +1948,25 @@ fn hant(key: &str) -> Option<&'static str> {
         "Add Params To" => "參數加入位置",
         "Add To" => "加入至",
         "Override" => "覆寫",
+        "Defaults to the request URL if not specified." => "未指定時預設使用請求 URL。",
+        "A unique nonce is required per request. Defaults to an auto-generated UUID v4 if not provided." => "每個請求都需要唯一 nonce；未提供時預設自動產生 UUID v4。",
+        "UTC timestamp of when the request is signed (yyyyMMddTHH:mm:ss+0000). Defaults to current time if not provided." => "請求簽章時的 UTC 時間戳（yyyyMMddTHH:mm:ss+0000）；未提供時預設使用目前時間。",
+        "Comma-separated list of headers to include in the signature." => "參與簽章的標頭清單，以逗號分隔。",
+        "Maximum message body size to include in the signature, in bytes. Defaults to 131072." => "計入簽章的最大訊息主體位元組數，預設 131072。",
+        "If left empty, Bruno automatically generates a secure random value to help protect against CSRF attacks." => "留空時，Bruno 會自動產生安全隨機值以協助防禦 CSRF 攻擊。",
+        "Automatically fetch a new token when you try to access a resource and don't have one." => "存取資源而尚無權杖時自動取得新權杖。",
+        "Automatically refresh your token using the refresh URL when it expires." => "權杖過期時使用重新整理 URL 自動重新整理。",
+        "Automatically fetch a new token when the current one expires." => "目前權杖過期時自動取得新權杖。",
+        "Upload File" => "上傳檔案",
+        "Select File" => "選擇檔案",
+        "Clear file" => "清除檔案",
+        "Body placement requires a form-urlencoded body. Non-form payloads will be replaced with OAuth parameters." => "Body 放置方式需要 form-urlencoded 請求主體，非表單負載將被替換為 OAuth 參數。",
+        "{mode} is not supported by WebSockets. Using no auth instead." => "{mode} 不受 WebSocket 支援，將改為不使用驗證。",
+        "Advanced Options" => "進階選項",
+        "URL Query Key" => "URL 查詢鍵",
+        "Inherited from Preferences" => "繼承自偏好設定",
+        "Inherit from Preferences ({timeout} ms)" => "從偏好設定繼承（{timeout} 毫秒）",
+        "Override the Preferences timeout ({timeout} ms) for this request" => "為此請求覆寫偏好設定的逾時時間（{timeout} 毫秒）",
         "Add File" => "新增檔案",
         "File" => "檔案",
         "Selected" => "已選取",

@@ -378,7 +378,7 @@ impl ApicatApp {
         });
     }
 
-    /// The variables sidebar, runner and git buttons, on the right of the
+    /// The variables sidebar and runner buttons, in the left group of the
     /// status bar.
     fn collection_actions(&mut self, ui: &mut Ui<'_>) {
         if ui
@@ -410,6 +410,11 @@ impl ApicatApp {
                 self.open_run_config(ui, target, label);
             }
         }
+    }
+
+    /// The Git button, in the right group of the status bar beside the
+    /// request count and version.
+    fn git_action(&mut self, ui: &mut Ui<'_>) {
         if ui
             .button("")
             .icon(IconName::GitBranch)
@@ -630,8 +635,8 @@ impl ApicatApp {
                     if self.collection.is_some() {
                         self.environment_picker(ui);
                     }
-                    // The variables sidebar, runner and git, where the
-                    // collection toolbar used to hold them.
+                    // The variables sidebar and runner, where the collection
+                    // toolbar used to hold them.
                     if self.collection.is_some() {
                         self.collection_actions(ui);
                     }
@@ -639,7 +644,10 @@ impl ApicatApp {
                         ui.text(status).text_sm().text_color(color).truncate();
                     }
                     ui.spacer();
-                    // Right group: request count, divider and version.
+                    // Right group: Git, request count, divider and version.
+                    if self.collection.is_some() {
+                        self.git_action(ui);
+                    }
                     if count > 0 {
                         ui.text(format_args!("{count} {}", tr("requests")))
                             .text_sm()

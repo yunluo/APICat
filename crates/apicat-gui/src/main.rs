@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
 
-use crate::request::{request_panel, url_bar};
+use crate::request::{auth_field_mut, request_panel, url_bar, InheritedAuthInfo};
 use crate::response::{response_panel, ResponseFormat};
 use crate::theme::{build_theme, cpui_appearance};
 use apicat_core::collection::{
@@ -116,7 +116,7 @@ fn transient_dir() -> PathBuf {
     dir
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum EditorAction {
     None,
     Save,
@@ -138,6 +138,11 @@ enum EditorAction {
     TryExample(usize),
     /// The auth tab's Inherit panel link: open the collection settings.
     OpenCollectionSettings,
+    /// The auth tab's Inherit panel link for a folder source: open that
+    /// folder's settings on its Auth tab.
+    OpenFolderSettings(PathBuf),
+    /// The OAuth1 private key Upload File button: pick a key file.
+    UploadOAuth1Key,
     /// Open the active WebSocket request's connection.
     ConnectWs,
     /// Close the active WebSocket request's connection.
@@ -271,11 +276,16 @@ struct Editor {
     /// The active tab of the OAuth2 Additional Parameters table:
     /// 0 = Authorization, 1 = Token, 2 = Refresh.
     auth_oauth2_tab: usize,
+    /// Whether the OAuth1 Advanced section is expanded; collapsed by default
+    /// like the official pane.
+    auth_oauth1_advanced: bool,
     /// A transient request: the file lives in the app's temp directory, so
     /// closing the tab discards it and saving asks where to put it.
     transient: bool,
     /// The Settings tab's tag input: Enter adds the tag as a chip.
     tag_input: String,
+    /// Focus the timeout input on the next frame after clicking Override.
+    timeout_focus: bool,
     /// When the request last changed, for the automatic save.
     edited_at: Option<std::time::Instant>,
     /// Whether the request has changed since it was last saved. A flag,
@@ -343,8 +353,10 @@ impl Editor {
             find: None,
             auth_visible: HashMap::new(),
             auth_oauth2_tab: 0,
+            auth_oauth1_advanced: false,
             transient: false,
             tag_input: String::new(),
+            timeout_focus: false,
             edited_at: None,
             snapshot,
             folded: crate::code_editor::FoldedBlocks::new(),
@@ -648,6 +660,8 @@ struct ApicatApp {
     auth_visible: HashMap<String, bool>,
     /// The active OAuth2 Additional Parameters tab in the settings dialog.
     auth_oauth2_tab: usize,
+    /// Whether the OAuth1 Advanced section is expanded in the settings dialog.
+    auth_oauth1_advanced: bool,
     /// The sidebar's width, dragged with the divider between the panes.
     sidebar_width: f32,
     /// The sidebar rows hovered last frame, which show their `⋮` button.
@@ -700,6 +714,34 @@ struct ApicatApp {
     /// Where the URL import creates its collection, frozen when it starts.
     import_url_output: PathBuf,
     import_url_rx: Option<Receiver<Result<String, String>>>,
+}
+
+/// The path of the folder whose defaults are `defaults`, so the Inherit panel
+/// can open that folder's settings when its source is clicked.
+fn folder_path_for_defaults(items: &[Item], defaults: &RequestDefaults) -> Option<PathBuf> {
+    for item in items {
+        if !item.is_folder() {
+            continue;
+        }
+        if std::ptr::eq(&item.defaults, defaults) {
+            return Some(item.path.clone());
+        }
+        if let Some(path) = folder_path_for_defaults(&item.children, defaults) {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// Stores an OAuth1 private key file chosen in the file dialog as a
+/// collection-relative `@file(path)` reference, matching the official writer.
+fn apply_oauth1_key_file(fields: &mut Vec<KeyValue>, root: Option<&Path>, path: &Path) {
+    let target = match root {
+        Some(root) => apicat_core::fsutil::relative_path(root, path),
+        None => path.to_string_lossy().into_owned(),
+    };
+    *auth_field_mut(fields, "private_key") = format!("@file({target})");
+    fields.retain(|field| !field.key.eq_ignore_ascii_case("privateKeyType"));
 }
 
 impl ApicatApp {
@@ -838,6 +880,7 @@ impl ApicatApp {
             item_clipboard: None,
             auth_visible: HashMap::new(),
             auth_oauth2_tab: 0,
+            auth_oauth1_advanced: false,
             sidebar_width: SIDEBAR_WIDTH,
             sidebar_dots: HashSet::new(),
             sidebar_menu_open: None,
@@ -1324,29 +1367,45 @@ impl ApicatApp {
         )
     }
 
-    /// The auth a request set to "inherit" actually resolves to:
-    /// `(source label, mode label)` — the nearest folder that defines one,
-    /// otherwise the collection. Mirrors the runner's `resolve_auth`.
-    fn inherited_auth(&self, path: &std::path::Path) -> Option<(String, String)> {
+    /// The auth a request set to "inherit" actually resolves to: the nearest
+    /// folder that defines one, otherwise the collection. Mirrors the official
+    /// `getEffectiveAuthSource` and carries the inherited fields so the panel
+    /// can show them read-only.
+    fn inherited_auth(&self, path: &std::path::Path) -> Option<InheritedAuthInfo> {
         let collection = self.collection.as_ref()?;
         let chain = collection.defaults_for(path);
-        let (source, mode) = match chain
+        let source = chain
             .iter()
             .rev()
-            .find(|d| d.auth_mode != AuthMode::Inherit)
-        {
-            Some(defaults) => (defaults.name.clone(), defaults.auth_mode),
+            .find(|defaults| defaults.auth_mode != AuthMode::Inherit)
+            .copied();
+        let (name, mode, fields, extra_auth, folder_path) = match source {
+            Some(defaults) => (
+                defaults.name.clone(),
+                defaults.auth_mode,
+                defaults.auth_fields.clone(),
+                defaults.extra_auth.clone(),
+                folder_path_for_defaults(&collection.items, defaults),
+            ),
             None => (
-                collection.config.name.clone(),
+                tr("Collection").to_string(),
                 collection.defaults.auth_mode,
+                collection.defaults.auth_fields.clone(),
+                collection.defaults.extra_auth.clone(),
+                None,
             ),
         };
-        let label = if mode == AuthMode::Inherit {
-            tr("No Auth")
-        } else {
-            tr(mode.label())
-        };
-        Some((source, label.to_string()))
+        Some(InheritedAuthInfo {
+            source: name,
+            mode: if mode == AuthMode::Inherit {
+                AuthMode::None
+            } else {
+                mode
+            },
+            fields,
+            extra_auth,
+            folder_path,
+        })
     }
 
     fn main_panel(&mut self, ui: &mut Ui<'_>) {
@@ -1366,10 +1425,11 @@ impl ApicatApp {
         let sending_path = self.sending_path.clone();
         let layout_horizontal = self.layout_horizontal;
         let inherited_timeout = self.settings.request_timeout_ms;
-        let inherited_auth = self
-            .active_editor()
-            .map(|editor| self.inherited_auth(&editor.path))
-            .unwrap_or(None);
+        let inherited_auth = self.active_editor().and_then(|editor| {
+            (editor.request.auth_mode == AuthMode::Inherit && editor.tab == 3)
+                .then(|| self.inherited_auth(&editor.path))
+                .flatten()
+        });
         let inherited_has_auth = self
             .active_editor()
             .and_then(|editor| {
@@ -1506,6 +1566,15 @@ impl ApicatApp {
             EditorAction::OpenCollectionSettings => {
                 self.open_settings(ui, SettingsTarget::Collection);
             }
+            EditorAction::OpenFolderSettings(path) => {
+                self.open_settings(ui, SettingsTarget::Folder(path));
+            }
+            EditorAction::UploadOAuth1Key => {
+                ui.show_file_dialog(
+                    "oauth1-key-request",
+                    FileDialog::open_file().title(tr("Select File")),
+                );
+            }
             EditorAction::Send => {
                 self.send_current(ui);
             }
@@ -1598,6 +1667,33 @@ impl App for ApicatApp {
         self.sync_ui_state();
         // The toasts of the corner are drawn by the app itself, in a stack
         // over the window below.
+        if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("oauth1-key-request")
+        {
+            if let Some(path) = paths.first() {
+                let root = self
+                    .collection
+                    .as_ref()
+                    .map(|collection| collection.root.clone());
+                if let Some(editor) = self.active_editor_mut() {
+                    apply_oauth1_key_file(&mut editor.request.auth_fields, root.as_deref(), path);
+                }
+            }
+        }
+        if let Some(FileDialogOutcome::Chosen(paths)) =
+            ui.file_dialog_outcome("oauth1-key-settings")
+        {
+            if let Some(path) = paths.first() {
+                let root = self
+                    .collection
+                    .as_ref()
+                    .map(|collection| collection.root.clone());
+                apply_oauth1_key_file(
+                    &mut self.settings_defaults.auth_fields,
+                    root.as_deref(),
+                    path,
+                );
+            }
+        }
         if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("export-docs") {
             if let Some(path) = paths.first() {
                 if let Some(collection) = self.export_collection() {

@@ -3,7 +3,10 @@
 use super::*;
 use crate::env_editor::split_secret_vars;
 use crate::markdown::{docs_preview, docs_toggle};
-use crate::request::{auth_editor, kv_editor, kv_table, method_color, tags_editor};
+use crate::request::{
+    auth_editor, kv_editor, kv_table, method_color, tags_editor, AuthEditorOptions,
+    InheritedAuthInfo, COLLECTION_AUTH_MODES,
+};
 use crate::sidebar::count_folders;
 use crate::tabs::prefs_tabs;
 use crate::tabs::{scrollable_tabs, settings_tabs};
@@ -486,6 +489,9 @@ impl ApicatApp {
             };
         let mut save = false;
         let mut close = false;
+        // A folder inheriting the collection's auth can jump to the collection
+        // settings Auth tab from the read-only source label.
+        let mut switch_to_collection_auth = false;
         let is_collection = matches!(self.settings_target, Some(SettingsTarget::Collection));
         let collection_root = self
             .collection
@@ -577,33 +583,62 @@ impl ApicatApp {
                     kv_table(ui, &mut defaults.headers, tr("Name"), tr("Value"));
                 }
                 2 => {
+                    ui.text(if is_collection {
+                        tr("Configures authentication for the entire collection. This applies to all requests using the Inherit option in the Auth tab.")
+                    } else {
+                        tr("Configures authentication for the entire folder. This applies to all requests using the Inherit option in the Auth tab.")
+                    })
+                    .text_size(11.0)
+                    .muted()
+                    .mb(16);
                     // The collection is the chain root: nothing to inherit
                     // from. A folder inherits the collection's auth.
                     let inherited = if is_collection {
                         None
                     } else {
                         self.collection.as_ref().map(|collection| {
-                            let label = if collection.defaults.auth_mode == AuthMode::Inherit {
-                                tr("No Auth")
-                            } else {
-                                tr(collection.defaults.auth_mode.label())
-                            };
-                            (collection.config.name.clone(), label.to_string())
+                            let defaults = &collection.defaults;
+                            InheritedAuthInfo {
+                                source: tr("Collection").to_string(),
+                                mode: if defaults.auth_mode == AuthMode::Inherit {
+                                    AuthMode::None
+                                } else {
+                                    defaults.auth_mode
+                                },
+                                fields: defaults.auth_fields.clone(),
+                                extra_auth: defaults.extra_auth.clone(),
+                                folder_path: None,
+                            }
                         })
                     };
-                    let inherited = inherited
-                        .as_ref()
-                        .map(|(source, label)| (source.as_str(), label.as_str()));
-                    auth_editor(
+                    let action = auth_editor(
                         ui,
                         &mut defaults.auth_mode,
                         &mut defaults.auth_fields,
                         &mut self.auth_visible,
                         &mut self.auth_oauth2_tab,
+                        &mut self.auth_oauth1_advanced,
                         &mut defaults.extra_auth,
-                        inherited,
-                        None,
+                        AuthEditorOptions {
+                            inherited: inherited.as_ref(),
+                            allowed: if is_collection {
+                                Some(COLLECTION_AUTH_MODES.as_slice())
+                            } else {
+                                None
+                            },
+                            request_url: None,
+                            websocket: false,
+                        },
                     );
+                    if action.open_settings && !is_collection {
+                        switch_to_collection_auth = true;
+                    }
+                    if action.upload_oauth1_key {
+                        ui.show_file_dialog(
+                            "oauth1-key-settings",
+                            FileDialog::open_file().title(tr("Select File")),
+                        );
+                    }
                 }
                 3 => {
                     ui.text(tr("Pre Request")).text_sm().muted().font_bold();
@@ -688,6 +723,10 @@ impl ApicatApp {
                 }
             });
         });
+        if switch_to_collection_auth {
+            self.open_settings(ui, SettingsTarget::Collection);
+            self.settings_tab = 2;
+        }
         if save && self.save_settings() {
             self.settings_target = None;
             ui.close_dialog("settings-dialog");

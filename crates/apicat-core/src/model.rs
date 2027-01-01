@@ -323,7 +323,6 @@ impl AuthMode {
                 "signature_method",
                 "private_key",
                 "privateKeyType",
-                "add_params_to",
                 "placement",
                 "realm",
                 "nonce",
@@ -417,7 +416,7 @@ mod tests {
             "consumer_key",
             "token_secret",
             "signature_method",
-            "add_params_to",
+            "placement",
         ] {
             assert!(keys.contains(&key), "missing {key}");
         }

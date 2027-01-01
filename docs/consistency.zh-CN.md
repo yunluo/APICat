@@ -14,7 +14,8 @@
 | query/path/header 表（含 `~` 禁用、引号键、冒号键、`{braces}` 键） | ✅ |
 | **多 auth 段共存**（basic/bearer/digest/wsse/awsv4/oauth2 + `auth { mode }` 选择器） | ✅ 已修复：未激活段保留在 `extra_auth`，写回不再丢失 |
 | `auth:oauth2:additional_params:*` 段（auth/access_token/refresh 请求的 headers/queryparams/body） | ✅ 解析为额外 auth 段（保留启用态与 `~`），OAuth2 令牌/刷新请求会插值并发送；OpenCollection YAML `auth.additionalParameters.{authorizationRequest,accessTokenRequest,refreshTokenRequest}` 与同一组段双向往返 |
-| OAuth1 `private_key` 的 `@file(path)` / 内联 PEM | ✅ `.bru` 的 `@file(...)` 保留为文件文本，发送时按集合根解析相对路径；YAML `privateKey: { type, value }` 归一为 `.bru` 的 `private_key` / `privateKeyType` 并写回；RSA-SHA1/256/512 使用 PKCS#8 或 PKCS#1 PEM |
+| OAuth1 `private_key` 的 `@file(path)` / 内联 PEM | ✅ `.bru` 的 `@file(...)` 保留为文件文本，发送时按集合根解析相对路径；编辑器的 Upload File 写入相对集合的 `@file(path)`（不额外写入 `privateKeyType`）；YAML `privateKey: { type, value }` 归一为 `.bru` 的 `private_key` / `privateKeyType` 并写回；RSA-SHA1/256/512 使用 PKCS#8 或 PKCS#1 PEM |
+| OAuth1 认证字段键（`placement`、`callback_url`、`include_body_hash`） | ✅ 已修复：统一为官方规范键（`placement`、`callback_url`、`include_body_hash`）；旧 camelCase、`add_params_to` 与 `queryparams` 值读取时归一并以官方键写回；YAML `callbackUrl` / `includeBodyHash` / `placement` 与同一组键双向往返 |
 | `body:file` 的 `@file(path) @contentType(...)` 注解 | ✅（value 内注解；multipart 行尾的 `@contentType(...)` 读成该行的 content-type，写回时补上；`@file(a\|b)` 多文件、多行值 `''' ... ''' @contentType(...)` 均支持；相对路径按集合根解析） |
 | `vars:pre-request / post-response`（`~` 禁用、`@` 本地） | ✅ |
 | `assert` 段 | ✅ |

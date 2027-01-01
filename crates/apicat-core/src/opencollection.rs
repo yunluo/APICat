@@ -1363,7 +1363,7 @@ fn parse_auth_value(
                         ("consumerSecret", "consumer_secret"),
                         ("accessToken", "access_token"),
                         ("accessTokenSecret", "token_secret"),
-                        ("callbackUrl", "callbackUrl"),
+                        ("callbackUrl", "callback_url"),
                         ("verifier", "verifier"),
                         ("signatureMethod", "signature_method"),
                         ("timestamp", "timestamp"),
@@ -1376,11 +1376,7 @@ fn parse_auth_value(
                         }
                     }
                     if let Some(placement) = str_at(auth, "placement") {
-                        let placement = match placement {
-                            "query" => "queryparams",
-                            other => other,
-                        };
-                        fields.push(KeyValue::new("add_params_to", placement));
+                        fields.push(KeyValue::new("placement", placement));
                     }
                     if let Some(private_key) = auth.get("privateKey") {
                         if let Value::Mapping(key) = private_key {
@@ -1409,7 +1405,7 @@ fn parse_auth_value(
                         }
                     }
                     if let Some(include) = bool_at(auth, "includeBodyHash") {
-                        fields.push(KeyValue::new("includeBodyHash", include.to_string()));
+                        fields.push(KeyValue::new("include_body_hash", include.to_string()));
                     }
                 }
                 "oauth2" => {
@@ -1684,9 +1680,9 @@ fn write_auth(
                 "signatureMethod",
                 &["signature_method", "signatureMethod"],
             );
-            put_any(&mut auth, "placement", &["add_params_to", "placement"]);
+            put_any(&mut auth, "placement", &["placement", "add_params_to"]);
             for (yaml_key, source) in [
-                ("callbackUrl", "callbackUrl"),
+                ("callbackUrl", "callback_url"),
                 ("verifier", "verifier"),
                 ("timestamp", "timestamp"),
                 ("nonce", "nonce"),
@@ -1716,8 +1712,15 @@ fn write_auth(
                 set_str(&mut key, "value", value.as_str());
                 auth.insert("privateKey".into(), Value::Mapping(key));
             }
-            if let Some(include) = parse_bool_field(fields, "includeBodyHash") {
-                auth.insert("includeBodyHash".into(), Value::Bool(include));
+            let include = field_any(fields, &["include_body_hash", "includeBodyHash"]);
+            match include.trim().to_ascii_lowercase().as_str() {
+                "true" | "1" | "yes" => {
+                    auth.insert("includeBodyHash".into(), Value::Bool(true));
+                }
+                "false" | "0" | "no" => {
+                    auth.insert("includeBodyHash".into(), Value::Bool(false));
+                }
+                _ => {}
             }
         }
         AuthMode::OAuth2 => write_oauth2(&mut auth, fields, extra_auth),

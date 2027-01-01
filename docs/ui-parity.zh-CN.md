@@ -10,7 +10,7 @@
 |---|---|---|
 | 顶层模型 | **工作区优先**：My Workspace → Overview / Environments 工作区标签，集合挂在工作区下 | **集合优先**：一次激活一个集合；标题栏集合菜单可打开/新建并切换最近集合，尚无工作区分组 |
 | 侧栏分区 | Collections 树 + **API Specs** + **Mock Servers**，底部 设置/帮助/通知/Ultimate 图标 | 集合 新建/打开/导入 + 搜索 + 请求树 + 底部环境选择器 |
-| 状态栏 | 全局 Search、Cookies、Dev Tools、版本 | 左侧：环境、变量/运行器/Git 工具、状态文字；右侧：请求数、版本；布局切换移至标题栏（官方位置），缩放移至偏好设置 → Display |
+| 状态栏 | 全局 Search、Cookies、Dev Tools、版本 | 左侧：环境、变量/运行器按钮、状态文字；右侧：Git 按钮、请求数、版本；布局切换移至标题栏（官方位置），缩放移至偏好设置 → Display |
 | 空状态 | 居中图标 + 主行动按钮（Create Environment / Import Environment 等） | 纯文字提示 |
 
 ## 逐页面差距清单
@@ -42,11 +42,11 @@
 
 | 区域 | 官方 | APICat | 差距 |
 |---|---|---|---|
-| 请求 Settings 标签 | Tags、URL Encoding、Automatically Follow Redirects、Forward Authorization on Redirect、Enable App、Max Redirects、Timeout (ms)（带继承/覆盖控件） | 官方文案/顺序 + 开关控件；Max Redirects 留空=0；Timeout 带 Override/Inherit 按钮（继承偏好设置超时；显式 0 不超时）；WebSocket Settings 仅显示 Timeout/Keep Alive Interval；Enable App 随 App 预览省略 | App 预览不在范围 |
+| 请求 Settings 标签 | Tags、URL Encoding、Automatically Follow Redirects、Forward Authorization on Redirect、Enable App、Max Redirects、Timeout (ms)（带继承/覆盖控件） | 600px 宽 FieldList（字段间距 16px、底部留白 24px）、11px 弱化说明、Tags 输入框（34px）位于 26px 带边框 chip 上方（标签图标 + 移除按钮）、12px 中等字重标签 + 11px 弱化提示、列间距 24px；开关行内对齐；Max Redirects 96×34px 输入框（留空 = 0）；Timeout 行内布局，继承时显示 96×34px 禁用输入框占位继承值，下方为 Override 链接 + 信息图标提示 / Inherit 链接提示，输入清空按 0 处理，Override 恢复继承值并聚焦输入框；WebSocket Settings 采用全宽两列网格（左侧标签 + Help 提示，右侧全宽输入）；Enable App 随 App 预览省略 | Enable App 开关（App 预览不在范围）；Tags 继承标签区域与校验错误、信息提示中的 Preferences 可点击跳转未实现 |
 | 请求 Headers 标签 | Show/Hide Additional Headers (N)、Inherited & Runtime Headers 区（集合/文件夹来源行与默认头）、Request Headers 区、默认头复选框写 omitHeaders、继承行只读、跳转来源链接、展开状态持久化 | Show/Hide Additional Headers (N) 与 Bulk Edit 位于同一底栏；继承/集合文件夹行、Bruno/Axios 默认头（UA/Accept/Accept-Encoding/Connection/Host 与 HTTP/2 说明）及 omitHeaders 开关；继承行与不可省略行复选框禁用；两区可折叠 | 无跳转来源链接、展开状态每次打开重置 |
-| OAuth 2.0 面板 | Grant Type 下授权类型选择（Password / Authorization Code / Implicit / Client Credentials）、Configuration/Token/Advanced Settings/Settings 分区、各授权字段、Callback URL/State/PKCE、Token Source/Token ID/Add token to/前缀或查询键、Refresh Token URL、Auto fetch/Auto refresh、Additional Parameters 三页表格（Key/Value/Send In/启用/删除）、令牌查看与运行按钮 | 官方分区标题与 140px 左标签/右输入行；官方文案（Access Token URL、Client Secret、URL Query Key、Add Token to、Auto fetch token），auto fetch 默认不勾选（implicit 默认勾选），Refresh Token URL 为空时禁用 auto refresh；Additional Parameters 页签与行编辑；首次切换写入官方默认值 | 无令牌查看/Get Access Token/Refresh Token/Clear Cache 按钮与系统浏览器设置；授权码/隐式交互流程未执行 |
-| OAuth 1.0 面板 | Configuration/Signature/Advanced 分区、Consumer Key/Secret（RSA 时隐藏 Secret）、Token/Token Secret、签名算法含 RSA-*、私钥文本或上传文件、Add Params To、Include Body Hash、Advanced（Callback URL/Verifier/Timestamp/Nonce/Version/Realm） | Configuration/Signature/Advanced 分区与官方文案/顺序、RSA-SHA1/256/512 选项、RSA 隐藏 Consumer Secret、私钥多行输入并提示 `@file(path)`、hash/placement/callback/verifier/timestamp/nonce/version/realm | 私钥用 `@file(path)` 输入代替官方 Upload File 按钮；Advanced 不可折叠 |
-| WebSocket Auth / Settings | Auth 菜单 Basic/Bearer/API Key/OAuth2/Inherit/None 与 "OAuth 2 not yet supported …" 提示；Timeout、Keep Alive Interval（毫秒，0=关）与说明；超时回退偏好设置 | 相同模式列表/顺序与提示，Timeout 继承显示偏好设置值，Keep Alive Interval 文案与说明、`0 (zero) = off`；Settings 标签无 Tags/说明 | 后端不获取 OAuth2 令牌（与提示一致） |
+| OAuth 2.0 面板 | Grant Type 下授权类型选择（Password / Authorization Code / Implicit / Client Credentials）、Configuration/Token/Advanced Settings/Settings 分区、各授权字段、Callback URL/State/PKCE、Token Source/Token ID/Add token to/前缀或查询键、Refresh Token URL、Auto fetch/Auto refresh、Additional Parameters 三页表格（Key/Value/Send In/启用/删除）、令牌查看与运行按钮 | 带淡色图标框的分区标题（Grant Type / Configuration / Token / Advanced Settings / Settings / Advanced Options / Additional Parameters）与官方边距、紧凑强调色 Grant Type 选择器、各授权类型官方字段顺序、140px 标签 + 16px 间距、控件最宽 400px、State/PKCE/自动获取/自动刷新行与 Help 提示、紧凑布局/令牌来源选择器（官方显示文案与隐式默认值）、胶囊式附加参数页签与带边框网格表（保留空行，存在空行时禁用添加） | 无令牌查看/Get Access Token/Refresh Token/Clear Cache 按钮与系统浏览器设置；授权码/隐式交互流程与 PKCE 执行未支持；附加参数重新加载后按 Send In 分组 |
+| OAuth 1.0 面板 | Configuration/Signature/Advanced 分区、Consumer Key/Secret（RSA 时隐藏 Secret）、Token/Token Secret、签名算法含 RSA-*、私钥文本或上传文件、Add Params To、Include Body Hash、Advanced（Callback URL/Verifier/Timestamp/Nonce/Version/Realm） | Configuration/Signature/Advanced 图标标题、140px 标签 + 最宽 400px 输入行与 16px 间距、紧凑签名方法/参数添加位置选择器、RSA 时隐藏 Consumer Secret、可折叠 Advanced（默认折叠）、Body 放置提示、私钥多行文本 + Upload File（原生文件对话框，保存为相对集合的 `@file(path)` 文件 chip，可清除）；规范化 `placement` / `callback_url` / `include_body_hash` 字段 | PEM 文本未默认掩码（CPUI 无掩码多行输入）；仍接受旧式 `@file(...)` 文本输入；未实现敏感字段警告 |
+| WebSocket Auth / Settings | Auth 菜单 Basic/Bearer/API Key/OAuth2/Inherit/None 与 "OAuth 2 not yet supported …" 提示；Timeout、Keep Alive Interval（毫秒，0=关）与说明；超时回退偏好设置 | 相同模式列表/顺序与提示、紧凑强调色模式选择器、Inherit 显示来源行与只读字段（不支持的继承模式显示官方提示），未设置时 Timeout 继承偏好设置值，Keep Alive Interval 文案与说明、`0 (zero) = off`；Settings 标签采用全宽两列网格（16px 间距），左侧中等字重标签 + Help 提示，右侧全宽输入框，无 Tags/说明 | 后端不获取 OAuth2 令牌（与提示一致） |
 | 偏好设置 General | 分组 General Settings / Requests / Certificates / Cookies & Authorization / Auto Save / Response / Default Location；HTTP Version Beta、Request Timeout (ms)、SSL/TLS Certificate Verification、Store/Send Cookies、Enable Auto Save + Auto Save Delay (ms)、自定义 CA、Max Preview Size、Default Location | General Settings / Requests / Certificates / Cookies & Authorization / Auto Save 采用官方分组与文案（HTTP Version Beta、Request Timeout (ms)、SSL/TLS Certificate Verification 开关、Store/Send Cookies 开关、Enable Auto Save + Auto Save Delay (ms)）；APICat 语言/启动/历史项位于下方 Application | 仍为对话框 + 横向标签而非官方 Preferences 编辑标签/竖向侧栏；缺 Proxy/Client Certificates/AI/Cache/Support/Beta 标签及自定义 CA、保留默认 CA、OAuth2 系统浏览器、Max Preview Size、Default Location |
 
 ## 界面源码对齐（2027-01-01 第二轮）
@@ -57,7 +57,7 @@
 |---|---|---|
 | 请求页签 | HTTP 官方顺序 Params/Body/Headers/Auth/Vars/Script/Assert/Tests/Docs/Settings；WebSocket 顺序 Message/Headers/Auth/Settings/Docs；官方指示（计数/圆点，WS Message/Settings 无指示，继承认证参与 Auth 圆点）；默认页签按 `getDefaultRequestPaneTab`（设置了请求体且无启用参数时打开 Body，否则 Params）；Script 无 Pre Request 时默认 Post Response；移除 History 标签 | App 标签/Enable App 未做；Examples 标签仅在有示例时作为 APICat 额外标签保留（官方为 ResponseExample 编辑器；此处侧栏子行点击打开 Examples 标签）；脚本/测试错误圆点状态未提供 |
 | URL 栏与请求体 | 官方 HTTP/WS 占位符、Save 仅在有未保存更改时可用、Generate Code 空 URL 提示 "URL is required"；方法列表官方顺序并补 CONNECT 及 "+ Add Custom" 自定义方法输入（自动大写、Enter/失焦提交、Esc 取消）；对齐官方 QueryUrl/WsQueryUrl 外框（`pt-3 pb-4 px-4` 外层、带边框 URL 输入组、无箭头且随方法色着色悬停的方法选择器、图标操作、纯文本 Send 按钮）；支持 cURL 粘贴导入与 URL 去空白；Body 模式选择器强调色标签/14px 箭头，菜单 Form/Raw/Other 分组、Prettify；Params/Headers/Vars/Assert/Path/表单采用官方网格表格（表头底色、35px 行高、网格线、无边框输入、复选框/删除列宽、文字链接式 Bulk Edit/Key-Value Edit）；File/Binary 采用 File/Content-Type/Selected 单选/Description + Add File；Path 名称只读并采用官方帮助文案；Post Response Vars 列表头/占位改为 Expr；断言运算符改为官方平铺顺序、equals/notEquals 文案、一元运算符禁用操作数 | multipart 上传按钮/文件 chips 仍缺；表格列宽拖拽调整、行拖拽排序与列宽持久化未做；移除旧的断言分组菜单以对齐官方平铺下拉 |
-| 认证编辑 | 模式菜单官方顺序与文案（AWS Sig v4、NTLM Auth、WSSE Auth；触发器 AWS Sig V4 / WSSE Auth / NTLM）；API Key 使用 Add To + Header/Query Param；No Auth 为纯文案；OAuth2 官方分区、140px 左标签/右输入、字段大小写、auto fetch/refresh 默认值与禁用规则；OAuth1 分区/顺序/文案；EdgeGrid 顺序/文案/Advanced Settings；AWS 文案大小写 | OAuth2 令牌查看、Get Access Token/Refresh Token/Clear Cache、系统浏览器设置；Inherit 只读字段；OAuth1 Upload File 与可折叠 Advanced；OAuth2 交互式授权/PKCE 执行 |
+| 认证编辑 | 模式菜单官方顺序与文案（AWS Sig v4、NTLM Auth、WSSE Auth；触发器 AWS Sig V4 / WSSE Auth / NTLM）；无说明句的紧凑强调色模式选择器；最宽 400px 输入框与紧凑下拉；API Key Add To + Header/Query Params/Query Param；No Auth 为纯文案；OAuth2 官方图标分区、140px 标签/16px 间距行、字段大小写、auto fetch/refresh 默认值与禁用规则、附加参数网格表；OAuth1 分区/顺序/文案、可折叠 Advanced、Upload File 文件 chip；EdgeGrid 顺序/文案/Advanced Settings/提示与 Base URL 请求回退；Inherit 来源行 + 只读字段与设置/复制链接；集合/文件夹认证说明与集合菜单不含 Inherit | OAuth2 令牌查看、Get Access Token/Refresh Token/Clear Cache、系统浏览器设置；OAuth2 交互式授权/PKCE 执行；OAuth1 掩码 PEM 输入；敏感字段警告 |
 | 响应区 | 标签 Response / Headers(+计数) / Timeline / Tests(+计数)，移除 Cookies/Events 标签（SSE 事件显示在 Response）；响应式标签栏包含格式选择、状态配色（1xx/2xx 绿，其余红）、12px 粗体非等宽状态文案、`Nms`/`N.NNs` 耗时与 `512B`/`1.00KB`+ 大小（官方 8px 间距）、官方顺序 Copy/Save/Download/Clear 操作及提示（窗格变窄时右侧控件折到第二行，对齐官方 ResponsiveTabs）；响应区采用主题底色、`px-4` 左右内边距、1rem 标签内容间距与 1rem 底部内边距；响应体铺满且无独立边框卡片；响应头采用官方圆角带边框网格表（表头行、网格线、奇数行斑马纹）；空态采用 150px 纸飞机图标、距顶部 20% 位置与左右两列快捷键；Response 标签下按行过滤输入框位于标签栏下方；保存示例对话框标题 Save Response as Example；Tests "No tests found" 与 Tests/Assertions 汇总和图标；格式列表移除 YAML；移除空响应占位文案；空 body/headers 不再显示自造占位；WebSocket 响应区沿用相同底色/内边距/间距外框 | Timeline 仍为简化摘要（无筛选 chips/事件卡片/子标签/Clear Timeline）；无响应布局切换/更多操作菜单；格式选择器缺官方格式图标/勾选标记与预览开关；响应过滤仍为按行而非 JSONPath/XPath；预览渲染按需求省略；大响应警告未做；发送中 Cancel 按需求省略 |
 | WebSocket | 请求页官方标签顺序/指示、空态 "No WebSocket messages available"、Add Message/Delete/Prettify All 提示、Raw 分组下 JSON/XML/TEXT、图标式 Connect/Close Connection；官方 WsQueryUrl 外框（带边框 URL 输入组、WS 颜色标签、Save/Connect 图标、2px 连接状态条、纯文本 Send）以及和 HTTP 响应区一致的响应外框（底色、`px-4`、1rem 间距）；响应 Messages/Headers(+计数)/Timeline 标签、握手状态/耗时在标签行、Headers Name/Value + "No headers received"、"No messages yet."、移除一次性发送框 | 手风琴消息行/双击改名/行内悬停发送布局未对齐；响应日志展开/格式/复制未对齐；WS 状态文案简化为状态码；WS 响应 Headers/Timeline 表未改为网格样式 |
 | 设置 / 框架 | 集合标签官方顺序 Overview/Headers/Vars/Auth/Script/Tests/Settings（Docs 移入 Overview；文件夹标签 Headers/Script/Test/Vars/Auth/Docs/Settings 默认 Headers，文件夹 Settings = Tags）；Headers/Vars 使用 Name/Value/Description 表格 + Bulk Edit；Script 子标签；请求标签右键官方文案/动作（New Request/Clone Request/Revert Changes/Close/Close Others/Close to the Left/Close to the Right/Close Saved/Close All）并移除 pin；侧栏头部官方 Search/Create collection/Open or Import/More 按钮且搜索框位于标题下方（自动聚焦、匹配计数、清空按钮），树排序与空态 "+ Add request" 菜单对齐官方，点击集合/文件夹行展开并打开设置、箭头折叠、请求示例子行、菜单官方文案；变量侧栏默认 Used in request、计数、官方分组标题、隐藏空分组；环境编辑器官方大小写/文案；运行器 Filter by 按钮与 Cancel Execution/Run Again | 官方 CollectionHeader、状态栏按钮（Search/Cookies/Dev Tools/Notifications/GitHub）、工作区模型、API Specs/Mock Servers 分区未做；标签预览斜体/双击固定/中键关闭、拖拽排序、滚动箭头未做；集合/文件夹设置仍为对话框全局保存；偏好设置仍为对话框横向标签并缺官方标签/字段；环境导入/搜索/导出/行操作、变量行内定义/复制/对象展开/跳转未对齐；运行器请求选择面板/响应预览未对齐；侧栏 More 菜单排序/全部关闭/终端/全部保存未对齐；树拖拽悬停指示、多选批量操作与示例行菜单/编辑器未对齐 |
@@ -105,7 +105,7 @@
 - 从状态栏移除 `− 100% +` 界面缩放控件；界面缩放仍保留在偏好设置 → Display（80%–150%），状态栏不再重复。
 - 请求/响应布局切换按钮移至标题栏动作区（对齐官方 `AppTitleBar` 位置），位于历史按钮之后、窗口按钮之前，仍保存 `horizontal_layout`。
 - 状态栏外框对齐官方 `StatusBar`：采用侧栏底色（浅色 mantle / 深色 base）、顶部 1px 细线、16px 左右内边距，版本号前加细分隔线；保留 32px 点击目标高度。
-- 重新平衡左右两侧：左侧放置环境下拉、变量侧栏 / 运行器 / Git 按钮与临时状态文字；右侧仅保留请求计数、分隔线与版本号。
+- 重新平衡左右两侧：左侧放置环境下拉、变量侧栏 / 运行器按钮与临时状态文字；右侧放置 Git 按钮、请求计数、分隔线与版本号。
 - 验证：`cargo fmt --all -- --check`、`cargo build`（无警告）、`cargo test --workspace`；在运行中的应用上用浅色/深色主题检查标题栏布局切换与清理后的状态栏。
 - 仍存差距：官方状态栏按钮（左侧 Preferences/Theme/Notifications/GitHub，右侧 Search/Cookies/Dev Tools）未实现；设置/主题/历史仍在标题栏，全局搜索在侧栏。
 
@@ -119,6 +119,31 @@
 - 集合设置：Overview 文档预览高度改为 150px，在底栏间距调整后整个对话框（含 Cancel/Save）仍能完整显示在窗口内。
 - 验证：`cargo fmt --all -- --check`、`cargo build`（无警告）、`cargo test --workspace`；在运行中的应用上检查了新建请求、偏好设置 General 与集合设置。
 - 仍存差距：偏好设置仍为横向标签的对话框，而非官方带竖向图标栏的偏好设置页面；CPUI 对话框使用统一的 20px 面板内边距且标题位于面板内部，没有官方带底色的弹窗标题条；Themes/About 以及集合/文件夹设置其余标签仍保留较松的对话框间距。
+
+## 请求 Settings 界面检查（2027-01-01）
+
+对照官方 `RequestPane/Settings/{index,StyledWrapper}.js`、`RequestPane/Settings/Tags`、`TagList`、`WSSettingsPane`、`ui/patterns/{FieldList,FormField}`、`SettingsInput` 与 `InheritableSettingsInput`，检查 `crates/apicat-gui/src/request.rs`（`settings_tab`、`tags_editor`）并修复：
+
+- HTTP Settings：改为单个最大 600px 的字段列表，采用官方 16px 字段间距与底部 24px 留白，保留 11px 弱化说明并将 Tags 置于首位。标签输入框在 chips 上方，chip 为 26px 带边框胶囊（标签图标、中等字重文案与移除按钮）。移除底部的 `spacer` 和旧长句说明，不再把 Timeout 推到面板最下方留出大块空白。
+- 字段布局：标签统一 12px 中等字重、下方 2px 的 11px 弱化提示；开关行采用官方 24px 列间距；Max Redirects 与 Timeout 采用行内两列布局，右侧控件列内右对齐 34px 高、96px 宽输入框。Timeout 继承时输入框禁用并以占位显示继承值，下方 6px 状态行为 `Override` + 信息图标（提示“继承自偏好设置”）或 `Inherit` 链接（提示“从偏好设置继承（N 毫秒）”）。Override 恢复继承超时并聚焦输入框；清空输入按官方行为映射为 0。
+- WebSocket Settings：全宽两列网格（16px 间距），左侧中等字重标签 + Help 提示按钮，右侧全宽输入框，分别为 Timeout 与 Keep Alive Interval；Keep Alive 提示包含官方说明与 `0 (zero) = off`。
+- 国际化：补充 “Inherited from Preferences”、“Inherit from Preferences ({timeout} ms)” 与 “Override the Preferences timeout ({timeout} ms) for this request” 的简繁中文；超时说明文案对齐官方（去掉句尾句号）。
+- 验证：`cargo fmt --all -- --check`、`cargo build`（无警告）、`cargo test --workspace`；在运行中的应用上用中文检查了 HTTP Settings（继承 → 覆盖往返、超时输入框聚焦描边、提示）与 WebSocket Settings（两列网格与 Help 提示）。
+- 仍存差距：Enable App 开关随 App 预览省略；Tags 的继承标签折叠区与校验错误（非法字符、重复、继承标签）未实现；继承信息提示中的 Preferences 为纯文本，不能点击跳转偏好设置；标签自动补全提示未实现。
+
+## 认证子页面检查（2027-01-01）
+
+对照官方 `RequestPane/Auth/{index,AuthMode,AuthFields,BasicAuth,BearerAuth,ApiKeyAuth,DigestAuth,NTLMAuth,AwsV4Auth,WsseAuth,EdgeGridAuth,OAuth1,OAuth2,InheritedAuth}` 与 `CollectionSettings/Auth`，检查 `crates/apicat-gui/src/{request,dialogs,main}.rs` 及 `apicat-core` 的 OAuth1 归一化/路径辅助：
+
+- 公共外框：Auth 改为紧凑的强调色模式选择器（非全宽方框，集合设置中不显示勾选标记），Inherit 来源行紧贴其下；移除非官方变量说明句与分隔线。Basic/Bearer/Digest/NTLM/WSSE/AWS/API Key 采用 12px 弱化标签（距控件 4px）、控件最宽 400px、字段间距 12px、30px 紧凑输入框、官方眼睛图标方向（隐藏 EyeOff / 显示 Eye），API Key Add To 使用紧凑带边框下拉（触发器“查询参数”，菜单“查询参数”）。
+- OAuth1：Configuration/Signature/Advanced 标题带淡色图标框，140px 标签 + 最宽 400px 输入行与 16px 间距，RSA 隐藏 Consumer Secret，紧凑签名方法/参数添加位置选择器，可折叠 Advanced（默认折叠），Body 放置提示，Include Body Hash 位于控件列，私钥多行文本 + Upload File 链接（打开原生文件对话框，保存为相对集合的 `@file(path)` 文件 chip，可清除）；`.bru` 改写官方 `placement` 字段并兼容归一化旧式 `add_params_to`/`queryparams`/camelCase 字段。
+- OAuth2：Grant Type 图标标题 + 紧凑强调色选择器；授权码/密码/客户端凭证/隐式四个子页面的字段顺序与官方一致；分区图标标题与官方边距；140px 标签 + 16px 间距、控件最宽 400px；紧凑布局/Token Source 选择器（官方菜单/触发器文案及隐式默认值 `credentials`、`Bearer`、`access_token`）；State 提示、Use PKCE 行、自动获取/自动刷新行与 Help 提示（刷新 URL 为空时禁用自动刷新）；隐式页 Advanced Options 与默认勾选的 Auto fetch；Additional Parameters 胶囊页签、带边框网格表（Key/Value/Send In/启用/删除），添加时保留空行且存在空行时禁用添加按钮。
+- EdgeGrid：中等字重标签与 Info 提示（Base URL/Nonce/Timestamp/Headers to Sign/Max Body Size）、输入最宽 400px、Base URL 未设置时显示请求 URL 作为默认值、Advanced Settings 图标标题、Max Body Size 仅保留数字。
+- Inherit / 设置：Inherit 显示来源 + 带外链图标的可点击模式标签以及 50% 透明度只读继承字段；WebSocket 不支持的继承模式显示官方提示；文件夹来源打开文件夹设置 Auth，集合来源打开集合设置。集合/文件夹 Auth 标签显示官方说明文案，集合菜单不含 Inherit，文件夹 Inherit 只读显示集合字段并可跳转集合 Auth。
+- 格式/数据：新增 `apicat_core::fsutil::relative_path`（含测试）计算相对集合的密钥路径；Upload File 写入 `private_key: @file(相对路径)` 且不额外写入 `privateKeyType`；OAuth1 归一化统一 `placement`、`callback_url`、`include_body_hash`、`private_key` 及旧式拼写；YAML OAuth1 解析/写回使用同一规范键。
+- 国际化：补充 EdgeGrid/OAuth1/OAuth2 提示与标签的简繁中文；修复 “Add Token to”、“URL Query Key”、“Advanced Options”、“Upload File”、“Select File”、“Clear file”、Body 放置提示、WebSocket 不支持继承认证提示、集合/文件夹认证说明及“认证继承自”的译法。
+- 验证：`cargo fmt --all -- --check`、`cargo build`（无警告）、`cargo test --workspace`（335 项测试）。在浅色/深色与中文界面下实测 Inherit 只读字段与来源链接（打开集合设置 Auth）、Basic、API Key、OAuth1 HMAC 与 RSA（展开 Advanced、Upload File 选择 `key.pem` 显示文件 chip，保存文件输出 `placement: body` 与 `private_key: @file(key.pem)`）、OAuth2 授权码（切换密码凭证、Additional Parameters 令牌页、添加参数空行）、隐式、EdgeGrid 及集合设置 Auth。
+- 仍存差距：未实现 OAuth2 令牌查看器、Get Access Token / Refresh Token / Clear Cache 按钮与 System Browser 设置；授权码/隐式交互流程及 PKCE 执行仍不支持；OAuth1 PEM 为普通多行文本，无官方默认掩码的眼睛开关（CPUI 不支持掩码多行输入），且仍接受旧式 `@file(...)` 文本；未实现密钥明文旁的敏感字段警告；缺少官方 OAuth2 “Use system browser for OAuth” 行；附加参数因按段存储，重新加载后按 Send In 分组；密码输入使用 CPUI 圆点而非官方掩码层。
 
 ## APICat 已有而官方没有/不同的点
 

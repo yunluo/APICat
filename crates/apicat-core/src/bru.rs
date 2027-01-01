@@ -838,22 +838,31 @@ fn ws_message_from_entries(entries: &[KeyValue]) -> WsMessage {
 /// Renames OAuth1 field keys to the official `.bru` spellings, so requests
 /// written by older releases of this app (camelCase) open filled-in and the
 /// editor, the runner and the writers all share one set of keys.
-fn normalize_oauth1_fields(fields: &mut [KeyValue]) {
-    const RENAMES: [(&str, &str); 6] = [
+fn normalize_oauth1_fields(fields: &mut Vec<KeyValue>) {
+    // Official `auth:oauth1` keys use snake_case and `placement`; older
+    // releases of this app wrote camelCase and `add_params_to`, so both are
+    // read into the canonical official spelling.
+    const RENAMES: [(&str, &str); 9] = [
         ("consumerKey", "consumer_key"),
         ("consumerSecret", "consumer_secret"),
         ("accessToken", "access_token"),
         ("accessTokenSecret", "token_secret"),
         ("signatureMethod", "signature_method"),
-        ("placement", "add_params_to"),
+        ("privateKey", "private_key"),
+        ("callbackUrl", "callback_url"),
+        ("includeBodyHash", "include_body_hash"),
+        ("add_params_to", "placement"),
     ];
-    for field in fields {
+    for field in fields.iter_mut() {
         if let Some((_, to)) = RENAMES.iter().find(|(from, _)| field.key == *from) {
             field.key = to.to_string();
         }
-        if field.key == "add_params_to" && field.value == "query" {
-            field.value = "queryparams".to_string();
+        if field.key == "placement" && field.value == "queryparams" {
+            field.value = "query".to_string();
         }
+    }
+    if fields.iter().any(|field| field.key == "placement") {
+        fields.retain(|field| field.key != "add_params_to");
     }
 }
 
@@ -1795,7 +1804,7 @@ mod tests {
     fn official_oauth1_field_spellings_are_read() {
         // Official Bruno writes snake_case keys in `auth:oauth1` (upstream
         // bruToJson.js); the request must open with the values in place.
-        let text = "meta {\n  name: X\n  type: http\n}\n\nget {\n  url: {{host}}/json\n  body: none\n  auth: oauth1\n}\n\nauth:oauth1 {\n  consumer_key: ck\n  consumer_secret: cs\n  access_token: at\n  token_secret: ts\n  signature_method: HMAC-SHA256\n  add_params_to: header\n}\n";
+        let text = "meta {\n  name: X\n  type: http\n}\n\nget {\n  url: {{host}}/json\n  body: none\n  auth: oauth1\n}\n\nauth:oauth1 {\n  consumer_key: ck\n  consumer_secret: cs\n  access_token: at\n  token_secret: ts\n  signature_method: HMAC-SHA256\n  placement: header\n  include_body_hash: true\n}\n";
         let request = parse_request(text);
         assert_eq!(request.auth_mode, AuthMode::Oauth1);
         let field = |key: &str| {
@@ -1810,7 +1819,15 @@ mod tests {
         assert_eq!(field("access_token"), Some("at"));
         assert_eq!(field("token_secret"), Some("ts"));
         assert_eq!(field("signature_method"), Some("HMAC-SHA256"));
-        assert_eq!(field("add_params_to"), Some("header"));
+        assert_eq!(field("placement"), Some("header"));
+        assert_eq!(field("include_body_hash"), Some("true"));
+        // Older files with the legacy key still open with the placement in place.
+        let legacy =
+            parse_request(&text.replace("placement: header", "add_params_to: queryparams"));
+        assert!(legacy
+            .auth_fields
+            .iter()
+            .any(|field| field.key == "placement" && field.value == "query"));
     }
 
     #[test]
