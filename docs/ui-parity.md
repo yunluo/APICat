@@ -166,6 +166,13 @@ Compared `crates/apicat-gui/src/{response,main}.rs` and `apicat-core/src/filter.
 - Runner batch cancel: the runner has Cancel Execution; the single-request cancel button was removed by request.
 - Response filter: APICat enables the official XPath mode for XML responses too (current official code only enables the filter for JSON, leaving its XML/XPath copy unused); JSON uses the official JSONPath behavior.
 
+## Checkbox centering review (2027-01-01)
+
+Compared the checkbox cells in `request.rs` and `env_editor.rs` with the 0.1.82 implementation:
+
+- Fixed-width checkbox cells are centered horizontally and vertically in Params, Headers, Assert, form, standalone Vars, inherited-header and environment-variable rows.
+- Source review confirms the table helper and environment editor use centered row layouts. The app did not present a usable window in this session, so visual verification of this change remains outstanding.
+
 ## Suggested schedule (next batches)
 
 1. Editor completion (CodeMirror-level)

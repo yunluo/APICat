@@ -83,7 +83,7 @@ Copy-Item target\release\apicat.exe dist\APICat.exe -Force
 cargo run -p apicat-gui -- examples\demo-collection
 ```
 
-GitHub Actions 在推送 `v*` 标签时运行：先测试整个工作区，再编译并创建与标签同名的 GitHub Release，附带 `APICat.exe`。
+GitHub Actions 在推送 `v*` 标签时运行：先测试整个工作区，再编译并创建与标签同名的 GitHub Release，附带 `APICat-<tag>-windows-x64.zip`（压缩包内含 `APICat.exe`）。
 
 ## 桌面应用
 
@@ -274,7 +274,7 @@ cargo test --workspace
 
 - OAuth 2.0 仅支持客户端凭证与密码授权，授权码 / 隐式流程尚未实现。
 - 代理与客户端证书为集合级配置（请求级覆盖尚未实现）；客户端证书支持 PFX 与 PKCS#8 PEM；Cookie 罐按集合持久化在 `.bruno/cookies.json`。
-- 脚本运行时不加载 Node 模块；`bru.setNextRequest` 目前只是记录，运行器还不会跳转。
+- 脚本运行时不加载 Node 模块。在集合运行器中，`bru.setNextRequest(name)` 会跳转到匹配请求，`bru.setNextRequest(null)` 会结束本轮运行。
 - `.bru` 解析器覆盖常用语法，但并非 Bruno 上游全部边缘语法的逐字节复刻。
 
 ## 许可证

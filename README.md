@@ -83,7 +83,7 @@ During development:
 cargo run -p apicat-gui -- examples\demo-collection
 ```
 
-GitHub Actions runs on a pushed `v*` tag: it tests the workspace, builds the release and creates a GitHub Release named after the tag with `APICat.exe` attached.
+GitHub Actions runs on a pushed `v*` tag: it tests the workspace, builds the release and creates a GitHub Release named after the tag with `APICat-<tag>-windows-x64.zip` attached (containing `APICat.exe`).
 
 ## Desktop app
 
@@ -274,7 +274,7 @@ The core integration tests start a local TCP HTTP server and do not need externa
 
 - OAuth 2.0 supports client credentials and password grants, not authorization code or implicit flows.
 - Proxies and client certificates are configured per collection (request-level overrides are not implemented); the cookie jar is persisted per collection in `.bruno/cookies.json`.
-- The script runtime cannot load Node modules; `bru.setNextRequest` is recorded but the runner does not jump yet.
+- The script runtime cannot load Node modules. In the collection Runner, `bru.setNextRequest(name)` jumps to a matching request and `bru.setNextRequest(null)` ends the run.
 - The `.bru` parser covers common syntax but is not a byte-for-byte clone of every upstream edge case.
 
 ## License
