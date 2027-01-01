@@ -36,6 +36,7 @@ pub mod settings;
 pub mod sse;
 pub mod theme;
 pub mod ui_state;
+pub mod urls;
 pub mod vars;
 pub mod ws;
 

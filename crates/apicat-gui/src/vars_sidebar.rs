@@ -58,7 +58,7 @@ impl ApicatApp {
     /// rows are left out, as in the official sidebar.
     fn var_sections(&self) -> Vec<Section> {
         let mut sections = Vec::new();
-        let mut runtime = Section::new(tr("Runtime"), "runtime", SectionKind::Runtime);
+        let mut runtime = Section::new(tr("Runtime Variable"), "runtime", SectionKind::Runtime);
         for (key, value) in &self.runtime_vars {
             runtime.rows.push(VarRow {
                 key: key.clone(),
@@ -69,7 +69,7 @@ impl ApicatApp {
         }
         sections.push(runtime);
         if let Some(editor) = self.active_editor() {
-            let mut request = Section::new(tr("Request"), "request", SectionKind::Request);
+            let mut request = Section::new(tr("Request Variable"), "request", SectionKind::Request);
             for row in &editor.request.vars_pre {
                 if row.enabled && !row.key.is_empty() {
                     request.rows.push(VarRow {
@@ -85,7 +85,7 @@ impl ApicatApp {
             if let Some(collection) = &self.collection {
                 for (path, name, vars) in Self::folder_chain(collection, &editor.path) {
                     let mut section = Section::new(
-                        format!("{} · {}", tr("Folder"), name),
+                        format!("{} · {}", tr("Folder Variable"), name),
                         format!("folder:{}", path.display()),
                         SectionKind::Folder(path),
                     );
@@ -107,8 +107,11 @@ impl ApicatApp {
             if let Some(name) = &self.environment {
                 if let Some(env) = collection.environment(name) {
                     let (plain, secrets) = split_secret_vars(&env.vars, &env.secrets);
-                    let mut section =
-                        Section::new(tr("Environment"), "environment", SectionKind::Environment);
+                    let mut section = Section::new(
+                        tr("Collection Environment"),
+                        "environment",
+                        SectionKind::Environment,
+                    );
                     for row in plain.iter().chain(secrets.iter()) {
                         if row.enabled && !row.key.is_empty() {
                             section.rows.push(VarRow {
@@ -122,8 +125,11 @@ impl ApicatApp {
                     sections.push(section);
                 }
             }
-            let mut collection_section =
-                Section::new(tr("Collection"), "collection", SectionKind::Collection);
+            let mut collection_section = Section::new(
+                tr("Collection Variable"),
+                "collection",
+                SectionKind::Collection,
+            );
             for row in &collection.defaults.vars_pre {
                 if row.enabled && !row.key.is_empty() {
                     collection_section.rows.push(VarRow {
@@ -138,7 +144,7 @@ impl ApicatApp {
         }
         if let Some(env) = self.global_envs.active() {
             let (plain, secrets) = split_secret_vars(&env.vars, &env.secrets);
-            let mut section = Section::new(tr("Global"), "global", SectionKind::Global);
+            let mut section = Section::new(tr("Global Environment"), "global", SectionKind::Global);
             for row in plain.iter().chain(secrets.iter()) {
                 if row.enabled && !row.key.is_empty() {
                     section.rows.push(VarRow {
@@ -151,7 +157,8 @@ impl ApicatApp {
             }
             sections.push(section);
         }
-        let mut process = Section::new(tr("Process env"), "process", SectionKind::ProcessEnv);
+        let mut process =
+            Section::new(tr("Process Env (.env)"), "process", SectionKind::ProcessEnv);
         for (key, value) in apicat_core::vars::dotenv_snapshot() {
             process.rows.push(VarRow {
                 key,
@@ -161,6 +168,7 @@ impl ApicatApp {
             });
         }
         sections.push(process);
+        sections.retain(|section| !section.rows.is_empty());
         sections
     }
 
@@ -277,6 +285,10 @@ impl ApicatApp {
 
     pub(crate) fn vars_sidebar(&mut self, ui: &mut Ui<'_>) {
         let t = ui.theme();
+        let used_sections = self.used_sections();
+        let all_sections = self.var_sections();
+        let used_count: usize = used_sections.iter().map(|section| section.rows.len()).sum();
+        let all_count: usize = all_sections.iter().map(|section| section.rows.len()).sum();
         ui.column().w_fill().h_fill().bg(t.muted).children(|ui| {
             ui.row()
                 .w_fill()
@@ -304,7 +316,15 @@ impl ApicatApp {
                     }
                 });
             ui.row().w_fill().px(8).py(4).gap(4).children(|ui| {
-                for (tab, label) in [(0, tr("Used in request")), (1, tr("All variables"))] {
+                for (tab, label, count) in [
+                    (
+                        0,
+                        format!("{} {used_count}", tr("Used in request")),
+                        used_count,
+                    ),
+                    (1, format!("{} {all_count}", tr("All variables")), all_count),
+                ] {
+                    let _ = count;
                     let clicked = if self.vars_sidebar_tab == tab {
                         ui.button(label).small().primary().clicked()
                     } else {
@@ -315,14 +335,14 @@ impl ApicatApp {
                     }
                 }
             });
-            let sections = match self.vars_sidebar_tab {
-                0 => self.used_sections(),
-                _ => self.var_sections(),
+            let sections: &[Section] = match self.vars_sidebar_tab {
+                0 => used_sections.as_slice(),
+                _ => all_sections.as_slice(),
             };
             let mut set_var_open: Option<(String, String)> = None;
             let mut runtime_remove: Option<String> = None;
             ui.scroll().h_fill().children(|ui| {
-                for section in &sections {
+                for section in sections {
                     ui.row()
                         .w_fill()
                         .px(8)
@@ -411,7 +431,13 @@ impl ApicatApp {
                 }
                 if sections.is_empty() {
                     ui.row().w_fill().px(8).py(10).children(|ui| {
-                        ui.text(tr("No variables.")).text_sm().muted();
+                        ui.text(if self.vars_sidebar_tab == 0 {
+                            tr("This request does not use any variables")
+                        } else {
+                            tr("No variables available")
+                        })
+                        .text_sm()
+                        .muted();
                     });
                 }
             });

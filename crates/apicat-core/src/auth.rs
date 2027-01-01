@@ -9,7 +9,7 @@ use md4::Md4;
 use md5::Md5;
 use serde_json::Value;
 use sha1::Sha1;
-use sha2::{Digest as _, Sha256};
+use sha2::{Digest as _, Sha256, Sha512};
 
 use crate::model::KeyValue;
 
@@ -97,7 +97,8 @@ fn split_unguarded(text: &str) -> Vec<String> {
     parts
 }
 
-/// Builds the `Authorization: Digest ...` header value.
+/// Builds the `Authorization: Digest ...` header value, matching the official
+/// `digestauth-helper` (MD5 only, qop=auth or no qop, exact field order).
 ///
 /// `cnonce` and `nc` are parameters so the response is testable; the caller
 /// passes a fresh random nonce and "00000001".
@@ -116,23 +117,26 @@ pub fn digest_authorization(
     if nonce.is_empty() {
         return Err(anyhow!("digest challenge has no nonce"));
     }
+    // The official interceptor only implements MD5: any other advertised
+    // algorithm rejects the retry and leaves the 401 response.
+    let algorithm = get("algorithm");
+    if !algorithm.is_empty() && !algorithm.eq_ignore_ascii_case("MD5") {
+        return Err(anyhow!("unsupported Digest algorithm: {algorithm}"));
+    }
     let qop = get("qop");
-    let algorithm = get("algorithm").to_ascii_uppercase();
+    let uses_qop_auth = qop
+        .split(',')
+        .map(|value| value.trim().to_ascii_lowercase())
+        .any(|value| value == "auth");
     let opaque = get("opaque");
 
-    let hash = |bytes: &[u8]| -> String {
-        match algorithm.as_str() {
-            "SHA-256" | "SHA256" => sha256_hex(bytes),
-            _ => hex::encode(Md5::digest(bytes)),
-        }
-    };
-
-    let ha1 = hash(format!("{username}:{realm}:{password}").as_bytes());
-    let ha2 = hash(format!("{method}:{uri}").as_bytes());
-    let response = if qop.contains("auth") {
-        hash(format!("{ha1}:{nonce}:{nc}:{cnonce}:auth:{ha2}").as_bytes())
+    let md5_hex = |text: String| hex::encode(Md5::digest(text.as_bytes()));
+    let ha1 = md5_hex(format!("{username}:{realm}:{password}"));
+    let ha2 = md5_hex(format!("{method}:{uri}"));
+    let response = if uses_qop_auth {
+        md5_hex(format!("{ha1}:{nonce}:{nc}:{cnonce}:auth:{ha2}"))
     } else {
-        hash(format!("{ha1}:{nonce}:{ha2}").as_bytes())
+        md5_hex(format!("{ha1}:{nonce}:{ha2}"))
     };
 
     let mut parts = vec![
@@ -140,24 +144,18 @@ pub fn digest_authorization(
         format!("realm=\"{}\"", escape_digest(&realm)),
         format!("nonce=\"{}\"", escape_digest(&nonce)),
         format!("uri=\"{}\"", escape_digest(uri)),
+        format!("response=\"{response}\""),
     ];
-    if !qop.is_empty() {
+    if uses_qop_auth {
+        // RFC 7616 §3.4: algorithm, qop and nc are unquoted tokens.
         parts.push("qop=auth".to_string());
+        parts.push("algorithm=MD5".to_string());
         parts.push(format!("nc={nc}"));
         parts.push(format!("cnonce=\"{}\"", escape_digest(cnonce)));
     }
-    parts.push(format!("response=\"{response}\""));
     if !opaque.is_empty() {
         parts.push(format!("opaque=\"{}\"", escape_digest(&opaque)));
     }
-    parts.push(format!(
-        "algorithm={}",
-        if algorithm.is_empty() {
-            "MD5".into()
-        } else {
-            algorithm
-        }
-    ));
     Ok(format!("Digest {}", parts.join(", ")))
 }
 
@@ -165,27 +163,32 @@ fn escape_digest(text: &str) -> String {
     text.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-/// A fresh client nonce (16 random bytes, hex encoded).
+/// A fresh client nonce (24 random bytes, hex encoded, like the official
+/// digest and EdgeGrid nonces).
 pub fn fresh_cnonce() -> String {
-    hex::encode(*uuid::Uuid::new_v4().as_bytes())
+    let first = *uuid::Uuid::new_v4().as_bytes();
+    let second = *uuid::Uuid::new_v4().as_bytes();
+    hex::encode(&[&first[..], &second[..8]].concat())
 }
 
 // ---------------------------------------------------------------------------
 // WSSE (PasswordDigest)
 // ---------------------------------------------------------------------------
 
-/// Builds the `X-WSSE` header pair for the given credentials.
+/// Builds the `X-WSSE` header pair for the given credentials, byte-for-byte
+/// like the official app: a 32-character hex nonce, the SHA-1 digest encoded
+/// as lowercase hex and then base64 (the official `digest('hex')` + base64
+/// sequence) and the plain username.
 pub fn wsse_header(username: &str, password: &str) -> Result<Vec<(String, String)>> {
-    let nonce = *uuid::Uuid::new_v4().as_bytes();
+    let nonce = hex::encode(*uuid::Uuid::new_v4().as_bytes());
     let created = now_utc().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    let digest_input = [&nonce[..], created.as_bytes(), password.as_bytes()].concat();
-    let digest = b64(&Sha1::digest(&digest_input));
+    let digest_input = format!("{nonce}{created}{password}");
+    let digest_hex = hex::encode(Sha1::digest(digest_input.as_bytes()));
+    let digest = b64(digest_hex.as_bytes());
     Ok(vec![(
         "X-WSSE".to_string(),
         format!(
-            "UsernameToken Username=\"{}\", PasswordDigest=\"{digest}\", Nonce=\"{}\", Created=\"{created}\"",
-            b64(username.as_bytes()),
-            b64(&nonce)
+            "UsernameToken Username=\"{username}\", PasswordDigest=\"{digest}\", Nonce=\"{nonce}\", Created=\"{created}\""
         ),
     )])
 }
@@ -315,6 +318,70 @@ fn host_header(url: &url::Url) -> String {
     }
 }
 
+/// Reads one AWS profile from the shared credentials and config files, as the
+/// official `fromIni({ profileName })` credential provider does. Credentials
+/// in the shared credentials file win over the config file.
+pub fn aws_profile_credentials(profile: &str) -> Option<(String, String, String)> {
+    fn parse_ini(
+        text: &str,
+    ) -> std::collections::HashMap<String, std::collections::HashMap<String, String>> {
+        let mut sections: std::collections::HashMap<
+            String,
+            std::collections::HashMap<String, String>,
+        > = std::collections::HashMap::new();
+        let mut current: Option<String> = None;
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+                continue;
+            }
+            if let Some(inner) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+                let name = inner.trim();
+                let name = name.strip_prefix("profile ").unwrap_or(name).trim();
+                current = Some(name.to_string());
+                continue;
+            }
+            let (Some(section), Some((key, value))) = (current.as_ref(), line.split_once('='))
+            else {
+                continue;
+            };
+            sections
+                .entry(section.clone())
+                .or_default()
+                .insert(key.trim().to_ascii_lowercase(), value.trim().to_string());
+        }
+        sections
+    }
+    let home = dirs::home_dir();
+    let read = |env: &str, fallback: &str| -> Option<String> {
+        let path = std::env::var_os(env)
+            .map(std::path::PathBuf::from)
+            .or_else(|| home.as_ref().map(|home| home.join(".aws").join(fallback)))?;
+        std::fs::read_to_string(path).ok()
+    };
+    let mut merged: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    if let Some(config) = read("AWS_CONFIG_FILE", "config") {
+        if let Some(values) = parse_ini(&config).remove(profile) {
+            merged.extend(values);
+        }
+    }
+    if let Some(credentials) = read("AWS_SHARED_CREDENTIALS_FILE", "credentials") {
+        if let Some(values) = parse_ini(&credentials).remove(profile) {
+            merged.extend(values);
+        }
+    }
+    let access_key = merged.get("aws_access_key_id")?.trim().to_string();
+    let secret_key = merged.get("aws_secret_access_key")?.trim().to_string();
+    if access_key.is_empty() || secret_key.is_empty() {
+        return None;
+    }
+    let session_token = merged
+        .get("aws_session_token")
+        .map(|value| value.trim().to_string())
+        .unwrap_or_default();
+    Some((access_key, secret_key, session_token))
+}
+
 /// AWS-style percent encoding (rfc3986 minus ~).
 fn aws_uri_encode(text: &str, encode_slash: bool) -> String {
     const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
@@ -339,33 +406,136 @@ fn aws_uri_encode(text: &str, encode_slash: bool) -> String {
 // Akamai EdgeGrid (EG1)
 // ---------------------------------------------------------------------------
 
-/// Builds the `Authorization: EG1-HMAC-SHA256 ...` header. `timestamp` uses
-/// the format yyyyMMddTHH:mm:ss+0000; `body` is the raw request body (empty
-/// for GET).
+/// Default maximum body bytes hashed by EdgeGrid (`MAX_BODY_SIZE_DEFAULT`).
+pub const EDGEGRID_MAX_BODY_SIZE: usize = 131_072;
+
+/// `base64(HMAC-SHA256(data, key))`, key taken as a UTF-8 string (the EdgeGrid
+/// signing key is itself the base64 string of a prior HMAC).
+fn base64_hmac_sha256(data: &str, key: &str) -> String {
+    b64(&hmac_sha256(key.as_bytes(), data.as_bytes()))
+}
+
+/// `name:value` per header in `headers_to_sign` present on the request,
+/// lowercased name and trimmed whitespace-collapsed value, tab-joined in the
+/// configured order.
+fn edgegrid_canonical_headers(headers_to_sign: &str, headers: &[(String, String)]) -> String {
+    let trimmed = headers_to_sign.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let lookup = |name: &str| {
+        headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| {
+                value
+                    .trim()
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+    };
+    trimmed
+        .split(',')
+        .map(|name| name.trim().to_ascii_lowercase())
+        .filter(|name| !name.is_empty())
+        .filter_map(|name| lookup(&name).map(|value| format!("{name}:{value}")))
+        .collect::<Vec<_>>()
+        .join("\t")
+}
+
+/// Builds the official `Authorization: EG1-HMAC-SHA256 ...` header value.
+///
+/// `url` is the request URL; `base_url` optionally replaces the host it is
+/// signed against (a scheme-less value borrows the request scheme inside
+/// `url_with_base` by the caller or here); `headers_to_sign` is a
+/// comma-separated list; `max_body_size` limits the hashed POST body.
 #[allow(clippy::too_many_arguments)]
 pub fn edgegrid_authorization(
+    method: &str,
+    url: &url::Url,
+    headers: &[(String, String)],
+    body: &[u8],
     client_token: &str,
     access_token: &str,
     client_secret: &str,
     nonce: &str,
     timestamp: &str,
-    body: &[u8],
+    base_url: &str,
+    headers_to_sign: &str,
+    max_body_size: usize,
 ) -> Result<String> {
-    let content_digest = sha256_hex(body);
-    let data_to_sign = format!(
-        "EG1-HMAC-SHA256 {client_token}:{access_token}:{timestamp}:{nonce}:{content_digest}"
+    let require = |value: &str, name: &str| -> Result<()> {
+        if value.trim().is_empty() || value.trim() == "undefined" {
+            Err(anyhow!("EdgeGrid: {name} is required"))
+        } else {
+            Ok(())
+        }
+    };
+    require(access_token, "accessToken")?;
+    require(client_token, "clientToken")?;
+    require(client_secret, "clientSecret")?;
+
+    // Sign against the base URL's scheme and host when one is configured.
+    let signed_url = if base_url.trim().is_empty() {
+        url.clone()
+    } else {
+        let base = base_url.trim();
+        let base_text = if crate::urls::has_explicit_scheme(base) {
+            base.to_string()
+        } else {
+            format!("{}://{base}", url.scheme())
+        };
+        let base = url::Url::parse(&base_text)
+            .with_context(|| format!("invalid EdgeGrid baseURL {base_url}"))?;
+        let mut signed = base.origin().ascii_serialization();
+        signed.push_str(url.path());
+        if let Some(query) = url.query() {
+            signed.push('?');
+            signed.push_str(query);
+        }
+        url::Url::parse(&signed).with_context(|| format!("invalid EdgeGrid signed URL {signed}"))?
+    };
+
+    let host = match signed_url.port() {
+        Some(port) => format!("{}:{port}", signed_url.host_str().unwrap_or_default()),
+        None => signed_url.host_str().unwrap_or_default().to_string(),
+    };
+    let mut path_and_search = signed_url.path().to_string();
+    if let Some(query) = signed_url.query() {
+        path_and_search.push('?');
+        path_and_search.push_str(query);
+    }
+
+    // Akamai hashes the body for POST only, over the bytes as sent, truncated
+    // to maxBodySize.
+    let content_hash = if method.eq_ignore_ascii_case("POST") && !body.is_empty() {
+        let truncated = if body.len() > max_body_size {
+            &body[..max_body_size]
+        } else {
+            body
+        };
+        b64(&Sha256::digest(truncated))
+    } else {
+        String::new()
+    };
+
+    let auth_header = format!(
+        "EG1-HMAC-SHA256 client_token={client_token};access_token={access_token};timestamp={timestamp};nonce={nonce};"
     );
-    let signing_key = b64(&hmac_sha256(
-        &b64_decode(client_secret)?,
-        timestamp.as_bytes(),
-    ));
-    let signature = b64(&hmac_sha256(
-        signing_key.as_bytes(),
-        data_to_sign.as_bytes(),
-    ));
-    Ok(format!(
-        "EG1-HMAC-SHA256 {client_token}:{access_token}:{timestamp}:{nonce}:{signature}"
-    ))
+    let data_to_sign = [
+        method.to_ascii_uppercase(),
+        signed_url.scheme().to_string(),
+        host,
+        path_and_search,
+        edgegrid_canonical_headers(headers_to_sign, headers),
+        content_hash,
+        auth_header.clone(),
+    ]
+    .join("\t");
+    let signing_key = base64_hmac_sha256(timestamp, client_secret);
+    let signature = base64_hmac_sha256(&data_to_sign, &signing_key);
+    Ok(format!("{auth_header}signature={signature}"))
 }
 
 /// The EdgeGrid timestamp format: yyyyMMddTHH:mm:ss+0000.
@@ -377,35 +547,197 @@ pub fn edgegrid_timestamp(now: chrono::DateTime<chrono::Utc>) -> String {
 // OAuth 2.0 (client credentials / password grants)
 // ---------------------------------------------------------------------------
 
-/// Builds the token-request body for the simple OAuth2 grants.
+/// The fields the official OAuth2 token request sends for the
+/// `client_credentials` and `password` grants, with the optional Basic
+/// authorization header.
 #[allow(clippy::too_many_arguments)]
-pub fn oauth2_token_request_body(
+pub fn oauth2_token_fields(
     grant_type: &str,
     client_id: &str,
     client_secret: &str,
     scope: &str,
     username: &str,
     password: &str,
-) -> String {
+    credentials_placement: &str,
+) -> (Option<String>, Vec<(String, String)>) {
     let mut fields: Vec<(String, String)> = vec![("grant_type".into(), grant_type.into())];
-    if !client_id.is_empty() {
-        fields.push(("client_id".into(), client_id.into()));
-    }
-    if !client_secret.is_empty() {
-        fields.push(("client_secret".into(), client_secret.into()));
-    }
-    if !scope.is_empty() {
-        fields.push(("scope".into(), scope.into()));
-    }
     if grant_type == "password" {
         fields.push(("username".into(), username.into()));
         fields.push(("password".into(), password.into()));
     }
+    if !scope.trim().is_empty() {
+        fields.push(("scope".into(), scope.into()));
+    }
+    let basic = credentials_placement
+        .trim()
+        .eq_ignore_ascii_case("basic_auth_header");
+    let basic_header = if basic {
+        let secret = if client_secret.is_empty() {
+            ""
+        } else {
+            client_secret
+        };
+        Some(format!(
+            "Basic {}",
+            b64(format!("{client_id}:{secret}").as_bytes())
+        ))
+    } else {
+        fields.push(("client_id".into(), client_id.into()));
+        if !client_secret.trim().is_empty() {
+            fields.push(("client_secret".into(), client_secret.into()));
+        }
+        None
+    };
+    (basic_header, fields)
+}
+
+/// The fields of the official refresh-token request.
+pub fn oauth2_refresh_fields(
+    client_id: &str,
+    client_secret: &str,
+    refresh_token: &str,
+    credentials_placement: &str,
+) -> (Option<String>, Vec<(String, String)>) {
+    let mut fields: Vec<(String, String)> = vec![
+        ("grant_type".into(), "refresh_token".into()),
+        ("refresh_token".into(), refresh_token.into()),
+    ];
+    let basic = credentials_placement
+        .trim()
+        .eq_ignore_ascii_case("basic_auth_header");
+    let basic_header = if basic {
+        Some(format!(
+            "Basic {}",
+            b64(format!("{client_id}:{client_secret}").as_bytes())
+        ))
+    } else {
+        fields.push(("client_id".into(), client_id.into()));
+        if !client_secret.trim().is_empty() {
+            fields.push(("client_secret".into(), client_secret.into()));
+        }
+        None
+    };
+    (basic_header, fields)
+}
+
+/// Applies the official additional token-request parameters to a form body
+/// object: `data[param.name] = param.value`, replacing an existing field.
+pub fn oauth2_set_form_field(fields: &mut Vec<(String, String)>, name: &str, value: &str) {
+    if let Some(existing) = fields.iter_mut().find(|(key, _)| key == name) {
+        existing.1 = value.to_string();
+    } else {
+        fields.push((name.to_string(), value.to_string()));
+    }
+}
+
+/// Form-encodes OAuth2 token fields with the official `encodeURIComponent`
+/// escaping.
+pub fn oauth2_encode_fields(fields: &[(String, String)]) -> String {
     fields
         .iter()
-        .map(|(k, v)| format!("{}={}", aws_uri_encode(k, true), aws_uri_encode(v, true)))
+        .map(|(key, value)| {
+            format!(
+                "{}={}",
+                crate::urls::encode_uri_component(key),
+                crate::urls::encode_uri_component(value)
+            )
+        })
         .collect::<Vec<_>>()
         .join("&")
+}
+
+/// The OAuth2 token request for the official client_credentials and password
+/// grants: returns the optional `Authorization: Basic ...` value (when
+/// `credentialsPlacement` is `basic_auth_header`) and the form-encoded body,
+/// in the official field order.
+#[allow(clippy::too_many_arguments)]
+pub fn oauth2_token_request(
+    grant_type: &str,
+    client_id: &str,
+    client_secret: &str,
+    scope: &str,
+    username: &str,
+    password: &str,
+    credentials_placement: &str,
+) -> (Option<String>, String) {
+    let (basic, fields) = oauth2_token_fields(
+        grant_type,
+        client_id,
+        client_secret,
+        scope,
+        username,
+        password,
+        credentials_placement,
+    );
+    (basic, oauth2_encode_fields(&fields))
+}
+
+/// The parsed token endpoint response: both token flavours and the refresh
+/// token, as the official credential store keeps them.
+#[derive(Debug, Clone, Default)]
+pub struct OAuth2Tokens {
+    pub access_token: Option<String>,
+    pub id_token: Option<String>,
+    pub refresh_token: Option<String>,
+    pub expires_in: Option<u64>,
+}
+
+impl OAuth2Tokens {
+    /// The token `tokenSource` selects (`access_token` by default,
+    /// `id_token` when configured), as the official app picks it.
+    pub fn selected(&self, token_source: &str) -> Option<String> {
+        let chosen = if token_source.eq_ignore_ascii_case("id_token") {
+            self.id_token.as_deref()
+        } else {
+            self.access_token.as_deref()
+        };
+        chosen.filter(|token| !token.is_empty()).map(str::to_string)
+    }
+
+    /// The lifetime of the token: no `expires_in` means it does not expire
+    /// during the session, mirroring the official store.
+    pub fn ttl(&self) -> std::time::Duration {
+        match self.expires_in {
+            Some(seconds) if seconds > 0 => std::time::Duration::from_secs(seconds),
+            _ => std::time::Duration::from_secs(100 * 365 * 24 * 3600),
+        }
+    }
+}
+
+/// Parses a token endpoint response. Like the official token store, an
+/// `error` member is an error and an `access_token` field is required.
+pub fn oauth2_parse_tokens(response_body: &str) -> Result<OAuth2Tokens> {
+    let value: serde_json::Value = serde_json::from_str(response_body)
+        .with_context(|| "token endpoint returned invalid JSON")?;
+    if value.get("error").is_some() {
+        return Err(anyhow!("{value}"));
+    }
+    let access_token = value
+        .get("access_token")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    if access_token.is_none() {
+        return Err(anyhow!("No access token received from server"));
+    }
+    Ok(OAuth2Tokens {
+        access_token,
+        id_token: value
+            .get("id_token")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        refresh_token: value
+            .get("refresh_token")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        expires_in: value.get("expires_in").and_then(Value::as_u64).or_else(|| {
+            // A numeric string is accepted by the JS store (truthy check
+            // plus multiplication).
+            value
+                .get("expires_in")
+                .and_then(Value::as_str)
+                .and_then(|text| text.trim().parse::<u64>().ok())
+        }),
+    })
 }
 
 /// Extracts the access token from a token endpoint response.
@@ -413,25 +745,27 @@ pub fn oauth2_access_token(response_body: &str) -> Result<String> {
     oauth2_access_token_with_expiry(response_body).map(|(token, _)| token)
 }
 
-/// Extracts the access token and a usable lifetime from a token response.
-/// Defaults to one hour when the endpoint omits `expires_in`; the lifetime
-/// is shortened so a cached token is refreshed before it actually expires.
+/// Parses a token endpoint response into the token named by `token_source`
+/// (`access_token` by default, `id_token` when configured) and its lifetime.
+/// The official app requires an `access_token` field, treats a token without
+/// `expires_in` as never expiring and expires it at `expires_in` seconds.
+pub fn oauth2_token_with_expiry(
+    response_body: &str,
+    token_source: &str,
+) -> Result<(String, std::time::Duration)> {
+    let tokens = oauth2_parse_tokens(response_body)?;
+    Ok((
+        tokens.selected(token_source).unwrap_or_default(),
+        tokens.ttl(),
+    ))
+}
+
+/// Extracts the access token and lifetime from a token response (the
+/// `access_token` source).
 pub fn oauth2_access_token_with_expiry(
     response_body: &str,
 ) -> Result<(String, std::time::Duration)> {
-    let value: serde_json::Value = serde_json::from_str(response_body)
-        .with_context(|| "token endpoint returned invalid JSON")?;
-    let token = value
-        .get("access_token")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .ok_or_else(|| anyhow!("token response has no access_token"))?;
-    let expires_in = value
-        .get("expires_in")
-        .and_then(Value::as_u64)
-        .unwrap_or(3600);
-    let ttl = std::time::Duration::from_secs(expires_in.saturating_sub(30).max(1));
-    Ok((token, ttl))
+    oauth2_token_with_expiry(response_body, "access_token")
 }
 
 /// Convenience for the vars table when displaying auth fields.
@@ -487,6 +821,33 @@ pub fn oauth1_signature(
     token_secret: &str,
     signature_method: &str,
 ) -> Result<String> {
+    oauth1_signature_with_private_key(
+        method,
+        base_url,
+        params,
+        consumer_secret,
+        token_secret,
+        signature_method,
+        None,
+    )
+}
+
+/// Computes the OAuth 1.0 signature, including the RSA-SHA1/SHA256/SHA512
+/// methods that need the request's PEM private key.
+#[allow(clippy::too_many_arguments)]
+pub fn oauth1_signature_with_private_key(
+    method: &str,
+    base_url: &str,
+    params: &[(String, String)],
+    consumer_secret: &str,
+    token_secret: &str,
+    signature_method: &str,
+    private_key: Option<&str>,
+) -> Result<String> {
+    use rsa::pkcs1::DecodeRsaPrivateKey;
+    use rsa::pkcs8::DecodePrivateKey;
+    use rsa::{Pkcs1v15Sign, RsaPrivateKey};
+
     let base = oauth1_base_string(method, base_url, params);
     let key = format!(
         "{}&{}",
@@ -496,32 +857,87 @@ pub fn oauth1_signature(
     match signature_method.to_ascii_uppercase().as_str() {
         "PLAINTEXT" => Ok(key),
         "HMAC-SHA256" => Ok(b64(&hmac_sha256(key.as_bytes(), base.as_bytes()))),
+        "HMAC-SHA512" => {
+            let mut mac = Hmac::<Sha512>::new_from_slice(key.as_bytes())
+                .map_err(|error| anyhow!("oauth1 hmac key: {error}"))?;
+            mac.update(base.as_bytes());
+            Ok(b64(&mac.finalize().into_bytes()))
+        }
         "HMAC-SHA1" => {
             let mut mac = Hmac::<Sha1>::new_from_slice(key.as_bytes())
                 .map_err(|error| anyhow!("oauth1 hmac key: {error}"))?;
             mac.update(base.as_bytes());
             Ok(b64(&mac.finalize().into_bytes()))
         }
+        upper @ ("RSA-SHA1" | "RSA-SHA256" | "RSA-SHA512") => {
+            let Some(key_text) = private_key.filter(|key| !key.trim().is_empty()) else {
+                return Err(anyhow!(
+                    "Private key is required for {upper} signature method"
+                ));
+            };
+            let key_text = key_text.replace("\\n", "\n");
+            let private_key = RsaPrivateKey::from_pkcs8_pem(&key_text)
+                .or_else(|_| RsaPrivateKey::from_pkcs1_pem(&key_text))
+                .map_err(|error| anyhow!("Invalid OAuth1 private key: {error}"))?;
+            let (padding, digest) = match upper {
+                "RSA-SHA1" => (
+                    Pkcs1v15Sign::new::<Sha1>(),
+                    Sha1::digest(base.as_bytes()).to_vec(),
+                ),
+                "RSA-SHA256" => (
+                    Pkcs1v15Sign::new::<Sha256>(),
+                    Sha256::digest(base.as_bytes()).to_vec(),
+                ),
+                _ => (
+                    Pkcs1v15Sign::new::<Sha512>(),
+                    Sha512::digest(base.as_bytes()).to_vec(),
+                ),
+            };
+            let signature = private_key
+                .sign(padding, &digest)
+                .map_err(|error| anyhow!("OAuth1 RSA signing failed: {error}"))?;
+            Ok(b64(&signature))
+        }
         other => Err(anyhow!("unsupported OAuth1 signature method: {other}")),
     }
 }
 
-/// Builds the `Authorization: OAuth ...` header value.
+/// The OAuth 1.0 body hash of the draft-eaton-oauth-bodyhash-00 extension:
+/// the request body hashed with SHA-1 (by default) or the hash matching the
+/// signature method, base64-encoded.
+pub fn oauth1_body_hash(body: &str, signature_method: &str) -> String {
+    match signature_method.to_ascii_uppercase().as_str() {
+        "HMAC-SHA256" | "RSA-SHA256" => b64(&Sha256::digest(body.as_bytes())),
+        "HMAC-SHA512" | "RSA-SHA512" => b64(&Sha512::digest(body.as_bytes())),
+        _ => b64(&Sha1::digest(body.as_bytes())),
+    }
+}
+
+/// Builds the `Authorization: OAuth ...` header value. The realm comes first
+/// and every `oauth_*` parameter (signature included) follows sorted by key,
+/// with percent-encoded values, as the official `toHeader` writes them.
 pub fn oauth1_header(params: &[(String, String)], signature: &str, realm: &str) -> String {
     let mut parts = Vec::new();
     if !realm.is_empty() {
-        parts.push(format!("realm=\"{}\"", realm.replace('"', "\\\"")));
+        parts.push(format!(
+            "realm=\"{}\"",
+            realm.replace('\\', "\\\\").replace('"', "\\\"")
+        ));
     }
-    for (key, value) in params {
-        if key.to_ascii_lowercase().starts_with("oauth_") {
-            parts.push(format!(
-                "{}=\"{}\"",
-                oauth1_encode(key),
-                oauth1_encode(value)
-            ));
-        }
+    let mut entries: Vec<(String, String)> = params
+        .iter()
+        .filter(|(key, _)| key.to_ascii_lowercase().starts_with("oauth_"))
+        .cloned()
+        .collect();
+    entries.push(("oauth_signature".to_string(), signature.to_string()));
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    for (key, value) in entries {
+        parts.push(format!(
+            "{}=\"{}\"",
+            oauth1_encode(&key),
+            oauth1_encode(&value)
+        ));
     }
-    parts.push(format!("oauth_signature=\"{}\"", oauth1_encode(signature)));
     format!("OAuth {}", parts.join(", "))
 }
 
@@ -751,10 +1167,30 @@ mod tests {
     fn wsse_header_has_all_fields() {
         let headers = wsse_header("user", "secret").expect("wsse");
         let value = &headers[0].1;
-        assert!(value.starts_with("UsernameToken Username="));
-        assert!(value.contains("PasswordDigest="));
-        assert!(value.contains("Nonce="));
-        assert!(value.contains("Created="));
+        assert!(
+            value.starts_with("UsernameToken Username=\"user\", PasswordDigest=\""),
+            "{value}"
+        );
+        assert!(value.contains("Nonce=\""), "{value}");
+        assert!(value.contains("Created=\""), "{value}");
+        // Nonce is a 32-char hex string, PasswordDigest is base64 of the
+        // lowercase hex SHA-1 digest (the official algorithm).
+        let nonce_start = value.find("Nonce=\"").unwrap() + 7;
+        let nonce_end = value[nonce_start..].find('"').unwrap() + nonce_start;
+        assert_eq!(nonce_end - nonce_start, 32, "{value}");
+        assert!(value[nonce_start..nonce_end]
+            .chars()
+            .all(|c| c.is_ascii_hexdigit()));
+        let created_start = value.find("Created=\"").unwrap() + 9;
+        let created_end = value[created_start..].find('"').unwrap() + created_start;
+        let created = &value[created_start..created_end];
+        let nonce = &value[nonce_start..nonce_end];
+        let digest_hex = hex::encode(Sha1::digest(format!("{nonce}{created}secret").as_bytes()));
+        let expected = b64(digest_hex.as_bytes());
+        assert!(
+            value.contains(&format!("PasswordDigest=\"{expected}\"")),
+            "{value}"
+        );
     }
 
     #[test]
@@ -798,27 +1234,58 @@ mod tests {
     }
 
     #[test]
-    fn edgegrid_signature_is_deterministic() {
-        let a = edgegrid_authorization(
-            "tok",
-            "acc",
-            "c2VjcmV0",
-            "nonce",
-            "20240101T00:00:00+0000",
+    fn edgegrid_signature_uses_the_official_format() {
+        let url = url::Url::parse("https://example.com/some/path?q=1").expect("url");
+        let headers = vec![
+            ("Content-Type".into(), "application/json".into()),
+            ("Host".into(), "example.com".into()),
+        ];
+        let sign = || {
+            edgegrid_authorization(
+                "GET",
+                &url,
+                &headers,
+                b"",
+                "client",
+                "access",
+                "secret",
+                "nonce-1",
+                "20240101T00:00:00+0000",
+                "https://other.example.com",
+                "Content-Type, X-Missing",
+                EDGEGRID_MAX_BODY_SIZE,
+            )
+            .expect("sign")
+        };
+        let a = sign();
+        assert_eq!(a, sign());
+        assert!(a.starts_with(
+            "EG1-HMAC-SHA256 client_token=client;access_token=access;timestamp=20240101T00:00:00+0000;nonce=nonce-1;signature="
+        ));
+        assert_eq!(
+            a.rsplit_once("signature=").map(|(_, value)| value.len()),
+            Some(44),
+            "base64 HMAC-SHA256 signature"
+        );
+        // Missing credentials are rejected with the official message.
+        let missing = edgegrid_authorization(
+            "GET",
+            &url,
+            &headers,
             b"",
-        )
-        .expect("sign");
-        let b = edgegrid_authorization(
-            "tok",
-            "acc",
-            "c2VjcmV0",
-            "nonce",
+            "client",
+            "",
+            "secret",
+            "nonce-1",
             "20240101T00:00:00+0000",
-            b"",
-        )
-        .expect("sign");
-        assert_eq!(a, b);
-        assert!(a.starts_with("EG1-HMAC-SHA256 tok:acc:20240101T00:00:00+0000:nonce:"));
+            "",
+            "",
+            EDGEGRID_MAX_BODY_SIZE,
+        );
+        assert!(missing
+            .unwrap_err()
+            .to_string()
+            .contains("accessToken is required"));
     }
 
     #[test]
@@ -885,6 +1352,87 @@ mod tests {
     }
 
     #[test]
+    fn oauth1_rsa_signatures_accept_pkcs8_and_pkcs1_keys() {
+        struct TestRng(u64);
+        impl rsa::rand_core::RngCore for TestRng {
+            fn next_u32(&mut self) -> u32 {
+                (self.next_u64() >> 32) as u32
+            }
+            fn next_u64(&mut self) -> u64 {
+                self.0 = self
+                    .0
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                self.0
+            }
+            fn fill_bytes(&mut self, dest: &mut [u8]) {
+                for chunk in dest.chunks_mut(8) {
+                    let bytes = self.next_u64().to_le_bytes();
+                    chunk.copy_from_slice(&bytes[..chunk.len()]);
+                }
+            }
+            fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rsa::rand_core::Error> {
+                self.fill_bytes(dest);
+                Ok(())
+            }
+        }
+        impl rsa::rand_core::CryptoRng for TestRng {}
+
+        use rsa::pkcs1::EncodeRsaPrivateKey;
+        use rsa::pkcs8::EncodePrivateKey;
+        use rsa::pkcs8::LineEnding;
+
+        let mut rng = TestRng(0x1234_5678_9abc_def0);
+        let key = rsa::RsaPrivateKey::new(&mut rng, 1024).expect("test key");
+        let pkcs8 = key
+            .to_pkcs8_pem(LineEnding::LF)
+            .expect("pkcs8 pem")
+            .to_string();
+        let pkcs1 = key
+            .to_pkcs1_pem(LineEnding::LF)
+            .expect("pkcs1 pem")
+            .to_string();
+        let params = vec![
+            ("oauth_consumer_key".to_string(), "key".to_string()),
+            (
+                "oauth_signature_method".to_string(),
+                "RSA-SHA256".to_string(),
+            ),
+        ];
+        let base = oauth1_base_string("POST", "https://api.example.com/resource", &params);
+        for pem in [pkcs8, pkcs1] {
+            let signature = oauth1_signature_with_private_key(
+                "POST",
+                "https://api.example.com/resource",
+                &params,
+                "ignored",
+                "ignored",
+                "RSA-SHA256",
+                Some(&pem),
+            )
+            .expect("rsa signature");
+            let signature_bytes = b64_decode(&signature).expect("base64");
+            key.to_public_key()
+                .verify(
+                    rsa::Pkcs1v15Sign::new::<Sha256>(),
+                    &Sha256::digest(base.as_bytes()),
+                    &signature_bytes,
+                )
+                .expect("signature verifies");
+        }
+        assert!(oauth1_signature_with_private_key(
+            "POST",
+            "https://api.example.com/resource",
+            &params,
+            "ignored",
+            "ignored",
+            "RSA-SHA256",
+            None,
+        )
+        .is_err());
+    }
+
+    #[test]
     fn ntlm_messages_have_the_expected_fields() {
         let type1 = ntlm_type1_message();
         let bytes = b64_decode(&type1).expect("type1");
@@ -935,10 +1483,31 @@ mod tests {
 
     #[test]
     fn oauth2_body_contains_the_grant() {
-        let body =
-            oauth2_token_request_body("password", "cid", "csecret", "read", "alice", "wonderland");
-        assert!(body.contains("grant_type=password"));
-        assert!(body.contains("username=alice"));
+        let (basic, body) = oauth2_token_request(
+            "password",
+            "cid",
+            "csecret",
+            "read",
+            "alice",
+            "wonderland",
+            "body",
+        );
+        assert!(basic.is_none());
+        assert!(body.starts_with("grant_type=password&username=alice&password=wonderland"));
+        assert!(body.contains("scope=read"));
+        assert!(body.contains("client_id=cid"));
+        assert!(body.contains("client_secret=csecret"));
+        let (basic, body) = oauth2_token_request(
+            "client_credentials",
+            "cid",
+            "",
+            "read write",
+            "",
+            "",
+            "basic_auth_header",
+        );
+        assert!(basic.as_deref().unwrap().starts_with("Basic "));
+        assert_eq!(body, "grant_type=client_credentials&scope=read%20write");
         let token = oauth2_access_token(r#"{"access_token":"tok123","token_type":"bearer"}"#)
             .expect("token");
         assert_eq!(token, "tok123");
@@ -947,10 +1516,10 @@ mod tests {
             oauth2_access_token_with_expiry(r#"{"access_token":"tok123","expires_in":120}"#)
                 .expect("token");
         assert_eq!(token, "tok123");
-        assert_eq!(ttl, std::time::Duration::from_secs(90));
+        assert_eq!(ttl, std::time::Duration::from_secs(120));
 
         let (_, ttl) =
             oauth2_access_token_with_expiry(r#"{"access_token":"tok123"}"#).expect("token");
-        assert_eq!(ttl, std::time::Duration::from_secs(3570));
+        assert!(ttl > std::time::Duration::from_secs(24 * 3600));
     }
 }

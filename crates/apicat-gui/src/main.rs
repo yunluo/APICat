@@ -80,8 +80,8 @@ const FIELD_NAME: usize = 0;
 const FIELD_FILE_NAME: usize = 1;
 const FIELD_COMMAND: usize = 2;
 
-const METHODS: [&str; 8] = [
-    "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE",
+const METHODS: [&str; 9] = [
+    "GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD", "TRACE", "CONNECT",
 ];
 /// Tab order mirrors the official request pane: Params, Body, Headers, Auth,
 /// Vars, Script, Assert, Tests, Docs, Settings. The official app-preview tab
@@ -123,6 +123,8 @@ enum EditorAction {
     Send,
     /// The user asked for the Generate Code dialog for this request.
     GenerateCode,
+    /// Generate Code was pressed while the URL is empty.
+    MissingUrl,
     /// A table's braces button: turn the row's value into a variable.
     /// (row index, table: 0 = query params, 1 = headers)
     SetAsVariable {
@@ -152,6 +154,8 @@ enum ResponseAction {
     Download(String),
     /// Save the current request and response as an example.
     SaveExample,
+    /// Drop the shown response, as the official Clear response action does.
+    Clear,
 }
 
 /// An action requested from the sidebar tree by a click or a context menu.
@@ -159,7 +163,6 @@ enum SidebarAction {
     NewRequest(PathBuf),
     NewWebSocket(PathBuf),
     NewFolder(PathBuf),
-    Toggle(PathBuf),
     Rename(PathBuf, bool),
     Duplicate(PathBuf),
     Delete(PathBuf, bool),
@@ -204,10 +207,14 @@ enum SettingsTarget {
 /// Tabs of the collection and folder settings dialogs.
 enum TabAction {
     Activate(usize),
-    /// Pin or unpin the tab, so closing skips it.
-    Pin(usize, bool),
+    NewRequest,
+    CloneRequest(PathBuf),
+    RevertChanges(usize),
     Close(usize),
     CloseOthers(usize),
+    CloseLeftOf(usize),
+    CloseRightOf(usize),
+    CloseSaved,
     CloseAll,
     CloseRunner,
 }
@@ -247,12 +254,12 @@ struct Editor {
     find: Option<crate::code_editor::FindState>,
     /// Auth fields whose value the eye button reveals. Keyed by field name.
     auth_visible: HashMap<String, bool>,
+    /// The active tab of the OAuth2 Additional Parameters table:
+    /// 0 = Authorization, 1 = Token, 2 = Refresh.
+    auth_oauth2_tab: usize,
     /// A transient request: the file lives in the app's temp directory, so
     /// closing the tab discards it and saving asks where to put it.
     transient: bool,
-    /// A pinned tab has no close button, and closing skips it until it is
-    /// unpinned.
-    pinned: bool,
     /// The Settings tab's tag input: Enter adds the tag as a chip.
     tag_input: String,
     /// When the request last changed, for the automatic save.
@@ -266,12 +273,31 @@ struct Editor {
     folded: crate::code_editor::FoldedBlocks,
     /// The live WebSocket session, its log and its saved-message editor.
     ws: crate::ws::WsState,
+    /// The URL and query rows as of the last synchronisation, so a URL edit
+    /// updates the Params table and a table edit rebuilds the URL query, as
+    /// the official editor does.
+    url_sync: String,
+    query_sync: Vec<KeyValue>,
+    /// The official Headers tab's "Show Additional Headers" toggle and the
+    /// expanded state of its two sections.
+    show_additional_headers: bool,
+    inherited_headers_expanded: bool,
+    request_headers_expanded: bool,
 }
 
 impl Editor {
     fn new(path: PathBuf, request: Request) -> Self {
         let tab = crate::tabs::default_request_tab(&request);
+        // Official getActiveScriptTab: Post Response unless a Pre Request
+        // script already exists.
+        let script_tab = if request.script_pre.trim().is_empty() {
+            1
+        } else {
+            0
+        };
         let ws = crate::ws::WsState::for_request(&request);
+        let url_sync = request.url.clone();
+        let query_sync = request.query.clone();
         let mut snapshot = request.clone();
         crate::request::strip_blank_rows(&mut snapshot);
         Self {
@@ -286,7 +312,7 @@ impl Editor {
             body_cache: crate::response::ResponseBodyCache::default(),
             events: Vec::new(),
             events_total: 0,
-            script_tab: 0,
+            script_tab,
             docs_preview: true,
             bulk_edit: 0,
             bulk_text: String::new(),
@@ -294,13 +320,18 @@ impl Editor {
             code_scroll: HashMap::new(),
             find: None,
             auth_visible: HashMap::new(),
+            auth_oauth2_tab: 0,
             transient: false,
-            pinned: false,
             tag_input: String::new(),
             edited_at: None,
             snapshot,
             folded: crate::code_editor::FoldedBlocks::new(),
             ws,
+            url_sync,
+            query_sync,
+            show_additional_headers: false,
+            inherited_headers_expanded: true,
+            request_headers_expanded: true,
         }
     }
 
@@ -479,6 +510,10 @@ struct ApicatApp {
     code_font_rx: Option<Receiver<Vec<String>>>,
     settings_target: Option<SettingsTarget>,
     settings_tab: usize,
+    /// The Script subtab of the settings dialog: 0 = Pre Request, 1 = Post Response.
+    settings_script_tab: usize,
+    /// The folder settings Tags input.
+    settings_tag_input: String,
     /// Whether the settings Docs tab shows the rendered Markdown.
     settings_docs_preview: bool,
     settings_defaults: RequestDefaults,
@@ -569,6 +604,8 @@ struct ApicatApp {
     /// Auth fields whose value the eye button reveals in the collection
     /// settings. Keyed by field name.
     auth_visible: HashMap<String, bool>,
+    /// The active OAuth2 Additional Parameters tab in the settings dialog.
+    auth_oauth2_tab: usize,
     /// The sidebar's width, dragged with the divider between the panes.
     sidebar_width: f32,
     /// The sidebar rows hovered last frame, which show their `⋮` button.
@@ -694,6 +731,8 @@ impl ApicatApp {
             code_font_rx: None,
             settings_target: None,
             settings_tab: 0,
+            settings_script_tab: 0,
+            settings_tag_input: String::new(),
             settings_docs_preview: true,
             settings_defaults: RequestDefaults::default(),
             settings_name: String::new(),
@@ -748,6 +787,7 @@ impl ApicatApp {
             generate_code_path: None,
             item_clipboard: None,
             auth_visible: HashMap::new(),
+            auth_oauth2_tab: 0,
             sidebar_width: SIDEBAR_WIDTH,
             sidebar_dots: HashSet::new(),
             sidebar_menu_open: None,
@@ -759,7 +799,7 @@ impl ApicatApp {
             runtime_vars: Vec::new(),
             vars_sidebar_open: false,
             vars_sidebar_width: 340.0,
-            vars_sidebar_tab: 1,
+            vars_sidebar_tab: 0,
             vars_shown: HashMap::new(),
             prompt_names: Vec::new(),
             prompt_values: Vec::new(),
@@ -957,11 +997,7 @@ impl ApicatApp {
             }
             Action::CloseTab => {
                 if let Some(index) = self.active_tab {
-                    if self.editors.get(index).is_some_and(|editor| editor.pinned) {
-                        self.set_status(tr("The tab is pinned"), true);
-                    } else {
-                        self.close_tab(index, ui);
-                    }
+                    self.close_tab(index, ui);
                 }
             }
             Action::CloseAllTabs => {
@@ -1037,13 +1073,9 @@ impl ApicatApp {
     }
 
     /// Closes the tabs one by one; the unsaved ones ask first, and the
-    /// rest wait for the answer. Pinned tabs stay open.
+    /// rest wait for the answer.
     pub(crate) fn close_all_tabs_step(&mut self, ui: &mut Ui<'_>) {
-        while let Some(index) = self
-            .editors
-            .iter()
-            .position(|editor| !editor.pinned && editor.dirty())
-        {
+        while let Some(index) = self.editors.iter().position(|editor| editor.dirty()) {
             let Some(editor) = self.editors.get(index) else {
                 break;
             };
@@ -1055,8 +1087,8 @@ impl ApicatApp {
             ui.open_dialog("close-tab");
             return;
         }
-        while let Some(index) = self.editors.iter().position(|editor| !editor.pinned) {
-            self.close_tab_now(index);
+        while !self.editors.is_empty() {
+            self.close_tab_now(0);
         }
         self.close_all_pending = false;
     }
@@ -1164,6 +1196,21 @@ impl ApicatApp {
         .collect()
     }
 
+    /// The effective auth mode an "inherit" request resolves to: the nearest
+    /// folder that defines one, otherwise the collection.
+    fn inherited_auth_mode(&self, path: &std::path::Path) -> Option<AuthMode> {
+        let collection = self.collection.as_ref()?;
+        let chain = collection.defaults_for(path);
+        Some(
+            chain
+                .iter()
+                .rev()
+                .find(|d| d.auth_mode != AuthMode::Inherit)
+                .map(|defaults| defaults.auth_mode)
+                .unwrap_or(collection.defaults.auth_mode),
+        )
+    }
+
     /// The auth a request set to "inherit" actually resolves to:
     /// `(source label, mode label)` — the nearest folder that defines one,
     /// otherwise the collection. Mirrors the runner's `resolve_auth`.
@@ -1205,11 +1252,38 @@ impl ApicatApp {
         let sending = self.sending;
         let sending_path = self.sending_path.clone();
         let layout_horizontal = self.layout_horizontal;
+        let inherited_timeout = self.settings.request_timeout_ms;
         let inherited_auth = self
             .active_editor()
             .map(|editor| self.inherited_auth(&editor.path))
             .unwrap_or(None);
+        let inherited_has_auth = self
+            .active_editor()
+            .and_then(|editor| {
+                let mode = self.inherited_auth_mode(&editor.path)?;
+                let ws_supported = !editor.request.is_websocket()
+                    || matches!(mode, AuthMode::Basic | AuthMode::Bearer | AuthMode::ApiKey);
+                Some(mode != AuthMode::None && mode != AuthMode::Inherit && ws_supported)
+            })
+            .unwrap_or(false);
         let empty_hints = self.response_empty_hints();
+        let preview_http_version = self
+            .collection
+            .as_ref()
+            .and_then(|collection| collection.config.http_version())
+            .map(str::to_string)
+            .unwrap_or_else(|| self.settings.http_version.clone());
+        let additional_headers = match (&self.collection, self.active_editor()) {
+            (Some(collection), Some(editor)) if !editor.request.is_websocket() => {
+                request::additional_headers(
+                    collection,
+                    &editor.path,
+                    &editor.request,
+                    &preview_http_version,
+                )
+            }
+            _ => Vec::new(),
+        };
         let mut response_action = ResponseAction::None;
         let (action, tab_action) = {
             let ApicatApp {
@@ -1217,7 +1291,6 @@ impl ApicatApp {
                 split_vertical,
                 editors,
                 active_tab,
-                history,
                 ..
             } = self;
             let Some(index) = *active_tab else {
@@ -1248,10 +1321,12 @@ impl ApicatApp {
                         tab_action = request_panel(
                             ui,
                             editor,
-                            history,
                             code_rows,
                             find_want,
                             inherited_auth.clone(),
+                            inherited_has_auth,
+                            inherited_timeout,
+                            &additional_headers,
                         );
                     })
                     .second(|ui| {
@@ -1265,10 +1340,12 @@ impl ApicatApp {
                         tab_action = request_panel(
                             ui,
                             editor,
-                            history,
                             code_rows,
                             find_want,
                             inherited_auth.clone(),
+                            inherited_has_auth,
+                            inherited_timeout,
+                            &additional_headers,
                         );
                     })
                     .second(|ui| {
@@ -1297,6 +1374,9 @@ impl ApicatApp {
                 if let Some(path) = self.active_editor().map(|editor| editor.path.clone()) {
                     self.open_generate_code(ui, path);
                 }
+            }
+            EditorAction::MissingUrl => {
+                self.set_status(tr("URL is required"), true);
             }
             EditorAction::SetAsVariable { row, table } => {
                 if let Some(editor) = self.active_editor() {
@@ -1348,6 +1428,15 @@ impl ApicatApp {
                 );
             }
             ResponseAction::SaveExample => self.begin_save_example(ui),
+            ResponseAction::Clear => {
+                if let Some(editor) = self.active_editor_mut() {
+                    editor.response = None;
+                    editor.events.clear();
+                    editor.events_total = 0;
+                    editor.response_tab = 0;
+                    editor.body_cache = crate::response::ResponseBodyCache::default();
+                }
+            }
             ResponseAction::None => {}
         }
     }
@@ -1848,7 +1937,7 @@ mod editor_tests {
     use super::*;
 
     #[test]
-    fn editors_open_on_the_default_tab_for_the_method() {
+    fn editors_open_on_params_without_a_body_and_post_response_without_a_pre_script() {
         let request = |method: &str| Request {
             method: method.to_string(),
             ..Request::default()
@@ -1856,7 +1945,20 @@ mod editor_tests {
         assert_eq!(Editor::new(PathBuf::from("get.bru"), request("GET")).tab, 0);
         assert_eq!(
             Editor::new(PathBuf::from("post.bru"), request("POST")).tab,
+            0
+        );
+        let mut with_body = request("POST");
+        with_body.body_kind = BodyKind::Json;
+        assert_eq!(Editor::new(PathBuf::from("body.bru"), with_body).tab, 1);
+        assert_eq!(
+            Editor::new(PathBuf::from("post.bru"), request("POST")).script_tab,
             1
+        );
+        let mut with_script = request("POST");
+        with_script.script_pre = "console.log(1)".to_string();
+        assert_eq!(
+            Editor::new(PathBuf::from("pre.bru"), with_script).script_tab,
+            0
         );
     }
 }

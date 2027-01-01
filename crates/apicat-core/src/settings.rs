@@ -117,6 +117,18 @@ pub struct Settings {
     /// hostnames, which are accepted without verification. A request that
     /// sets its own `verifyTls` still overrides this.
     pub verify_tls: bool,
+    /// Default request timeout in milliseconds for requests that inherit it;
+    /// 0 means no timeout (the official default).
+    pub request_timeout_ms: u64,
+    /// Application HTTP version preference (`auto` / `1.1` / `2`); the
+    /// official default is HTTP/1.1.
+    pub http_version: String,
+    /// Save `Set-Cookie` headers from responses into the collection cookie
+    /// jar (the official "Store Cookies automatically" preference).
+    pub store_cookies: bool,
+    /// Send cookies from the collection cookie jar with requests (the
+    /// official "Send Cookies automatically" preference).
+    pub send_cookies: bool,
 }
 
 impl Default for Settings {
@@ -135,6 +147,10 @@ impl Default for Settings {
             zoom: 1.0,
             code_font: String::new(),
             verify_tls: false,
+            request_timeout_ms: 0,
+            http_version: "1.1".to_string(),
+            store_cookies: true,
+            send_cookies: true,
         }
     }
 }

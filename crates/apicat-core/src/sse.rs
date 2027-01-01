@@ -32,7 +32,7 @@ impl SseEvent {
 pub type EventSink = Arc<dyn Fn(SseEvent) + Send + Sync>;
 
 /// Incremental parser for the event stream format.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct SseParser {
     buffer: Vec<u8>,
     data: String,
@@ -41,6 +41,26 @@ pub struct SseParser {
     retry: Option<u64>,
     comment: Option<String>,
     has_data: bool,
+    /// The first chunk still may start with a UTF-8 BOM, and a chunk ending
+    /// in `\r` may be followed by the `\n` of a split CRLF.
+    first_chunk: bool,
+    skip_leading_lf: bool,
+}
+
+impl Default for SseParser {
+    fn default() -> Self {
+        Self {
+            buffer: Vec::new(),
+            data: String::new(),
+            event: String::new(),
+            id: None,
+            retry: None,
+            comment: None,
+            has_data: false,
+            first_chunk: true,
+            skip_leading_lf: false,
+        }
+    }
 }
 
 impl SseParser {
@@ -48,24 +68,67 @@ impl SseParser {
         Self::default()
     }
 
-    /// Feeds a chunk of bytes and returns the events it completed.
+    /// Feeds a chunk of bytes and returns the events it completed. Line
+    /// endings follow the official parser: `\r\n`, lone `\n` and lone `\r`,
+    /// including a CRLF split across chunks, and a leading UTF-8 BOM is
+    /// skipped.
     pub fn push(&mut self, bytes: &[u8]) -> Vec<SseEvent> {
-        // Scan from the start of the new chunk only and drop the consumed
-        // prefix once, instead of scanning from zero and draining per line.
         let mut data = std::mem::take(&mut self.buffer);
         data.extend_from_slice(bytes);
+        if self.first_chunk {
+            const BOM: &[u8] = b"\xEF\xBB\xBF";
+            if data.starts_with(BOM) {
+                data.drain(..BOM.len());
+                self.first_chunk = false;
+            } else if !data.is_empty() && !BOM.starts_with(&data) {
+                self.first_chunk = false;
+            }
+        }
+        if self.skip_leading_lf {
+            self.skip_leading_lf = false;
+            if data.first() == Some(&b'\n') {
+                data.remove(0);
+            }
+        }
         let mut events = Vec::new();
         let mut start = 0usize;
-        while let Some(offset) = data[start..].iter().position(|byte| *byte == b'\n') {
-            let end = start + offset;
-            let mut line = &data[start..end];
-            if line.last() == Some(&b'\r') {
-                line = &line[..line.len() - 1];
-            }
-            if let Some(event) = self.process_line(&String::from_utf8_lossy(line)) {
+        let mut index = 0usize;
+        while index < data.len() {
+            let line_end = match data[index] {
+                b'\n' => {
+                    let end = index;
+                    index += 1;
+                    Some((end, end + 1))
+                }
+                b'\r' => {
+                    let end = index;
+                    if index + 1 < data.len() {
+                        let next = if data[index + 1] == b'\n' {
+                            index + 2
+                        } else {
+                            index + 1
+                        };
+                        index = next;
+                        Some((end, next))
+                    } else {
+                        // The LF of a split CRLF may start the next chunk.
+                        self.skip_leading_lf = true;
+                        index += 1;
+                        Some((end, index))
+                    }
+                }
+                _ => {
+                    index += 1;
+                    None
+                }
+            };
+            let Some((end, next)) = line_end else {
+                continue;
+            };
+            if let Some(event) = self.process_line(&String::from_utf8_lossy(&data[start..end])) {
                 events.push(event);
             }
-            start = end + 1;
+            start = next;
         }
         if start < data.len() {
             self.buffer = data.split_off(start);
@@ -78,11 +141,7 @@ impl SseParser {
         let mut events = Vec::new();
         if !self.buffer.is_empty() {
             let line: Vec<u8> = std::mem::take(&mut self.buffer);
-            let mut line = &line[..];
-            if line.last() == Some(&b'\r') {
-                line = &line[..line.len() - 1];
-            }
-            if let Some(event) = self.process_line(&String::from_utf8_lossy(line)) {
+            if let Some(event) = self.process_line(&String::from_utf8_lossy(&line)) {
                 events.push(event);
             }
         }
@@ -194,6 +253,23 @@ mod tests {
     fn ignores_blocks_without_data() {
         let mut parser = SseParser::new();
         assert!(parser.push(b"event: ping\n\n").is_empty());
+        assert!(parser.flush().is_empty());
+    }
+
+    #[test]
+    fn handles_bom_cr_only_and_split_crlf_line_endings() {
+        let mut parser = SseParser::new();
+        // A UTF-8 BOM is skipped, and a lone CR ends a line.
+        let events = parser.push(b"\xEF\xBB\xBFdata: one\r\rdata: two\r\r");
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].data, "one");
+        assert_eq!(events[1].data, "two");
+        // A CRLF split across chunks is one line ending, and the LF half of
+        // that CRLF is not read as a blank line of its own.
+        assert!(parser.push(b"data: three\r").is_empty());
+        let events = parser.push(b"\ndata: four\r\n\r\n");
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].data, "three\nfour");
         assert!(parser.flush().is_empty());
     }
 }

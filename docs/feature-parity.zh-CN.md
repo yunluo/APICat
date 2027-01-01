@@ -3,7 +3,7 @@
 [English](feature-parity.md) | **简体中文**
 
 > 对照基准：官方 Bruno 2.x（`D:\Python_Work\ref\bruno`，2026-12 快照，`packages/bruno-app`）
-> 当前实现：Rust 工作区 0.1.75（2026-12-29：代理环境变量与系统代理——`HTTPS_PROXY`、`HTTP_PROXY`、`ALL_PROXY`、`NO_PROXY`（大小写均可）与 Windows 系统代理对 WebSocket 连接同样生效（经 CONNECT 隧道），与 HTTP 客户端已有的行为对齐；HTTP 客户端缓存键纳入代理环境指纹，运行中切换系统代理即时生效；TLS 校验可选——偏好设置新增全局"校验 TLS 证书"开关（默认关，内网自签证书继续直接接受），对未自带 `verifyTls` 的请求生效，HTTP 与 WebSocket 一致；此前构建一律跳过校验；此前，0.1.74，2026-12-21：键盘按焦点接管——自绘代码编辑器只在自身持有键盘焦点时消费按键，修改请求名、URL、重命名对话框等任何输入框时不再同步编辑请求体（此前编辑器读原始全局按键流，同一批按键会同时作用于代码）；关闭查找条后键盘自动归还编辑器；此前，0.1.73，2026-12-20：评审发现的界面修复——右键菜单（请求标签、侧栏行、+ 按钮、环境行）按 cpui 要求每帧声明，弹出后不再闪没；集合/文件夹设置对话框真正能打开（此前从未 open 对话框 key）；裸复选框不再与标题或上一个行内部件挤在同一行；此前，0.1.72，2026-12-20：发布流水线将 exe 打包为 `APICat-<tag>-windows-x64.zip`，包内一层同名顶层目录，artifact 与 Release 附件均带版本与架构标识；此前，0.1.71，2026-12-20：内部命名全面更名 APICat——crate 更名为 `apicat-core` / `apicat-gui`，应用结构体、内置主题 id（旧 `bruno-*` id 经别名继续解析）、OpenAPI 导出扩展字段 `x-apicat-*`、脚本运行时内部标识与测试夹具一并更名，官方格式引用保留原 bruno 名称；可执行文件嵌入由 workspace 版本生成的 VERSIONINFO 资源，文件属性即可识别版本；此前，0.1.70，2026-12-20：HTTP/2 模式接收窗口提升为每流 4MB、每连接 8MB（与官方 Bruno 同值），大响应下载不再被流量控制卡慢；此前，0.1.69，2026-12-20：布局稳定修复——状态栏不再显示发送提示，旁边控件不再位移；发送期间保留上一轮响应与标签页结构，仅在标题行显示"发送中…"，不再闪现空状态，折叠状态待新响应落地才失效；此前，0.1.68，2026-12-19：全面性能优化——HTTP Client 连同 TLS 上下文与连接池按连接配置缓存复用（不再每次发送重建），Timeline 探测每次发送只跑一次、超时改为按请求应用；侧栏按引用渲染集合并收集动作，不再每帧深拷贝整棵树；代码编辑器按文档缓存行、高亮、折行布局与缩进步长，撤销改为字节区间差量；响应体的格式化、高亮、折叠与行过滤按响应缓存一份，完成的运行通过 Arc 共享；SSE 解析器增量扫描不再重扫缓冲区；循环引用变量不再栈溢出，变量解析只处理仍含占位符的值；断言正则按模式只编译一次；认证重试各腿不再重复 DNS/TCP 探测；`next_seq` 免全量解析读取 seq、`.bru` 文件只解析一遍、启动排序每个名字只小写一次；全局搜索、主题加载与 Bulk 编辑每变更一次执行而非每帧执行；响应与 WebSocket 面板移除每帧克隆；此前：对齐 API 表格标题与输入框、修复侧栏较长请求方法名换行，并改用方形任务栏图标；此前：加宽标题栏与 Windows 图标中的猫 Logo；GitHub Actions 只构建并发布 Windows x64；修复嵌套仓库 Git 测试夹具；视觉复查后恢复默认亮/暗主题原配色、标题栏品牌样式与侧栏行尾 `⋮` 菜单按钮（撤销 0.1.59 的 WCAG 配色调整）；修复集合位于更大仓库子目录时的 Git 暂存；修复响应体折叠标记无法点击；示例集合已改为 httpbin 全套端点测试；此前：界面评审 P2 打磨：编辑器当前行高亮、缩进参考线与续行悬挂缩进，Send/Save 文案稳定，响应过滤框加宽，勾选与日志箭头统一用 CPUI 图标，状态栏点击目标放大到 32px，`.bru` 补上 `maxRedirects` 写回；此前：界面评审修复：补齐 i18n 覆盖、查找条按出现次数计数并支持 Enter/Esc、状态栏与占位行清理、隐藏 `.bruno`、菜单分组、标签页自适应；此前：文档拆分为英文默认 + 中文副本、GitHub Actions 按 `v*` 标签测试/编译/发布 Release、Git 弹窗清单与跳动修复；此前：标题栏/状态栏重排、界面缩放、代码字体、悬浮查找条、emoji 猫图标；再前一日：快捷键可自定义、自动保存、Body 校验、自绘代码编辑器、Git 增强（变更文件/diff/fetch，不含分支管理）；产品名为 APICat，`%APPDATA%` 数据目录自动迁移；HTTPS 可用但忽略证书与主机名校验；体积约 25 MB；设置与全局环境为可执行文件旁的 TOML）
+> 当前实现：Rust 工作区 0.1.75（2027-01-01 对齐检查：请求设置（重定向上限/跨域转发认证/省略请求头/URL 编码）、手动 HTTP 重定向、无协议 URL 与 encodeUrl、OAuth 1.0 RSA 签名与私钥文件、OAuth2 令牌/刷新附加参数、刷新令牌与 id_token 来源、WebSocket 子协议合并/超时继承/官方认证菜单、Cookie 自动保存与发送偏好、显示附加请求头与 omitHeaders 界面、OAuth2 授权类型/附加参数界面、JSON 请求体与 WebSocket 动态变量转义、脚本 req/res/执行模式/setNextRequest 修复、代码生成查询同步、OpenCollection YAML OAuth2 附加参数与 OAuth1 私钥往返；此前，2026-12-29：代理环境变量与系统代理——`HTTPS_PROXY`、`HTTP_PROXY`、`ALL_PROXY`、`NO_PROXY`（大小写均可）与 Windows 系统代理对 WebSocket 连接同样生效（经 CONNECT 隧道），与 HTTP 客户端已有的行为对齐；HTTP 客户端缓存键纳入代理环境指纹，运行中切换系统代理即时生效；TLS 校验可选——偏好设置新增全局"校验 TLS 证书"开关（默认关，内网自签证书继续直接接受），对未自带 `verifyTls` 的请求生效，HTTP 与 WebSocket 一致；此前构建一律跳过校验；此前，0.1.74，2026-12-21：键盘按焦点接管——自绘代码编辑器只在自身持有键盘焦点时消费按键，修改请求名、URL、重命名对话框等任何输入框时不再同步编辑请求体（此前编辑器读原始全局按键流，同一批按键会同时作用于代码）；关闭查找条后键盘自动归还编辑器；此前，0.1.73，2026-12-20：评审发现的界面修复——右键菜单（请求标签、侧栏行、+ 按钮、环境行）按 cpui 要求每帧声明，弹出后不再闪没；集合/文件夹设置对话框真正能打开（此前从未 open 对话框 key）；裸复选框不再与标题或上一个行内部件挤在同一行；此前，0.1.72，2026-12-20：发布流水线将 exe 打包为 `APICat-<tag>-windows-x64.zip`，包内一层同名顶层目录，artifact 与 Release 附件均带版本与架构标识；此前，0.1.71，2026-12-20：内部命名全面更名 APICat——crate 更名为 `apicat-core` / `apicat-gui`，应用结构体、内置主题 id（旧 `bruno-*` id 经别名继续解析）、OpenAPI 导出扩展字段 `x-apicat-*`、脚本运行时内部标识与测试夹具一并更名，官方格式引用保留原 bruno 名称；可执行文件嵌入由 workspace 版本生成的 VERSIONINFO 资源，文件属性即可识别版本；此前，0.1.70，2026-12-20：HTTP/2 模式接收窗口提升为每流 4MB、每连接 8MB（与官方 Bruno 同值），大响应下载不再被流量控制卡慢；此前，0.1.69，2026-12-20：布局稳定修复——状态栏不再显示发送提示，旁边控件不再位移；发送期间保留上一轮响应与标签页结构，仅在标题行显示"发送中…"，不再闪现空状态，折叠状态待新响应落地才失效；此前，0.1.68，2026-12-19：全面性能优化——HTTP Client 连同 TLS 上下文与连接池按连接配置缓存复用（不再每次发送重建），Timeline 探测每次发送只跑一次、超时改为按请求应用；侧栏按引用渲染集合并收集动作，不再每帧深拷贝整棵树；代码编辑器按文档缓存行、高亮、折行布局与缩进步长，撤销改为字节区间差量；响应体的格式化、高亮、折叠与行过滤按响应缓存一份，完成的运行通过 Arc 共享；SSE 解析器增量扫描不再重扫缓冲区；循环引用变量不再栈溢出，变量解析只处理仍含占位符的值；断言正则按模式只编译一次；认证重试各腿不再重复 DNS/TCP 探测；`next_seq` 免全量解析读取 seq、`.bru` 文件只解析一遍、启动排序每个名字只小写一次；全局搜索、主题加载与 Bulk 编辑每变更一次执行而非每帧执行；响应与 WebSocket 面板移除每帧克隆；此前：对齐 API 表格标题与输入框、修复侧栏较长请求方法名换行，并改用方形任务栏图标；此前：加宽标题栏与 Windows 图标中的猫 Logo；GitHub Actions 只构建并发布 Windows x64；修复嵌套仓库 Git 测试夹具；视觉复查后恢复默认亮/暗主题原配色、标题栏品牌样式与侧栏行尾 `⋮` 菜单按钮（撤销 0.1.59 的 WCAG 配色调整）；修复集合位于更大仓库子目录时的 Git 暂存；修复响应体折叠标记无法点击；示例集合已改为 httpbin 全套端点测试；此前：界面评审 P2 打磨：编辑器当前行高亮、缩进参考线与续行悬挂缩进，Send/Save 文案稳定，响应过滤框加宽，勾选与日志箭头统一用 CPUI 图标，状态栏点击目标放大到 32px，`.bru` 补上 `maxRedirects` 写回；此前：界面评审修复：补齐 i18n 覆盖、查找条按出现次数计数并支持 Enter/Esc、状态栏与占位行清理、隐藏 `.bruno`、菜单分组、标签页自适应；此前：文档拆分为英文默认 + 中文副本、GitHub Actions 按 `v*` 标签测试/编译/发布 Release、Git 弹窗清单与跳动修复；此前：标题栏/状态栏重排、界面缩放、代码字体、悬浮查找条、emoji 猫图标；再前一日：快捷键可自定义、自动保存、Body 校验、自绘代码编辑器、Git 增强（变更文件/diff/fetch，不含分支管理）；产品名为 APICat，`%APPDATA%` 数据目录自动迁移；HTTPS 可用但忽略证书与主机名校验；体积约 25 MB；设置与全局环境为可执行文件旁的 TOML）
 > 图例：✅ 已对齐　🟡 可用但与官方有差距　❌ 未实现　⚪ 商业/暂不考虑
 > 复杂度：S ≈ 1 天内　M ≈ 1–3 天　L ≈ 1 周以上（单人估算，含测试）
 
@@ -12,12 +12,12 @@
 | 功能 | 官方 | 当前 | 状态 | 复杂度 |
 |---|---|---|---|---|
 | 无边框窗口 + 自定义标题栏 | ✅ | ✅ 无边框自定义标题栏：左侧 ☰ 应用菜单 + 集合下拉（含打开/新建、最近集合切换与当前集合操作），中间 🐱 emoji 与标题（emoji 字体直接当 logo，不用图片），右侧偏好 / 主题 / 历史 / 窗口按钮；原集合工具栏已并入标题栏与状态栏 | ✅ | — |
-| 多请求标签页 | ✅ | ✅ 多开、脏标记关闭确认、右键 Close/Close others/Close all、固定（pin，固定后关闭被跳过）、Ctrl+Shift+[ / Ctrl+Shift+] 切换、标签放不下时出现 ">>" 溢出菜单 | ✅ | S |
+| 多请求标签页 | ✅ | ✅ 多开、脏标记关闭确认、右键 New Request / Clone Request / Revert Changes / Close / Close Others / Close to the Left / Close to the Right / Close Saved / Close All（官方文案与顺序）、Ctrl+Shift+[ / Ctrl+Shift+] 切换、`+` 新建临时请求、标签放不下时出现 ">>" 溢出菜单；预览标签斜体/双击固定与中键关闭未做 | 🟡 | S |
 | 请求/响应布局（左右/上下、可折叠） | ✅ | ✅ 左右可切换（偏好设置 + 状态栏按钮），分栏宽度可调 | ✅ | S |
 | 左侧集合栏（树、搜索、折叠） | ✅ | ✅ | ✅ | — |
 | 集合/请求拖拽排序与移动 | ✅ | ✅ 拖入文件夹/拖回根节点/同层排序/插到请求前后 | ✅ | — |
 | 多选与批量操作 | ✅ | 无 | ❌ | M |
-| 右键菜单（集合/文件夹/请求/标签） | ✅ | ✅ 完整（打开/运行/克隆/复制/粘贴/重命名/复制 URL/在文件夹中显示/设置/删除）+ 行尾 `⋮` 菜单（打开后保持，不随鼠标移开消失） | ✅ | — |
+| 右键菜单（集合/文件夹/请求/标签） | ✅ | ✅ 集合/文件夹/请求/标签菜单采用官方文案（New Request、New Folder、Run、Clone、Copy、Paste、Rename、Reveal in File Explorer、Settings、Delete）+ 行尾 `⋮` 菜单（打开后保持）；点击集合/文件夹行打开设置，箭头按钮负责折叠；集合菜单仍保留部分 APICat 导入导出项 | 🟡 | — |
 | 状态栏（环境、缩放、通知） | ✅ | ✅ 左端环境下拉；右端依次为变量侧栏 / 运行器 / Git 按钮、请求计数、布局切换、界面缩放（− 百分比 +，点百分比回到 100%）、版本号；通知为状态文字 + 右下角 Toast | ✅ | — |
 | 命令面板（Ctrl+K） | ✅ | 按需求不做（Ctrl+K 已绑全局搜索） | ❌ | — |
 | 快捷键体系 | ✅ | ✅ 18 个可自定义动作（官方分区：标签/侧栏/请求/集合与环境/搜索/其它），默认键跟官方 Windows 版；偏好页可录入改键、冲突检测、行级与全部重置，存 settings.toml；Ctrl+F（编辑器查找）与 Ctrl+Tab± 为固定键 | ✅ | — |
@@ -25,23 +25,23 @@
 | 字体、字号、界面缩放 | ✅ | 🟡 字号滑条 12–16px；界面缩放 80%–150%（改了立即生效，存 settings.toml，也可在状态栏用 − 百分比 + 调）；代码字体下拉只列系统已安装的等宽字体，CPUI 只在启动时加载字体，所以重启后生效；无界面字体族选择 | 🟡 | S |
 | Toast 通知 | ✅ | ✅ 右下角通知（成功绿/错误红，自动消失），与状态栏并存 | ✅ | — |
 | 欢迎页 / 最近集合 | ✅ | ✅ | ✅ | — |
-| 偏好设置页面 | ✅ | ✅ General（语言/启动行为/历史清空）、Themes、Display、Key bindings、About 五页 | ✅ | — |
+| 偏好设置页面 | ✅ | 🟡 General 按官方分组/文案重排（General Settings / Requests：HTTP Version（Beta）+ Request Timeout (ms) / Certificates：SSL/TLS Certificate Verification 开关 / Cookies & Authorization：Store/Send Cookies 开关 / Auto Save：Enable Auto Save + Auto Save Delay (ms)）；APICat 自有项（语言/启动/历史）位于下方 Application 分组；Themes 采用官方 Appearance/Light Theme/Dark Theme 文案；Display 采用 Font Size / Interface Zoom / Code Editor Font 文案；标签页名称改为 Keybindings。仍为对话框 + 横向标签而非官方 Preferences 编辑标签与竖向侧栏；官方 Proxy、Client Certificates、AI、Cache、Support、Beta 标签及自定义 CA、保留默认 CA、OAuth2 使用系统浏览器、Max Preview Size、Default Location 设置未提供 | 🟡 | S |
 | 多语言 i18n | ✅ | ✅ English / 简体中文 / 繁體中文 / 跟随系统，切换实时生效 | ✅ | — |
 | 自动更新 | ✅ | 无 | ❌ | L |
 | 遥测/隐私开关 | ✅ | 无遥测，也无开关界面 | 🟡 | S |
-| 开发者工具（Console/Network/Terminal/Performance） | ✅ Devtools | 无（脚本 console 日志在响应 Tests 面板显示） | ❌ | M |
+| 开发者工具（Console/Network/Terminal/Performance） | ✅ Devtools | 无（脚本 console 日志仅保留在运行数据中） | ❌ | M |
 
 ## 二、协议与请求类型
 
 | 功能 | 官方 | 当前 | 状态 | 复杂度 |
 |---|---|---|---|---|
 | HTTP/1.1 | ✅ | ✅ reqwest | ✅ | — |
-| HTTP/2 | ✅ | ✅ 集合设置可选 auto / HTTP/1.1 / HTTP/2，兼容官方 `http.version`；支持 h2c 与 TLS | ✅ | — |
+| HTTP/2 | ✅ | ✅ 偏好设置默认 HTTP 版本（Auto / HTTP/1.1 / HTTP/2，默认 HTTP/1.1）与集合级 Inherit / Auto / HTTP/1.1 / HTTP/2，写回官方 `requestSettings.http.httpVersion`（兼容读取旧 `http.version`）；NTLM 强制 HTTP/1.1；支持 h2c 与 TLS | ✅ | — |
 | GraphQL（查询 + 变量） | ✅ | ❌ 按需求移除；旧 `.bru` 文件兼容读取（body 打开为空），YAML graphql 条目跳过 | ❌ | — |
 | GraphQL Schema 内省 / 文档浏览器 | ✅ | ❌ 随 GraphQL 一并移除 | ❌ | — |
 | gRPC（unary + streaming + proto） | ✅ | 无（按需求明确不做） | ❌ | — |
-| WebSocket | ✅ | ✅ `meta type: ws` / YAML `type: websocket`；连接/断开、主发送自动连接并发送选中消息（`selected` 持久化）、变量插值、消息记录、保存消息与 Prettify、Headers/Auth/Settings（握手超时 0=不超时、保活）、响应 消息/请求头 标签（101 与握手头）、关闭码（1000/对端码）与错误级事件、多值子协议合并；批量 Runner 与 Postman/OpenAPI 导出跳过（与官方一致） | 🟡 | M |
-| SSE / EventSource | ✅ | ✅ 自动识别 `text/event-stream`，Events 标签页实时流 | ✅ | — |
+| WebSocket | ✅ | ✅ `meta type: ws` / YAML `type: websocket`；连接/断开（图标按钮 Connect / Close Connection 带提示）、主发送自动连接并发送选中消息（`selected` 持久化）、变量插值（JSON 消息转义动态变量值）、消息记录、保存消息与 Prettify All/Add Message、Raw 分组下 JSON/XML/TEXT、Headers/Auth/Settings（握手超时 0=不超时、未设置时继承偏好设置的超时、保活 ping 间隔）、请求页官方顺序 Message/Headers/Auth/Settings/Docs、响应 消息+计数/请求头+计数/Timeline 标签（101 与握手头 Name/Value 表、"No headers received" 空态）、关闭码（1000/对端码）与错误级事件、多个请求头行里的子协议合并；Auth 标签提供官方 WebSocket 模式（Basic/Bearer/API Key/OAuth2/Inherit/None，OAuth2 显示官方"暂不支持"提示且不发送认证）；批量 Runner 与 Postman/OpenAPI 导出跳过（与官方一致）；剩余：手风琴消息列表/双击改名布局未对齐 | 🟡 | M |
+| SSE / EventSource | ✅ | ✅ 自动识别 `text/event-stream`；实时事件显示在 Response 标签内（无单独 Events 标签，与官方标签集一致） | ✅ | — |
 | SOAP / WSDL | ✅ 导入并请求 | 无 | ❌ | L |
 
 ## 三、请求编辑器
@@ -51,10 +51,10 @@
 | 方法 + URL + 发送 | ✅ | ✅ | ✅ | — |
 | Query 参数表 | ✅ | ✅ | ✅ | — |
 | Path 参数表 | ✅ | ✅（`:name` 替换） | ✅ | — |
-| Headers 表 | ✅ | ✅ | ✅ | — |
+| Headers 表 | ✅ | ✅ 另有官方"显示附加请求头（N）"开关：继承与运行时请求头区（集合/文件夹继承，请求头按名占用优先；Bruno/Axios 默认头 User-Agent/Accept/Encoding/Connection/Host，含 HTTP/2 说明），默认头行的复选框写入 `omitHeaders`（继承行与不可省略行禁用），"显示附加请求头"与 Bulk Edit 位于同一底栏；剩余差距：无跳转到来源链接、折叠状态不持久化 | 🟡 | — |
 | Body 8 种模式（官方 9 种去掉 GraphQL） | ✅ | ✅ 全部 | ✅ | — |
 | 表格批量编辑（BulkEditor） | ✅ | ✅ Params/Headers 纯文本批量编辑模式 | ✅ | — |
-| 表单 / multipart / 文件体 | ✅ | 🟡 multipart 表有 Key / Value / Content-Type / Description 列：文件在 value 里写 `@file(路径)`（多个用 `|` 分隔），类型填 Content-Type 列；File / Binary 表直接填路径与类型。没有文件选择器 chips | 🟡 | M |
+| 表单 / multipart / 文件体 | ✅ | 🟡 multipart 表有 Key / Value / Content-Type / Description 列：文件在 value 里写 `@file(路径)`（多个用 `|` 分隔），类型填 Content-Type 列；File / Binary 采用官方 File / Content-Type / Selected 单选 / Description 列与 + Add File 按钮（无系统文件选择器）。multipart 仍无文件选择器 chips | 🟡 | M |
 | Body 格式化/校验 | ✅ | ✅ JSON 多行 Prettify、XML 格式化（同名元素合到一行，其余按缩进换行）+ 实时语法校验（JSON 报行列，XML 报标签嵌套错误），错误在编辑区下方红字提示 | ✅ | — |
 | Auth 标签 | ✅ | ✅ 12 种模式（含继承） | ✅ | — |
 | Vars 独立标签 | ✅ | ✅ Vars 独立标签：Pre Request 与 Post Response 两个表格 | ✅ | — |
@@ -62,16 +62,16 @@
 | Assert 独立标签 | ✅ | ✅ Assert 独立标签 | ✅ | — |
 | Tests 标签 | ✅ | ✅ | ✅ | — |
 | Docs 标签 | ✅ | ✅ Markdown 渲染/编辑切换 | ✅ | — |
-| 响应示例（ResponseExample） | ✅ 2.x | ✅ 响应区书签把请求/响应对存为示例，按官方格式写入（`.bru` 的 `example {}` 块 / YAML 的 `examples:` 数组）；Examples 标签列出、Try（临时请求发送）、删除。官方另有独立示例编辑标签与侧栏子行，此处为请求内标签列表 | 🟡 | — |
+| 响应示例（ResponseExample） | ✅ 2.x | ✅ 响应区书签把请求/响应对存为示例，按官方格式写入（`.bru` 的 `example {}` 块 / YAML 的 `examples:` 数组）；仅当请求已有示例时显示 Examples 标签，列出并支持 Try（临时请求发送）、删除。官方另有独立示例编辑标签与侧栏子行，此处为请求内标签列表 | 🟡 | — |
 | 临时请求（不落盘先发再存） | ✅ 2.x Transient | ✅ 标签栏 `+` 新建（临时目录 `Untitled N`），Ctrl+S 选文件夹落盘，关闭即删临时文件；示例 Try 复用该通道 | ✅ | — |
 | App 标签（2.0 应用预览） | ✅ | 无 | ❌ | L |
-| Settings 标签 | ✅ | ✅ 超时/重定向/TLS/URL 编码 + tags chips | ✅ | — |
+| Settings 标签 | ✅ | ✅ 官方布局：Tags chips、开关样式 URL 编码、自动跟随重定向、重定向时转发 Authorization、最大重定向（空=0）、超时（毫秒，带 Override/Inherit 按钮：继承偏好设置超时 / 显式 0 不超时）；WebSocket Settings 仅显示 Timeout/Keep Alive Interval（无 Tags/说明）；Enable App 随 App 预览一起省略 | ✅ | — |
 | 请求标签/标签过滤 | ✅ | ✅ Settings 页 chips 编辑（回车添加/X 移除/逗号批量），集合与文件夹 tags 级联（`.bru` `meta.tags` / YAML `info.tags`）；Runner 对话框 Include/Exclude 筛选（官方语义）；侧栏按标签筛选官方也未做 | ✅ | — |
-| 请求级代理 / 客户端证书 | ✅ | 🟡 集合级 ✅（Network 标签页），请求级无字段 | 🟡 | M |
+| 请求级代理 / 客户端证书 | ✅ | 🟡 集合级 ✅（Settings 标签页），请求级无字段 | 🟡 | M |
 | 代码编辑器（补全/折叠/查找） | ✅ CodeMirror | 🟡 自绘编辑区（照 Winc 的折行表做法）：语法高亮、行号、软折行、光标/选区/点击精确对齐，Ctrl+F 悬浮查找条（浮在编辑区右上角，不挤压代码）、Ctrl+Z/Ctrl+Y 撤销重做、Ctrl+A/C/X/V、双击选词/三击选行；无补全 | 🟡 | S |
 | 请求克隆/重命名/删除 | ✅ | ✅ 请求与文件夹均可 | ✅ | — |
 | 发送/取消/超时 | ✅ | 🟡 Runner 可取消；单请求取消按钮已按需求移除，超时支持 | 🟡 | S |
-| Cookie 管理 | ✅ | 🟡 按集合持久化，集合设置 Network 页查看/清除 | 🟡 | S |
+| Cookie 管理 | ✅ | 🟡 按集合持久化（`.bruno/cookies.json`），集合设置 Settings 页查看/清除；偏好设置"自动保存 Cookie"/"自动发送 Cookie"均生效（关闭发送时新 Cookie 仍合并进 Cookie 罐但不发送已存 Cookie；关闭保存时仍发送已存 Cookie 但不保存新 Cookie）；无状态栏 Cookies 弹窗与 `bru.cookies` 脚本 API | 🟡 | S |
 
 ## 四、认证
 
@@ -80,29 +80,29 @@
 | Inherit / None / Basic / Bearer / API Key | ✅ | ✅ | ✅ | — |
 | Digest | ✅ | ✅ 401 质询重试 | ✅ | — |
 | NTLM | ✅ | ✅ NTLMv2 三次握手 | ✅ | — |
-| OAuth 1.0 | ✅ | ✅ HMAC-SHA1/SHA-256/PLAINTEXT；字段键用官方 `.bru` 拼写（snake_case），旧 camelCase 文件读取时自动归一 | ✅ | — |
-| OAuth 2.0（授权码/客户端凭证/隐式/密码） | ✅ | 🟡 客户端凭证 / 密码授权；令牌缓存键含 client_secret，凭证变更即重取 | 🟡 | L |
+| OAuth 1.0 | ✅ | ✅ HMAC-SHA1/SHA-256/SHA-512、RSA-SHA1/SHA-256/SHA-512（PKCS#8/PKCS#1 PEM 或相对集合的 `@file(path)`）、PLAINTEXT；官方 `.bru` snake_case 字段，旧 camelCase 与 YAML privateKey/privateKeyType 读取时归一；剩余差距：界面为多行文本/`@file` 输入框，无官方文件上传按钮 | 🟡 | — |
+| OAuth 2.0（授权码/客户端凭证/隐式/密码） | ✅ | 🟡 客户端凭证 / 密码授权可运行；授权码/隐式授权的字段、`.bru`/YAML 往返与官方 UI 面板已具备，但交互式授权与 PKCE 未执行；支持令牌/刷新请求的附加参数（headers/query/body）与 `id_token` 来源；缓存键同官方为集合 + 令牌 URL + credentialsId | 🟡 | L |
 | AWS Signature v4 / WSSE / Akamai EdgeGrid | ✅ | ✅ | ✅ | — |
 | 集合/文件夹级认证 + 继承 | ✅ | ✅ 设置界面可编辑，内核解析继承 | ✅ | — |
-| OAuth2 令牌缓存/刷新 | ✅ | 🟡 进程内缓存（expires_in），无刷新令牌 | 🟡 | M |
+| OAuth2 令牌缓存/刷新 | ✅ | 🟡 进程内凭据缓存（access_token/id_token/refresh_token、expires_in）；autoRefreshToken 经 refreshTokenUrl（或 accessTokenUrl）并携带刷新附加参数刷新，失败按官方回退 autoFetch/过期令牌；令牌不跨重启持久化 | 🟡 | M |
 | 客户端证书 | ✅ | ✅ 集合级 PFX / PKCS#8 PEM 按域名选择；服务端证书与主机名校验始终忽略（内网自签名可直接使用） | 🟡 | — |
 
 ## 五、响应查看
 
 | 功能 | 官方 | 当前 | 状态 | 复杂度 |
 |---|---|---|---|---|
-| 状态码 / 耗时 / 大小 | ✅ | ✅ | ✅ | — |
-| 响应体展示（行号+高亮+格式切换） | ✅ | ✅ JSON/HTML/XML/JavaScript/YAML/Raw/Hex/Base64，源码视图；YAML 按 `text/yaml` 等 Content-Type 自动识别 | ✅ | — |
+| 状态码 / 耗时 / 大小 | ✅ | ✅ 官方状态码配色（1xx/2xx 绿，3xx/4xx/5xx 红）、`Nms`/`N.NNs` 耗时、`512B`/`1.00KB`/`1.00MB`/`1.00GB` 大小、位于标签行右侧 | ✅ | — |
+| 响应体展示（行号+高亮+格式切换） | ✅ | ✅ JSON/HTML/XML/JavaScript/Raw/Hex/Base64，源码视图；按官方选项列表移除 YAML | ✅ | — |
 | 响应内搜索/过滤 | ✅ | ✅ 按行过滤 + 匹配计数 | ✅ | — |
 | 复制 / 下载响应 | ✅ | ✅ 复制 + 保存对话框下载 | ✅ | — |
-| JSON/XML 折叠 | ✅ | ✅ 响应体折叠，样式同官方：行号右侧 ▾/▸ 标记，折叠行保留源码并以 ↤N↦（JSON 对象/数组的成员数）或 ↔ 占位，点标记或占位展开；JSON 按括号、XML/HTML 按标签（跳过注释/CDATA/属性引号、空元素）、YAML 按缩进，编辑区不折叠 | ✅ | — |
+| JSON/XML 折叠 | ✅ | ✅ 响应体折叠，样式同官方：行号右侧 ▾/▸ 标记，折叠行保留源码并以 ↤N↦（JSON 对象/数组的成员数）或 ↔ 占位，点标记或占位展开；JSON 按括号、XML/HTML 按标签（跳过注释/CDATA/属性引号、空元素），编辑区不折叠 | ✅ | — |
 | 预览格式（HTML/图片/PDF 渲染） | ✅ | 按需求取消，仅保留源码视图 | ❌ | — |
-| 响应 Headers 表 | ✅ | ✅ | ✅ | — |
+| 响应 Headers 表 | ✅ | ✅ Name/Value 表头，空列表不显示占位文案 | ✅ | — |
 | Timeline（DNS/TCP/TLS/TTFB 分解） | ✅ | ✅ Timeline 标签页：方法/URL/状态/总耗时/大小 + 已发送 headers/body + 阶段耗时（DNS 解析、TCP 连接为发送前探测连接实测，等待响应含 TLS 握手与首字节，内容下载为读体耗时；每次发送新建连接，探测即真实建连开销） | ✅ | — |
-| Tests / Assert 结果与日志 | ✅ | ✅ | ✅ | — |
+| Tests / Assert 结果与日志 | ✅ | 🟡 官方 TestResults 布局："No tests found" 空态、Tests/Assertions 分组与 "Title (N), Passed: X, Failed: Y" 汇总、勾/叉图标；结果标签显示总数/失败数上标。脚本日志仅保留在运行数据中（暂无 Dev Tools 控制台） | 🟡 | — |
 | 已发送请求预览 | ✅ | ✅ | ✅ | — |
-| 响应 Cookies 查看 | ✅ | ✅ 响应区 Cookies 标签：逐条列出 set-cookie 的名称、值与属性（Path/Expires 等）；集合设置里另有 Cookie 罐管理 | ✅ | S |
-| 响应标签页结构 | ✅ | ✅ Response/Headers/Cookies/Timeline/Tests，SSE 流增加 Events——与官方一致；按需求仅保留源码视图 | ✅ | S |
+| 响应 Cookies 查看 | ✅ | 🟡 官方响应区无 Cookies 标签（Cookie 在全局 Cookies 弹窗查看）；APICat 已移除额外 Cookies 标签以对齐官方标签集；集合 Cookie 罐在集合设置 → Settings 查看/清除 | 🟡 | S |
+| 响应标签页结构 | ✅ | ✅ Response / Headers（+计数）/ Timeline / Tests（+计数）按官方顺序，无 Cookies 与 Events 标签；SSE 事件显示在 Response 标签内；复制/保存示例/下载/清空操作位于标签行并采用官方提示文案，Clear response 清空当前响应；按需求仅保留源码视图 | ✅ | S |
 
 ## 六、变量、脚本与测试
 
@@ -111,10 +111,12 @@
 | 环境变量 | ✅ | ✅ 编辑器（Variables 表格） | ✅ | — |
 | 密钥变量（secret） | ✅ | ✅ Secrets 页可增删改（值掩码 + 眼睛切换），内核解析/写出 `vars:secret`（`~` 为禁用，兼容官方格式）；全局环境同样支持 | ✅ | S |
 | 集合/文件夹变量 | ✅ | ✅ 设置对话框 Vars 页（pre/post）；变量侧栏可直接编辑 | ✅ | — |
-| 变量侧栏（跨 scope 查看/编辑） | ✅ 2.x VariablesSidebar | ✅ 工具栏按钮右侧停靠面板：运行时/请求/各文件夹/环境/集合/全局/进程环境按优先级分组，值就地编辑写回；「请求中使用的变量」视图按实际解析分组 + 未定义引用一键定义（官方可拖宽与跳转定义处，此处宽度可拖、无跳转） | 🟡 | — |
+| 变量侧栏（跨 scope 查看/编辑） | ✅ 2.x VariablesSidebar | ✅ 工具栏按钮右侧停靠面板：默认打开「请求中使用的变量」；两个标签均显示数量；分组标题对齐官方（Runtime Variable / Request Variable / Folder Variable / Collection Environment / Collection Variable / Global Environment / Process Env (.env) / Not defined），隐藏空分组，值就地编辑写回；「请求中使用的变量」按实际解析分组 + 未定义引用一键定义（官方可拖宽与跳转定义处，此处宽度可拖、无跳转；未对齐行内定义编辑器） | 🟡 | — |
 | 单元格"设为变量"（Set as Variable） | ✅ 2.x | ✅ Params/Headers 行内 `{{}}` 按钮：目标范围下拉（请求/文件夹/集合/环境/全局）、密钥可选、自动替换为 `{{name}}`；官方支持编辑器内选区右键与脚本内 API 替换，此处为整行值 | 🟡 | — |
 | 运行时变量 `bru.setVar/getVar` | ✅ | ✅ 会话内跨请求保留（侧栏可查看/编辑/删除） | ✅ | — |
 | 前置/后置脚本、Tests、断言 | ✅ | ✅ | ✅ | — |
+| `req` / `res` / `bru` 脚本 API | ✅ | 🟡 官方请求对象与 headerList 接口；可调用的 `res(...)` 查询取值、`getDataBuffer`、`setBody`、大小/头/耗时读取；`bru` 各作用域变量（对象保留点/方括号路径读取）、插值、`minifyJson`/`minifyXml`、`sleep`、`runner.stopExecution/skipRequest/setNextRequest(null 结束运行)`、`req.getExecutionMode()`（standalone/runner）；缺失：`bru.cookies`、`bru.sendRequest`、`bru.runRequest`、`getTestResults`/`getAssertionResults`、OAuth2 凭据变量、`req.onFail` 回调、`Buffer` 全局对象 | 🟡 | L |
+| 动态变量 / 插值 | ✅ | ✅ 官方 `{{$...}}` 模拟变量集合（timestamp/isoTimestamp/guid/randomUUID/人物/地址/公司/金融/日期/网络/系统/文件/lorem 等）、带循环保护的递归插值、对象点/方括号嵌套路径、JSON 请求体与 WebSocket JSON 动态变量值转义；另保留非官方 `$localTimestamp` 与 `$randomString` 别名 | ✅ | — |
 | `expect` 断言 API | ✅ Chai 子集 | 🟡 基础子集 | 🟡 | S |
 | `console` 日志 | ✅ | ✅ | ✅ | — |
 | `require` 本地模块 / npm 包 | ✅ | ❌ 显式抛错不支持 | ❌ | L |
@@ -123,7 +125,7 @@
 | 全局环境（global environment） | ✅ | ✅ 应用级多命名环境 + 激活项（可执行文件旁的 `global-environments.toml`），环境选择器切换、管理对话框增删改名与编辑变量/密钥；插值优先级最低（官方顺序），Runner 与单发均生效；脚本 `getGlobalEnvVar/setGlobalEnvVar/deleteGlobalEnvVar/getAllGlobalEnvVars/hasGlobalEnvVar/getGlobalEnvName` 读写并自动落盘（官方 `extends` 继承与颜色标记未做） | 🟡 | — |
 | 脚本沙箱/超时/权限 | ✅ | 🟡 独立线程与栈限制，无超时、无沙箱模式选项 | 🟡 | M |
 | JS 沙箱模式设置（safe/standard/developer） | ✅ 2.x SecuritySettings | 无 | ❌ | S |
-| Cookie Jar | ✅ | ✅ 按集合持久化（`.bruno/cookies.json`） | ✅ | — |
+| Cookie Jar | ✅ | ✅ 按集合持久化（`.bruno/cookies.json`）；偏好设置的保存/发送 Cookie 开关生效；缺脚本 Cookie API（`bru.cookies`） | 🟡 | — |
 
 ## 七、集合、文件夹与环境管理
 
@@ -135,8 +137,8 @@
 | 重命名/删除/克隆 | ✅ | ✅ 请求与文件夹均可，删除有确认对话框 | ✅ | — |
 | 拖拽排序/跨文件夹移动 | ✅ | ✅ | ✅ | — |
 | 右键菜单 | ✅ | ✅ | ✅ | — |
-| 集合设置（Overview/Auth/Headers/Vars/Script/Tests/Proxy/Cert/Protobuf/Docs） | ✅ | 🟡 Overview/Headers/Auth/Vars/Script/Tests/Docs/Network（代理/证书/Cookie/HTTP 版本合一）；无 Protobuf 段 | 🟡 | S |
-| 文件夹设置 | ✅ | ✅ 与集合共用（Overview/Headers/Auth/Vars/Script/Tests/Docs），Network 仅集合 | ✅ | — |
+| 集合设置（Overview/Auth/Headers/Vars/Script/Tests/Proxy/Cert/Protobuf/Docs） | ✅ | 🟡 官方标签顺序 Overview/Headers/Vars/Auth/Script/Tests/Settings；Docs 移入 Overview；Headers/Vars 使用 Name/Value/Description 表格与 Bulk Edit，Script 有 Pre Request/Post Response 子标签；Settings 页合并 HTTP 版本（官方 Inherit（显示应用值）/ Auto / HTTP/1.1 / HTTP/2，写回 `requestSettings.http.httpVersion`）、Proxy、Client certificates 与 Cookies；仍为对话框 + 单个保存/取消而非官方主导航标签与分区保存；无 Presets/Protobuf/GraphQL 分区 | 🟡 | S |
+| 文件夹设置 | ✅ | 🟡 官方标签 Headers/Script/Test/Vars/Auth/Docs/Settings，默认打开 Headers；Settings 页为文件夹 Tags；与集合同用对话框与全局保存/取消（无分区保存） | 🟡 | — |
 | 集合搜索/过滤 | ✅ | ✅ 侧栏即时过滤 + 全局搜索模态框（跨请求搜名称/URL/头/体，点击打开） | ✅ | — |
 | 环境选择/编辑 | ✅ | ✅ | ✅ | — |
 | 在终端中打开 | ✅ | 无（内置终端已按需求移除） | ❌ | — |
@@ -155,8 +157,8 @@
 |---|---|---|---|---|
 | 运行集合/文件夹 | ✅ | ✅ 右键菜单直接运行，结果逐请求状态/失败数/耗时汇总 | ✅ | — |
 | 运行配置（环境/迭代/延迟/数据文件） | ✅ | ✅ 运行前对话框：环境下拉、迭代次数、请求间延迟、CSV/JSON 数据文件选择 | ✅ | M |
-| 结果树/筛选/单请求重跑 | ✅ | ✅ 结果按名称或 passed / failed / skipped 筛选；每条结果可单请求重跑（同环境，替换该条结果并重算计数；含 {{?prompt}} 变量的请求引导到请求页发送）；数据驱动运行仍按迭代平铺，重跑不带数据行 | 🟡 | M |
-| 停止/取消运行 | ✅ | ✅ Cancel 按钮 | ✅ | — |
+| 结果树/筛选/单请求重跑 | ✅ | ✅ 官方风格 "Filter by:" All/Passed/Failed/Skipped 按钮及计数；每条结果可单请求重跑（同环境，替换该条结果并重算计数；含 {{?prompt}} 变量的请求引导到请求页发送）；数据驱动运行仍按迭代平铺，重跑不带数据行；官方请求选择面板与右侧响应预览未实现 | 🟡 | M |
+| 停止/取消运行 | ✅ | ✅ Cancel Execution 按钮；结束后 Run Again | ✅ | — |
 | CSV/JSON 数据驱动迭代 | ✅ | ✅ CSV（引号/转义/BOM）或 JSON 数组，每行注入变量跑一轮；总轮数 = 迭代次数 × 数据行数（官方选数据文件后以行数为准，此处为正交组合） | ✅ | M |
 | 顺序/并行执行 | ✅ | ✅ 顺序执行 | 🟡 | M |
 

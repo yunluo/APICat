@@ -13,11 +13,13 @@ Method: `crates/apicat-core/tests/consistency_official.rs` parses the official f
 | method section selectors + `auth:` / `body:` sub-keys | ✅ |
 | query/path/header tables (`~` disabled, quoted keys, colon keys, `{braces}` keys) | ✅ |
 | **multiple auth sections** (basic/bearer/digest/wsse/awsv4/oauth2 + `auth { mode }` selector) | ✅ fixed: inactive sections stay in `extra_auth` and survive writing |
+| `auth:oauth2:additional_params:*` sections (headers/queryparams/body for auth/access_token/refresh requests) | ✅ parsed as extra auth sections (`enabled` rows, `~` preserved), interpolated and sent on OAuth2 token/refresh requests; OpenCollection YAML `auth.additionalParameters.{authorizationRequest,accessTokenRequest,refreshTokenRequest}` round-trips to/from the same sections |
+| OAuth1 `private_key` `@file(path)` / inline PEM | ✅ `.bru` `@file(...)` kept as wire text and resolved relative to the collection root at send time; YAML `privateKey: { type, value }` normalizes to `.bru` `private_key` / `privateKeyType` and back; RSA-SHA1/256/512 use PKCS#8 or PKCS#1 PEM |
 | `body:file` `@file(path) @contentType(...)` annotations | ✅ (annotations in the value; a trailing `@contentType(...)` on a multipart row is read as that row's content type and written back; multi-file `@file(a\|b)` and multiline `''' ... ''' @contentType(...)` values work; relative paths resolve against the collection root) |
 | `vars:pre-request / post-response` (`~` disabled, `@` local) | ✅ |
 | `assert` section | ✅ |
 | `script / tests / docs` text blocks and triple-quote multiline | ✅ |
-| `settings`: `timeout`, `followRedirects`, `verifyTls`, `encodeUrl`, `maxRedirects` | ✅ `maxRedirects` is parsed, applied to the reqwest redirect policy and written back for both `.bru` and YAML collections; `timeout: 0` keeps "no timeout" as in the official semantics |
+| `settings`: `timeout` (`inherit` / 0 / ms), `followRedirects`, `forwardAuthorizationHeader`, `maxRedirects`, `encodeUrl`, `omitHeaders`, `keepAliveInterval`, `verifyTls` (extension) | ✅ official defaults: a settings block always yields explicit `timeout` (default 0) and `encodeUrl` (default false); boolean fields read strict `"true"`; `maxRedirects` is numeric-truncated without the old 50 cap and applied; `omitHeaders` list parses/writes; OpenCollection YAML settings (`encodeUrl`, `followRedirects`, `maxRedirects`, `forwardAuthorizationHeader`, `omitHeaders`, `timeout` number/inherit) follow official defaults (encodeUrl/follow/forward true, maxRedirects 5) |
 | `@description("...")` row annotation | ✅ fixed: no longer parsed as a variable; written back on query/header/var/assert rows |
 | custom methods (`http { method: FETCH }`) | ✅ |
 | collection-level `collection.bru` (headers / auth selector / vars / scripts) | ✅ |
@@ -30,6 +32,20 @@ Method: `crates/apicat-core/tests/consistency_official.rs` parses the official f
 - **Activation rule for multiple auth sections**: without an `auth:` selector we activate the first block (upstream behaviour still to be confirmed).
 
 ## Feature batch records
+
+### Request/auth/script/format parity pass (2027-01-01)
+
+Reference: official 2.0.0 request runtime (`bruno-electron/src/ipc/network/{prepare-request,interpolate-vars,index,ws-event-handlers}.js`), auth helpers (`bruno-requests/src/auth`, `bruno-electron/src/utils/{oauth2,collection}.js`), YAML converters (`bruno-filestore/src/formats/yml/common/auth-oauth2.ts`, `bruno-lang/v2/src/{bruToJson,jsonToBru}.js`), script runtime (`bruno-js/src/{bru,bruno-request,bruno-response,cookie-list}.js`), codegen (`bruno-common/src/generate-code/har/index.ts`, `snippet-generator.js`).
+
+| Item | Official | Ours | Result |
+|---|---|---|---|
+| request settings / redirects / default headers | maxRedirects default 5, followRedirects=false → 0, over-limit returns last 3xx, 301/302/303→GET keeping HEAD/307/308, cross-origin strips `x-amz-*` and Authorization unless forwardAuthorizationHeader, default UA/Accept/Accept-Encoding/Connection, omitHeaders | same, manual redirect loop, defaults added before auth signing and suppressed by omitHeaders / script deleteHeader; brotli decoding added for the official `br` encoding | ✅ |
+| URL building | explicit-scheme WHATWG check, schemeless over http, encodeUrl path decode+encode / content-blind query, full-segment + OData path params with raw substitution, API key query `URLSearchParams.set` | same; query table no longer appended twice and only used as fallback when the URL has no query | ✅ |
+| auth | Digest MD5 field order, WSSE hex nonce + base64(hex SHA1), EdgeGrid EG1 canonical signing, AWS V4 profile ini fallback, OAuth1 HMAC/PLAINTEXT/RSA + `@file` keys + body hash, OAuth2 client/password tokens, additional params, refresh, credentialsId cache, token source id_token, autoFetch/autoRefresh fallback | aligned; OAuth2 authorization_code/implicit interactive grants and PKCE are parsed/preserved/UI-present but not executed; OAuth2 tokens stay in process memory | 🟡 |
+| interpolation / scripts | pre-request scripts run on raw placeholders, env/global/runtime ordering, post-response `$res.*` vars before script, assertions before tests, `res` callable + Buffer/Uint8Array data, JSON mock escaping, execution mode, runner controls incl. `setNextRequest(null)` | aligned for those; missing `bru.cookies`, `bru.sendRequest`, `bru.runRequest`, `getTestResults`/`getAssertionResults`, OAuth2 credential vars, `req.onFail`, `Buffer`, `require` | 🟡 |
+| WebSocket / SSE | subprotocol join, handshake timeout inheritance, keep-alive ping, official auth menu; SSE BOM/lone CR/split CRLF parser | aligned; WebSocket OAuth2 token fetch is not run (matching the official UI notice) | 🟡 |
+| codegen | query table primary with URL query fallback, URL query replaced not appended | aligned | ✅ |
+| YAML auth round-trip | OAuth2 nested credentials/resourceOwner/tokenConfig/settings/additionalParameters, OAuth1 privateKey mapping | aligned and tested for both directions | ✅ |
 
 ### GraphQL schema introspection (2026-12-09, removed in 0.1.31)
 

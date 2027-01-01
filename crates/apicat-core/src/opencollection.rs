@@ -13,9 +13,9 @@ use serde_yaml::{Mapping, Value};
 
 use crate::body::{file_annotation, file_row, FormContent, FormValue};
 use crate::model::{
-    AuthMode, BodyKind, ClientCertificate, ClientCertificateSettings, CollectionConfig,
-    Environment, HttpSettings, KeyValue, ProxyAuth, ProxyConfig, Request, RequestDefaults,
-    RequestExample, RequestKind, WsMessage,
+    normalize_http_version, AuthMode, BodyKind, ClientCertificate, ClientCertificateSettings,
+    CollectionConfig, Environment, HttpSettings, KeyValue, ProxyAuth, ProxyConfig, Request,
+    RequestDefaults, RequestExample, RequestKind, WsMessage,
 };
 
 // ---------------------------------------------------------------------------
@@ -235,6 +235,7 @@ pub fn parse_request(text: &str) -> Option<Request> {
             section.get("auth"),
             &mut request.auth_mode,
             &mut request.auth_fields,
+            &mut request.extra_auth,
         );
     } else {
         let section = sub(root, "http").unwrap_or(&empty);
@@ -251,6 +252,7 @@ pub fn parse_request(text: &str) -> Option<Request> {
             section.get("auth"),
             &mut request.auth_mode,
             &mut request.auth_fields,
+            &mut request.extra_auth,
         );
 
         parse_body(section, &mut request);
@@ -696,17 +698,52 @@ fn parse_settings(root: &Mapping, request: &mut Request) {
     let Some(settings) = sub(root, "settings") else {
         return;
     };
-    request.encode_url = bool_at(settings, "encodeUrl");
-    request.follow_redirects = bool_at(settings, "followRedirects");
-    request.max_redirects = i64_at(settings, "maxRedirects")
-        .and_then(|value| u32::try_from(value).ok())
-        .filter(|value| *value <= 50);
-    // Zero is a meaningful timeout ("no timeout"), so keep it.
-    request.timeout_ms = i64_at(settings, "timeout").and_then(|value| u64::try_from(value).ok());
+    // Official `parseHttpRequest` defaults: encodeUrl/followRedirects/
+    // forwardAuthorizationHeader true, maxRedirects 5, timeout 0 (or the
+    // `inherit` sentinel). Unknown values fall back to those defaults.
+    request.encode_url = Some(bool_at(settings, "encodeUrl").unwrap_or(true));
+    request.follow_redirects = Some(bool_at(settings, "followRedirects").unwrap_or(true));
+    let max_redirects = match settings.get("maxRedirects") {
+        Some(Value::Number(number)) => number
+            .as_f64()
+            .filter(|value| value.is_finite() && *value >= 0.0)
+            .map(|value| value.trunc() as u32),
+        _ => None,
+    };
+    request.max_redirects = Some(max_redirects.unwrap_or(5));
+    let timeout = settings.get("timeout");
+    if timeout.and_then(Value::as_str) == Some("inherit") {
+        request.timeout_inherit = true;
+        request.timeout_ms = None;
+    } else {
+        request.timeout_inherit = false;
+        let value = match timeout {
+            Some(Value::Number(number)) => number
+                .as_f64()
+                .filter(|value| value.is_finite() && *value >= 0.0)
+                .and_then(|value| u64::try_from(value.trunc() as u64).ok()),
+            _ => None,
+        };
+        request.timeout_ms = Some(value.unwrap_or(0));
+    }
     request.keep_alive_ms = i64_at(settings, "keepAliveInterval")
         .and_then(|value| u64::try_from(value).ok())
         .filter(|value| *value > 0);
     request.verify_tls = bool_at(settings, "verifyTls");
+    request.forward_authorization_header =
+        Some(bool_at(settings, "forwardAuthorizationHeader").unwrap_or(true));
+    request.omit_headers = settings
+        .get("omitHeaders")
+        .and_then(Value::as_sequence)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::trim))
+                .filter(|item| !item.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
 }
 
 // ---------------------------------------------------------------------------
@@ -755,7 +792,12 @@ pub fn write_request(request: &Request) -> String {
         set_str(section, "url", &request.url);
         write_headers(section, &request.headers);
         write_ws_messages(section, &request.ws_messages);
-        write_auth(section, request.auth_mode, &request.auth_fields);
+        write_auth(
+            section,
+            request.auth_mode,
+            &request.auth_fields,
+            &request.extra_auth,
+        );
     } else {
         root.remove("websocket");
         let section = ensure_sub(root, "http");
@@ -769,7 +811,12 @@ pub fn write_request(request: &Request) -> String {
         write_headers(section, &request.headers);
         write_params(section, &request.query, &request.path_params);
         write_body(section, request);
-        write_auth(section, request.auth_mode, &request.auth_fields);
+        write_auth(
+            section,
+            request.auth_mode,
+            &request.auth_fields,
+            &request.extra_auth,
+        );
     }
     {
         let empty = {
@@ -818,15 +865,19 @@ pub fn write_request(request: &Request) -> String {
     } else {
         let settings = ensure_sub(root, "settings");
         settings.remove("keepAliveInterval");
-        let encode = request.encode_url.unwrap_or(true);
-        settings.insert("encodeUrl".into(), Value::Bool(encode));
-        if request.timeout_ms.unwrap_or(0) > 0 {
-            settings.insert(
-                "timeout".into(),
-                Value::from(request.timeout_ms.unwrap_or(0)),
-            );
+        settings.insert(
+            "encodeUrl".into(),
+            Value::Bool(request.encode_url.unwrap_or(true)),
+        );
+        if request.timeout_inherit {
+            settings.insert("timeout".into(), Value::String("inherit".into()));
         } else {
-            settings.insert("timeout".into(), Value::from(0));
+            let timeout = request
+                .timeout_ms
+                .filter(|value| *value > 0)
+                .map(Value::from)
+                .unwrap_or_else(|| Value::from(0));
+            settings.insert("timeout".into(), timeout);
         }
         settings.insert(
             "followRedirects".into(),
@@ -836,6 +887,22 @@ pub fn write_request(request: &Request) -> String {
             "maxRedirects".into(),
             Value::from(request.max_redirects.unwrap_or(5)),
         );
+        settings.insert(
+            "forwardAuthorizationHeader".into(),
+            Value::Bool(request.forward_authorization_header.unwrap_or(true)),
+        );
+        let omit_headers: Vec<Value> = request
+            .omit_headers
+            .iter()
+            .map(|header| header.trim())
+            .filter(|header| !header.is_empty())
+            .map(|header| Value::String(header.to_string()))
+            .collect();
+        if omit_headers.is_empty() {
+            settings.remove("omitHeaders");
+        } else {
+            settings.insert("omitHeaders".into(), Value::Sequence(omit_headers));
+        }
         match request.verify_tls {
             Some(verify) => {
                 settings.insert("verifyTls".into(), Value::Bool(verify));
@@ -1191,7 +1258,12 @@ const AUTH_TYPES: &[&str] = &[
     "akamai-edgegrid",
 ];
 
-fn parse_auth_value(value: Option<&Value>, mode: &mut AuthMode, fields: &mut Vec<KeyValue>) {
+fn parse_auth_value(
+    value: Option<&Value>,
+    mode: &mut AuthMode,
+    fields: &mut Vec<KeyValue>,
+    extra_auth: &mut Vec<(String, Vec<KeyValue>)>,
+) {
     let Some(value) = value else {
         // In OpenCollection a missing auth block means "no auth"; inheritance
         // is written explicitly as `auth: inherit`.
@@ -1313,13 +1385,27 @@ fn parse_auth_value(value: Option<&Value>, mode: &mut AuthMode, fields: &mut Vec
                     if let Some(private_key) = auth.get("privateKey") {
                         if let Value::Mapping(key) = private_key {
                             let value = string_at(key, "value");
+                            let kind = string_at(key, "type");
                             if !value.is_empty() {
-                                fields.push(KeyValue::new("privateKey", value));
-                                fields
-                                    .push(KeyValue::new("privateKeyType", string_at(key, "type")));
+                                let wire = if kind.eq_ignore_ascii_case("file")
+                                    && !value.starts_with("@file(")
+                                {
+                                    format!("@file({value})")
+                                } else {
+                                    value
+                                };
+                                fields.push(KeyValue::new("private_key", wire));
+                                fields.push(KeyValue::new(
+                                    "privateKeyType",
+                                    if kind.is_empty() { "text" } else { &kind },
+                                ));
                             }
                         } else {
-                            push(fields, "privateKey");
+                            let value = scalar(private_key);
+                            if !value.is_empty() {
+                                fields.push(KeyValue::new("private_key", value));
+                                fields.push(KeyValue::new("privateKeyType", "text"));
+                            }
                         }
                     }
                     if let Some(include) = bool_at(auth, "includeBodyHash") {
@@ -1329,6 +1415,7 @@ fn parse_auth_value(value: Option<&Value>, mode: &mut AuthMode, fields: &mut Vec
                 "oauth2" => {
                     *mode = AuthMode::OAuth2;
                     parse_oauth2(auth, fields);
+                    parse_oauth2_additional(auth, extra_auth);
                 }
                 _ => {
                     *mode = AuthMode::None;
@@ -1401,7 +1488,53 @@ fn parse_oauth2(auth: &Mapping, fields: &mut Vec<KeyValue>) {
     }
 }
 
-fn write_auth(section: &mut Mapping, mode: AuthMode, fields: &[KeyValue]) {
+/// Reads the OpenCollection `additionalParameters` lists of an OAuth2 auth
+/// block into the extra auth sections the `.bru` model uses for them.
+fn parse_oauth2_additional(auth: &Mapping, extra_auth: &mut Vec<(String, Vec<KeyValue>)>) {
+    let Some(additional) = sub(auth, "additionalParameters") else {
+        return;
+    };
+    for (yaml_key, request_token) in [
+        ("authorizationRequest", "auth_req"),
+        ("accessTokenRequest", "access_token_req"),
+        ("refreshTokenRequest", "refresh_token_req"),
+    ] {
+        let Some(items) = additional.get(yaml_key).and_then(Value::as_sequence) else {
+            continue;
+        };
+        for item in items {
+            let Value::Mapping(item) = item else {
+                continue;
+            };
+            let name = string_at(item, "name");
+            if name.trim().is_empty() {
+                continue;
+            }
+            let send_in = match string_at(item, "placement").as_str() {
+                "header" => "headers",
+                "query" => "queryparams",
+                "body" => "body",
+                _ => continue,
+            };
+            let token = format!("oauth2:additional_params:{request_token}:{send_in}");
+            let fields =
+                if let Some((_, fields)) = extra_auth.iter_mut().find(|(name, _)| name == &token) {
+                    fields
+                } else {
+                    extra_auth.push((token, Vec::new()));
+                    &mut extra_auth.last_mut().expect("pushed above").1
+                };
+            fields.push(KeyValue::new(name.trim(), string_at(item, "value")));
+        }
+    }
+}
+
+fn write_auth(
+    section: &mut Mapping,
+    mode: AuthMode,
+    fields: &[KeyValue],
+    extra_auth: &[(String, Vec<KeyValue>)],
+) {
     let raw = section.remove("auth");
     if mode == AuthMode::None {
         // Keep an auth block this app does not understand instead of dropping it.
@@ -1464,6 +1597,7 @@ fn write_auth(section: &mut Mapping, mode: AuthMode, fields: &[KeyValue]) {
             "pkce",
             "tokenConfig",
             "settings",
+            "additionalParameters",
         ],
         AuthMode::EdgeGrid => &[
             "accessToken",
@@ -1561,27 +1695,32 @@ fn write_auth(section: &mut Mapping, mode: AuthMode, fields: &[KeyValue]) {
             ] {
                 put_any(&mut auth, yaml_key, &[source]);
             }
-            let private_key = field(fields, "privateKey");
+            let private_key = field_any(fields, &["private_key", "privateKey"]);
             if !private_key.is_empty() {
+                let (value, inferred_type) = private_key
+                    .strip_prefix("@file(")
+                    .and_then(|rest| rest.strip_suffix(')'))
+                    .map(|path| (path.to_string(), "file"))
+                    .unwrap_or((private_key.clone(), "text"));
                 let key_type = field(fields, "privateKeyType");
                 let mut key = Mapping::new();
                 set_str(
                     &mut key,
                     "type",
                     if key_type.is_empty() {
-                        "text"
+                        inferred_type
                     } else {
                         key_type.as_str()
                     },
                 );
-                set_str(&mut key, "value", private_key);
+                set_str(&mut key, "value", value.as_str());
                 auth.insert("privateKey".into(), Value::Mapping(key));
             }
             if let Some(include) = parse_bool_field(fields, "includeBodyHash") {
                 auth.insert("includeBodyHash".into(), Value::Bool(include));
             }
         }
-        AuthMode::OAuth2 => write_oauth2(&mut auth, fields),
+        AuthMode::OAuth2 => write_oauth2(&mut auth, fields, extra_auth),
         AuthMode::EdgeGrid => {
             for key in [
                 "accessToken",
@@ -1603,7 +1742,7 @@ fn write_auth(section: &mut Mapping, mode: AuthMode, fields: &[KeyValue]) {
     section.insert("auth".into(), Value::Mapping(auth));
 }
 
-fn write_oauth2(auth: &mut Mapping, fields: &[KeyValue]) {
+fn write_oauth2(auth: &mut Mapping, fields: &[KeyValue], extra_auth: &[(String, Vec<KeyValue>)]) {
     let grant = field(fields, "grant_type");
     let flow = match grant.as_str() {
         "client_credentials" => "client_credentials",
@@ -1744,6 +1883,55 @@ fn write_oauth2(auth: &mut Mapping, fields: &[KeyValue]) {
             auth.insert("settings".into(), Value::Mapping(settings));
         }
     }
+    write_oauth2_additional(auth, flow, extra_auth);
+}
+
+fn write_oauth2_additional(auth: &mut Mapping, flow: &str, extra_auth: &[(String, Vec<KeyValue>)]) {
+    auth.remove("additionalParameters");
+    let targets: &[(&str, &str)] = match flow {
+        "authorization_code" => &[
+            ("authorizationRequest", "auth_req"),
+            ("accessTokenRequest", "access_token_req"),
+            ("refreshTokenRequest", "refresh_token_req"),
+        ],
+        "implicit" => &[("authorizationRequest", "auth_req")],
+        _ => &[
+            ("accessTokenRequest", "access_token_req"),
+            ("refreshTokenRequest", "refresh_token_req"),
+        ],
+    };
+    let mut additional = Mapping::new();
+    for (yaml_key, request_token) in targets {
+        let mut items: Vec<Value> = Vec::new();
+        for (send_in, placement) in [
+            ("headers", "header"),
+            ("queryparams", "query"),
+            ("body", "body"),
+        ] {
+            let token = format!("oauth2:additional_params:{request_token}:{send_in}");
+            for (_, fields) in extra_auth.iter().filter(|(name, _)| name == &token) {
+                for field in fields {
+                    let field_name = field.key.trim();
+                    if field_name.is_empty() {
+                        continue;
+                    }
+                    let mut row = Mapping::new();
+                    set_str(&mut row, "name", field_name);
+                    if !field.value.is_empty() {
+                        set_str(&mut row, "value", field.value.as_str());
+                    }
+                    set_str(&mut row, "placement", placement);
+                    items.push(Value::Mapping(row));
+                }
+            }
+        }
+        if !items.is_empty() {
+            additional.insert((*yaml_key).into(), Value::Sequence(items));
+        }
+    }
+    if !additional.is_empty() {
+        auth.insert("additionalParameters".into(), Value::Mapping(additional));
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1778,7 +1966,23 @@ pub fn parse_collection(text: &str) -> (CollectionConfig, RequestDefaults) {
 }
 
 fn parse_collection_http(root: &Mapping) -> Option<HttpSettings> {
-    let version = sub(root, "extensions")
+    // Official OpenCollection stores the collection's HTTP version in
+    // `request.settings.http.httpVersion` (values auto / "1.1" / "2").
+    let official = sub(root, "request")
+        .and_then(|request| sub(request, "settings"))
+        .and_then(|settings| sub(settings, "http"))
+        .and_then(|http| {
+            http.get("httpVersion")
+                .or_else(|| http.get("version"))
+                .and_then(|value| match value {
+                    Value::String(text) => Some(text.clone()),
+                    Value::Number(number) => Some(number.to_string()),
+                    _ => None,
+                })
+        })
+        .and_then(|version| normalize_http_version(&version).map(str::to_string));
+    // Legacy APICat fields, read for backwards compatibility.
+    let legacy = sub(root, "extensions")
         .and_then(|extensions| sub(extensions, "bruno"))
         .and_then(|bruno| sub(bruno, "http"))
         .and_then(|http| str_at(http, "version"))
@@ -1786,14 +1990,12 @@ fn parse_collection_http(root: &Mapping) -> Option<HttpSettings> {
             sub(root, "config")
                 .and_then(|config| sub(config, "http"))
                 .and_then(|http| str_at(http, "version"))
-        })?;
-    if version.trim().is_empty() {
-        None
-    } else {
-        Some(HttpSettings {
-            version: Some(version.to_string()),
         })
-    }
+        .and_then(|version| normalize_http_version(&version).map(str::to_string));
+    let version = official.or(legacy)?;
+    Some(HttpSettings {
+        version: Some(version),
+    })
 }
 
 fn parse_collection_proxy(root: &Mapping) -> Option<ProxyConfig> {
@@ -1892,6 +2094,7 @@ fn parse_default_request(request: &Mapping, defaults: &mut RequestDefaults) {
         request.get("auth"),
         &mut defaults.auth_mode,
         &mut defaults.auth_fields,
+        &mut defaults.extra_auth,
     );
     defaults.vars_pre = parse_variables(list_at(request, "variables"));
     defaults.vars_post = parse_actions(list_at(request, "actions"));
@@ -1974,7 +2177,12 @@ pub fn write_defaults(existing: &str, defaults: &RequestDefaults, is_collection:
         let empty = {
             let request = ensure_sub(root, "request");
             write_headers(request, &defaults.headers);
-            write_auth(request, defaults.auth_mode, &defaults.auth_fields);
+            write_auth(
+                request,
+                defaults.auth_mode,
+                &defaults.auth_fields,
+                &defaults.extra_auth,
+            );
             write_variables(request, &defaults.vars_pre);
             write_scripts(
                 request,
@@ -2026,27 +2234,55 @@ pub fn write_collection_config(existing: &str, config: &CollectionConfig) -> Str
         }
     }
     {
-        let empty = {
-            let extensions = ensure_sub(root, "extensions");
-            let bruno = ensure_sub(extensions, "bruno");
-            match config
-                .http
-                .as_ref()
-                .and_then(|http| http.version.clone())
-                .filter(|version| !version.trim().is_empty())
-            {
+        // Official OpenCollection: `request.settings.http.httpVersion`
+        // (auto / "1.1" / "2"); inherit is written by omitting the slot.
+        let version = config.http_version();
+        let settings_empty = {
+            let request = ensure_sub(root, "request");
+            let settings = ensure_sub(request, "settings");
+            match version {
                 Some(version) => {
-                    let http = ensure_sub(bruno, "http");
-                    set_str(http, "version", version);
+                    let http = ensure_sub(settings, "http");
+                    set_str(http, "httpVersion", version);
+                    false
                 }
                 None => {
-                    bruno.remove("http");
+                    settings.remove("http");
+                    settings.is_empty()
                 }
             }
-            if bruno.is_empty() {
-                extensions.remove("bruno");
+        };
+        if settings_empty {
+            if let Some(request) = root.get_mut("request").and_then(Value::as_mapping_mut) {
+                request.remove("settings");
             }
-            extensions.is_empty()
+            let request_empty = root
+                .get("request")
+                .and_then(Value::as_mapping)
+                .is_some_and(Mapping::is_empty);
+            if request_empty {
+                root.remove("request");
+            }
+        }
+    }
+    {
+        // The legacy APICat extensions.bruno.http.version slot is migrated
+        // into request.settings above and dropped on save.
+        let empty = {
+            let keep_extensions = if let Some(extensions) =
+                root.get_mut("extensions").and_then(Value::as_mapping_mut)
+            {
+                if let Some(bruno) = extensions.get_mut("bruno").and_then(Value::as_mapping_mut) {
+                    bruno.remove("http");
+                    if bruno.is_empty() {
+                        extensions.remove("bruno");
+                    }
+                }
+                extensions.is_empty()
+            } else {
+                false
+            };
+            keep_extensions
         };
         if empty {
             root.remove("extensions");
@@ -2389,6 +2625,90 @@ settings:
         assert_eq!(again.asserts[0].value, "eq 200");
     }
 
+    #[test]
+    fn yaml_settings_keep_official_inherit_forward_and_omit_fields() {
+        let text = r#"info:
+  name: settings
+  type: http
+http:
+  method: GET
+  url: https://example.com
+settings:
+  encodeUrl: true
+  followRedirects: true
+  maxRedirects: 9
+  forwardAuthorizationHeader: false
+  timeout: inherit
+  omitHeaders:
+    - User-Agent
+    - Accept
+"#;
+        let request = parse_request(text).expect("request");
+        assert_eq!(request.encode_url, Some(true));
+        assert_eq!(request.follow_redirects, Some(true));
+        assert_eq!(request.max_redirects, Some(9));
+        assert_eq!(request.forward_authorization_header, Some(false));
+        assert!(request.timeout_inherit);
+        assert_eq!(request.timeout_ms, None);
+        assert_eq!(
+            request.omit_headers,
+            vec!["User-Agent".to_string(), "Accept".to_string()]
+        );
+        let written = write_request(&request);
+        assert!(written.contains("timeout: inherit") || written.contains("timeout: \"inherit\""));
+        assert!(written.contains("forwardAuthorizationHeader: false"));
+        assert!(written.contains("omitHeaders:"));
+        let again = parse_request(&written).expect("reparsed");
+        assert!(again.timeout_inherit);
+        assert_eq!(again.timeout_ms, None);
+        assert_eq!(again.omit_headers, request.omit_headers);
+        assert_eq!(again.max_redirects, Some(9));
+        assert_eq!(again.forward_authorization_header, Some(false));
+    }
+
+    #[test]
+    fn yaml_settings_defaults_follow_the_official_parser() {
+        let text = r#"info:
+  name: defaults
+  type: http
+http:
+  method: GET
+  url: https://example.com
+settings: {}
+"#;
+        let request = parse_request(text).expect("request");
+        assert_eq!(request.encode_url, Some(true));
+        assert_eq!(request.follow_redirects, Some(true));
+        assert_eq!(request.max_redirects, Some(5));
+        assert_eq!(request.timeout_ms, Some(0));
+        assert!(!request.timeout_inherit);
+        assert_eq!(request.forward_authorization_header, Some(true));
+        assert!(request.omit_headers.is_empty());
+        // Without a settings block the values stay unset (inherit).
+        let plain =
+            parse_request("info:\n  name: p\n  type: http\nhttp:\n  url: https://example.com\n")
+                .unwrap();
+        assert_eq!(plain.encode_url, None);
+        assert_eq!(plain.timeout_ms, None);
+        assert_eq!(plain.max_redirects, None);
+    }
+
+    #[test]
+    fn collection_http_version_uses_the_official_request_settings_slot() {
+        let text = "opencollection: 1.0.0\ninfo:\n  name: c\nrequest:\n  settings:\n    http:\n      httpVersion: 2\n";
+        let (config, _) = parse_collection(text);
+        assert_eq!(config.http_version(), Some("2"));
+        let written = write_collection_config(text, &config);
+        assert!(written.contains("httpVersion:"));
+        let (again, _) = parse_collection(&written);
+        assert_eq!(again.http_version(), Some("2"));
+        // Inherit ("inherit" or an invalid value) resolves to no collection
+        // override.
+        let inherit = "opencollection: 1.0.0\ninfo:\n  name: c\nrequest:\n  settings:\n    http:\n      httpVersion: inherit\n";
+        let (config, _) = parse_collection(inherit);
+        assert_eq!(config.http_version(), None);
+    }
+
     /// The `examples:` array shape the official filestore reads and writes.
     const EXAMPLES: &str = r#"info:
   name: with examples
@@ -2615,13 +2935,7 @@ extensions:
         let (config, defaults) = parse_collection(text);
         assert_eq!(config.name, "apicat-yml-testbench");
         assert_eq!(config.version, "2");
-        assert_eq!(
-            config
-                .http
-                .as_ref()
-                .and_then(|http| http.version.as_deref()),
-            Some("http1")
-        );
+        assert_eq!(config.http_version(), Some("1.1"));
         let proxy = config.proxy.as_ref().expect("proxy");
         assert!(proxy.enabled);
         assert_eq!(proxy.port, Some(8080));
@@ -2634,9 +2948,13 @@ extensions:
             written.contains("opencollection: 1.0.0")
                 || written.contains("opencollection: \"1.0.0\"")
         );
-        assert!(written.contains("http1"));
+        // The HTTP version is written in the official request.settings slot;
+        // the legacy extensions.bruno.http slot is migrated away.
+        assert!(written.contains("httpVersion:"));
+        assert!(!written.contains("http1"));
         let (again, _) = parse_collection(&written);
         assert_eq!(again.name, config.name);
+        assert_eq!(again.http_version(), Some("1.1"));
         assert_eq!(again.proxy.expect("proxy kept").hostname, "127.0.0.1");
     }
 
@@ -2767,5 +3085,101 @@ request:
         assert_eq!(request.ws_messages[0].content, "hello");
         assert_eq!(request.ws_messages[0].kind, "text");
         assert!(request.ws_messages[0].name.is_empty());
+    }
+
+    #[test]
+    fn round_trips_oauth2_additional_parameters_in_yaml() {
+        let text = r#"info:
+  name: OAuth
+  type: http
+http:
+  method: GET
+  url: https://example.com
+  auth:
+    type: oauth2
+    flow: client_credentials
+    accessTokenUrl: https://example.com/token
+    refreshTokenUrl: https://example.com/refresh
+    credentials:
+      clientId: cid
+      clientSecret: secret
+      placement: body
+    additionalParameters:
+      accessTokenRequest:
+        - name: audience
+          value: api
+          placement: body
+        - name: X-Token
+          placement: header
+      refreshTokenRequest:
+        - name: refresh_extra
+          value: "yes"
+          placement: query
+    tokenConfig:
+      id: creds
+      source: id_token
+      placement:
+        header: Bearer
+    settings:
+      autoFetchToken: true
+      autoRefreshToken: true
+"#;
+        let request = parse_request(text).expect("parse");
+        assert_eq!(request.auth_mode, AuthMode::OAuth2);
+        assert_eq!(request.auth_field("grant_type"), "client_credentials");
+        assert_eq!(request.auth_field("credentials_id"), "creds");
+        assert_eq!(request.auth_field("auto_refresh_token"), "true");
+        let section = |name: &str| -> Vec<(String, String)> {
+            request
+                .extra_auth
+                .iter()
+                .find(|(token, _)| token == name)
+                .map(|(_, fields)| {
+                    fields
+                        .iter()
+                        .map(|field| (field.key.clone(), field.value.clone()))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        assert_eq!(
+            section("oauth2:additional_params:access_token_req:body"),
+            vec![("audience".to_string(), "api".to_string())]
+        );
+        assert_eq!(
+            section("oauth2:additional_params:access_token_req:headers"),
+            vec![("X-Token".to_string(), String::new())]
+        );
+        assert_eq!(
+            section("oauth2:additional_params:refresh_token_req:queryparams"),
+            vec![("refresh_extra".to_string(), "yes".to_string())]
+        );
+
+        let written = write_request(&request);
+        assert!(written.contains("additionalParameters:"), "{written}");
+        assert!(written.contains("accessTokenRequest:"), "{written}");
+        assert!(written.contains("placement: query"), "{written}");
+        let again = parse_request(&written).expect("reparse");
+        let again_section = |name: &str| -> Vec<(String, String)> {
+            again
+                .extra_auth
+                .iter()
+                .find(|(token, _)| token == name)
+                .map(|(_, fields)| {
+                    fields
+                        .iter()
+                        .map(|field| (field.key.clone(), field.value.clone()))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        assert_eq!(
+            again_section("oauth2:additional_params:access_token_req:body"),
+            vec![("audience".to_string(), "api".to_string())]
+        );
+        assert_eq!(
+            again_section("oauth2:additional_params:refresh_token_req:queryparams"),
+            vec![("refresh_extra".to_string(), "yes".to_string())]
+        );
     }
 }

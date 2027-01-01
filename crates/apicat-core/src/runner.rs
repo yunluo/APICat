@@ -6,7 +6,6 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use base64::Engine as _;
-use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 
 use crate::assertion::Operator;
 use crate::auth;
@@ -47,6 +46,9 @@ pub struct RunOptions {
     pub verify_tls: bool,
     pub timeout_ms: Option<u64>,
     pub follow_redirects: Option<bool>,
+    /// The application HTTP version preference (`auto` / `1.1` / `2`), used
+    /// when the collection leaves the version to inherit.
+    pub http_version: Option<String>,
     /// Walk into subfolders. The CLI sets this for -r and for runs without an explicit path.
     pub recursive: bool,
     /// How many times the whole target list runs. The runner's iteration count.
@@ -70,6 +72,12 @@ pub struct RunOptions {
     pub on_event: Option<crate::sse::EventSink>,
     /// Set to true to ask the running request to abort itself.
     pub cancel: Option<Arc<AtomicBool>>,
+    /// Save response cookies into the collection jar, matching the official
+    /// "Store Cookies automatically" preference.
+    pub store_cookies: bool,
+    /// Send cookies from the collection jar, matching the official "Send
+    /// Cookies automatically" preference.
+    pub send_cookies: bool,
 }
 
 impl std::fmt::Debug for RunOptions {
@@ -94,6 +102,7 @@ impl Default for RunOptions {
             verify_tls: false,
             timeout_ms: None,
             follow_redirects: None,
+            http_version: None,
             recursive: true,
             iterations: 1,
             data_file: None,
@@ -103,6 +112,8 @@ impl Default for RunOptions {
             exclude_tags: Vec::new(),
             on_event: None,
             cancel: None,
+            store_cookies: true,
+            send_cookies: true,
         }
     }
 }
@@ -142,6 +153,10 @@ pub struct RequestRun {
     /// The 1-based run number: which pass over the target this result is
     /// from, when the batch iterates or a data file drives the run.
     pub iteration: u32,
+    /// Set by `bru.runner.stopExecution()` in a script.
+    pub stop_run: bool,
+    /// Set by `bru.setNextRequest(name)` / `bru.runner.setNextRequest(name)`.
+    pub next_request: Option<String>,
 }
 
 impl RequestRun {
@@ -261,6 +276,8 @@ fn cancelled_run(item: &Item, request: &Request, iteration: u32) -> RequestRun {
         events: Vec::new(),
         runtime_vars: Vec::new(),
         iteration,
+        stop_run: false,
+        next_request: None,
     }
 }
 
@@ -291,6 +308,8 @@ fn prompt_skipped_run(request: &Request, path: &Path, iteration: u32) -> Request
         events: Vec::new(),
         runtime_vars: Vec::new(),
         iteration,
+        stop_run: false,
+        next_request: None,
     }
 }
 
@@ -319,6 +338,8 @@ fn websocket_skipped_run(request: &Request, path: &Path, iteration: u32) -> Requ
         events: Vec::new(),
         runtime_vars: Vec::new(),
         iteration,
+        stop_run: false,
+        next_request: None,
     }
 }
 
@@ -549,6 +570,7 @@ pub fn run_path(path: &Path, options: &RunOptions) -> Result<RunSummary, RunErro
                     &mut runtime,
                     &data,
                     (pass * row_count + row_index + 1) as u32,
+                    "runner",
                 );
                 runs.push(run);
             }
@@ -577,7 +599,11 @@ pub fn run_path(path: &Path, options: &RunOptions) -> Result<RunSummary, RunErro
         for row_index in 0..row_count {
             let data = data_rows.get(row_index).cloned().unwrap_or_default();
             passed_runs += 1;
-            for item in &targets {
+            let mut index = 0usize;
+            let mut jumps = 0usize;
+            while index < targets.len() {
+                let item = targets[index];
+                index += 1;
                 let Some(request) = &item.request else {
                     continue;
                 };
@@ -625,11 +651,26 @@ pub fn run_path(path: &Path, options: &RunOptions) -> Result<RunSummary, RunErro
                     &mut runtime,
                     &data,
                     passed_runs,
+                    "runner",
                 );
-                let stop = options.bail && !run.success;
+                let stop = (options.bail && !run.success) || run.stop_run;
+                let next_request = run.next_request.clone();
                 runs.push(run);
                 if stop {
                     break 'passes;
+                }
+                if let Some(name) = next_request {
+                    if jumps < 10000 {
+                        if let Some(position) = targets.iter().position(|target| {
+                            target
+                                .request
+                                .as_ref()
+                                .is_some_and(|request| request.name == name)
+                        }) {
+                            jumps += 1;
+                            index = position;
+                        }
+                    }
                 }
             }
         }
@@ -668,6 +709,7 @@ pub fn run_single(
         &mut runtime,
         &[],
         0,
+        "standalone",
     )
 }
 
@@ -675,15 +717,54 @@ pub fn run_single(
 /// desktop app.
 pub fn http_options_for(
     collection: &Collection,
+    path: &Path,
     request: &Request,
     options: &RunOptions,
 ) -> HttpOptions {
+    let follow_redirects = request
+        .follow_redirects
+        .or(options.follow_redirects)
+        .unwrap_or(true);
+    // Official sender: followRedirects=false forces zero redirects; otherwise
+    // the request's maxRedirects (default 5) limits the chain, and the last
+    // redirect response itself is returned once the limit is reached.
+    let max_redirects = if follow_redirects {
+        request.max_redirects.unwrap_or(5)
+    } else {
+        0
+    };
+    // The timeout inherits the application preference (default 0 = no
+    // timeout) when the request has no value or writes `inherit`.
+    let timeout_ms = if request.timeout_inherit {
+        options.timeout_ms.unwrap_or(0)
+    } else {
+        request.timeout_ms.or(options.timeout_ms).unwrap_or(0)
+    };
+    // NTLM authenticates the connection itself and always uses HTTP/1.1;
+    // otherwise the collection setting wins over the application preference,
+    // which defaults to HTTP/1.1 like the official app.
+    let chain = collection.defaults_for(path);
+    let (auth_mode, _) = resolve_auth(collection, &chain, request);
+    let http_version = if auth_mode == AuthMode::Ntlm {
+        "1.1".to_string()
+    } else {
+        collection
+            .config
+            .http_version()
+            .map(str::to_string)
+            .or_else(|| {
+                options
+                    .http_version
+                    .as_deref()
+                    .and_then(crate::model::normalize_http_version)
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| "1.1".to_string())
+    };
     HttpOptions {
-        timeout_ms: request.timeout_ms.or(options.timeout_ms).unwrap_or(30_000),
-        follow_redirects: request
-            .follow_redirects
-            .or(options.follow_redirects)
-            .unwrap_or(true),
+        timeout_ms,
+        follow_redirects,
+        max_redirects,
         // A request that sets its own verifyTls wins; otherwise the global
         // preference decides, off by default for intranet self-signed
         // certificates.
@@ -692,12 +773,12 @@ pub fn http_options_for(
         proxy: collection.config.proxy.clone(),
         client_certificates: collection.config.client_certificates.clone(),
         collection_root: Some(collection.root.clone()),
-        http_version: collection
-            .config
-            .http
-            .as_ref()
-            .and_then(|http| http.version.clone()),
+        http_version: Some(http_version),
+        forward_authorization_header: request.forward_authorization_header.unwrap_or(true),
+        omit_headers: request.omit_headers.clone(),
         cancel: options.cancel.clone(),
+        store_cookies: options.store_cookies,
+        send_cookies: options.send_cookies,
         ..HttpOptions::default()
     }
 }
@@ -743,14 +824,32 @@ pub fn prepare_websocket(
 ) -> anyhow::Result<crate::ws::WsConnectOptions> {
     let vars = websocket_vars(collection, path, request, environment, overrides, options);
     let chain = collection.defaults_for(path);
-    let script_req = ScriptRequest {
-        method: String::new(),
-        url: String::new(),
-        headers: Vec::new(),
-        body: crate::script::ScriptBody::Text(String::new()),
-        body_set: false,
-    };
-    let prepared = prepare_request(request, &chain, collection, &vars, &script_req, options)?;
+    let script_req = initial_script_request(collection, &chain, request, &vars, "standalone");
+    let mut prepared = prepare_request(request, &chain, collection, &vars, &script_req, options)?;
+    // Several request header rows may name subprotocols; join them as the
+    // official prepareWsRequest collects its raw headers.
+    let protocols: Vec<String> = request
+        .headers
+        .iter()
+        .filter(|header| {
+            header.enabled && header.key.eq_ignore_ascii_case("sec-websocket-protocol")
+        })
+        .flat_map(|header| {
+            vars::interpolate(&header.value, &vars)
+                .split(',')
+                .map(str::trim)
+                .filter(|protocol| !protocol.is_empty())
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    if !protocols.is_empty() {
+        upsert_header(
+            &mut prepared.headers,
+            "Sec-WebSocket-Protocol",
+            &protocols.join(", "),
+        );
+    }
     // An unresolved variable would only fail later, inside the HTTP layer,
     // with a message about URI characters; name the actual problem instead.
     if prepared.url.contains("{{") {
@@ -759,11 +858,18 @@ pub fn prepare_websocket(
             prepared.url
         );
     }
+    // The official WS settings fall back to the Preferences timeout when the
+    // request does not set one (or inherits it).
+    let timeout_ms = if request.timeout_inherit {
+        options.timeout_ms
+    } else {
+        request.timeout_ms.or(options.timeout_ms)
+    };
     Ok(crate::ws::WsConnectOptions {
         url: prepared.url,
         headers: prepared.headers,
         keep_alive_ms: request.keep_alive_ms.unwrap_or(0),
-        timeout_ms: request.timeout_ms,
+        timeout_ms,
         verify_tls: request.verify_tls.unwrap_or(options.verify_tls),
     })
 }
@@ -780,7 +886,173 @@ pub fn interpolate_websocket_message(
     content: &str,
 ) -> String {
     let vars = websocket_vars(collection, path, request, environment, overrides, options);
-    vars::interpolate(content, &vars)
+    // A JSON message escapes dynamic variable values, like the official
+    // WebSocket interpolation does for valid JSON message content.
+    if serde_json::from_str::<serde_json::Value>(content).is_ok() {
+        vars::interpolate_json(content, &vars)
+    } else {
+        vars::interpolate(content, &vars)
+    }
+}
+
+fn enabled_var_map(rows: &[KeyValue]) -> std::collections::HashMap<String, String> {
+    rows.iter()
+        .filter(|row| row.enabled && !row.key.is_empty())
+        .map(|row| (row.key.clone(), row.value.clone()))
+        .collect()
+}
+
+/// The script-facing variable scopes and global environment of one request.
+fn build_script_globals(
+    collection: &Collection,
+    chain: &[&crate::model::RequestDefaults],
+    request: &Request,
+    environment: Option<&crate::model::Environment>,
+    globals: Option<&crate::model::Environment>,
+    runtime: &Vars,
+) -> script::ScriptGlobals {
+    let mut folder_vars = std::collections::HashMap::new();
+    for defaults in chain {
+        folder_vars.extend(enabled_var_map(&defaults.vars_pre));
+    }
+    script::ScriptGlobals {
+        name: globals.map(|env| env.name.clone()),
+        vars: globals
+            .map(|env| enabled_var_map(&env.vars))
+            .unwrap_or_default(),
+        env_name: environment.map(|env| env.name.clone()),
+        env_vars: environment
+            .map(|env| enabled_var_map(&env.vars))
+            .unwrap_or_default(),
+        runtime_vars: runtime
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect(),
+        collection_vars: enabled_var_map(&collection.defaults.vars_pre),
+        folder_vars,
+        request_vars: enabled_var_map(&request.vars_pre),
+        collection_name: collection.name().to_string(),
+    }
+}
+
+/// The request snapshot a pre-request script starts from. Like the official
+/// app, pre-request scripts run before variable interpolation: `req.getUrl()`
+/// and `req.getBody()` see the stored placeholders, and values set through
+/// `bru.setEnvVar`/`bru.setVar` are interpolated into the request afterwards.
+fn initial_script_request(
+    collection: &Collection,
+    chain: &[&crate::model::RequestDefaults],
+    request: &Request,
+    _vars: &Vars,
+    execution_mode: &str,
+) -> ScriptRequest {
+    let (auth_mode, _) = resolve_auth(collection, chain, request);
+    ScriptRequest {
+        method: request.method.clone(),
+        url: request.url.clone(),
+        headers: effective_headers_raw(collection, chain, request),
+        body: raw_script_body(request),
+        body_set: false,
+        name: request.name.clone(),
+        tags: request.tags.clone(),
+        path_params: request
+            .path_params
+            .iter()
+            .map(|row| script::ScriptPathParam {
+                name: row.key.clone(),
+                value: row.value.clone(),
+                kind: "path".to_string(),
+                enabled: row.enabled,
+            })
+            .collect(),
+        auth_mode: auth_mode.token().to_string(),
+        timeout_ms: request.timeout_ms,
+        max_redirects: request.max_redirects,
+        headers_to_delete: Vec::new(),
+        execution_mode: execution_mode.to_string(),
+    }
+}
+
+/// Effective headers with their stored values, before interpolation.
+fn effective_headers_raw(
+    collection: &Collection,
+    chain: &[&crate::model::RequestDefaults],
+    request: &Request,
+) -> Vec<(String, String)> {
+    let mut rows: Vec<(String, String)> = Vec::new();
+    let mut push = |name: &str, value: &str| {
+        if let Some(existing) = rows
+            .iter_mut()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+        {
+            existing.1 = value.to_string();
+        } else {
+            rows.push((name.to_string(), value.to_string()));
+        }
+    };
+    for header in &collection.defaults.headers {
+        if header.enabled && !header.key.is_empty() {
+            push(&header.key, &header.value);
+        }
+    }
+    for defaults in chain {
+        for header in &defaults.headers {
+            if header.enabled && !header.key.is_empty() {
+                push(&header.key, &header.value);
+            }
+        }
+    }
+    for header in &request.headers {
+        if header.enabled && !header.key.is_empty() {
+            push(&header.key, &header.value);
+        }
+    }
+    rows
+}
+
+/// The body a pre-request script reads before interpolation: JSON has its
+/// comments removed like the official `decomment`, while `{{vars}}` stay.
+fn raw_script_body(request: &Request) -> ScriptBody {
+    match request.body_kind {
+        BodyKind::Json => ScriptBody::Text(crate::theme::strip_json_comments(&request.body_text)),
+        BodyKind::Text | BodyKind::Xml | BodyKind::Sparql => {
+            ScriptBody::Text(request.body_text.clone())
+        }
+        BodyKind::FormUrlEncoded => {
+            ScriptBody::Text(form_body_text(&request.body_form, &Vars::new()))
+        }
+        BodyKind::MultipartForm => {
+            ScriptBody::Multipart(script_parts(&request.body_form, &Vars::new()))
+        }
+        BodyKind::File | BodyKind::None => ScriptBody::default(),
+    }
+}
+
+/// Applies a script's `res.setBody(...)` to the response the runner keeps,
+/// the next scripts and the response pane.
+fn apply_script_response(
+    outcome: &script::ScriptOutcome,
+    response: &mut HttpResponse,
+    script_response: &mut ScriptResponse,
+    parsed_json: &mut Option<serde_json::Value>,
+) {
+    let Some(body) = &outcome.response_body else {
+        return;
+    };
+    let text = match body {
+        serde_json::Value::Null => String::new(),
+        serde_json::Value::String(text) => text.clone(),
+        other => other.to_string(),
+    };
+    response.body = text.as_bytes().to_vec();
+    response.text = text.clone();
+    script_response.body = body.clone();
+    script_response.body_text = text;
+    script_response.size = response.body.len();
+    *parsed_json = match body {
+        serde_json::Value::String(_) => serde_json::from_str(&script_response.body_text).ok(),
+        other => Some(other.clone()),
+    };
 }
 
 fn execute_request(
@@ -793,6 +1065,7 @@ fn execute_request(
     runtime: &mut Vars,
     data: &[(String, String)],
     iteration: u32,
+    execution_mode: &str,
 ) -> RequestRun {
     let mut run = RequestRun {
         name: request.name.clone(),
@@ -815,6 +1088,8 @@ fn execute_request(
         events: Vec::new(),
         runtime_vars: Vec::new(),
         iteration,
+        stop_run: false,
+        next_request: None,
     };
     let env = environment.and_then(|name| collection.environment(name));
     let globals = crate::globals::active_global();
@@ -830,30 +1105,13 @@ fn execute_request(
         &options.prompt_vars,
         runtime,
     );
-    // Scripts read and write the active global environment through the
-    // `bru.getGlobalEnvVar` family; writes land back in the store.
-    let mut script_globals = script::ScriptGlobals {
-        name: globals.as_ref().map(|env| env.name.clone()),
-        vars: globals
-            .as_ref()
-            .map(|env| {
-                env.vars
-                    .iter()
-                    .filter(|row| row.enabled && !row.key.is_empty())
-                    .map(|row| (row.key.clone(), row.value.clone()))
-                    .collect()
-            })
-            .unwrap_or_default(),
-    };
+    // Scripts read and write the active global environment and the variable
+    // scopes through the `bru.*Var` family; writes land back in the stores.
+    let mut script_globals =
+        build_script_globals(collection, &chain, request, env, globals.as_ref(), runtime);
 
     // Pre-request scripts run against an interpolated view of the request, and can change it.
-    let mut script_req = ScriptRequest {
-        method: request.method.clone(),
-        url: vars::interpolate(&request.url, &vars),
-        headers: effective_headers(collection, &chain, request, &vars),
-        body: script_body(request, &vars),
-        body_set: false,
-    };
+    let mut script_req = initial_script_request(collection, &chain, request, &vars, execution_mode);
     let pre_script = inherited_scripts(collection, &chain, |d| &d.script_pre, &request.script_pre);
     for source in &pre_script {
         match script::run(
@@ -865,29 +1123,29 @@ fn execute_request(
             &cwd(path),
         ) {
             Ok(outcome) => {
-                apply_global_updates(&mut script_globals, &outcome);
-                run.logs.extend(outcome.logs);
-                run.logs
-                    .extend(outcome.errors.iter().map(|e| format!("script error: {e}")));
-                for (key, value) in &outcome.vars {
-                    vars.insert(key.clone(), value.clone());
-                    runtime.insert(key.clone(), value);
+                let errors = outcome.errors.clone();
+                apply_script_outcome(
+                    &mut vars,
+                    runtime,
+                    &mut run,
+                    &mut script_req,
+                    &mut script_globals,
+                    outcome,
+                    true,
+                );
+                if !errors.is_empty() {
+                    // A pre-request script error aborts the request: the
+                    // official runner sends nothing and reports the error.
+                    run.error = Some(format!("pre-request script error: {}", errors.join("; ")));
+                    return run;
                 }
-                for key in &outcome.remove_vars {
-                    vars.remove(key);
-                    runtime.remove(key);
-                }
-                if let Some(updated) = outcome.request {
-                    script_req = updated;
-                }
-                if outcome.stop {
-                    run.skipped = true;
-                    run.success = true;
+                if run.skipped {
                     return run;
                 }
             }
             Err(error) => {
-                run.logs.push(format!("script error: {error}"));
+                run.error = Some(format!("pre-request script error: {error}"));
+                return run;
             }
         }
     }
@@ -895,7 +1153,7 @@ fn execute_request(
     let prepared = match prepare_request(request, &chain, collection, &vars, &script_req, options) {
         Ok(prepared) => prepared,
         Err(error) => {
-            run.error = Some(format!("building request: {error}"));
+            run.error = Some(format!("building request: {error:#}"));
             return run;
         }
     };
@@ -903,12 +1161,21 @@ fn execute_request(
     run.url = prepared.url.clone();
     run.sent_headers = prepared.headers.clone();
     run.sent_body = prepared.body.body_text();
-    let http_options = http_options_for(collection, request, options);
+    let mut http_options = http_options_for(collection, path, request, options);
+    // `req.setTimeout` / `req.setMaxRedirects` in a pre-request script.
+    if let Some(timeout) = script_req.timeout_ms {
+        http_options.timeout_ms = timeout;
+    }
+    if http_options.follow_redirects {
+        if let Some(max_redirects) = script_req.max_redirects {
+            http_options.max_redirects = max_redirects;
+        }
+    }
     let mut response =
         match http::send_with_events(&prepared, &http_options, options.on_event.as_deref()) {
             Ok(response) => response,
             Err(error) => {
-                run.error = Some(format!("request failed: {error}"));
+                run.error = Some(format!("request failed: {error:#}"));
                 return run;
             }
         };
@@ -918,8 +1185,8 @@ fn execute_request(
     run.response_size = response.body.len();
     run.url = response.final_url.clone();
 
-    let parsed_json = serde_json::from_slice::<serde_json::Value>(&response.body).ok();
-    let script_response = ScriptResponse {
+    let mut parsed_json = serde_json::from_slice::<serde_json::Value>(&response.body).ok();
+    let mut script_response = ScriptResponse {
         status: response.status,
         status_text: response.status_text.clone(),
         headers: response.headers.clone(),
@@ -927,6 +1194,8 @@ fn execute_request(
         body_text: response.text.clone(),
         response_time_ms: response.duration_ms,
         size: response.body.len(),
+        url: response.final_url.clone(),
+        data_buffer: base64::engine::general_purpose::STANDARD.encode(&response.body),
     };
     let mut script_req_final = ScriptRequest {
         method: prepared.method.clone(),
@@ -934,33 +1203,18 @@ fn execute_request(
         headers: prepared.headers.clone(),
         body: ScriptBody::Text(prepared.body.body_text()),
         body_set: false,
+        name: request.name.clone(),
+        tags: request.tags.clone(),
+        path_params: script_req.path_params.clone(),
+        auth_mode: script_req.auth_mode.clone(),
+        timeout_ms: script_req.timeout_ms,
+        max_redirects: script_req.max_redirects,
+        headers_to_delete: script_req.headers_to_delete.clone(),
+        execution_mode: script_req.execution_mode.clone(),
     };
-    let post_scripts =
-        inherited_scripts(collection, &chain, |d| &d.script_post, &request.script_post);
-    for source in &post_scripts {
-        match script::run(
-            source,
-            &script_req_final,
-            Some(&script_response),
-            &vars,
-            &script_globals,
-            &cwd(path),
-        ) {
-            Ok(outcome) => {
-                apply_script_outcome(
-                    &mut vars,
-                    runtime,
-                    &mut run,
-                    &mut script_req_final,
-                    &mut script_globals,
-                    outcome,
-                );
-            }
-            Err(error) => run.logs.push(format!("script error: {error}")),
-        }
-    }
 
-    // Variables captured from the response, such as token: $res.body.token.
+    // Variables captured from the response, such as token: $res.body.token,
+    // run before the post-response script, as in the official runPostResponse.
     for row in inherited_vars(collection, &chain, |d| &d.vars_post, &request.vars_post) {
         if !row.enabled || row.key.is_empty() {
             continue;
@@ -975,6 +1229,43 @@ fn execute_request(
                 "could not resolve variable {} from {}",
                 row.key, row.value
             )),
+        }
+    }
+    // The captured variables become runtime variables for the scripts below.
+    script_globals.runtime_vars = runtime
+        .iter()
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+
+    let post_scripts =
+        inherited_scripts(collection, &chain, |d| &d.script_post, &request.script_post);
+    for source in &post_scripts {
+        match script::run(
+            source,
+            &script_req_final,
+            Some(&script_response),
+            &vars,
+            &script_globals,
+            &cwd(path),
+        ) {
+            Ok(outcome) => {
+                apply_script_response(
+                    &outcome,
+                    &mut response,
+                    &mut script_response,
+                    &mut parsed_json,
+                );
+                apply_script_outcome(
+                    &mut vars,
+                    runtime,
+                    &mut run,
+                    &mut script_req_final,
+                    &mut script_globals,
+                    outcome,
+                    false,
+                );
+            }
+            Err(error) => run.logs.push(format!("script error: {error}")),
         }
     }
 
@@ -1001,16 +1292,12 @@ fn execute_request(
             &cwd(path),
         ) {
             Ok(outcome) => {
-                run.tests.extend(outcome.tests.clone());
-                for test in &outcome.tests {
-                    if !test.passed {
-                        run.logs.push(format!(
-                            "test failed: {} {}",
-                            test.name,
-                            test.error.clone().unwrap_or_default()
-                        ));
-                    }
-                }
+                apply_script_response(
+                    &outcome,
+                    &mut response,
+                    &mut script_response,
+                    &mut parsed_json,
+                );
                 apply_script_outcome(
                     &mut vars,
                     runtime,
@@ -1018,6 +1305,7 @@ fn execute_request(
                     &mut script_req_final,
                     &mut script_globals,
                     outcome,
+                    false,
                 );
             }
             Err(error) => run.logs.push(format!("tests error: {error}")),
@@ -1049,30 +1337,85 @@ fn apply_script_outcome(
     script_req: &mut ScriptRequest,
     script_globals: &mut script::ScriptGlobals,
     outcome: script::ScriptOutcome,
+    allow_skip: bool,
 ) {
     apply_global_updates(script_globals, &outcome);
     run.logs.extend(outcome.logs);
     for error in &outcome.errors {
         run.logs.push(format!("script error: {error}"));
     }
+    for test in &outcome.tests {
+        run.tests.push(test.clone());
+        if !test.passed {
+            run.logs.push(format!(
+                "test failed: {} {}",
+                test.name,
+                test.error.clone().unwrap_or_default()
+            ));
+        }
+    }
+    // Runtime variables (`bru.setVar`).
     for (key, value) in &outcome.vars {
         vars.insert(key.clone(), value.clone());
         runtime.insert(key.clone(), value);
+        script_globals
+            .runtime_vars
+            .insert(key.clone(), value.clone());
     }
     for key in &outcome.remove_vars {
         if let Some(name) = key.strip_prefix("env:") {
             vars.remove(name);
             runtime.remove(name);
+            script_globals.env_vars.remove(name);
         } else {
             vars.remove(key);
             runtime.remove(key);
+            script_globals.runtime_vars.remove(key);
         }
     }
+    // Environment variables (`bru.setEnvVar`): visible to the rest of this
+    // request's scripts and interpolation, as the official environment update.
+    for (key, value) in &outcome.env_vars {
+        vars.insert(key.clone(), value.clone());
+        script_globals.env_vars.insert(key.clone(), value.clone());
+    }
+    for key in &outcome.env_remove {
+        vars.remove(key);
+        script_globals.env_vars.remove(key);
+    }
+    // Collection variables (`bru.setCollectionVar`).
+    for (key, value) in &outcome.collection_vars {
+        vars.insert(key.clone(), value.clone());
+        script_globals
+            .collection_vars
+            .insert(key.clone(), value.clone());
+    }
+    for key in &outcome.collection_vars_remove {
+        vars.remove(key);
+        script_globals.collection_vars.remove(key);
+    }
     if let Some(updated) = outcome.request {
+        // The script's `req.setTimeout` / `req.setMaxRedirects` only matter
+        // when the script changed them from the request's own values. The
+        // execution mode is not part of the script's request snapshot.
+        let execution_mode = script_req.execution_mode.clone();
         *script_req = updated;
+        script_req.execution_mode = execution_mode;
     }
     if outcome.stop {
+        run.stop_run = true;
+    }
+    // skipRequest takes effect only in a pre-request script, as the official
+    // runner documents and enforces.
+    if outcome.skip && allow_skip {
         run.skipped = true;
+    }
+    if outcome.next_request_stop {
+        // `bru.setNextRequest(null)` ends the run after this request.
+        run.next_request = None;
+        run.stop_run = true;
+    } else if outcome.next_request.is_some() {
+        run.next_request = outcome.next_request;
     }
 }
 
@@ -1277,7 +1620,7 @@ pub(crate) fn effective_headers(
 
 pub(crate) fn resolve_auth<'a>(
     collection: &'a Collection,
-    chain: &'a [&crate::model::RequestDefaults],
+    chain: &'a [&'a crate::model::RequestDefaults],
     request: &'a Request,
 ) -> (AuthMode, Vec<KeyValue>) {
     if request.auth_mode != AuthMode::Inherit {
@@ -1292,6 +1635,58 @@ pub(crate) fn resolve_auth<'a>(
         collection.defaults.auth_mode,
         collection.defaults.auth_fields.clone(),
     )
+}
+
+/// The extra auth sections (`auth:oauth2:additional_params:*`) of the same
+/// source whose auth [resolve_auth] returns.
+fn resolve_extra_auth<'a>(
+    collection: &'a Collection,
+    chain: &'a [&'a crate::model::RequestDefaults],
+    request: &'a Request,
+) -> &'a [(String, Vec<KeyValue>)] {
+    if request.auth_mode != AuthMode::Inherit {
+        return &request.extra_auth;
+    }
+    for defaults in chain.iter().rev() {
+        if defaults.auth_mode != AuthMode::Inherit {
+            return &defaults.extra_auth;
+        }
+    }
+    &collection.defaults.extra_auth
+}
+
+/// Reads the official OAuth2 additional-parameter sections out of an extra
+/// auth block, interpolating names and values.
+fn oauth2_additional_params(
+    extra: &[(String, Vec<KeyValue>)],
+    vars: &Vars,
+) -> http::OAuth2AdditionalParams {
+    let rows = |token: &str| -> Vec<(String, String)> {
+        extra
+            .iter()
+            .filter(|(name, _)| name == token)
+            .flat_map(|(_, fields)| {
+                fields
+                    .iter()
+                    .filter(|field| field.enabled && !field.key.is_empty())
+                    .map(|field| {
+                        (
+                            vars::interpolate(&field.key, vars),
+                            vars::interpolate(&field.value, vars),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    };
+    http::OAuth2AdditionalParams {
+        token_headers: rows("oauth2:additional_params:access_token_req:headers"),
+        token_query: rows("oauth2:additional_params:access_token_req:queryparams"),
+        token_body: rows("oauth2:additional_params:access_token_req:body"),
+        refresh_headers: rows("oauth2:additional_params:refresh_token_req:headers"),
+        refresh_query: rows("oauth2:additional_params:refresh_token_req:queryparams"),
+        refresh_body: rows("oauth2:additional_params:refresh_token_req:body"),
+    }
 }
 
 fn prepare_request(
@@ -1318,30 +1713,57 @@ fn prepare_request(
         },
         vars,
     );
-    for param in &request.path_params {
-        if param.enabled && !param.key.is_empty() {
-            let value = vars::interpolate(&param.value, vars);
-            let encoded: String = utf8_percent_encode(&value, NON_ALPHANUMERIC).to_string();
-            url_text = url_text.replace(&format!(":{}", param.key), &encoded);
-        }
-    }
+    url_text = crate::urls::substitute_path_params(&url_text, &request.path_params, vars);
     if request.is_websocket() {
         // The official app lets a socket URL omit the scheme: a local host
         // gets ws:// and any other host wss://.
         url_text = crate::ws::normalize_url(&url_text);
+    } else {
+        // The official prepareRequestAfterScript: the scheme must be present
+        // before encoding and parsing; schemeless URLs go over plain HTTP.
+        if !url_text.trim().is_empty() && !crate::urls::has_explicit_scheme(&url_text) {
+            url_text = format!("http://{url_text}");
+        }
+        if request.encode_url.unwrap_or(false) {
+            url_text = crate::urls::encode_url(&url_text);
+        }
+        // Backwards compatibility with requests saved by earlier APICAT
+        // builds, which kept the query rows only in `params:query` and left
+        // the URL bare. Official files mirror the query in the URL, so only
+        // a URL without any query falls back to the table.
+        let (base, query) = crate::urls::split_on_first_outside_templates(&url_text, '?');
+        if query.is_empty() && base == url_text && !request.query.is_empty() {
+            let pairs: Vec<(String, String)> = request
+                .query
+                .iter()
+                .filter(|row| row.enabled && !row.key.is_empty())
+                .map(|row| {
+                    (
+                        vars::interpolate(&row.key, vars),
+                        vars::interpolate(&row.value, vars),
+                    )
+                })
+                .collect();
+            if !pairs.is_empty() {
+                let encoded = url::form_urlencoded::Serializer::new(String::new())
+                    .extend_pairs(pairs)
+                    .finish();
+                url_text.push('?');
+                url_text.push_str(&encoded);
+            }
+        }
     }
     let mut url = url::Url::parse(&url_text)
         .map_err(|error| anyhow::anyhow!("invalid URL {url_text}: {error}"))?;
     let mut prepared = PreparedRequest::new(method, url.as_str());
-    let mut headers = if script_req.headers.is_empty() {
-        effective_headers(collection, chain, request, vars)
-    } else {
-        script_req
-            .headers
-            .iter()
-            .map(|(k, v)| (k.clone(), vars::interpolate(v, vars)))
-            .collect()
-    };
+    // The pre-request script starts from the effective headers (collection,
+    // folder and request) and returns them changed or unchanged; an emptied
+    // set stays empty instead of falling back to the original headers.
+    let mut headers: Vec<(String, String)> = script_req
+        .headers
+        .iter()
+        .map(|(name, value)| (name.clone(), vars::interpolate(value, vars)))
+        .collect();
     let (auth_mode, auth_fields) = resolve_auth(collection, chain, request);
     if auth_mode == AuthMode::ApiKey {
         let key = auth_field(&auth_fields, "key", vars);
@@ -1349,7 +1771,9 @@ fn prepare_request(
         let placement = auth_field(&auth_fields, "placement", vars);
         if !key.is_empty() {
             if placement.eq_ignore_ascii_case("queryparams") {
-                url.query_pairs_mut().append_pair(&key, &value);
+                // `URLSearchParams.set`: replaces an existing key of the same
+                // name rather than appending a duplicate.
+                url = crate::urls::url_with_query_param(&url, &key, &value);
             } else {
                 upsert_header(&mut headers, &key, &value);
             }
@@ -1358,12 +1782,19 @@ fn prepare_request(
     for (name, value) in &headers {
         prepared.header(name.clone(), value.clone());
     }
-    if let Some(params) = query_params(request, vars) {
-        for (key, value) in params {
-            url.query_pairs_mut().append_pair(&key, &value);
-        }
-    }
     prepared.url = url.to_string();
+    if !request.is_websocket() {
+        // The official runtime adds its default headers before auth signs
+        // the request; WebSocket handshakes carry only their own headers.
+        // Headers a script deleted are never added back as defaults.
+        let mut omit_headers = request.omit_headers.clone();
+        omit_headers.extend(script_req.headers_to_delete.iter().cloned());
+        let defaults = HttpOptions {
+            omit_headers,
+            ..HttpOptions::default()
+        };
+        http::add_default_headers(&mut prepared.headers, &defaults);
+    }
 
     if let Some((body, content_type)) = build_body(
         request,
@@ -1388,29 +1819,26 @@ fn prepare_request(
 
     match auth_mode {
         AuthMode::Basic => {
+            // Official Bruno always writes `Basic base64(user:pass)`, even
+            // when the fields are blank.
             let username = auth_field(&auth_fields, "username", vars);
             let password = auth_field(&auth_fields, "password", vars);
-            // Empty credentials would send `Authorization: Basic base64(":")`,
-            // which no server wants; skip like the other header schemes do.
-            if !username.is_empty() || !password.is_empty() {
-                let token = base64::engine::general_purpose::STANDARD
-                    .encode(format!("{username}:{password}"));
-                upsert_header(
-                    &mut prepared.headers,
-                    "Authorization",
-                    &format!("Basic {token}"),
-                );
-            }
+            let token =
+                base64::engine::general_purpose::STANDARD.encode(format!("{username}:{password}"));
+            upsert_header(
+                &mut prepared.headers,
+                "Authorization",
+                &format!("Basic {token}"),
+            );
         }
         AuthMode::Bearer => {
+            // Official Bruno always writes `Bearer <token>`, blank included.
             let token = auth_field(&auth_fields, "token", vars);
-            if !token.is_empty() {
-                upsert_header(
-                    &mut prepared.headers,
-                    "Authorization",
-                    &format!("Bearer {token}"),
-                );
-            }
+            upsert_header(
+                &mut prepared.headers,
+                "Authorization",
+                &format!("Bearer {token}"),
+            );
         }
         AuthMode::Digest => {
             prepared.auth = AuthExecution::Digest {
@@ -1422,9 +1850,41 @@ fn prepare_request(
             let grant_type = auth_field_first(&auth_fields, &["grant_type", "grantType"], vars);
             let token_url =
                 auth_field_first(&auth_fields, &["access_token_url", "accessTokenUrl"], vars);
+            let token_placement =
+                auth_field_first(&auth_fields, &["token_placement", "tokenPlacement"], vars);
+            let token_header_prefix = auth_field_first(
+                &auth_fields,
+                &["token_header_prefix", "tokenHeaderPrefix"],
+                vars,
+            );
+            let token_query_key =
+                auth_field_first(&auth_fields, &["token_query_key", "tokenQueryKey"], vars);
+            let token_source =
+                auth_field_first(&auth_fields, &["token_source", "tokenSource"], vars);
+            let credentials_placement = auth_field_first(
+                &auth_fields,
+                &["credentials_placement", "credentialsPlacement"],
+                vars,
+            );
+            let refresh_token_url = auth_field_first(
+                &auth_fields,
+                &["refresh_token_url", "refreshTokenUrl"],
+                vars,
+            );
+            let credentials_id =
+                auth_field_first(&auth_fields, &["credentials_id", "credentialsId"], vars);
+            let auto_fetch =
+                auth_field_first(&auth_fields, &["auto_fetch_token", "autoFetchToken"], vars);
+            let auto_refresh = auth_field_first(
+                &auth_fields,
+                &["auto_refresh_token", "autoRefreshToken"],
+                vars,
+            );
+            let extra_auth = resolve_extra_auth(collection, chain, request);
             prepared.auth = AuthExecution::OAuth2 {
                 grant_type,
                 token_url,
+                refresh_token_url,
                 client_id: auth_field_first(&auth_fields, &["client_id", "clientId"], vars),
                 client_secret: auth_field_first(
                     &auth_fields,
@@ -1434,6 +1894,36 @@ fn prepare_request(
                 scope: auth_field(&auth_fields, "scope", vars),
                 username: auth_field(&auth_fields, "username", vars),
                 password: auth_field(&auth_fields, "password", vars),
+                credentials_id: if credentials_id.is_empty() {
+                    "credentials".to_string()
+                } else {
+                    credentials_id
+                },
+                credentials_placement: if credentials_placement.is_empty() {
+                    // The official .bru parser defaults this to `body`.
+                    "body".to_string()
+                } else {
+                    credentials_placement
+                },
+                token_placement: if token_placement.is_empty() {
+                    "header".to_string()
+                } else {
+                    token_placement
+                },
+                token_header_prefix,
+                token_query_key: if token_query_key.is_empty() {
+                    "access_token".to_string()
+                } else {
+                    token_query_key
+                },
+                token_source: if token_source.is_empty() {
+                    "access_token".to_string()
+                } else {
+                    token_source
+                },
+                auto_fetch_token: !auto_fetch.trim().eq_ignore_ascii_case("false"),
+                auto_refresh_token: auto_refresh.trim().eq_ignore_ascii_case("true"),
+                additional: oauth2_additional_params(extra_auth, vars),
             };
         }
         AuthMode::Ntlm => {
@@ -1468,8 +1958,6 @@ fn prepare_request(
                     }
                 };
                 let placement = {
-                    // Official `.bru` spells the field `add_params_to`; the
-                    // canonical values here match the ApiKey placement.
                     let value =
                         auth_field_first(&auth_fields, &["add_params_to", "placement"], vars);
                     match value.to_ascii_lowercase().as_str() {
@@ -1496,22 +1984,32 @@ fn prepare_request(
                     }
                 };
 
-                let params: Vec<(String, String)> = url.query_pairs().into_owned().collect();
                 let is_form = prepared.headers.iter().any(|(key, value)| {
                     key.eq_ignore_ascii_case("content-type")
                         && value
                             .to_ascii_lowercase()
                             .contains("application/x-www-form-urlencoded")
                 });
+                let method_upper = prepared.method.to_ascii_uppercase();
+                let has_body = method_upper != "GET" && method_upper != "HEAD";
+                let include_body_in_signature = placement == "body" || has_body;
+                let body_text = match &prepared.body {
+                    PreparedBody::Text(bytes) => String::from_utf8_lossy(bytes).to_string(),
+                    PreparedBody::None => String::new(),
+                    PreparedBody::File { path } => std::fs::read(path)
+                        .map(|bytes| String::from_utf8_lossy(&bytes).to_string())
+                        .unwrap_or_default(),
+                    PreparedBody::Multipart(parts) => parts
+                        .iter()
+                        .map(|part| part.value.clone().unwrap_or_default())
+                        .collect::<Vec<_>>()
+                        .join(""),
+                };
                 let mut body_params: Vec<(String, String)> = Vec::new();
-                if is_form {
-                    if let PreparedBody::Text(bytes) = &prepared.body {
-                        if let Ok(text) = std::str::from_utf8(bytes) {
-                            body_params = url::form_urlencoded::parse(text.as_bytes())
-                                .into_owned()
-                                .collect();
-                        }
-                    }
+                if include_body_in_signature && is_form && !body_text.is_empty() {
+                    body_params = url::form_urlencoded::parse(body_text.as_bytes())
+                        .into_owned()
+                        .collect();
                 }
 
                 let mut oauth_params: Vec<(String, String)> = vec![
@@ -1524,38 +2022,122 @@ fn prepare_request(
                 if !access_token.is_empty() {
                     oauth_params.push(("oauth_token".into(), access_token));
                 }
-                let mut signing = params.clone();
-                signing.extend(body_params.iter().cloned());
+                let callback_url =
+                    auth_field_first(&auth_fields, &["callback_url", "callbackUrl"], vars);
+                if !callback_url.is_empty() {
+                    oauth_params.push(("oauth_callback".into(), callback_url));
+                }
+                let verifier = auth_field(&auth_fields, "verifier", vars);
+                if !verifier.is_empty() {
+                    oauth_params.push(("oauth_verifier".into(), verifier));
+                }
+                let include_body_hash = {
+                    let value = auth_field_first(
+                        &auth_fields,
+                        &["include_body_hash", "includeBodyHash"],
+                        vars,
+                    );
+                    value.trim().eq_ignore_ascii_case("true")
+                };
+                if include_body_hash && !is_form {
+                    oauth_params.push((
+                        "oauth_body_hash".into(),
+                        auth::oauth1_body_hash(&body_text, &signature_method),
+                    ));
+                }
+
+                let mut signing = oauth1_query_pairs(&url);
+                if include_body_in_signature {
+                    signing.extend(body_params.iter().cloned());
+                }
                 signing.extend(oauth_params.iter().cloned());
 
                 let mut base = url.clone();
                 base.set_query(None);
                 base.set_fragment(None);
-                let signature = auth::oauth1_signature(
-                    &prepared.method,
+                // RSA signature methods read the private key either as text
+                // (`\n` escapes included) or from a file relative to the
+                // collection, as the official `applyOAuth1ToRequest` does.
+                let private_key_raw =
+                    auth_field_first(&auth_fields, &["private_key", "privateKey"], vars);
+                let private_key_type =
+                    auth_field_first(&auth_fields, &["privateKeyType", "private_key_type"], vars);
+                let private_key = if private_key_raw.is_empty() {
+                    None
+                } else if let Some(file) = private_key_raw
+                    .strip_prefix("@file(")
+                    .and_then(|rest| rest.strip_suffix(')'))
+                {
+                    let path = std::path::PathBuf::from(file);
+                    let path = if path.is_absolute() {
+                        path
+                    } else {
+                        collection.root.join(path)
+                    };
+                    Some(std::fs::read_to_string(&path).map_err(|error| {
+                        anyhow::anyhow!("reading OAuth1 private key {}: {error}", path.display())
+                    })?)
+                } else if private_key_type.eq_ignore_ascii_case("file") {
+                    let path = std::path::PathBuf::from(&private_key_raw);
+                    let path = if path.is_absolute() {
+                        path
+                    } else {
+                        collection.root.join(path)
+                    };
+                    Some(std::fs::read_to_string(&path).map_err(|error| {
+                        anyhow::anyhow!("reading OAuth1 private key {}: {error}", path.display())
+                    })?)
+                } else {
+                    Some(private_key_raw)
+                };
+                let signature = auth::oauth1_signature_with_private_key(
+                    &method_upper,
                     base.as_str(),
                     &signing,
                     &consumer_secret,
                     &access_token_secret,
                     &signature_method,
+                    private_key.as_deref(),
                 )?;
 
                 match placement.as_str() {
                     "query" => {
+                        let mut updated = url.clone();
                         for (key, value) in &oauth_params {
-                            url.query_pairs_mut().append_pair(key, value);
+                            if !value.is_empty() {
+                                updated = crate::urls::url_with_query_param(&updated, key, value);
+                            }
                         }
-                        url.query_pairs_mut()
-                            .append_pair("oauth_signature", &signature);
+                        updated = crate::urls::url_with_query_param(
+                            &updated,
+                            "oauth_signature",
+                            &signature,
+                        );
+                        url = updated;
                         prepared.url = url.to_string();
                     }
-                    "body" if is_form => {
-                        body_params.extend(oauth_params.iter().cloned());
-                        body_params.push(("oauth_signature".into(), signature));
+                    "body" => {
+                        let mut params = body_params.clone();
+                        for (key, value) in &oauth_params {
+                            form_set(&mut params, key, value);
+                        }
+                        form_set(&mut params, "oauth_signature", &signature);
                         let encoded = url::form_urlencoded::Serializer::new(String::new())
-                            .extend_pairs(&body_params)
+                            .extend_pairs(&params)
                             .finish();
                         prepared.body = PreparedBody::Text(encoded.into_bytes());
+                        if !is_form {
+                            if let Some(existing) = prepared
+                                .headers
+                                .iter_mut()
+                                .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+                            {
+                                existing.1 = "application/x-www-form-urlencoded".to_string();
+                            } else {
+                                prepared
+                                    .header("content-type", "application/x-www-form-urlencoded");
+                            }
+                        }
                     }
                     _ => {
                         prepared.header(
@@ -1567,11 +2149,21 @@ fn prepare_request(
             }
         }
         AuthMode::AwsV4 => {
-            let access_key_id = auth_field(&auth_fields, "accessKeyId", vars);
-            let secret_access_key = auth_field(&auth_fields, "secretAccessKey", vars);
-            let session_token = auth_field(&auth_fields, "sessionToken", vars);
+            let mut access_key_id = auth_field(&auth_fields, "accessKeyId", vars);
+            let mut secret_access_key = auth_field(&auth_fields, "secretAccessKey", vars);
+            let mut session_token = auth_field(&auth_fields, "sessionToken", vars);
             let service = auth_field(&auth_fields, "service", vars);
             let region = auth_field(&auth_fields, "region", vars);
+            // A configured profile overrides the inline credentials, like
+            // the official `fromIni({ profileName })` provider.
+            let profile_name = auth_field(&auth_fields, "profileName", vars);
+            if !profile_name.is_empty() {
+                if let Some((key, secret, token)) = auth::aws_profile_credentials(&profile_name) {
+                    access_key_id = key;
+                    secret_access_key = secret;
+                    session_token = token;
+                }
+            }
             if !access_key_id.is_empty() && !secret_access_key.is_empty() {
                 let body = prepared_body_bytes(&prepared.body);
                 let signed = auth::awsv4_headers(
@@ -1600,38 +2192,50 @@ fn prepare_request(
             }
         }
         AuthMode::Wsse => {
+            // Official Bruno always emits X-WSSE when the mode is selected.
             let username = auth_field(&auth_fields, "username", vars);
             let password = auth_field(&auth_fields, "password", vars);
-            if !username.is_empty() {
-                for (name, value) in auth::wsse_header(&username, &password)? {
-                    upsert_header(&mut prepared.headers, &name, &value);
-                }
+            for (name, value) in auth::wsse_header(&username, &password)? {
+                upsert_header(&mut prepared.headers, &name, &value);
             }
         }
         AuthMode::EdgeGrid => {
             let client_token = auth_field(&auth_fields, "clientToken", vars);
             let access_token = auth_field(&auth_fields, "accessToken", vars);
             let client_secret = auth_field(&auth_fields, "clientSecret", vars);
-            if !client_token.is_empty() && !access_token.is_empty() && !client_secret.is_empty() {
-                let mut nonce = auth_field(&auth_fields, "nonce", vars);
-                if nonce.is_empty() {
-                    nonce = auth::fresh_cnonce();
-                }
-                let mut timestamp = auth_field(&auth_fields, "timestamp", vars);
-                if timestamp.is_empty() {
-                    timestamp = auth::edgegrid_timestamp(chrono::Utc::now());
-                }
-                let body = prepared_body_bytes(&prepared.body);
-                let value = auth::edgegrid_authorization(
-                    &client_token,
-                    &access_token,
-                    &client_secret,
-                    &nonce,
-                    &timestamp,
-                    &body,
-                )?;
-                upsert_header(&mut prepared.headers, "Authorization", &value);
+            let base_url =
+                auth_field_first(&auth_fields, &["baseURL", "baseUrl", "base_url"], vars);
+            let headers_to_sign =
+                auth_field_first(&auth_fields, &["headersToSign", "headers_to_sign"], vars);
+            let max_body_size =
+                auth_field_first(&auth_fields, &["maxBodySize", "max_body_size"], vars)
+                    .trim()
+                    .parse::<usize>()
+                    .unwrap_or(auth::EDGEGRID_MAX_BODY_SIZE);
+            let mut nonce = auth_field(&auth_fields, "nonce", vars);
+            if nonce.is_empty() {
+                nonce = uuid::Uuid::new_v4().to_string();
             }
+            let mut timestamp = auth_field(&auth_fields, "timestamp", vars);
+            if timestamp.is_empty() {
+                timestamp = auth::edgegrid_timestamp(chrono::Utc::now());
+            }
+            let body = prepared_body_bytes(&prepared.body);
+            let value = auth::edgegrid_authorization(
+                &prepared.method,
+                &url,
+                &prepared.headers,
+                &body,
+                &client_token,
+                &access_token,
+                &client_secret,
+                &nonce,
+                &timestamp,
+                &base_url,
+                &headers_to_sign,
+                max_body_size,
+            )?;
+            upsert_header(&mut prepared.headers, "Authorization", &value);
         }
         _ => {}
     }
@@ -1639,23 +2243,38 @@ fn prepare_request(
     Ok(prepared)
 }
 
-fn query_params(request: &Request, vars: &Vars) -> Option<Vec<(String, String)>> {
-    let rows: Vec<(String, String)> = request
-        .query
-        .iter()
-        .filter(|row| row.enabled && !row.key.is_empty())
-        .map(|row| {
-            (
-                vars::interpolate(&row.key, vars),
-                vars::interpolate(&row.value, vars),
-            )
-        })
-        .collect();
-    if rows.is_empty() {
-        None
-    } else {
-        Some(rows)
+/// The query pairs of a URL as the official OAuth1 signer sees them: a bare
+/// `+` stays a literal plus (URLSearchParams would turn it into a space), and
+/// each pair is decoded like `URLSearchParams`.
+fn oauth1_query_pairs(url: &url::Url) -> Vec<(String, String)> {
+    let Some(query) = url.query() else {
+        return Vec::new();
+    };
+    let safe = query.replace('+', "%2B");
+    url::form_urlencoded::parse(safe.as_bytes())
+        .into_owned()
+        .collect()
+}
+
+/// `URLSearchParams.set` on an ordered pair list: replace the first matching
+/// name, drop later duplicates, append when absent.
+fn form_set(pairs: &mut Vec<(String, String)>, key: &str, value: &str) {
+    let mut replaced = false;
+    let mut next = Vec::with_capacity(pairs.len() + 1);
+    for (name, existing) in pairs.drain(..) {
+        if name == key {
+            if !replaced {
+                next.push((name, value.to_string()));
+                replaced = true;
+            }
+        } else {
+            next.push((name, existing));
+        }
     }
+    if !replaced {
+        next.push((key.to_string(), value.to_string()));
+    }
+    *pairs = next;
 }
 
 fn auth_field(fields: &[KeyValue], name: &str, vars: &Vars) -> String {
@@ -1699,6 +2318,7 @@ fn upsert_header(headers: &mut Vec<(String, String)>, name: &str, value: &str) {
 /// The body a pre-request script starts from: the text of a text body, the
 /// encoded pairs of a form body, or the parts of a multipart body. A form
 /// body must not show the text of an earlier JSON body here.
+#[cfg(test)]
 fn script_body(request: &Request, vars: &Vars) -> ScriptBody {
     match request.body_kind {
         BodyKind::Json | BodyKind::Text | BodyKind::Xml | BodyKind::Sparql => {
@@ -1893,8 +2513,31 @@ fn build_body(
         BodyKind::Json | BodyKind::Text | BodyKind::Xml | BodyKind::Sparql => {
             // A pre-request script's `req.setBody` replaces the text, whatever
             // the body type; a body it left alone is the request's own text.
-            let text =
-                script_text(set).unwrap_or_else(|| vars::interpolate(&request.body_text, vars));
+            // A JSON body goes out with its comments stripped, as the official
+            // `decomment` does before the request is built, and escaping the
+            // values of dynamic variables that land inside JSON strings.
+            let json = request.body_kind == BodyKind::Json;
+            let text = match script_text(set) {
+                Some(text) => {
+                    if json {
+                        vars::interpolate_json(&text, vars)
+                    } else {
+                        vars::interpolate(&text, vars)
+                    }
+                }
+                None => {
+                    let text = if json {
+                        vars::interpolate_json(&request.body_text, vars)
+                    } else {
+                        vars::interpolate(&request.body_text, vars)
+                    };
+                    if json {
+                        crate::theme::strip_json_comments(&text)
+                    } else {
+                        text
+                    }
+                }
+            };
             (
                 PreparedBody::Text(text.into_bytes()),
                 Some(text_content_type(request.body_kind).to_string()),
@@ -1906,7 +2549,9 @@ fn build_body(
             // so does an object, which is encoded into pairs.
             let encoded = match set {
                 Some(ScriptBody::Json(value)) => encode_pairs(json_form_pairs(value)),
-                _ => script_text(set).unwrap_or_else(|| form_body_text(&request.body_form, vars)),
+                _ => script_text(set)
+                    .map(|text| vars::interpolate(&text, vars))
+                    .unwrap_or_else(|| form_body_text(&request.body_form, vars)),
             };
             (
                 PreparedBody::Text(encoded.into_bytes()),
@@ -1922,7 +2567,9 @@ fn build_body(
             // A string a script set goes out as it is, as in the official app,
             // under the request's own type while it names none.
             _ if body_set => (
-                PreparedBody::Text(script_text(set).unwrap_or_default().into_bytes()),
+                PreparedBody::Text(
+                    vars::interpolate(&script_text(set).unwrap_or_default(), vars).into_bytes(),
+                ),
                 Some("multipart/form-data".to_string()),
             ),
             _ => (
@@ -1949,7 +2596,7 @@ fn build_body(
                 .filter(|content_type| !content_type.is_empty())
                 .map(|content_type| vars::interpolate(&content_type, vars));
             let body = match script_text(set) {
-                Some(text) => PreparedBody::Text(text.into_bytes()),
+                Some(text) => PreparedBody::Text(vars::interpolate(&text, vars).into_bytes()),
                 None if path.is_empty() => PreparedBody::None,
                 None => PreparedBody::File {
                     path: resolve_path(root, &path),
@@ -2783,10 +3430,7 @@ mod tests {
                 version: "1".into(),
                 name: "Demo".into(),
                 kind: "collection".into(),
-                http: None,
-                proxy: None,
-                client_certificates: None,
-                extra: Default::default(),
+                ..Default::default()
             },
             defaults: RequestDefaults {
                 auth_mode: AuthMode::Bearer,
@@ -3036,5 +3680,42 @@ mod tests {
     #[test]
     fn rejects_unterminated_quotes() {
         assert!(parse_csv_rows("a,b\n\"oops\n1,2\n").is_err());
+    }
+
+    #[test]
+    fn websocket_subprotocols_join_and_timeout_inherits_the_preference() {
+        let collection = Collection {
+            root: PathBuf::from("/tmp/demo"),
+            config: crate::model::CollectionConfig::default(),
+            defaults: crate::model::RequestDefaults::default(),
+            items: Vec::new(),
+            environments: Vec::new(),
+        };
+        let mut request = Request::new_websocket("Socket");
+        request.url = "ws://localhost:9001/socket".to_string();
+        request.headers = vec![
+            KeyValue::new("Sec-WebSocket-Protocol", "chat"),
+            KeyValue::new("Sec-WebSocket-Protocol", "superchat"),
+        ];
+        let options = RunOptions {
+            timeout_ms: Some(2500),
+            ..RunOptions::default()
+        };
+        let prepared = prepare_websocket(
+            &collection,
+            Path::new("/tmp/demo/Socket.bru"),
+            &request,
+            None,
+            &[],
+            &options,
+        )
+        .expect("prepare websocket");
+        assert_eq!(prepared.timeout_ms, Some(2500));
+        let protocol = prepared
+            .headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("sec-websocket-protocol"))
+            .map(|(_, value)| value.as_str());
+        assert_eq!(protocol, Some("chat, superchat"));
     }
 }

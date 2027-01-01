@@ -19,12 +19,12 @@
 |---|---|---|---|---|---|
 | 1 | 请求标签条 | 标签适配宽度，无截断 | ✅ 已修复：标签条装入横向滚动容器（`scrollable_tabs`），窄窗口可滚动查看，请求/响应/集合设置标签均适用 | 已解决 | 高 |
 | 2 | 全局搜索 | GlobalSearchModal：跨集合搜内容（URL/头/体） | ✅ 已实现：`Ctrl+K` / 侧栏搜索按钮打开弹窗，跨请求搜名称/URL/查询参数/头/体/变量/文档，点击结果打开请求 | 已解决（集合名/路径匹配未做） | 高 |
-| 3 | 集合 Overview | 集合信息（Location/Version/请求数/环境数）+ Docs 并排 | ✅ 已实现核心：设置对话框 Overview 页签显示名称、位置（可复制路径）、请求/文件夹/环境统计；文档在独立 Docs 页签 | 基本对齐（无 Version 行、Docs 不并排） | 中 |
-| 4 | 环境管理 | 工作区 Environments 标签：创建/导入/.env 文件区 | ✅ 已实现核心：环境对话框支持新建/重命名/删除 + 变量/密钥编辑；`.env` 文件区列出并可创建集合根 `.env*` 文件 | 基本对齐（无环境导入） | 中 |
-| 5 | 响应示例 | ResponseExample（2.0，examples 段） | ✅ 已实现：响应区书签保存请求/响应对（`.bru` 的 `example {}` 块 / YAML 的 `examples:` 数组）；Examples 标签列出，可 Try 与删除 | 基本对齐（无独立示例编辑标签与侧栏子行） | 中 |
-| 6 | 响应体呈现 | CodeMirror 高亮 + 折行控制 + 预览 | ✅ 已实现核心：JSON/XML/HTML/JavaScript 高亮 + 格式切换（8 种，含 YAML/Raw/Hex/Base64）+ JSON/XML/YAML 折叠；按需求仅保留源码视图（渲染预览已移除） | 基本对齐（无 HTML 渲染/预览） | 中 |
+| 3 | 集合 Overview | 集合信息（Location/Version/请求数/环境数）+ Docs 并排 | ✅ 已实现核心：设置 Overview 显示名称、位置（可复制路径）、元数据（Format/Version/Type）、请求/文件夹/环境统计与 Docs 预览/编辑块；集合标签采用官方 Overview/Headers/Vars/Auth/Script/Tests/Settings（无独立 Docs 标签） | 基本对齐（Docs 位于元数据下方，非并排） | 中 |
+| 4 | 环境管理 | 工作区 Environments 标签：创建/导入/.env 文件区 | ✅ 已实现核心：环境编辑器采用官方 "Environments" / "Create environment" / "No environments" / ".env Files" / "No .env files" 文案；支持新建/重命名/删除 + 变量/密钥编辑；`.env` 文件区列出并可创建集合根 `.env*` 文件 | 基本对齐（无环境导入/搜索/导出） | 中 |
+| 5 | 响应示例 | ResponseExample（2.0，examples 段） | ✅ 已实现：响应区书签保存请求/响应对（`.bru` 的 `example {}` 块 / YAML 的 `examples:` 数组）；仅当请求已有示例时显示 Examples 标签，可 Try 与删除 | 基本对齐（无独立示例编辑标签与侧栏子行） | 中 |
+| 6 | 响应体呈现 | CodeMirror 高亮 + 折行控制 + 预览 | ✅ 已实现核心：JSON/XML/HTML/JavaScript 高亮 + 官方 7 种格式切换（JSON/HTML/XML/JavaScript/Raw/Hex/Base64，移除 YAML）+ JSON/XML 折叠；按需求仅保留源码视图（渲染预览已移除） | 基本对齐（无 HTML 渲染/预览） | 中 |
 | 7 | 表格批量编辑 | BulkEditor（粘贴多行/Excel） | ✅ 已实现：Params/Headers 纯文本 Bulk Edit（每行一个 `name:value`，`//` 禁用该行） | 已解决 | 中 |
-| 8 | Cookies 入口 | 状态栏 Cookies 弹窗（全局） | 集合设置→网络里查看/清除；无状态栏快捷入口 | 状态栏快捷入口（功能已有） | 低 |
+| 8 | Cookies 入口 | 状态栏 Cookies 弹窗（全局） | 集合设置 → Settings 查看/清除；无响应区 Cookies 标签，无状态栏快捷入口 | 状态栏 Cookies 弹窗（集合设置里已有功能） | 低 |
 | 9 | 变量提示 | SetAsVariable 菜单、VariableScopeIcon | ✅ 已实现：Params/Headers 行内 `{{}}` 按钮设为变量（范围下拉 / 可选密钥 / 自动替换为 `{{name}}`）；变量侧栏「请求中使用的变量」可一键设为变量 | 已解决（整格值，无编辑器选区右键菜单） | 低 |
 | 10 | 分享/迁移 | ShareCollection、MigrateCollectionToYml | 无 | 导出/分享 | 低 |
 | 11 | 安全设置 | SecuritySettings（集合级） | 无 | 安全设置页 | 低 |
@@ -33,14 +33,42 @@
 | 14 | API Specs | ApiSpecPanel/Tab（OpenAPI 管理） | 无 | P9/大 |
 | 15 | Mock Servers | MockServer 组件 | 无 | P9/大 |
 | 16 | AI 请求 | AiChatSidebar/AIAssist | 无 | P9/大（需 API key） |
-| 17 | App 预览标签 | AppWebviewPane（webview 渲染） | 「应用」标签占位 | P9/大 |
+| 17 | App 预览标签 | AppWebviewPane（webview 渲染） | 省略（无 App 标签 / Enable App 开关） | P9/大 |
 | 18 | 编辑器 | CodeMirror：高亮/补全/折叠/查找 | ✅ 已实现核心：自绘代码编辑器（语法高亮、行号、软折行、光标/选区/点击精确对齐、`Ctrl+F` 悬浮查找条、撤销重做、双击选词/三击选行） | 基本对齐（无补全、编辑区无折叠） | 中 |
+
+## 请求编辑器 / 偏好设置对齐检查（2027-01-01）
+
+对照官方 `RequestPane/{Settings,RequestHeaders,Auth/OAuth2,Auth/OAuth1,WSRequestPane,WSSettingsPane}` 与 `Preferences/General`。
+
+| 区域 | 官方 | APICat | 差距 |
+|---|---|---|---|
+| 请求 Settings 标签 | Tags、URL Encoding、Automatically Follow Redirects、Forward Authorization on Redirect、Enable App、Max Redirects、Timeout (ms)（带继承/覆盖控件） | 官方文案/顺序 + 开关控件；Max Redirects 留空=0；Timeout 带 Override/Inherit 按钮（继承偏好设置超时；显式 0 不超时）；WebSocket Settings 仅显示 Timeout/Keep Alive Interval；Enable App 随 App 预览省略 | App 预览不在范围 |
+| 请求 Headers 标签 | Show/Hide Additional Headers (N)、Inherited & Runtime Headers 区（集合/文件夹来源行与默认头）、Request Headers 区、默认头复选框写 omitHeaders、继承行只读、跳转来源链接、展开状态持久化 | Show/Hide Additional Headers (N) 与 Bulk Edit 位于同一底栏；继承/集合文件夹行、Bruno/Axios 默认头（UA/Accept/Accept-Encoding/Connection/Host 与 HTTP/2 说明）及 omitHeaders 开关；继承行与不可省略行复选框禁用；两区可折叠 | 无跳转来源链接、展开状态每次打开重置 |
+| OAuth 2.0 面板 | Grant Type 下授权类型选择（Password / Authorization Code / Implicit / Client Credentials）、Configuration/Token/Advanced Settings/Settings 分区、各授权字段、Callback URL/State/PKCE、Token Source/Token ID/Add token to/前缀或查询键、Refresh Token URL、Auto fetch/Auto refresh、Additional Parameters 三页表格（Key/Value/Send In/启用/删除）、令牌查看与运行按钮 | 官方分区标题与 140px 左标签/右输入行；官方文案（Access Token URL、Client Secret、URL Query Key、Add Token to、Auto fetch token），auto fetch 默认不勾选（implicit 默认勾选），Refresh Token URL 为空时禁用 auto refresh；Additional Parameters 页签与行编辑；首次切换写入官方默认值 | 无令牌查看/Get Access Token/Refresh Token/Clear Cache 按钮与系统浏览器设置；授权码/隐式交互流程未执行 |
+| OAuth 1.0 面板 | Configuration/Signature/Advanced 分区、Consumer Key/Secret（RSA 时隐藏 Secret）、Token/Token Secret、签名算法含 RSA-*、私钥文本或上传文件、Add Params To、Include Body Hash、Advanced（Callback URL/Verifier/Timestamp/Nonce/Version/Realm） | Configuration/Signature/Advanced 分区与官方文案/顺序、RSA-SHA1/256/512 选项、RSA 隐藏 Consumer Secret、私钥多行输入并提示 `@file(path)`、hash/placement/callback/verifier/timestamp/nonce/version/realm | 私钥用 `@file(path)` 输入代替官方 Upload File 按钮；Advanced 不可折叠 |
+| WebSocket Auth / Settings | Auth 菜单 Basic/Bearer/API Key/OAuth2/Inherit/None 与 "OAuth 2 not yet supported …" 提示；Timeout、Keep Alive Interval（毫秒，0=关）与说明；超时回退偏好设置 | 相同模式列表/顺序与提示，Timeout 继承显示偏好设置值，Keep Alive Interval 文案与说明、`0 (zero) = off`；Settings 标签无 Tags/说明 | 后端不获取 OAuth2 令牌（与提示一致） |
+| 偏好设置 General | 分组 General Settings / Requests / Certificates / Cookies & Authorization / Auto Save / Response / Default Location；HTTP Version Beta、Request Timeout (ms)、SSL/TLS Certificate Verification、Store/Send Cookies、Enable Auto Save + Auto Save Delay (ms)、自定义 CA、Max Preview Size、Default Location | General Settings / Requests / Certificates / Cookies & Authorization / Auto Save 采用官方分组与文案（HTTP Version Beta、Request Timeout (ms)、SSL/TLS Certificate Verification 开关、Store/Send Cookies 开关、Enable Auto Save + Auto Save Delay (ms)）；APICat 语言/启动/历史项位于下方 Application | 仍为对话框 + 横向标签而非官方 Preferences 编辑标签/竖向侧栏；缺 Proxy/Client Certificates/AI/Cache/Support/Beta 标签及自定义 CA、保留默认 CA、OAuth2 系统浏览器、Max Preview Size、Default Location |
+
+## 界面源码对齐（2027-01-01 第二轮）
+
+在第一轮对齐之后，直接对照官方源码组件（`HttpRequestPane`、`WSRequestPane`、`ResponsePane`、`QueryResult`、`TestResults`、`RequestHeaders`、`Auth/*`、`RequestTabs`、`CollectionSettings`、`FolderSettings`、`Preferences`、`Sidebar`、`Environments`、`VariablesSidebar`、`RunnerResults`）逐项复核并修复。
+
+| 区域 | 本轮对齐 | 剩余差距 |
+|---|---|---|
+| 请求页签 | HTTP 官方顺序 Params/Body/Headers/Auth/Vars/Script/Assert/Tests/Docs/Settings；WebSocket 顺序 Message/Headers/Auth/Settings/Docs；官方指示（计数/圆点，WS Message/Settings 无指示，继承认证参与 Auth 圆点）；默认页签按 `getDefaultRequestPaneTab`（设置了请求体且无启用参数时打开 Body，否则 Params）；Script 无 Pre Request 时默认 Post Response；移除 History 标签 | App 标签/Enable App 未做；Examples 标签仅在有示例时作为 APICat 额外标签保留（官方为侧栏子行 + ResponseExample 编辑器）；脚本/测试错误圆点状态未提供 |
+| URL 栏与请求体 | 官方 HTTP/WS 占位符、Save 仅在有未保存更改时可用、Generate Code 空 URL 提示 "URL is required"；方法列表官方顺序并补 CONNECT；Body 模式 Form/Raw/Other 分组；File/Binary 采用 File/Content-Type/Selected 单选/Description + Add File；Path 名称只读并采用官方帮助文案；Post Response Vars 列表头/占位改为 Expr；断言运算符改为官方平铺顺序、equals/notEquals 文案、一元运算符禁用操作数 | "+ Add Custom" 自定义方法输入未做；multipart 上传按钮/文件 chips 仍缺；移除旧的断言分组菜单以对齐官方平铺下拉 |
+| 认证编辑 | 模式菜单官方顺序与文案（AWS Sig v4、NTLM Auth、WSSE Auth；触发器 AWS Sig V4 / WSSE Auth / NTLM）；API Key 使用 Add To + Header/Query Param；No Auth 为纯文案；OAuth2 官方分区、140px 左标签/右输入、字段大小写、auto fetch/refresh 默认值与禁用规则；OAuth1 分区/顺序/文案；EdgeGrid 顺序/文案/Advanced Settings；AWS 文案大小写 | OAuth2 令牌查看、Get Access Token/Refresh Token/Clear Cache、系统浏览器设置；Inherit 只读字段；OAuth1 Upload File 与可折叠 Advanced；OAuth2 交互式授权/PKCE 执行 |
+| 响应区 | 标签 Response / Headers(+计数) / Timeline / Tests(+计数)，移除 Cookies/Events 标签（SSE 事件显示在 Response）；单行标签栏包含格式选择、状态配色（1xx/2xx 绿，其余红）、`Nms`/`N.NNs` 耗时、`512B`/`1.00KB`+ 大小、官方顺序 Copy/Save/Download/Clear 操作及提示；保存示例对话框标题 Save Response as Example；Headers Name/Value 表；Tests "No tests found" 与 Tests/Assertions 汇总和图标；格式列表移除 YAML；移除空响应占位文案；空 body/headers 不再显示自造占位 | Timeline 仍为简化摘要（无筛选 chips/事件卡片/子标签/Clear Timeline）；无响应布局切换/更多操作菜单；响应过滤仍为按行而非 JSONPath/XPath；预览开关/渲染按需求省略；大响应警告未做；发送中 Cancel 按需求省略 |
+| WebSocket | 请求页官方标签顺序/指示、空态 "No WebSocket messages available"、Add Message/Delete/Prettify All 提示、Raw 分组下 JSON/XML/TEXT、图标式 Connect/Close Connection；响应 Messages/Headers(+计数)/Timeline 标签、握手状态/耗时在标签行、Headers Name/Value + "No headers received"、"No messages yet."、移除一次性发送框 | 手风琴消息行/双击改名/行内悬停发送布局未对齐；响应日志展开/格式/复制未对齐；WS 状态文案简化为状态码 |
+| 设置 / 框架 | 集合标签官方顺序 Overview/Headers/Vars/Auth/Script/Tests/Settings（Docs 移入 Overview；文件夹标签 Headers/Script/Test/Vars/Auth/Docs/Settings 默认 Headers，文件夹 Settings = Tags）；Headers/Vars 使用 Name/Value/Description 表格 + Bulk Edit；Script 子标签；请求标签右键官方文案/动作（New Request/Clone Request/Revert Changes/Close/Close Others/Close to the Left/Close to the Right/Close Saved/Close All）并移除 pin；侧栏头部官方 Search/Create collection/Open or Import/More 按钮，点击集合/文件夹行打开设置、箭头折叠，菜单官方文案；变量侧栏默认 Used in request、计数、官方分组标题、隐藏空分组；环境编辑器官方大小写/文案；运行器 Filter by 按钮与 Cancel Execution/Run Again | 官方 CollectionHeader、状态栏按钮（Search/Cookies/Dev Tools/Notifications/GitHub）、工作区模型、API Specs/Mock Servers 分区未做；标签预览斜体/双击固定/中键关闭、拖拽排序、滚动箭头未做；集合/文件夹设置仍为对话框全局保存；偏好设置仍为对话框横向标签并缺官方标签/字段；环境导入/搜索/导出/行操作、变量行内定义/复制/对象展开/跳转未对齐；运行器请求选择面板/响应预览未对齐；侧栏 More 菜单排序/全部关闭/终端/全部保存未对齐 |
 
 ## APICat 已有而官方没有/不同的点
 
-- 响应区 **Events**（SSE 流）标签：官方在独立面板，我们收进响应区，功能对应。
+- 请求页 **Examples** 标签：官方从侧栏子行打开独立 ResponseExample 编辑器；此处仅在有示例时保留请求内列表标签。
+- 请求 **History**：APICat 在标题栏与应用菜单保留历史弹窗；官方无请求内 History 标签（此处已移除）。
 - 主题系统（JSON 主题文件、VS Code 配色导入）、三语界面：官方为英文 + 少量 i18n。
-- Runner 批次取消：运行器有 Cancel 按钮；单请求取消按钮已按需求移除。
+- Runner 批次取消：运行器有 Cancel Execution；单请求取消按钮已按需求移除。
+- 响应过滤按行（APICat）vs 官方 JSONPath/XPath 过滤。
 
 ## 建议排期（下一批起）
 

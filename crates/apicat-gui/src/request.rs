@@ -179,6 +179,9 @@ pub(crate) struct TableFlags {
     /// The Content-Type column of the multipart form, where a part's own type
     /// goes.
     pub content_type: bool,
+    /// Path parameter names come from the URL and stay read-only, as in the
+    /// official Path table.
+    pub read_only_key: bool,
 }
 
 impl Default for TableFlags {
@@ -189,6 +192,7 @@ impl Default for TableFlags {
             add_row: true,
             set_var: false,
             content_type: false,
+            read_only_key: false,
         }
     }
 }
@@ -288,7 +292,11 @@ pub(crate) fn kv_table_with(
                         });
                     }
                 }
-                ui.text_input(&mut row.key).placeholder(key_hint).w(104);
+                if flags.read_only_key {
+                    ui.text(row.key.as_str()).text_sm().w(104).truncate();
+                } else {
+                    ui.text_input(&mut row.key).placeholder(key_hint).w(104);
+                }
                 ui.text_input(&mut row.value)
                     .placeholder(value_hint)
                     .w_fill();
@@ -493,43 +501,6 @@ fn blank_assertion_value(value: &str) -> bool {
     )
 }
 
-/// The assertion operators grouped for the dropdown, so the 28 choices do
-/// not form one very long menu.
-const ASSERT_COMPARE: [apicat_core::assertion::Operator; 7] = [
-    apicat_core::assertion::Operator::Eq,
-    apicat_core::assertion::Operator::Neq,
-    apicat_core::assertion::Operator::Gt,
-    apicat_core::assertion::Operator::Gte,
-    apicat_core::assertion::Operator::Lt,
-    apicat_core::assertion::Operator::Lte,
-    apicat_core::assertion::Operator::Between,
-];
-const ASSERT_TEXT: [apicat_core::assertion::Operator; 8] = [
-    apicat_core::assertion::Operator::In,
-    apicat_core::assertion::Operator::NotIn,
-    apicat_core::assertion::Operator::Contains,
-    apicat_core::assertion::Operator::NotContains,
-    apicat_core::assertion::Operator::Matches,
-    apicat_core::assertion::Operator::NotMatches,
-    apicat_core::assertion::Operator::StartsWith,
-    apicat_core::assertion::Operator::EndsWith,
-];
-const ASSERT_TYPE: [apicat_core::assertion::Operator; 13] = [
-    apicat_core::assertion::Operator::Length,
-    apicat_core::assertion::Operator::IsEmpty,
-    apicat_core::assertion::Operator::IsNotEmpty,
-    apicat_core::assertion::Operator::IsNull,
-    apicat_core::assertion::Operator::IsUndefined,
-    apicat_core::assertion::Operator::IsDefined,
-    apicat_core::assertion::Operator::IsTruthy,
-    apicat_core::assertion::Operator::IsFalsy,
-    apicat_core::assertion::Operator::IsJson,
-    apicat_core::assertion::Operator::IsNumber,
-    apicat_core::assertion::Operator::IsString,
-    apicat_core::assertion::Operator::IsBoolean,
-    apicat_core::assertion::Operator::IsArray,
-];
-
 /// The assert table with an Expr / Operator / Value / Description layout,
 /// matching the official tab. The operator lives inside the stored value
 /// (`eq 200`), so it is split for display and rejoined on write.
@@ -595,42 +566,34 @@ pub(crate) fn assert_table(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>) {
                     });
                 }
                 ui.text_input(&mut row.key).placeholder(tr("Expr")).w(162);
-                let (_, trigger) = ui
-                    .row()
+                let operators = apicat_core::assertion::Operator::ALL;
+                let operator_labels: Vec<(usize, &str)> = operators
+                    .iter()
+                    .enumerate()
+                    .map(|(index, candidate)| {
+                        let label = match candidate {
+                            apicat_core::assertion::Operator::Eq => "equals",
+                            apicat_core::assertion::Operator::Neq => "notEquals",
+                            other => other.as_str(),
+                        };
+                        (index, label)
+                    })
+                    .collect();
+                let mut operator_index = operators
+                    .iter()
+                    .position(|candidate| candidate.as_str() == operator)
+                    .unwrap_or(0);
+                if ui
+                    .select(&mut operator_index, &operator_labels)
                     .w(144)
-                    .h(28)
-                    .px(6)
-                    .gap(4)
-                    .items_center()
-                    .rounded(t.radius_sm)
-                    .hover(|style| style.bg(t.muted))
-                    .children_with_response(|ui| {
-                        ui.text(operator.clone()).truncate();
-                        ui.spacer();
-                        ui.icon(IconName::ChevronDown).size(12);
-                    });
-                ui.dropdown_menu(&trigger).children(|ui| {
-                    for (label, group) in [
-                        (tr("Comparison"), &ASSERT_COMPARE[..]),
-                        (tr("Text & lists"), &ASSERT_TEXT[..]),
-                        (tr("Type & length"), &ASSERT_TYPE[..]),
-                    ] {
-                        let _ = ui.submenu(label).children(|ui| {
-                            for candidate in group {
-                                let candidate = (*candidate).as_str();
-                                if ui
-                                    .menu_item(candidate)
-                                    .when(candidate == operator, |item| item.icon(IconName::Check))
-                                    .clicked()
-                                {
-                                    operator = candidate.to_string();
-                                }
-                            }
-                        });
-                    }
-                });
+                    .changed()
+                {
+                    operator = operators[operator_index].as_str().to_string();
+                }
+                let unary = operators[operator_index].is_unary();
                 ui.text_input(&mut operand)
                     .placeholder(tr("Value"))
+                    .disabled(unary)
                     .w_fill();
                 ui.text_input(&mut description).w(142);
                 if ui
@@ -713,7 +676,7 @@ pub(crate) fn url_bar(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
                     .text_color(method_color(&t, "WS"));
                 let url = ui
                     .text_input(&mut editor.request.url)
-                    .placeholder("ws://localhost:8080")
+                    .placeholder("ws://localhost:8080 or wss://example.com")
                     .w_fill();
                 let submitted = url.submitted();
                 if ui
@@ -723,15 +686,16 @@ pub(crate) fn url_bar(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
                     .ghost()
                     .small()
                     .tooltip(tr("Save"))
+                    .disabled(!editor.dirty())
                     .clicked()
                 {
                     action = EditorAction::Save;
                 }
                 let open = editor.ws.session.is_some();
-                let label = if editor.ws.connecting {
+                let tooltip = if editor.ws.connecting {
                     tr("Connecting...")
                 } else if open {
-                    tr("Disconnect")
+                    tr("Close Connection")
                 } else {
                     tr("Connect")
                 };
@@ -741,13 +705,17 @@ pub(crate) fn url_bar(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
                     EditorAction::ConnectWs
                 };
                 if ui
-                    .button(label)
-                    .outline()
+                    .button("")
                     .icon(if open {
-                        IconName::Close
+                        IconName::Unlink
                     } else {
-                        IconName::Play
+                        IconName::Link
                     })
+                    .icon_only()
+                    .ghost()
+                    .small()
+                    .tooltip(tooltip)
+                    .disabled(editor.ws.connecting)
                     .clicked()
                     || (submitted && !open)
                 {
@@ -757,9 +725,7 @@ pub(crate) fn url_bar(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
                     .button(tr("Send"))
                     .primary()
                     .icon(IconName::Send)
-                    .disabled(
-                        (open && !editor.ws.connected) || editor.request.ws_messages.is_empty(),
-                    )
+                    .disabled(editor.ws.connecting)
                     .clicked()
                 {
                     action = EditorAction::Send;
@@ -808,7 +774,7 @@ pub(crate) fn url_bar(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
             });
             let url = ui
                 .text_input(&mut editor.request.url)
-                .placeholder("https://api.example.com/users")
+                .placeholder("Enter URL or paste a cURL request")
                 .w_fill();
             let submitted = url.submitted();
             // The official URL bar has a </> button that opens Generate Code.
@@ -821,7 +787,11 @@ pub(crate) fn url_bar(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
                 .tooltip(tr("Generate Code"))
                 .clicked()
             {
-                action = EditorAction::GenerateCode;
+                action = if editor.request.url.trim().is_empty() {
+                    EditorAction::MissingUrl
+                } else {
+                    EditorAction::GenerateCode
+                };
             }
             if ui
                 .button("")
@@ -830,6 +800,7 @@ pub(crate) fn url_bar(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
                 .ghost()
                 .small()
                 .tooltip(tr("Save"))
+                .disabled(!editor.dirty())
                 .clicked()
             {
                 action = EditorAction::Save;
@@ -847,14 +818,226 @@ pub(crate) fn url_bar(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
     action
 }
 
+/// Reads the enabled query rows of a URL, claiming the existing rows by
+/// name+value, then name, then value so their descriptions survive, and
+/// keeps disabled rows after them, as the official `requestUrlChanged`
+/// reducer does.
+fn query_rows_from_url(url: &str, existing: &[KeyValue]) -> Vec<KeyValue> {
+    let (_, query) = apicat_core::urls::split_on_first_outside_templates(url, '?');
+    let parsed = apicat_core::urls::parse_query_params(query, true);
+    let mut claimed = vec![false; existing.len()];
+    let mut matched: Vec<Option<usize>> = vec![None; parsed.len()];
+    // The three official tiers, so duplicate names claim rows one by one.
+    let tiers: [&dyn Fn(&KeyValue, &str, &str) -> bool; 3] = [
+        &|row, name, value| row.key == name && row.value == value,
+        &|row, name, _| row.key == name,
+        &|row, _, value| row.value == value,
+    ];
+    for tier in tiers {
+        for (index, (name, value)) in parsed.iter().enumerate() {
+            if matched[index].is_some() {
+                continue;
+            }
+            let value_text = value.clone().unwrap_or_default();
+            if let Some(found) = existing.iter().enumerate().position(|(row_index, row)| {
+                !claimed[row_index] && row.enabled && tier(row, name, &value_text)
+            }) {
+                claimed[found] = true;
+                matched[index] = Some(found);
+            }
+        }
+    }
+    let mut rows: Vec<KeyValue> = parsed
+        .iter()
+        .enumerate()
+        .map(|(index, (name, value))| {
+            let description = matched[index].and_then(|row| existing[row].description.clone());
+            let mut row = KeyValue::new(name.clone(), value.clone().unwrap_or_default());
+            row.description = description;
+            row
+        })
+        .collect();
+    for row in existing {
+        if !row.enabled && !(row.key.is_empty() && row.value.is_empty()) {
+            rows.push(row.clone());
+        }
+    }
+    rows
+}
+
+/// Keeps the URL and the query/path tables in step, as the official editor
+/// does: editing the URL rebuilds the tables, and editing the query table
+/// rebuilds the URL query (the path table never rewrites the URL; its values
+/// are substituted at send time).
+/// One row of the official "Inherited & Runtime Headers" view: a header the
+/// request inherits from the collection or a folder, or one the runtime adds
+/// on the wire (whose omit checkbox writes the request's `omitHeaders`).
+#[derive(Debug, Clone)]
+pub(crate) struct AdditionalHeaderRow {
+    pub name: String,
+    pub value: String,
+    /// The collection or folder a header is inherited from; `None` for the
+    /// runtime defaults.
+    pub source: Option<String>,
+    pub default: bool,
+    pub omittable: bool,
+    /// A `tr()` key describing a runtime default header.
+    pub note: &'static str,
+    pub enabled: bool,
+}
+
+/// Builds the additional-header rows the official Headers tab shows when
+/// "Show Additional Headers" is on. Effective headers follow the official
+/// precedence: a request header claims its name, the nearest folder's header
+/// claims it over the collection's, and runtime defaults only show for names
+/// nothing else claims.
+pub(crate) fn additional_headers(
+    collection: &Collection,
+    path: &std::path::Path,
+    request: &Request,
+    http_version: &str,
+) -> Vec<AdditionalHeaderRow> {
+    let mut claimed: std::collections::HashSet<String> = request
+        .headers
+        .iter()
+        .filter(|row| row.enabled && !row.key.trim().is_empty())
+        .map(|row| row.key.trim().to_ascii_lowercase())
+        .collect();
+    let mut sources: Vec<(String, &[KeyValue])> = vec![(
+        collection.name().to_string(),
+        &collection.defaults.headers[..],
+    )];
+    for defaults in collection.defaults_for(path) {
+        sources.push((defaults.name.clone(), &defaults.headers[..]));
+    }
+    let mut per_source: Vec<Vec<AdditionalHeaderRow>> = vec![Vec::new(); sources.len()];
+    for index in (0..sources.len()).rev() {
+        let (source, headers) = &sources[index];
+        let mut effective: Vec<(String, &KeyValue)> = Vec::new();
+        for header in headers.iter() {
+            let name = header.key.trim();
+            if !header.enabled || name.is_empty() {
+                continue;
+            }
+            let key = name.to_ascii_lowercase();
+            if claimed.contains(&key) {
+                continue;
+            }
+            if let Some(existing) = effective.iter_mut().find(|(entry, _)| *entry == key) {
+                existing.1 = header;
+            } else {
+                effective.push((key, header));
+            }
+        }
+        for (key, header) in &effective {
+            claimed.insert(key.clone());
+            per_source[index].push(AdditionalHeaderRow {
+                name: header.key.trim().to_string(),
+                value: header.value.clone(),
+                source: Some(source.clone()),
+                default: false,
+                omittable: false,
+                note: "",
+                enabled: true,
+            });
+        }
+    }
+    let mut rows: Vec<AdditionalHeaderRow> = per_source.into_iter().flatten().collect();
+    let omitted: std::collections::HashSet<String> = request
+        .omit_headers
+        .iter()
+        .map(|name| name.trim().to_ascii_lowercase())
+        .collect();
+    let version = http_version.trim().to_ascii_lowercase();
+    let http2 = version == "2" || version == "http2" || version == "http/2";
+    let auto = version == "auto";
+    let defaults: &[(&str, &str, bool)] = &[
+        (
+            "User-Agent",
+            concat!("bruno-runtime/", env!("CARGO_PKG_VERSION")),
+            true,
+        ),
+        ("Accept", "application/json, text/plain, */*", true),
+        ("Accept-Encoding", "gzip, compress, deflate, br", true),
+        ("Connection", "keep-alive", true),
+        ("Host", "<derived from request URL>", false),
+    ];
+    for (name, value, omittable) in defaults {
+        let shown_name = if http2 && *name == "Host" {
+            ":authority"
+        } else {
+            *name
+        };
+        if http2 && *name == "Connection" {
+            continue;
+        }
+        let key = shown_name.to_ascii_lowercase();
+        if claimed.contains(&key) || claimed.contains(&name.to_ascii_lowercase()) {
+            continue;
+        }
+        let note = if auto && *name == "Connection" {
+            "Not sent if HTTP/2 is negotiated (forbidden in HTTP/2)"
+        } else if auto && *name == "Host" {
+            "Sent as :authority if HTTP/2 is negotiated"
+        } else if *omittable {
+            "Automatically added at runtime"
+        } else {
+            "Automatically added at runtime. Required by HTTP, cannot be omitted"
+        };
+        rows.push(AdditionalHeaderRow {
+            name: shown_name.to_string(),
+            value: value.to_string(),
+            source: None,
+            default: true,
+            omittable: *omittable,
+            note,
+            enabled: !omitted.contains(&key) && !omitted.contains(&name.to_ascii_lowercase()),
+        });
+    }
+    rows
+}
+
+/// Writes the official runtime-default omit switch for a header name.
+fn set_header_omitted(omit_headers: &mut Vec<String>, name: &str, enabled: bool) {
+    let lower = name.to_ascii_lowercase();
+    omit_headers.retain(|existing| existing.trim().to_ascii_lowercase() != lower);
+    if !enabled {
+        omit_headers.push(name.to_string());
+    }
+}
+
+pub(crate) fn sync_url_and_query(editor: &mut Editor) {
+    if editor.request.is_websocket() {
+        editor.url_sync = editor.request.url.clone();
+        editor.query_sync = editor.request.query.clone();
+        return;
+    }
+    if editor.request.url != editor.url_sync {
+        let url = editor.request.url.clone();
+        editor.request.query = query_rows_from_url(&url, &editor.request.query);
+        editor.request.path_params =
+            apicat_core::urls::sync_path_param_rows(&url, &editor.request.path_params);
+        editor.url_sync = editor.request.url.clone();
+        editor.query_sync = editor.request.query.clone();
+    } else if editor.request.query != editor.query_sync {
+        editor.request.url =
+            apicat_core::urls::url_with_query_rows(&editor.request.url, &editor.request.query);
+        editor.url_sync = editor.request.url.clone();
+        editor.query_sync = editor.request.query.clone();
+    }
+}
+
 pub(crate) fn request_panel(
     ui: &mut Ui<'_>,
     editor: &mut Editor,
-    history: &History,
     code_rows: u32,
     find_want: bool,
     inherited_auth: Option<(String, String)>,
+    inherited_has_auth: bool,
+    inherited_timeout: u64,
+    additional_headers: &[AdditionalHeaderRow],
 ) -> EditorAction {
+    sync_url_and_query(editor);
     // The Params and Headers tables report their Set-as-variable clicks here:
     // (row index, table: 0 = query, 1 = headers).
     let mut set_var_action: Option<(usize, u8)> = None;
@@ -865,7 +1048,7 @@ pub(crate) fn request_panel(
     // The auth tab's Inherit panel reports the collection-settings link.
     let mut open_collection_settings = false;
     ui.column().w_fill().h_fill().gap(8).p(10).children(|ui| {
-        let tabs = request_tabs(&editor.request);
+        let tabs = request_tabs(&editor.request, inherited_has_auth);
         // The body type dropdown sits at the right end of the tab row, as in
         // the official pane. The tab strip gets the rest of the width so the
         // dropdown is never pushed out of view. Docs sits inline; only App and
@@ -959,7 +1142,7 @@ pub(crate) fn request_panel(
                             .icon_only()
                             .ghost()
                             .small()
-                            .tooltip(tr("Path parameters are substituted into the URL"))
+                            .tooltip(tr("Path variables are automatically added whenever the :name template is used in the URL. For example: https://example.com/v1/users/:id"))
                             .clicked()
                         {}
                     });
@@ -976,6 +1159,7 @@ pub(crate) fn request_panel(
                                 delete: false,
                                 add_row: false,
                                 set_var: false,
+                                read_only_key: true,
                                 ..TableFlags::default()
                             },
                         );
@@ -989,9 +1173,110 @@ pub(crate) fn request_panel(
                     }
                 }
                 2 => {
-                    // The official Headers tab is a plain table with the bulk
-                    // editor link below it.
-                    if editor.bulk_edit == 2 {
+                    // The official Headers tab: an optional "Inherited &
+                    // Runtime Headers" section above the request headers, with
+                    // the Show/Hide Additional Headers toggle at the bottom.
+                    let ws_request = editor.request.is_websocket();
+                    let show_additional =
+                        !ws_request && editor.show_additional_headers && editor.bulk_edit != 2;
+                    if show_additional {
+                        let inherited_count = additional_headers.len();
+                        let expanded = editor.inherited_headers_expanded;
+                        let label = format!(
+                            "{} ({})",
+                            tr("Inherited & Runtime Headers"),
+                            inherited_count
+                        );
+                        let mut header = ui.button(label).small().ghost();
+                        if expanded {
+                            header = header.icon(IconName::ChevronDown);
+                        } else {
+                            header = header.icon(IconName::ChevronRight);
+                        }
+                        if header.clicked() {
+                            editor.inherited_headers_expanded = !expanded;
+                        }
+                        if expanded {
+                            let mut omit_toggle: Option<(String, bool)> = None;
+                            for row in additional_headers {
+                                let t = ui.theme();
+                                ui.row().w_fill().gap(6).items_center().children(|ui| {
+                                    let mut on = row.enabled;
+                                    if ui
+                                        .checkbox(&mut on, "")
+                                        .disabled(row.source.is_some() || !row.omittable)
+                                        .changed()
+                                        && row.default
+                                        && row.omittable
+                                    {
+                                        omit_toggle = Some((row.name.clone(), on));
+                                    }
+                                    ui.text(row.name.as_str()).mono().text_sm().w(160);
+                                    ui.text(row.value.as_str())
+                                        .mono()
+                                        .text_sm()
+                                        .muted()
+                                        .w_fill();
+                                    let source = match row.source.as_deref() {
+                                        Some(source) => source,
+                                        None => tr(row.note),
+                                    };
+                                    if !source.is_empty() {
+                                        ui.text(source)
+                                            .text_sm()
+                                            .muted()
+                                            .text_color(t.muted_foreground);
+                                    }
+                                });
+                            }
+                            if let Some((name, enabled)) = omit_toggle {
+                                set_header_omitted(
+                                    &mut editor.request.omit_headers,
+                                    &name,
+                                    enabled,
+                                );
+                            }
+                        }
+                        let request_count = editor.request.headers.len();
+                        let request_expanded = editor.request_headers_expanded;
+                        let label = format!("{} ({})", tr("Request Headers"), request_count);
+                        let mut header = ui.button(label).small().ghost();
+                        if request_expanded {
+                            header = header.icon(IconName::ChevronDown);
+                        } else {
+                            header = header.icon(IconName::ChevronRight);
+                        }
+                        if header.clicked() {
+                            editor.request_headers_expanded = !request_expanded;
+                        }
+                        if !request_expanded {
+                            // The request table stays hidden; only its header
+                            // section is shown, as in the official table.
+                        } else if editor.bulk_edit == 2 {
+                            bulk_editor(
+                                ui,
+                                &mut editor.bulk_text,
+                                &mut editor.request.headers,
+                                &mut editor.bulk_parsed,
+                                &mut editor.bulk_edit,
+                            );
+                        } else {
+                            let set_var = kv_table_with(
+                                ui,
+                                &mut editor.request.headers,
+                                tr("Name"),
+                                tr("Value"),
+                                None,
+                                TableFlags {
+                                    set_var: true,
+                                    ..TableFlags::default()
+                                },
+                            );
+                            if let Some(row) = set_var {
+                                set_var_action = Some((row, 1));
+                            }
+                        }
+                    } else if editor.bulk_edit == 2 {
                         bulk_editor(
                             ui,
                             &mut editor.bulk_text,
@@ -1000,27 +1285,55 @@ pub(crate) fn request_panel(
                             &mut editor.bulk_edit,
                         );
                     } else {
-                        let mut bulk = false;
                         let set_var = kv_table_with(
                             ui,
                             &mut editor.request.headers,
                             tr("Name"),
                             tr("Value"),
-                            Some(&mut bulk),
+                            None,
                             TableFlags {
                                 set_var: true,
                                 ..TableFlags::default()
                             },
                         );
-                        if bulk {
-                            editor.bulk_edit = 2;
-                            editor.bulk_text =
-                                apicat_core::bulk::serialize(&editor.request.headers);
-                            editor.bulk_parsed = editor.bulk_text.clone();
-                        }
                         if let Some(row) = set_var {
                             set_var_action = Some((row, 1));
                         }
+                    }
+                    if editor.bulk_edit != 2 {
+                        ui.row().w_fill().items_center().children(|ui| {
+                            if !ws_request {
+                                let label = if editor.show_additional_headers {
+                                    tr("Hide Additional Headers").to_string()
+                                } else {
+                                    trf(
+                                        "Show Additional Headers ({count})",
+                                        &[("count", &additional_headers.len().to_string())],
+                                    )
+                                };
+                                if ui
+                                    .button(label)
+                                    .small()
+                                    .ghost()
+                                    .icon(if editor.show_additional_headers {
+                                        IconName::EyeOff
+                                    } else {
+                                        IconName::Eye
+                                    })
+                                    .clicked()
+                                {
+                                    editor.show_additional_headers =
+                                        !editor.show_additional_headers;
+                                }
+                            }
+                            ui.spacer();
+                            if ui.button(tr("Bulk Edit")).small().ghost().clicked() {
+                                editor.bulk_edit = 2;
+                                editor.bulk_text =
+                                    apicat_core::bulk::serialize(&editor.request.headers);
+                                editor.bulk_parsed = editor.bulk_text.clone();
+                            }
+                        });
                     }
                 }
                 3 => {
@@ -1035,7 +1348,7 @@ pub(crate) fn request_panel(
                     kv_table(ui, &mut editor.request.vars_pre, tr("Name"), tr("Value"));
                     ui.spacer();
                     ui.text(tr("Post Response")).text_sm().muted().font_bold();
-                    kv_table(ui, &mut editor.request.vars_post, tr("Name"), tr("Value"));
+                    kv_table(ui, &mut editor.request.vars_post, tr("Name"), tr("Expr"));
                 }
                 5 => {
                     // Pre/post scripts as a sub-tab pair with a full-width editor,
@@ -1124,13 +1437,13 @@ pub(crate) fn request_panel(
                         );
                     }
                 }
-                10 => settings_tab(ui, editor, inherited_auth.clone()),
+                10 => settings_tab(ui, editor, inherited_timeout),
                 12 => {
                     if let Some(index) = examples_tab(ui, editor) {
                         try_example_action = Some(index);
                     }
                 }
-                _ => history_tab(ui, editor, history),
+                _ => {}
             });
     });
     if let Some((row, table)) = set_var_action {
@@ -1139,6 +1452,15 @@ pub(crate) fn request_panel(
     if let Some(index) = try_example_action {
         return EditorAction::TryExample(index);
     }
+    // A table edit may have happened during this frame (typing in a cell,
+    // the bulk editor, a Set-as-variable rewrite): mirror it into the URL so
+    // the next frame's URL bar shows the query the official editor builds.
+    if editor.request.query != editor.query_sync {
+        editor.request.url =
+            apicat_core::urls::url_with_query_rows(&editor.request.url, &editor.request.query);
+        editor.url_sync = editor.request.url.clone();
+        editor.query_sync = editor.request.query.clone();
+    }
     if ws_action != EditorAction::None {
         return ws_action;
     }
@@ -1146,65 +1468,6 @@ pub(crate) fn request_panel(
         return EditorAction::OpenCollectionSettings;
     }
     EditorAction::None
-}
-
-/// The history of the current request, as the official app shows it in its
-/// own tab.
-fn history_tab(ui: &mut Ui<'_>, editor: &Editor, history: &History) {
-    let t = ui.theme();
-    let path = &editor.path;
-    let entries: Vec<&HistoryEntry> = history
-        .entries
-        .iter()
-        .filter(|entry| &entry.request_path == path)
-        .collect();
-    if entries.is_empty() {
-        // The official tab shows a centered note when there is nothing yet.
-        ui.column()
-            .w_fill()
-            .items_center()
-            .pt(60.0)
-            .gap(8.0)
-            .children(|ui| {
-                ui.icon(IconName::History)
-                    .size(28)
-                    .text_color(t.muted_foreground);
-                ui.text(tr("No request history yet")).font_bold();
-                ui.text(tr("Requests you send from this request will show up here."))
-                    .muted()
-                    .text_sm();
-            });
-        return;
-    }
-    ui.scroll().w_fill().h_fill().children(|ui| {
-        for entry in entries {
-            let (label, color) = match entry.status {
-                Some(status) if (200..300).contains(&status) => {
-                    (format!("{status} {}", entry.status_text), t.success)
-                }
-                Some(status) => (format!("{status} {}", entry.status_text), t.danger),
-                None => (tr("error").to_string(), t.danger),
-            };
-            ui.row()
-                .w_fill()
-                .gap(8)
-                .py(6)
-                .items_center()
-                .children(|ui| {
-                    ui.text(entry.method.clone())
-                        .mono()
-                        .font_bold()
-                        .text_color(method_color(&t, &entry.method));
-                    ui.column().gap(1).w_fill().children(|ui| {
-                        ui.text(entry.url.clone()).truncate();
-                        ui.text(entry.sent_at.format("%Y-%m-%d %H:%M:%S").to_string())
-                            .text_sm()
-                            .muted();
-                    });
-                    ui.text(label).text_sm().text_color(color);
-                });
-        }
-    });
 }
 
 pub(crate) fn body_tab(ui: &mut Ui<'_>, editor: &mut Editor, code_rows: u32, find_want: bool) {
@@ -1275,6 +1538,7 @@ pub(crate) fn body_tab(ui: &mut Ui<'_>, editor: &mut Editor, code_rows: u32, fin
 /// `@file(path) @contentType(type)` value, so the table shows the two apart
 /// and puts them back together.
 fn file_body_table(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>) {
+    let t = ui.theme();
     let mut view: Vec<KeyValue> = rows
         .iter()
         .map(|row| {
@@ -1286,11 +1550,74 @@ fn file_body_table(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>) {
             }
         })
         .collect();
-    // The table writes new rows into the blank one at its end. This one is
-    // dropped again below, so a row the user emptied stays a row.
-    view.push(KeyValue::new("", ""));
-    kv_table(ui, &mut view, "File", "Content-Type");
-    view.pop();
+    ui.row()
+        .w_fill()
+        .h(34)
+        .gap(6)
+        .items_center()
+        .border(1, t.border)
+        .rounded(t.radius_sm)
+        .children(|ui| {
+            ui.row().w_fill().children(|ui| {
+                ui.text(tr("File")).text_sm().font_bold();
+            });
+            ui.row().w(160).children(|ui| {
+                ui.text("Content-Type").text_sm().font_bold();
+            });
+            ui.row().w(64).children(|ui| {
+                ui.text(tr("Selected")).text_sm().font_bold();
+            });
+            ui.row().w(142).children(|ui| {
+                ui.text(tr("Description")).text_sm().font_bold();
+            });
+            ui.row().w(36).children(|_| {});
+        });
+    let mut remove = None;
+    let mut select = None;
+    for (index, row) in view.iter_mut().enumerate() {
+        let mut description = row.description.clone().unwrap_or_default();
+        ui.row()
+            .w_fill()
+            .h(36)
+            .gap(6)
+            .items_center()
+            .children(|ui| {
+                ui.text_input(&mut row.key).placeholder(tr("File")).w_fill();
+                ui.text_input(&mut row.value).placeholder("Auto").w(160);
+                ui.row().w(64).justify_center().children(|ui| {
+                    let mut selected = row.enabled;
+                    if ui.radio(&mut selected, true, "").changed() {
+                        select = Some(index);
+                    }
+                });
+                ui.text_input(&mut description).w(142);
+                if ui
+                    .button("")
+                    .icon(IconName::Trash)
+                    .icon_only()
+                    .ghost()
+                    .small()
+                    .w(36)
+                    .tooltip(tr("Delete"))
+                    .clicked()
+                {
+                    remove = Some(index);
+                }
+            });
+        row.description = if description.is_empty() {
+            None
+        } else {
+            Some(description)
+        };
+    }
+    if let Some(index) = select {
+        for (row_index, row) in view.iter_mut().enumerate() {
+            row.enabled = row_index == index;
+        }
+    }
+    if let Some(index) = remove {
+        view.remove(index);
+    }
     for row in &mut view {
         let path = row.key.trim().to_string();
         let content_type = row.value.trim().to_string();
@@ -1299,6 +1626,15 @@ fn file_body_table(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>) {
         row.content_type = (!content_type.is_empty()).then_some(content_type);
     }
     *rows = view;
+    if ui
+        .button(tr("Add File"))
+        .small()
+        .ghost()
+        .icon(IconName::Plus)
+        .clicked()
+    {
+        rows.push(KeyValue::new("file", ""));
+    }
 }
 
 /// The Body type dropdown at the right end of the request tab row, as in
@@ -1320,28 +1656,37 @@ fn body_kind_dropdown(ui: &mut Ui<'_>, kind: &mut BodyKind) {
                 .text_color(t.muted_foreground);
         });
     ui.dropdown_menu(&trigger).children(|ui| {
-        // The official order: Form, Raw, Other.
-        let modes = [
-            BodyKind::MultipartForm,
-            BodyKind::FormUrlEncoded,
-            BodyKind::Json,
-            BodyKind::Xml,
-            BodyKind::Text,
-            BodyKind::Sparql,
-            BodyKind::File,
-            BodyKind::None,
+        // The official groups: Form, Raw, Other.
+        let groups: [(&str, &[BodyKind]); 3] = [
+            (
+                tr("Form"),
+                &[BodyKind::MultipartForm, BodyKind::FormUrlEncoded],
+            ),
+            (
+                tr("Raw"),
+                &[
+                    BodyKind::Json,
+                    BodyKind::Xml,
+                    BodyKind::Text,
+                    BodyKind::Sparql,
+                ],
+            ),
+            (tr("Other"), &[BodyKind::File, BodyKind::None]),
         ];
-        for (index, candidate) in modes.into_iter().enumerate() {
-            if index == 2 || index == 6 {
+        for (index, (group, modes)) in groups.iter().enumerate() {
+            if index > 0 {
                 ui.menu_separator();
             }
-            let selected = candidate == *kind;
-            if ui
-                .menu_item(tr(candidate.label()))
-                .when(selected, |item| item.icon(IconName::Check))
-                .clicked()
-            {
-                *kind = candidate;
+            ui.menu_label(*group);
+            for candidate in *modes {
+                let selected = *candidate == *kind;
+                if ui
+                    .menu_item(tr(candidate.label()))
+                    .when(selected, |item| item.icon(IconName::Check))
+                    .clicked()
+                {
+                    *kind = *candidate;
+                }
             }
         }
     });
@@ -1376,20 +1721,16 @@ pub(crate) fn prettify_editor_body(editor: &mut Editor) {
     prettify_body(kind, text);
 }
 
-/// The auth modes a WebSocket handshake can carry: every scheme that only
-/// adds a header. Digest, NTLM and OAuth2 need an HTTP exchange or a token
-/// fetch the socket handshake does not run, so the tab hides them instead of
-/// sending nothing.
-const WS_AUTH_MODES: [AuthMode; 9] = [
-    AuthMode::None,
-    AuthMode::Inherit,
+/// The auth modes the official WebSocket auth menu offers (AUTH_MODES_WS):
+/// Basic, Bearer, API Key, OAuth 2.0, Inherit and No Auth. The menu shows
+/// OAuth 2.0 with the official "not yet supported" notice.
+const WS_AUTH_MODES: [AuthMode; 6] = [
     AuthMode::Basic,
     AuthMode::Bearer,
     AuthMode::ApiKey,
-    AuthMode::Oauth1,
-    AuthMode::AwsV4,
-    AuthMode::Wsse,
-    AuthMode::EdgeGrid,
+    AuthMode::OAuth2,
+    AuthMode::Inherit,
+    AuthMode::None,
 ];
 
 /// The request pane's auth tab. `inherited` is the auth a mode of "inherit"
@@ -1412,6 +1753,8 @@ pub(crate) fn auth_tab(
         &mut editor.request.auth_mode,
         &mut editor.request.auth_fields,
         &mut editor.auth_visible,
+        &mut editor.auth_oauth2_tab,
+        &mut editor.request.extra_auth,
         inherited,
         modes,
     )
@@ -1423,6 +1766,21 @@ fn auth_row(ui: &mut Ui<'_>, label: &str, content: impl FnOnce(&mut Ui<'_>)) {
     ui.column().w_fill().gap(4).children(|ui| {
         ui.text(label.to_string()).text_sm();
         content(ui);
+    });
+}
+
+/// The official OAuth2 section heading (Configuration / Token / Advanced
+/// Settings / Settings), a bold label with the fields beneath it.
+fn auth_section(ui: &mut Ui<'_>, title: &str) {
+    ui.text(title.to_string()).text_sm().muted().font_bold();
+}
+
+/// One OAuth2 field row: the fixed 140px label column to the left of the
+/// control, as the official OAuth2 panes lay out.
+fn oauth2_row(ui: &mut Ui<'_>, label: &str, content: impl FnOnce(&mut Ui<'_>)) {
+    ui.row().w_fill().items_center().gap(12).children(|ui| {
+        ui.text(label.to_string()).text_sm().w(140);
+        ui.column().w_fill().children(|ui| content(ui));
     });
 }
 
@@ -1474,13 +1832,28 @@ pub(crate) fn auth_editor(
     mode: &mut AuthMode,
     fields: &mut Vec<KeyValue>,
     visible: &mut HashMap<String, bool>,
+    oauth2_tab: &mut usize,
+    extra_auth: &mut Vec<(String, Vec<KeyValue>)>,
     inherited: Option<(&str, &str)>,
     allowed: Option<&[AuthMode]>,
 ) -> bool {
     let mut open_settings = false;
     let modes = match allowed {
         Some(allowed) => allowed.to_vec(),
-        None => AuthMode::SUPPORTED_MODES.to_vec(),
+        None => vec![
+            AuthMode::AwsV4,
+            AuthMode::Basic,
+            AuthMode::Bearer,
+            AuthMode::Digest,
+            AuthMode::Ntlm,
+            AuthMode::Oauth1,
+            AuthMode::OAuth2,
+            AuthMode::Wsse,
+            AuthMode::ApiKey,
+            AuthMode::EdgeGrid,
+            AuthMode::Inherit,
+            AuthMode::None,
+        ],
     };
     let t = ui.theme();
     // The mode box reads as a select, as in the official tab.
@@ -1503,7 +1876,7 @@ pub(crate) fn auth_editor(
         for candidate in &modes {
             let selected = candidate == mode;
             if ui
-                .menu_item(tr(candidate.label()))
+                .menu_item(tr(candidate.menu_label()))
                 .when(selected, |item| item.icon(IconName::Check))
                 .clicked()
             {
@@ -1513,6 +1886,25 @@ pub(crate) fn auth_editor(
                 // one mode's credentials never leak into another mode's
                 // block in the file.
                 candidate.prune_fields(fields);
+                if *candidate == AuthMode::OAuth2 {
+                    // The defaults the official OAuth2 tab writes when it
+                    // first initializes an OAuth 2.0 request.
+                    for (key, value) in [
+                        ("grant_type", "authorization_code"),
+                        ("credentials_placement", "body"),
+                        ("credentials_id", "credentials"),
+                        ("token_placement", "header"),
+                        ("token_header_prefix", "Bearer"),
+                        ("token_query_key", "access_token"),
+                        ("token_source", "access_token"),
+                        ("auto_refresh_token", "false"),
+                    ] {
+                        let field = auth_field_mut(fields, key);
+                        if field.is_empty() {
+                            *field = value.to_string();
+                        }
+                    }
+                }
             }
         }
     });
@@ -1522,9 +1914,7 @@ pub(crate) fn auth_editor(
     ui.separator();
     match mode {
         AuthMode::None => {
-            ui.text(tr("No authentication is added by this request."))
-                .muted()
-                .text_sm();
+            ui.text(tr("No Auth")).muted().text_sm();
         }
         AuthMode::Inherit => {
             // The official tab points at the inherited source with a link.
@@ -1568,7 +1958,7 @@ pub(crate) fn auth_editor(
             auth_row(ui, tr("Value"), |ui| {
                 secret_value(ui, auth_field_mut(fields, "value"), "value", visible);
             });
-            auth_row(ui, tr("Placement"), |ui| {
+            auth_row(ui, tr("Add To"), |ui| {
                 let mut placement =
                     if auth_field_str(fields, "placement").eq_ignore_ascii_case("queryparams") {
                         1
@@ -1578,7 +1968,7 @@ pub(crate) fn auth_editor(
                 if ui
                     .select(
                         &mut placement,
-                        &[(0usize, "Header"), (1, tr("Query parameters"))],
+                        &[(0usize, "Header"), (1, tr("Query Param"))],
                     )
                     .w_fill()
                     .changed()
@@ -1601,56 +1991,249 @@ pub(crate) fn auth_editor(
             });
         }
         AuthMode::OAuth2 => {
-            auth_row(ui, tr("Grant type"), |ui| {
-                let mut grant =
-                    if auth_field_str(fields, "grant_type").eq_ignore_ascii_case("password") {
+            if allowed.is_some() {
+                // The official WebSocket auth tab keeps OAuth 2.0 selectable
+                // and shows this notice instead of the OAuth form.
+                ui.text(tr(
+                    "OAuth 2 not yet supported by WebSockets. Using no auth instead.",
+                ))
+                .text_sm();
+            } else {
+                let grant = {
+                    let value = auth_field_str(fields, "grant_type").to_ascii_lowercase();
+                    match value.as_str() {
+                        "client_credentials" => "client_credentials",
+                        "password" => "password",
+                        "implicit" => "implicit",
+                        _ => "authorization_code",
+                    }
+                };
+                auth_section(ui, tr("Grant Type"));
+                oauth2_row(ui, "", |ui| {
+                    let options = [
+                        (0usize, tr("Password Credentials"), "password"),
+                        (1, tr("Authorization Code"), "authorization_code"),
+                        (2, tr("Implicit"), "implicit"),
+                        (3, tr("Client Credentials"), "client_credentials"),
+                    ];
+                    let mut selected = options
+                        .iter()
+                        .position(|(_, _, value)| *value == grant)
+                        .unwrap_or(1);
+                    let labels: Vec<(usize, &str)> = options
+                        .iter()
+                        .map(|(index, label, _)| (*index, *label))
+                        .collect();
+                    if ui.select(&mut selected, &labels).w_fill().changed() {
+                        *auth_field_mut(fields, "grant_type") = options[selected].2.to_string();
+                    }
+                });
+                auth_section(ui, tr("Configuration"));
+                if grant == "authorization_code" || grant == "implicit" {
+                    oauth2_row(ui, tr("Callback URL"), |ui| {
+                        ui.text_input(auth_field_mut(fields, "callback_url"))
+                            .placeholder("https://oauth.usebruno.com/callback")
+                            .w_fill();
+                    });
+                    oauth2_row(ui, tr("Authorization URL"), |ui| {
+                        ui.text_input(auth_field_mut(fields, "authorization_url"))
+                            .w_fill();
+                    });
+                }
+                if grant != "implicit" {
+                    oauth2_row(ui, tr("Access Token URL"), |ui| {
+                        ui.text_input(auth_field_mut(fields, "access_token_url"))
+                            .w_fill();
+                    });
+                }
+                if grant == "password" {
+                    oauth2_row(ui, tr("Username"), |ui| {
+                        ui.text_input(auth_field_mut(fields, "username")).w_fill();
+                    });
+                    oauth2_row(ui, tr("Password"), |ui| {
+                        secret_value(ui, auth_field_mut(fields, "password"), "password", visible);
+                    });
+                }
+                oauth2_row(ui, tr("Client ID"), |ui| {
+                    ui.text_input(auth_field_mut(fields, "client_id")).w_fill();
+                });
+                if grant != "implicit" {
+                    oauth2_row(ui, tr("Client Secret"), |ui| {
+                        secret_value(
+                            ui,
+                            auth_field_mut(fields, "client_secret"),
+                            "client_secret",
+                            visible,
+                        );
+                    });
+                }
+                oauth2_row(ui, tr("Scope"), |ui| {
+                    ui.text_input(auth_field_mut(fields, "scope")).w_fill();
+                });
+                if grant == "authorization_code" || grant == "implicit" {
+                    oauth2_row(ui, tr("State"), |ui| {
+                        ui.text_input(auth_field_mut(fields, "state")).w_fill();
+                    });
+                }
+                if grant != "implicit" {
+                    oauth2_row(ui, tr("Add Credentials to"), |ui| {
+                        let mut placement = if auth_field_str(fields, "credentials_placement")
+                            .eq_ignore_ascii_case("basic_auth_header")
+                        {
+                            1
+                        } else {
+                            0
+                        };
+                        if ui
+                            .select(
+                                &mut placement,
+                                &[(0usize, tr("Request Body")), (1, tr("Basic Auth Header"))],
+                            )
+                            .w_fill()
+                            .changed()
+                        {
+                            *auth_field_mut(fields, "credentials_placement") = if placement == 1 {
+                                "basic_auth_header".to_string()
+                            } else {
+                                "body".to_string()
+                            };
+                        }
+                    });
+                }
+                if grant == "authorization_code" {
+                    ui.row().w_fill().gap(12).items_center().children(|ui| {
+                        let mut pkce = auth_field_str(fields, "pkce").eq_ignore_ascii_case("true");
+                        if ui.checkbox(&mut pkce, "").changed() {
+                            *auth_field_mut(fields, "pkce") =
+                                if pkce { "true" } else { "false" }.to_string();
+                        }
+                        ui.text(tr("Use PKCE")).text_sm();
+                    });
+                }
+                auth_section(ui, tr("Token"));
+                oauth2_row(ui, tr("Token Source"), |ui| {
+                    let mut source = if auth_field_str(fields, "token_source")
+                        .eq_ignore_ascii_case("id_token")
+                    {
                         1
                     } else {
                         0
                     };
-                if ui
-                    .select(
-                        &mut grant,
-                        &[
-                            (0usize, tr("Client Credentials")),
-                            (1, tr("Password Credentials")),
-                        ],
-                    )
-                    .w_fill()
-                    .changed()
-                {
-                    *auth_field_mut(fields, "grant_type") = if grant == 1 {
-                        "password".to_string()
-                    } else {
-                        "client_credentials".to_string()
-                    };
-                }
-            });
-            auth_row(ui, tr("Access token URL"), |ui| {
-                ui.text_input(auth_field_mut(fields, "access_token_url"))
-                    .w_fill();
-            });
-            auth_row(ui, tr("Client ID"), |ui| {
-                ui.text_input(auth_field_mut(fields, "client_id")).w_fill();
-            });
-            auth_row(ui, tr("Client secret"), |ui| {
-                secret_value(
+                    if ui
+                        .select(
+                            &mut source,
+                            &[(0usize, tr("Access Token")), (1, tr("ID Token"))],
+                        )
+                        .w_fill()
+                        .changed()
+                    {
+                        *auth_field_mut(fields, "token_source") = if source == 1 {
+                            "id_token".to_string()
+                        } else {
+                            "access_token".to_string()
+                        };
+                    }
+                });
+                oauth2_row(ui, tr("Token ID"), |ui| {
+                    ui.text_input(auth_field_mut(fields, "credentials_id"))
+                        .w_fill();
+                });
+                oauth2_row(
                     ui,
-                    auth_field_mut(fields, "client_secret"),
-                    "client_secret",
-                    visible,
+                    tr(if grant == "implicit" {
+                        "Add Token to"
+                    } else {
+                        "Add token to"
+                    }),
+                    |ui| {
+                        let mut placement = if auth_field_str(fields, "token_placement")
+                            .eq_ignore_ascii_case("url")
+                        {
+                            1
+                        } else {
+                            0
+                        };
+                        if ui
+                            .select(&mut placement, &[(0usize, tr("Headers")), (1, "URL")])
+                            .w_fill()
+                            .changed()
+                        {
+                            *auth_field_mut(fields, "token_placement") = if placement == 1 {
+                                "url".to_string()
+                            } else {
+                                "header".to_string()
+                            };
+                        }
+                    },
                 );
-            });
-            auth_row(ui, tr("Scope"), |ui| {
-                ui.text_input(auth_field_mut(fields, "scope")).w_fill();
-            });
-            if auth_field_str(fields, "grant_type").eq_ignore_ascii_case("password") {
-                auth_row(ui, tr("Username"), |ui| {
-                    ui.text_input(auth_field_mut(fields, "username")).w_fill();
-                });
-                auth_row(ui, tr("Password"), |ui| {
-                    secret_value(ui, auth_field_mut(fields, "password"), "password", visible);
-                });
+                if auth_field_str(fields, "token_placement").eq_ignore_ascii_case("url") {
+                    oauth2_row(
+                        ui,
+                        tr(if grant == "implicit" {
+                            "URL Query Key"
+                        } else {
+                            "Query Param Key"
+                        }),
+                        |ui| {
+                            ui.text_input(auth_field_mut(fields, "token_query_key"))
+                                .placeholder("access_token")
+                                .w_fill();
+                        },
+                    );
+                } else {
+                    oauth2_row(ui, tr("Header Prefix"), |ui| {
+                        ui.text_input(auth_field_mut(fields, "token_header_prefix"))
+                            .placeholder("Bearer")
+                            .w_fill();
+                    });
+                }
+                if grant != "implicit" {
+                    auth_section(ui, tr("Advanced Settings"));
+                    oauth2_row(ui, tr("Refresh Token URL"), |ui| {
+                        ui.text_input(auth_field_mut(fields, "refresh_token_url"))
+                            .w_fill();
+                    });
+                }
+                auth_section(ui, tr("Settings"));
+                if grant == "implicit" {
+                    ui.row().w_fill().gap(12).items_center().children(|ui| {
+                        let mut auto_fetch = !auth_field_str(fields, "auto_fetch_token")
+                            .eq_ignore_ascii_case("false");
+                        if ui.checkbox(&mut auto_fetch, "").changed() {
+                            *auth_field_mut(fields, "auto_fetch_token") =
+                                if auto_fetch { "true" } else { "false" }.to_string();
+                        }
+                        ui.text(tr("Auto fetch token")).text_sm();
+                    });
+                } else {
+                    ui.row().w_fill().gap(12).items_center().children(|ui| {
+                        let mut auto_fetch =
+                            auth_field_str(fields, "auto_fetch_token").eq_ignore_ascii_case("true");
+                        if ui.checkbox(&mut auto_fetch, "").changed() {
+                            *auth_field_mut(fields, "auto_fetch_token") =
+                                if auto_fetch { "true" } else { "false" }.to_string();
+                        }
+                        ui.text(tr("Automatically fetch token if not found"))
+                            .text_sm();
+                    });
+                    let refresh_available = !auth_field_str(fields, "refresh_token_url")
+                        .trim()
+                        .is_empty();
+                    ui.row().w_fill().gap(12).items_center().children(|ui| {
+                        let mut auto_refresh = auth_field_str(fields, "auto_refresh_token")
+                            .eq_ignore_ascii_case("true");
+                        let response = ui
+                            .checkbox(&mut auto_refresh, "")
+                            .disabled(!refresh_available);
+                        if response.changed() && refresh_available {
+                            *auth_field_mut(fields, "auto_refresh_token") =
+                                if auto_refresh { "true" } else { "false" }.to_string();
+                        }
+                        ui.text(tr("Auto refresh token (with refresh URL)"))
+                            .text_sm();
+                    });
+                }
+                oauth2_additional_params_ui(ui, fields, extra_auth, oauth2_tab);
             }
         }
         AuthMode::Ntlm => {
@@ -1669,23 +2252,28 @@ pub(crate) fn auth_editor(
         AuthMode::Oauth1 => {
             // Field keys follow the official `.bru` spellings (snake_case),
             // so files written by either app open filled-in.
-            auth_row(ui, tr("Consumer key"), |ui| {
+            let signature_method = auth_field_str(fields, "signature_method").to_ascii_uppercase();
+            let uses_rsa = signature_method.starts_with("RSA-");
+            auth_section(ui, tr("Configuration"));
+            auth_row(ui, tr("Consumer Key"), |ui| {
                 ui.text_input(auth_field_mut(fields, "consumer_key"))
                     .w_fill();
             });
-            auth_row(ui, tr("Consumer secret"), |ui| {
-                secret_value(
-                    ui,
-                    auth_field_mut(fields, "consumer_secret"),
-                    "consumer_secret",
-                    visible,
-                );
-            });
-            auth_row(ui, tr("Access token"), |ui| {
+            if !uses_rsa {
+                auth_row(ui, tr("Consumer Secret"), |ui| {
+                    secret_value(
+                        ui,
+                        auth_field_mut(fields, "consumer_secret"),
+                        "consumer_secret",
+                        visible,
+                    );
+                });
+            }
+            auth_row(ui, tr("Token"), |ui| {
                 ui.text_input(auth_field_mut(fields, "access_token"))
                     .w_fill();
             });
-            auth_row(ui, tr("Token secret"), |ui| {
+            auth_row(ui, tr("Token Secret"), |ui| {
                 secret_value(
                     ui,
                     auth_field_mut(fields, "token_secret"),
@@ -1693,8 +2281,17 @@ pub(crate) fn auth_editor(
                     visible,
                 );
             });
-            auth_row(ui, tr("Signature method"), |ui| {
-                let methods = ["HMAC-SHA1", "HMAC-SHA256", "PLAINTEXT"];
+            auth_section(ui, tr("Signature"));
+            auth_row(ui, tr("Signature Method"), |ui| {
+                let methods = [
+                    "HMAC-SHA1",
+                    "HMAC-SHA256",
+                    "HMAC-SHA512",
+                    "RSA-SHA1",
+                    "RSA-SHA256",
+                    "RSA-SHA512",
+                    "PLAINTEXT",
+                ];
                 let mut method_index = methods
                     .iter()
                     .position(|method| auth_field_str(fields, "signature_method") == *method)
@@ -1712,15 +2309,36 @@ pub(crate) fn auth_editor(
                     *auth_field_mut(fields, "signature_method") = methods[method_index].to_string();
                 }
             });
-            auth_row(ui, tr("Add params to"), |ui| {
-                let placements = ["header", "queryparams", "body"];
+            if uses_rsa {
+                auth_row(ui, tr("Private Key"), |ui| {
+                    ui.text_input(auth_field_mut(fields, "private_key"))
+                        .multiline(5)
+                        .w_fill();
+                });
+                ui.text(tr(
+                    "Paste the PEM private key, or @file(path) to read a key file relative to the collection.",
+                ))
+                .text_sm()
+                .muted();
+            }
+            auth_row(ui, tr("Add Params To"), |ui| {
+                // Official `.bru` and UI spell the field `placement`.
+                let current = {
+                    let placement = auth_field_str(fields, "placement");
+                    if placement.is_empty() {
+                        auth_field_str(fields, "add_params_to")
+                    } else {
+                        placement
+                    }
+                };
+                let placements = ["header", "query", "body"];
                 let mut placement_index = placements
                     .iter()
-                    .position(|placement| auth_field_str(fields, "add_params_to") == *placement)
+                    .position(|placement| current.eq_ignore_ascii_case(placement))
                     .unwrap_or(0);
                 let placement_labels: Vec<(usize, &str)> = vec![
                     (0usize, tr("Header")),
-                    (1, tr("Query params")),
+                    (1, tr("Query Params")),
                     (2, tr("Body")),
                 ];
                 if ui
@@ -1728,18 +2346,28 @@ pub(crate) fn auth_editor(
                     .w_fill()
                     .changed()
                 {
-                    *auth_field_mut(fields, "add_params_to") =
-                        placements[placement_index].to_string();
+                    *auth_field_mut(fields, "placement") = placements[placement_index].to_string();
                 }
             });
-            auth_row(ui, tr("Realm"), |ui| {
-                ui.text_input(auth_field_mut(fields, "realm"))
+            ui.row().w_fill().gap(12).items_center().children(|ui| {
+                let mut include = auth_field_str(fields, "include_body_hash")
+                    .eq_ignore_ascii_case("true")
+                    || auth_field_str(fields, "includeBodyHash").eq_ignore_ascii_case("true");
+                if ui.checkbox(&mut include, "").changed() {
+                    *auth_field_mut(fields, "include_body_hash") =
+                        if include { "true" } else { "false" }.to_string();
+                }
+                ui.text(tr("Include Body Hash")).text_sm();
+            });
+            auth_section(ui, tr("Advanced"));
+            auth_row(ui, tr("Callback URL"), |ui| {
+                ui.text_input(auth_field_mut(fields, "callback_url"))
                     .placeholder(tr("Optional"))
                     .w_fill();
             });
-            auth_row(ui, tr("Nonce"), |ui| {
-                ui.text_input(auth_field_mut(fields, "nonce"))
-                    .placeholder(tr("Auto-generated"))
+            auth_row(ui, tr("Verifier"), |ui| {
+                ui.text_input(auth_field_mut(fields, "verifier"))
+                    .placeholder(tr("Optional"))
                     .w_fill();
             });
             auth_row(ui, tr("Timestamp"), |ui| {
@@ -1747,18 +2375,28 @@ pub(crate) fn auth_editor(
                     .placeholder(tr("Current Unix time"))
                     .w_fill();
             });
+            auth_row(ui, tr("Nonce"), |ui| {
+                ui.text_input(auth_field_mut(fields, "nonce"))
+                    .placeholder(tr("Auto-generated"))
+                    .w_fill();
+            });
             auth_row(ui, tr("Version"), |ui| {
                 ui.text_input(auth_field_mut(fields, "version"))
                     .placeholder("1.0")
                     .w_fill();
             });
+            auth_row(ui, tr("Realm"), |ui| {
+                ui.text_input(auth_field_mut(fields, "realm"))
+                    .placeholder(tr("Optional"))
+                    .w_fill();
+            });
         }
         AuthMode::AwsV4 => {
-            auth_row(ui, tr("Access key ID"), |ui| {
+            auth_row(ui, tr("Access Key ID"), |ui| {
                 ui.text_input(auth_field_mut(fields, "accessKeyId"))
                     .w_fill();
             });
-            auth_row(ui, tr("Secret access key"), |ui| {
+            auth_row(ui, tr("Secret Access Key"), |ui| {
                 secret_value(
                     ui,
                     auth_field_mut(fields, "secretAccessKey"),
@@ -1766,7 +2404,7 @@ pub(crate) fn auth_editor(
                     visible,
                 );
             });
-            auth_row(ui, tr("Session token"), |ui| {
+            auth_row(ui, tr("Session Token"), |ui| {
                 secret_value(
                     ui,
                     auth_field_mut(fields, "sessionToken"),
@@ -1780,17 +2418,14 @@ pub(crate) fn auth_editor(
             auth_row(ui, tr("Region"), |ui| {
                 ui.text_input(auth_field_mut(fields, "region")).w_fill();
             });
+            auth_row(ui, tr("Profile Name"), |ui| {
+                ui.text_input(auth_field_mut(fields, "profileName"))
+                    .placeholder(tr("Optional"))
+                    .w_fill();
+            });
         }
         AuthMode::EdgeGrid => {
-            auth_row(ui, tr("Client token"), |ui| {
-                secret_value(
-                    ui,
-                    auth_field_mut(fields, "clientToken"),
-                    "clientToken",
-                    visible,
-                );
-            });
-            auth_row(ui, tr("Access token"), |ui| {
+            auth_row(ui, tr("Access Token"), |ui| {
                 secret_value(
                     ui,
                     auth_field_mut(fields, "accessToken"),
@@ -1798,13 +2433,27 @@ pub(crate) fn auth_editor(
                     visible,
                 );
             });
-            auth_row(ui, tr("Client secret"), |ui| {
+            auth_row(ui, tr("Client Token"), |ui| {
+                secret_value(
+                    ui,
+                    auth_field_mut(fields, "clientToken"),
+                    "clientToken",
+                    visible,
+                );
+            });
+            auth_row(ui, tr("Client Secret"), |ui| {
                 secret_value(
                     ui,
                     auth_field_mut(fields, "clientSecret"),
                     "clientSecret",
                     visible,
                 );
+            });
+            auth_section(ui, tr("Advanced Settings"));
+            auth_row(ui, tr("Base URL"), |ui| {
+                ui.text_input(auth_field_mut(fields, "baseURL"))
+                    .placeholder("<request URL>")
+                    .w_fill();
             });
             auth_row(ui, tr("Nonce"), |ui| {
                 ui.text_input(auth_field_mut(fields, "nonce"))
@@ -1814,6 +2463,16 @@ pub(crate) fn auth_editor(
             auth_row(ui, tr("Timestamp"), |ui| {
                 ui.text_input(auth_field_mut(fields, "timestamp"))
                     .placeholder("20260101T00:00:00+0000")
+                    .w_fill();
+            });
+            auth_row(ui, tr("Headers to Sign"), |ui| {
+                ui.text_input(auth_field_mut(fields, "headersToSign"))
+                    .placeholder(tr("Comma-separated header names"))
+                    .w_fill();
+            });
+            auth_row(ui, tr("Max Body Size"), |ui| {
+                ui.text_input(auth_field_mut(fields, "maxBodySize"))
+                    .placeholder("131072")
                     .w_fill();
             });
         }
@@ -1830,9 +2489,145 @@ pub(crate) fn auth_field_str<'a>(fields: &'a [KeyValue], key: &str) -> &'a str {
         .unwrap_or("")
 }
 
+/// The official OAuth2 "Additional Parameters" table: one tab per request
+/// stage with Key / Value / Send In / enabled / delete rows. The rows live in
+/// `extra_auth` under the `.bru` section names the runner reads.
+fn oauth2_additional_params_ui(
+    ui: &mut Ui<'_>,
+    fields: &[KeyValue],
+    extra_auth: &mut Vec<(String, Vec<KeyValue>)>,
+    active_tab: &mut usize,
+) {
+    let grant = auth_field_str(fields, "grant_type").to_ascii_lowercase();
+    let available: Vec<(usize, String)> = match grant.as_str() {
+        "authorization_code" => vec![
+            (0, tr("Authorization").to_string()),
+            (1, tr("Token").to_string()),
+            (2, tr("Refresh").to_string()),
+        ],
+        "implicit" => vec![(0, tr("Authorization").to_string())],
+        _ => vec![(1, tr("Token").to_string()), (2, tr("Refresh").to_string())],
+    };
+    if !available.iter().any(|(tab, _)| tab == active_tab) {
+        *active_tab = available[0].0;
+    }
+    ui.separator();
+    ui.text(tr("Additional Parameters"))
+        .text_sm()
+        .muted()
+        .font_bold();
+    ui.tabs(active_tab, &available);
+    let request_token = match *active_tab {
+        0 => "auth_req",
+        1 => "access_token_req",
+        _ => "refresh_token_req",
+    };
+    let send_names = ["headers", "queryparams", "body"];
+    let allowed_send: &[usize] = if *active_tab == 0 {
+        &[0, 1]
+    } else {
+        &[0, 1, 2]
+    };
+    let mut rows: Vec<(usize, KeyValue)> = Vec::new();
+    for &send_in in allowed_send {
+        let token = format!(
+            "oauth2:additional_params:{request_token}:{}",
+            send_names[send_in]
+        );
+        if let Some((_, section)) = extra_auth.iter().find(|(name, _)| name == &token) {
+            for row in section {
+                rows.push((send_in, row.clone()));
+            }
+        }
+    }
+    let mut changed = false;
+    let send_labels: Vec<(usize, &str)> = allowed_send
+        .iter()
+        .enumerate()
+        .map(|(index, send)| (index, send_names[*send]))
+        .collect();
+    let mut delete_index: Option<usize> = None;
+    ui.row().w_fill().gap(6).children(|ui| {
+        ui.text(tr("Key")).text_sm().muted().w(120);
+        ui.text(tr("Value")).text_sm().muted().w_fill();
+        ui.text(tr("Send In")).text_sm().muted().w(110);
+    });
+    for (index, (send_in, row)) in rows.iter_mut().enumerate() {
+        ui.row().w_fill().gap(6).items_center().children(|ui| {
+            if ui
+                .text_input(&mut row.key)
+                .placeholder(tr("Key"))
+                .w(120)
+                .changed()
+            {
+                changed = true;
+            }
+            if ui
+                .text_input(&mut row.value)
+                .placeholder(tr("Value"))
+                .w_fill()
+                .changed()
+            {
+                changed = true;
+            }
+            let mut selected = allowed_send
+                .iter()
+                .position(|send| send == send_in)
+                .unwrap_or(0);
+            if ui.select(&mut selected, &send_labels).w(110).changed() {
+                *send_in = allowed_send[selected];
+                changed = true;
+            }
+            if ui.checkbox(&mut row.enabled, "").changed() {
+                changed = true;
+            }
+            if ui
+                .button("")
+                .icon(IconName::Trash)
+                .icon_only()
+                .ghost()
+                .small()
+                .clicked()
+            {
+                delete_index = Some(index);
+            }
+        });
+    }
+    if let Some(index) = delete_index {
+        rows.remove(index);
+        changed = true;
+    }
+    if ui
+        .button(tr("Add Parameter"))
+        .small()
+        .ghost()
+        .icon(IconName::Plus)
+        .clicked()
+    {
+        rows.push((allowed_send[0], KeyValue::new("", "")));
+        changed = true;
+    }
+    if changed {
+        let prefix = format!("oauth2:additional_params:{request_token}:");
+        extra_auth.retain(|(name, _)| !name.starts_with(&prefix));
+        for &send_in in allowed_send {
+            let section: Vec<KeyValue> = rows
+                .iter()
+                .filter(|(send, row)| {
+                    *send == send_in && !(row.key.trim().is_empty() && row.value.trim().is_empty())
+                })
+                .map(|(_, row)| row.clone())
+                .collect();
+            if !section.is_empty() {
+                extra_auth.push((format!("{prefix}{}", send_names[send_in]), section));
+            }
+        }
+    }
+}
+
 /// Tags as removable chips plus an input that adds on Enter, as the official
 /// TagList does. Commas separate a pasted list.
-fn tags_editor(ui: &mut Ui<'_>, tags: &mut Vec<String>, input: &mut String) {
+pub(crate) fn tags_editor(ui: &mut Ui<'_>, tags: &mut Vec<String>, input: &mut String) {
     let t = ui.theme();
     let mut remove: Option<usize> = None;
     if !tags.is_empty() {
@@ -1868,7 +2663,7 @@ fn tags_editor(ui: &mut Ui<'_>, tags: &mut Vec<String>, input: &mut String) {
     }
     let submitted = ui
         .text_input(input)
-        .placeholder(tr("Add a tag and press Enter"))
+        .placeholder(tr("e.g. Production ready"))
         .w_fill()
         .submitted();
     if submitted {
@@ -1882,97 +2677,152 @@ fn tags_editor(ui: &mut Ui<'_>, tags: &mut Vec<String>, input: &mut String) {
     }
 }
 
-pub(crate) fn settings_tab(
-    ui: &mut Ui<'_>,
-    editor: &mut Editor,
-    inherited_auth: Option<(String, String)>,
-) {
-    let t = ui.theme();
-    ui.text(tr("Configure request settings for this item."))
-        .text_sm()
-        .muted();
-    ui.text(tr("Tags")).text_sm().muted().font_bold();
-    tags_editor(ui, &mut editor.request.tags, &mut editor.tag_input);
-    // Folder tags cascade into the request and the runner's filters see the
-    // effective set, so show where the inherited ones come from.
-    ui.separator();
+pub(crate) fn settings_tab(ui: &mut Ui<'_>, editor: &mut Editor, inherited_timeout: u64) {
+    // A WebSocket request has no redirects, TLS switch or URL encoding: its
+    // settings are the handshake timeout and the keep-alive ping interval.
+    let ws = editor.request.is_websocket();
+    if !ws {
+        ui.text(tr("Configure request settings for this item."))
+            .text_sm()
+            .muted();
+        ui.text(tr("Tags")).text_sm().muted().font_bold();
+        tags_editor(ui, &mut editor.request.tags, &mut editor.tag_input);
+        // Folder tags cascade into the request and the runner's filters see the
+        // effective set, so show where the inherited ones come from.
+        ui.separator();
+    }
     // Label on the left, switch on the right, as in the official pane.
-    let mut switch_row = |ui: &mut Ui<'_>, label: &str, hint: &str, value: &mut bool| {
+    let switch_row = |ui: &mut Ui<'_>, label: &str, hint: &str, value: &mut bool| -> bool {
+        let before = *value;
         ui.row().w_fill().gap(16).items_center().children(|ui| {
             ui.column().w_fill().children(|ui| {
                 ui.text(label.to_string()).text_sm();
                 ui.text(hint.to_string()).text_sm().muted();
             });
-            ui.checkbox(value, "");
+            ui.switch(value, "");
         });
+        *value != before
     };
-    // A WebSocket request has no redirects, TLS switch or URL encoding: its
-    // settings are the handshake timeout and the keep-alive ping interval.
-    let ws = editor.request.is_websocket();
     if !ws {
-        let mut follow = editor.request.follow_redirects.unwrap_or(true);
-        ui.row().w_fill().gap(16).items_center().children(|ui| {
-            ui.column().w_fill().children(|ui| {
-                ui.text(tr("Follow Redirects")).text_sm();
-                ui.text(tr("Automatically follow query parameters in the URL."))
-                    .text_sm()
-                    .muted();
-            });
-            ui.checkbox(&mut follow, "");
-        });
-        if follow != editor.request.follow_redirects.unwrap_or(true) {
-            editor.request.follow_redirects = Some(follow);
-        }
-        ui.row().w_fill().gap(16).items_center().children(|ui| {
-            ui.column().w_fill().children(|ui| {
-                ui.text(tr("Verify TLS certificate")).text_sm();
-                ui.text(tr(
-                    "Follows the global Verify TLS certificates setting in Preferences.",
-                ))
-                .text_sm()
-                .muted();
-            });
-        });
         let mut encode = editor.request.encode_url.unwrap_or(false);
-        ui.row().w_fill().gap(16).items_center().children(|ui| {
-            ui.column().w_fill().children(|ui| {
-                ui.text(tr("URL Encoding")).text_sm();
-                ui.text(tr("Encode URL characters automatically."))
-                    .text_sm()
-                    .muted();
-            });
-            ui.checkbox(&mut encode, "");
-        });
-        if encode != editor.request.encode_url.unwrap_or(false) {
+        if switch_row(
+            ui,
+            tr("URL Encoding"),
+            tr("Automatically encode query parameters in the URL"),
+            &mut encode,
+        ) {
             editor.request.encode_url = Some(encode);
         }
-    }
-    let _ = &mut switch_row;
-    ui.spacer();
-    ui.row().gap(8).items_center().children(|ui| {
-        ui.text(tr("Timeout (ms)")).text_sm().muted();
-        let mut timeout = editor
-            .request
-            .timeout_ms
-            .map(|value| value.to_string())
-            .unwrap_or_default();
-        if ui
-            .text_input(&mut timeout)
-            .placeholder("30000")
-            .w(140)
-            .changed()
-        {
-            editor.request.timeout_ms = timeout.trim().parse::<u64>().ok();
+        let mut follow = editor.request.follow_redirects.unwrap_or(true);
+        if switch_row(
+            ui,
+            tr("Automatically Follow Redirects"),
+            tr("Follow HTTP redirects automatically"),
+            &mut follow,
+        ) {
+            editor.request.follow_redirects = Some(follow);
         }
-    });
-    if ws {
-        ui.text(tr(
-            "The handshake times out after this; 0 disables the timeout.",
-        ))
+        let mut forward = editor.request.forward_authorization_header.unwrap_or(true);
+        if switch_row(
+            ui,
+            tr("Forward Authorization on Redirect"),
+            tr("Send Authorization and Proxy-Authorization headers when a redirect points to a different origin."),
+            &mut forward,
+        ) {
+            editor.request.forward_authorization_header = Some(forward);
+        }
+        ui.row().gap(8).items_center().children(|ui| {
+            ui.text(tr("Max Redirects")).text_sm().muted();
+            let mut redirects = editor.request.max_redirects.unwrap_or(5).to_string();
+            if ui
+                .text_input(&mut redirects)
+                .placeholder("5")
+                .w(140)
+                .changed()
+            {
+                let trimmed = redirects.trim();
+                // The official input treats an empty value as zero redirects.
+                if trimmed.is_empty() {
+                    editor.request.max_redirects = Some(0);
+                } else if trimmed.chars().all(|c| c.is_ascii_digit()) {
+                    if let Ok(value) = trimmed.parse::<u32>() {
+                        editor.request.max_redirects = Some(value);
+                    }
+                }
+            }
+        });
+        ui.text(tr("Set a limit for the number of redirects to follow"))
+            .text_sm()
+            .muted();
+    }
+    ui.spacer();
+    let inherited_placeholder = inherited_timeout.to_string();
+    let timeout_inherited = !ws && editor.request.timeout_inherit;
+    let mut toggle_inherit: Option<bool> = None;
+    ui.row().gap(8).items_center().children(|ui| {
+        ui.text(if ws {
+            tr("Timeout")
+        } else {
+            tr("Timeout (ms)")
+        })
         .text_sm()
         .muted();
+        let mut timeout = if ws {
+            // The official WebSocket settings show the inherited Preferences
+            // timeout when the request has none of its own.
+            editor
+                .request
+                .timeout_ms
+                .unwrap_or(inherited_timeout)
+                .to_string()
+        } else if !editor.request.timeout_inherit {
+            editor
+                .request
+                .timeout_ms
+                .map(|value| value.to_string())
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let placeholder = inherited_placeholder.as_str();
+        let input = ui.text_input(&mut timeout).placeholder(placeholder).w(140);
+        let input = if timeout_inherited {
+            input.disabled(true)
+        } else {
+            input
+        };
+        if input.changed() {
+            let trimmed = timeout.trim();
+            if !ws && trimmed.is_empty() {
+                editor.request.timeout_inherit = true;
+                editor.request.timeout_ms = None;
+            } else if let Ok(value) = trimmed.parse::<u64>() {
+                editor.request.timeout_inherit = false;
+                editor.request.timeout_ms = Some(value);
+            }
+        }
+        if !ws {
+            if timeout_inherited {
+                if ui.button(tr("Override")).small().ghost().clicked() {
+                    toggle_inherit = Some(false);
+                }
+            } else if ui.button(tr("Inherit")).small().ghost().clicked() {
+                toggle_inherit = Some(true);
+            }
+        }
+    });
+    if let Some(inherit) = toggle_inherit {
+        editor.request.timeout_inherit = inherit;
+        editor.request.timeout_ms = if inherit {
+            None
+        } else {
+            Some(inherited_timeout)
+        };
+    }
+    if ws {
+        ui.text(tr("Timeout in milliseconds")).text_sm().muted();
         ui.row().gap(8).items_center().children(|ui| {
-            ui.text(tr("Keep-alive (ms)")).text_sm().muted();
+            ui.text(tr("Keep Alive Interval")).text_sm().muted();
             let mut keep_alive = editor
                 .request
                 .keep_alive_ms
@@ -1991,38 +2841,77 @@ pub(crate) fn settings_tab(
                     .filter(|value| *value > 0);
             }
         });
-        ui.text(tr("Ping the server this often; 0 disables the keep-alive."))
-            .text_sm()
-            .muted();
-    } else {
-        ui.text(tr("Use 0 for no timeout, for example with SSE streams."))
-            .text_sm()
-            .muted();
-    }
-    ui.separator();
-    ui.text(trf(
-        "File: {path}",
-        &[("path", &editor.path.display().to_string())],
-    ))
-    .text_sm()
-    .muted();
-    ui.text(trf(
-        "Body kind: {kind}",
-        &[("kind", tr(editor.request.body_kind.label()))],
-    ))
-    .text_sm()
-    .muted();
-    let auth_label = match editor.request.auth_mode {
-        AuthMode::Inherit => match &inherited_auth {
-            Some((source, label)) => {
-                format!("{} ({source}: {label})", tr("Inherit"))
-            }
-            None => tr("Inherit").to_string(),
-        },
-        other => tr(other.label()).to_string(),
-    };
-    ui.text(trf("Auth: {auth}", &[("auth", &auth_label)]))
+        ui.text(tr(
+            "Keep the websocket alive by sending ping requests to the server at every interval (in milliseconds)",
+        ))
         .text_sm()
-        .muted()
-        .text_color(t.muted_foreground);
+        .muted();
+        ui.text(tr("0 (zero) = off")).text_sm().muted();
+    } else {
+        ui.text(tr("Set maximum time to wait before aborting the request."))
+            .text_sm()
+            .muted();
+        ui.text(tr(
+            "Leave empty to inherit the Preferences timeout; 0 disables the timeout.",
+        ))
+        .text_sm()
+        .muted();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn additional_headers_follow_the_official_claim_order() {
+        let collection = Collection {
+            root: std::path::PathBuf::from("/tmp/demo"),
+            config: apicat_core::model::CollectionConfig {
+                name: "Coll".to_string(),
+                ..Default::default()
+            },
+            defaults: apicat_core::model::RequestDefaults {
+                name: "Coll".to_string(),
+                headers: vec![KeyValue::new("X-A", "1"), KeyValue::new("X-B", "2")],
+                ..Default::default()
+            },
+            items: Vec::new(),
+            environments: Vec::new(),
+        };
+        let mut request = Request::new("R", "GET");
+        request.headers.push(KeyValue::new("X-A", "mine"));
+        request.omit_headers.push("User-Agent".to_string());
+        let rows = additional_headers(&collection, Path::new("/tmp/demo.bru"), &request, "1.1");
+        assert!(!rows.iter().any(|row| row.name == "X-A"));
+        let inherited = rows
+            .iter()
+            .find(|row| row.name == "X-B")
+            .expect("inherited header");
+        assert_eq!(inherited.value, "2");
+        assert_eq!(inherited.source.as_deref(), Some("Coll"));
+        let user_agent = rows
+            .iter()
+            .find(|row| row.name == "User-Agent")
+            .expect("default header");
+        assert!(user_agent.default && user_agent.omittable && !user_agent.enabled);
+        let host = rows
+            .iter()
+            .find(|row| row.name == "Host")
+            .expect("host header");
+        assert!(!host.omittable && host.enabled);
+        let rows_h2 = additional_headers(&collection, Path::new("/tmp/demo.bru"), &request, "2");
+        assert!(!rows_h2.iter().any(|row| row.name == "Connection"));
+        assert!(rows_h2.iter().any(|row| row.name == ":authority"));
+    }
+
+    #[test]
+    fn toggling_omit_header_updates_the_list_case_insensitively() {
+        let mut omit = vec!["user-agent".to_string()];
+        set_header_omitted(&mut omit, "User-Agent", true);
+        assert!(omit.is_empty());
+        set_header_omitted(&mut omit, "Accept", false);
+        assert_eq!(omit, vec!["Accept".to_string()]);
+    }
 }

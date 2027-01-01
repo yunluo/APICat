@@ -12,19 +12,17 @@ pub(crate) enum ResponseFormat {
     Html,
     Xml,
     JavaScript,
-    Yaml,
     Raw,
     Hex,
     Base64,
 }
 
 impl ResponseFormat {
-    pub(crate) const ALL: [ResponseFormat; 8] = [
+    pub(crate) const ALL: [ResponseFormat; 7] = [
         ResponseFormat::Json,
         ResponseFormat::Html,
         ResponseFormat::Xml,
         ResponseFormat::JavaScript,
-        ResponseFormat::Yaml,
         ResponseFormat::Raw,
         ResponseFormat::Hex,
         ResponseFormat::Base64,
@@ -36,7 +34,6 @@ impl ResponseFormat {
             ResponseFormat::Html => "HTML",
             ResponseFormat::Xml => "XML",
             ResponseFormat::JavaScript => "JavaScript",
-            ResponseFormat::Yaml => "YAML",
             ResponseFormat::Raw => "Raw",
             ResponseFormat::Hex => "Hex",
             ResponseFormat::Base64 => "Base64",
@@ -54,8 +51,6 @@ impl ResponseFormat {
             ResponseFormat::Xml
         } else if content_type.contains("javascript") || content_type.contains("ecmascript") {
             ResponseFormat::JavaScript
-        } else if content_type.contains("yaml") || content_type.contains("yml") {
-            ResponseFormat::Yaml
         } else if content_type.starts_with("image/")
             || content_type.starts_with("audio/")
             || content_type.starts_with("video/")
@@ -74,20 +69,18 @@ impl ResponseFormat {
             ResponseFormat::Json => highlight::HighlightKind::Json,
             ResponseFormat::Html | ResponseFormat::Xml => highlight::HighlightKind::Markup,
             ResponseFormat::JavaScript => highlight::HighlightKind::JavaScript,
-            ResponseFormat::Yaml
-            | ResponseFormat::Raw
-            | ResponseFormat::Hex
-            | ResponseFormat::Base64 => highlight::HighlightKind::Plain,
+            ResponseFormat::Raw | ResponseFormat::Hex | ResponseFormat::Base64 => {
+                highlight::HighlightKind::Plain
+            }
         }
     }
 
     /// The block syntax the folded body follows: brackets for JSON and
-    /// JavaScript, matching tags for markup, and indentation for YAML.
+    /// JavaScript, matching tags for markup.
     fn fold_kind(self) -> apicat_core::fold::FoldKind {
         match self {
             ResponseFormat::Json | ResponseFormat::JavaScript => apicat_core::fold::FoldKind::Json,
             ResponseFormat::Html | ResponseFormat::Xml => apicat_core::fold::FoldKind::Markup,
-            ResponseFormat::Yaml => apicat_core::fold::FoldKind::Yaml,
             ResponseFormat::Raw | ResponseFormat::Hex | ResponseFormat::Base64 => {
                 apicat_core::fold::FoldKind::Json
             }
@@ -104,11 +97,7 @@ pub(crate) fn formatted_body(response: &HttpResponse, format: ResponseFormat) ->
             let text = response.text.clone();
             apicat_core::body::format_xml(&text).unwrap_or(text)
         }
-        // YAML keeps the response text as it arrived: re-serializing would
-        // drop comments, key order and formatting the server chose.
-        ResponseFormat::JavaScript | ResponseFormat::Yaml | ResponseFormat::Raw => {
-            response.text.clone()
-        }
+        ResponseFormat::JavaScript | ResponseFormat::Raw => response.text.clone(),
         ResponseFormat::Hex => hex_dump(&response.body),
         ResponseFormat::Base64 => {
             use base64::Engine;
@@ -281,8 +270,26 @@ pub(crate) fn response_panel(
             let has_body = response
                 .and_then(|run| run.response.as_ref())
                 .is_some_and(|response| !response.body.is_empty() || !response.text.is_empty());
+            let headers_count = response
+                .and_then(|run| run.response.as_ref())
+                .map(|response| response.headers.len())
+                .unwrap_or(0);
+            let (tests_total, tests_failed) = response
+                .map(|run| {
+                    (
+                        run.assertions.len() + run.tests.len(),
+                        run.assertion_failures() + run.test_failures(),
+                    )
+                })
+                .unwrap_or((0, 0));
+            let tabs = response_tabs(headers_count, tests_total, tests_failed);
             ui.row().w_fill().gap(8).items_center().children(|ui| {
-                ui.text(tr("Response")).font_bold();
+                ui.column().w_fill().children(|ui| {
+                    overflow_tabs(ui, response_tab, &tabs, 5, |_ui| {});
+                });
+                if *response_tab == 0 && response.is_some() {
+                    format_selector(ui, &mut format);
+                }
                 if sending {
                     ui.text(tr("Sending...")).text_sm().muted();
                 }
@@ -294,48 +301,31 @@ pub(crate) fn response_panel(
                 }
                 if let Some(run) = response {
                     if let Some(status) = run.status {
-                        let color = if (200..300).contains(&status) {
+                        let color = if (100..300).contains(&status) {
                             t.success
-                        } else if (400..500).contains(&status) {
-                            t.warning
                         } else {
                             t.danger
                         };
-                        ui.text(format_args!("{status} {}", run.status_text))
+                        let label = format!("{status} {}", run.status_text);
+                        ui.text(label.trim_end().to_string())
                             .mono()
                             .font_bold()
                             .text_color(color);
                     }
-                    ui.text(format_args!("{} ms", run.duration_ms))
-                        .text_sm()
-                        .muted();
+                    ui.text(format_duration(run.duration_ms)).text_sm().muted();
                     ui.text(human_size(run.response_size)).text_sm().muted();
                 }
-                ui.spacer();
-                // The response actions live in the header, as in the official
-                // pane, instead of taking a row of their own above the body.
-                if *response_tab == 0 && response.is_some() {
-                    if has_body {
-                        // The bookmark saves the request/response pair as an
-                        // example, as the official ResponseBookmark does.
-                        if ui
-                            .button("")
-                            .icon(IconName::Bookmark)
-                            .icon_only()
-                            .ghost()
-                            .small()
-                            .tooltip(tr("Save as example"))
-                            .clicked()
-                        {
-                            action = ResponseAction::SaveExample;
-                        }
+                // The response actions live on the tab row, as in the
+                // official pane, in its order: Copy, Save, Download, Clear.
+                if response.is_some() {
+                    if *response_tab != 2 && has_body {
                         if ui
                             .button("")
                             .icon(IconName::Copy)
                             .icon_only()
                             .ghost()
                             .small()
-                            .tooltip(tr("Copy response"))
+                            .tooltip(tr("Copy response to clipboard"))
                             .clicked()
                         {
                             if let Some(response) = response.and_then(|run| run.response.as_ref()) {
@@ -344,11 +334,22 @@ pub(crate) fn response_panel(
                         }
                         if ui
                             .button("")
+                            .icon(IconName::Bookmark)
+                            .icon_only()
+                            .ghost()
+                            .small()
+                            .tooltip(tr("Save current response as example"))
+                            .clicked()
+                        {
+                            action = ResponseAction::SaveExample;
+                        }
+                        if ui
+                            .button("")
                             .icon(IconName::Download)
                             .icon_only()
                             .ghost()
                             .small()
-                            .tooltip(tr("Download response"))
+                            .tooltip(tr("Save response to file"))
                             .clicked()
                         {
                             if let Some(response) = response.and_then(|run| run.response.as_ref()) {
@@ -356,44 +357,51 @@ pub(crate) fn response_panel(
                             }
                         }
                     }
-                    ui.text_input(&mut editor.response_search)
-                        .placeholder(tr("Filter lines"))
-                        .w(240);
+                    if *response_tab != 2 {
+                        if ui
+                            .button("")
+                            .icon(IconName::Trash)
+                            .icon_only()
+                            .ghost()
+                            .small()
+                            .tooltip(tr("Clear response"))
+                            .clicked()
+                        {
+                            action = ResponseAction::Clear;
+                        }
+                    }
+                    if *response_tab == 0 {
+                        ui.text_input(&mut editor.response_search)
+                            .placeholder(tr("Filter lines"))
+                            .w(160);
+                    }
                 }
             });
+            if format != editor.response_format {
+                editor.response_format = format;
+            }
             if let Some(run) = response {
-                let tabs = response_tabs(has_events);
-                ui.row().w_fill().items_center().gap(8).children(|ui| {
-                    ui.column().w_fill().children(|ui| {
-                        overflow_tabs(ui, response_tab, &tabs, 5, |_ui| {});
-                    });
-                    if *response_tab == 0 {
-                        format_selector(ui, &mut format);
-                    }
-                });
-                if format != editor.response_format {
-                    editor.response_format = format;
-                }
                 match *response_tab {
                     0 => {
-                        response_body(
-                            ui,
-                            run,
-                            &body_cache,
-                            format,
-                            &editor.response_search,
-                            &mut editor.folded,
-                        );
+                        if !run.events.is_empty() {
+                            response_events(ui, &run.events, events_total);
+                        } else {
+                            response_body(
+                                ui,
+                                run,
+                                &body_cache,
+                                format,
+                                &editor.response_search,
+                                &mut editor.folded,
+                            );
+                        }
                     }
                     1 => response_headers(ui, run),
-                    2 => response_cookies(ui, run),
-                    3 => response_timeline(ui, run),
-                    4 => response_tests(ui, run),
-                    _ => response_events(ui, &run.events, events_total),
+                    2 => response_timeline(ui, run),
+                    3 => response_tests(ui, run),
+                    _ => {}
                 };
             } else if has_events {
-                let tabs = response_tabs(has_events);
-                overflow_tabs(ui, response_tab, &tabs, 5, |_ui| {});
                 response_events(ui, &editor.events, events_total);
             } else if sending {
                 // While the request runs, a quiet loading note replaces the
@@ -412,12 +420,8 @@ pub(crate) fn response_panel(
                         ui.text(tr("Sending...")).muted();
                     });
             } else {
-                // Empty state with the paper-plane icon, an explanation and
-                // the shortcut list, centered as one group, as in the
-                // official response pane. The shortcuts come from the active
-                // key bindings. The labels and the shortcuts form two
-                // columns, so that both edges stay straight whichever key an
-                // action has.
+                // Official Placeholder: the send icon above the send / new
+                // request / edit environments shortcut rows.
                 ui.column()
                     .w_fill()
                     .h_fill()
@@ -428,8 +432,6 @@ pub(crate) fn response_panel(
                         ui.icon(IconName::Send)
                             .size(110)
                             .text_color(t.border_strong);
-                        ui.text(tr("No response yet. Press Send to make a request."))
-                            .muted();
                         ui.row().gap(20).children(|ui| {
                             ui.column().gap(10).items_end().children(|ui| {
                                 for (label, _) in empty_hints {
@@ -585,7 +587,6 @@ pub(crate) fn response_body(
                     ui.separator();
                 }
                 if cache.body.trim().is_empty() {
-                    ui.text(tr("(empty response body)")).muted().text_sm();
                     return;
                 }
                 if let Some(truncated) = &cache.truncated {
@@ -662,64 +663,33 @@ pub(crate) fn response_body(
 
 pub(crate) fn response_headers(ui: &mut Ui<'_>, run: &RequestRun) {
     let t = ui.theme();
-    if let Some(response) = &run.response {
-        if response.headers.is_empty() {
-            ui.text(tr("(no headers)")).muted().text_sm();
-        }
-        for (name, value) in &response.headers {
-            ui.row().w_fill().gap(8).children(|ui| {
-                ui.text(name.as_str())
-                    .mono()
-                    .text_sm()
-                    .font_bold()
-                    .text_color(t.muted_foreground)
-                    .w(220);
-                ui.text(value.as_str()).mono().text_sm().selectable();
-            });
-        }
-    }
-}
-
-/// The cookies the response set, from its `set-cookie` headers: each one's
-/// name and value, with the attributes that follow in muted small text.
-pub(crate) fn response_cookies(ui: &mut Ui<'_>, run: &RequestRun) {
-    let t = ui.theme();
     let Some(response) = &run.response else {
         return;
     };
-    let cookies: Vec<&str> = response
-        .headers
-        .iter()
-        .filter(|(name, _)| name.eq_ignore_ascii_case("set-cookie"))
-        .map(|(_, value)| value.as_str())
-        .collect();
-    if cookies.is_empty() {
-        ui.text(tr("(no cookies)")).muted().text_sm();
-        return;
-    }
-    for cookie in cookies {
-        let (pair, attributes) = match cookie.split_once(';') {
-            Some((pair, attributes)) => (pair.trim(), attributes.trim()),
-            None => (cookie.trim(), ""),
-        };
-        let (name, value) = match pair.split_once('=') {
-            Some((name, value)) => (name.trim(), value.trim()),
-            None => (pair, ""),
-        };
-        ui.row().w_fill().gap(8).items_center().children(|ui| {
-            ui.text(name)
+    ui.row()
+        .w_fill()
+        .h(30)
+        .gap(8)
+        .items_center()
+        .border(1, t.border)
+        .rounded(t.radius_sm)
+        .children(|ui| {
+            ui.row().w(220).children(|ui| {
+                ui.text(tr("Name")).text_sm().font_bold();
+            });
+            ui.row().w_fill().children(|ui| {
+                ui.text(tr("Value")).text_sm().font_bold();
+            });
+        });
+    for (name, value) in &response.headers {
+        ui.row().w_fill().gap(8).children(|ui| {
+            ui.text(name.as_str())
                 .mono()
                 .text_sm()
                 .font_bold()
                 .text_color(t.muted_foreground)
                 .w(220);
-            ui.text(value).mono().text_sm().selectable();
-            if !attributes.is_empty() {
-                ui.text(attributes)
-                    .text_sm()
-                    .text_color(t.muted_foreground)
-                    .truncate();
-            }
+            ui.text(value.as_str()).mono().text_sm().selectable();
         });
     }
 }
@@ -727,52 +697,57 @@ pub(crate) fn response_cookies(ui: &mut Ui<'_>, run: &RequestRun) {
 pub(crate) fn response_tests(ui: &mut Ui<'_>, run: &RequestRun) {
     let t = ui.theme();
     if run.assertions.is_empty() && run.tests.is_empty() {
-        ui.text(tr("No assertions or tests in this request."))
-            .muted()
-            .text_sm();
+        ui.text(tr("No tests found")).muted().text_sm();
+        return;
     }
-    for assertion in &run.assertions {
-        let color = if assertion.passed {
-            t.success
-        } else {
-            t.danger
-        };
-        ui.row().w_fill().gap(8).children(|ui| {
-            ui.text(if assertion.passed {
-                tr("PASS")
-            } else {
-                tr("FAIL")
-            })
-            .mono()
-            .text_sm()
-            .text_color(color);
-            ui.text(format_args!("{} = {}", assertion.name, assertion.expected))
-                .mono();
+    let section = |ui: &mut Ui<'_>, title: &str, results: &[(String, bool, Option<String>)]| {
+        if results.is_empty() {
+            return;
+        }
+        let passed = results.iter().filter(|(_, passed, _)| *passed).count();
+        let failed = results.len() - passed;
+        ui.column().w_fill().gap(4).children(|ui| {
+            ui.text(format!(
+                "{title} ({}), Passed: {passed}, Failed: {failed}",
+                results.len()
+            ))
+            .font_bold();
+            for (label, ok, error) in results {
+                let color = if *ok { t.success } else { t.danger };
+                ui.row().w_fill().gap(6).items_center().children(|ui| {
+                    ui.icon(if *ok {
+                        IconName::Check
+                    } else {
+                        IconName::Close
+                    })
+                    .size(14)
+                    .text_color(color);
+                    ui.text(label.clone()).text_sm().text_color(color);
+                });
+                if let Some(error) = error {
+                    ui.text(error.clone()).text_sm().text_color(color).ml(20);
+                }
+            }
         });
-        if let Some(error) = &assertion.error {
-            ui.text(error).text_sm().text_color(color);
-        }
-    }
-    for test in &run.tests {
-        let color = if test.passed { t.success } else { t.danger };
-        ui.row().w_fill().gap(8).children(|ui| {
-            ui.text(if test.passed { tr("PASS") } else { tr("FAIL") })
-                .mono()
-                .text_sm()
-                .text_color(color);
-            ui.text(test.name.as_str());
-        });
-        if let Some(error) = &test.error {
-            ui.text(error).text_sm().text_color(color);
-        }
-    }
-    if !run.logs.is_empty() {
-        ui.separator();
-        ui.text(tr("Logs")).text_sm().muted().font_bold();
-        for log in &run.logs {
-            ui.text(log.as_str()).mono().text_sm().selectable();
-        }
-    }
+    };
+    let tests: Vec<(String, bool, Option<String>)> = run
+        .tests
+        .iter()
+        .map(|test| (test.name.clone(), test.passed, test.error.clone()))
+        .collect();
+    let assertions: Vec<(String, bool, Option<String>)> = run
+        .assertions
+        .iter()
+        .map(|assertion| {
+            (
+                format!("{}: {}", assertion.name, assertion.expected),
+                assertion.passed,
+                assertion.error.clone(),
+            )
+        })
+        .collect();
+    section(ui, tr("Tests"), &tests);
+    section(ui, tr("Assertions"), &assertions);
 }
 
 /// The official Timeline tab: request metadata followed by what was sent.
@@ -814,9 +789,7 @@ pub(crate) fn response_timeline(ui: &mut Ui<'_>, run: &RequestRun) {
     });
     ui.row().w_fill().gap(8).children(|ui| {
         ui.text(tr("Duration")).text_sm().muted().w(120);
-        ui.text(format_args!("{} ms", run.duration_ms))
-            .mono()
-            .text_sm();
+        ui.text(format_duration(run.duration_ms)).mono().text_sm();
     });
     ui.row().w_fill().gap(8).children(|ui| {
         ui.text(tr("Response size")).text_sm().muted().w(120);
@@ -873,12 +846,26 @@ pub(crate) fn truncate_for_display(text: &str) -> String {
     format!("{}\n\n... response truncated for display ...", &text[..end])
 }
 
+/// The official `formatSize(size, 2)`: bytes with no space, two decimals
+/// from KB up.
 pub(crate) fn human_size(bytes: usize) -> String {
     if bytes < 1024 {
-        format!("{bytes} B")
+        format!("{bytes}B")
     } else if bytes < 1024 * 1024 {
-        format!("{:.2} KB", bytes as f64 / 1024.0)
+        format!("{:.2}KB", bytes as f64 / 1024.0)
+    } else if bytes < 1024 * 1024 * 1024 {
+        format!("{:.2}MB", bytes as f64 / (1024.0 * 1024.0))
     } else {
-        format!("{:.2} MB", bytes as f64 / (1024.0 * 1024.0))
+        format!("{:.2}GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
+    }
+}
+
+/// The official `formatDuration`: whole milliseconds under a second, seconds
+/// with two decimals from a second up.
+pub(crate) fn format_duration(duration_ms: u128) -> String {
+    if duration_ms < 1000 {
+        format!("{duration_ms}ms")
+    } else {
+        format!("{:.2}s", duration_ms as f64 / 1000.0)
     }
 }

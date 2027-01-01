@@ -13,8 +13,8 @@ APICat 是一个用 Rust 编写的 API 客户端，兼容 [Bruno](https://www.us
 - **YAML 为主力格式**：新建集合默认使用 OpenCollection YAML；请求/文件夹的 tags、响应示例、环境、默认请求配置等均按官方 filestore 的 YAML 语义读写，已知命令与字段原样保留。
 - **HTTP 请求**：GET / POST / PUT / PATCH / DELETE / HEAD / OPTIONS 等，支持查询参数、路径参数、请求头和多种请求体。
 - **请求体**：JSON、文本、XML、SPARQL、`x-www-form-urlencoded`、`multipart/form-data`、单文件上传。
-- **鉴权**：Basic、Bearer Token、API Key（Header 或查询参数）、Digest（401 质询）、OAuth 1.0（HMAC-SHA1/SHA-256/PLAINTEXT）、OAuth 2.0（客户端凭证与密码授权，令牌缓存）、NTLMv2、AWS Signature v4、WSSE、Akamai EdgeGrid，并支持从文件夹/集合继承。
-- **变量**：递归解析 `{{变量}}`，支持全局环境、集合、文件夹、环境、请求和运行时变量，以及 `process.env` 和常用内置函数；集合根目录的 `.env*` 文件在打开集合时自动读入 `{{process.env.NAME}}` 与脚本的 `process.env`。
+- **鉴权**：Basic、Bearer Token、API Key（Header 或查询参数）、Digest（401 质询）、OAuth 1.0（HMAC-SHA1/SHA-256/SHA-512、RSA-SHA1/SHA-256/SHA-512，支持 PKCS#8/PKCS#1 PEM 或 `@file(路径)` 私钥、PLAINTEXT）、OAuth 2.0（客户端凭证与密码授权，支持令牌/刷新请求附加参数、刷新令牌、`id_token` 来源与 `expires_in` 缓存；授权码/隐式授权的字段可编辑并可往返读写，但交互式授权流程未执行）、NTLMv2、AWS Signature v4、WSSE、Akamai EdgeGrid，并支持从文件夹/集合继承。
+- **变量**：递归解析 `{{变量}}`，支持全局环境、集合、文件夹、环境、请求和运行时变量，以及 `process.env` 与官方 `{{$...}}` 模拟数据变量（时间戳、UUID、人物/公司/金融/网络/系统/lorem 等）、对象点/方括号嵌套路径、JSON 请求体与 WebSocket JSON 消息里动态变量值的转义；集合根目录的 `.env*` 文件在打开集合时自动读入 `{{process.env.NAME}}` 与脚本的 `process.env`。
 - **Prompt 变量 `{{?名称}}`**：发送时弹窗逐项询问值（取消则本次不发送），值不落盘、每次发送重新询问；集合运行器中含 prompt 变量的请求按官方做法跳过并标注。
 - **全局环境**：应用级多套命名全局环境，环境选择器下方切换激活项，「管理全局环境」对话框可新建/重命名/删除并编辑变量与密钥；脚本提供 `bru.getGlobalEnvVar` 系列读写并自动落盘。
 - **变量侧栏**：工具栏 `{{}}` 按钮在请求区右侧停靠「变量」面板，按优先级从高到低分组展示运行时/请求/文件夹/环境/集合/全局/进程环境变量，值可直接编辑并写回对应文件；「请求中使用的变量」视图把每个 `{{引用}}` 归入它实际解析到的分组，未定义的引用可一键「设为变量」。
@@ -26,23 +26,23 @@ APICat 是一个用 Rust 编写的 API 客户端，兼容 [Bruno](https://www.us
 - **脚本与测试**：使用纯 Rust 的 [Boa](https://crates.io/crates/boa_engine) 引擎运行 Bruno 预请求脚本、后置脚本和测试；提供 `bru`、`req`、`res`、`expect`、`test`、`console`。
 - **断言**：在 `.bru` 中用简洁语法做状态码、响应体字段、响应头等校验。
 - **Markdown 文档预览**：请求 Docs 标签默认渲染 Markdown（标题、列表、任务框、引用、代码高亮、表格、链接），右上角的 **编辑/预览** 按钮在原版相同的位置切换源码；集合/文件夹设置中的文档也支持预览。集合菜单可把整棵树的文档导出为 Markdown 文件。
-- **侧栏拖拽与右键菜单**：请求和文件夹可以拖入任意文件夹或拖回集合根节点，同层拖动可调整顺序；右键菜单与官方对齐，提供打开、运行、克隆、复制/粘贴、重命名、复制 URL、在文件夹中显示、设置与删除。侧栏宽度可拖拽调整，行尾的 `⋮` 操作按钮在鼠标悬浮该行时出现。
-- **偏好设置**：外观与主题、正文字号、默认布局、自动保存（可选开关与延时）、历史管理等，保存在可执行文件旁的 `settings.toml`（旧版 `%APPDATA%` 中的 JSON 设置会在首次启动时自动迁移）。
-- **集合运行器**：运行集合或文件夹前先在对话框中选择环境、迭代次数、请求间延迟和可选的 CSV/JSON 数据文件（每行注入一组变量，总轮数为迭代次数 × 数据行数）；Runner 标签页汇总通过/失败/跳过与耗时，数据驱动时按迭代编号显示，运行中可随时取消，"Run again" 重复原配置。
+- **侧栏拖拽与右键菜单**：请求和文件夹可以拖入任意文件夹或拖回集合根节点，同层拖动可调整顺序；点击集合或文件夹行打开设置，箭头按钮负责折叠；右键菜单采用官方文案（New Request、New Folder、Run、Clone、Copy、Paste、Rename、Reveal in File Explorer、Settings、Delete），集合菜单仍保留部分 APICat 导入导出项。侧栏宽度可拖拽调整，行尾的 `⋮` 操作按钮在鼠标悬浮该行时出现。
+- **偏好设置**：General 按官方分组（Requests：带 Beta 标记的 HTTP 版本与请求超时；Certificates：SSL/TLS 证书校验开关，默认关闭以兼容内网自签证书；Cookies & Authorization：自动保存/发送 Cookie 开关；Auto Save：启用开关与延迟），其后是 APICat 自有语言/启动/历史分组；另有 Themes、Display（Font Size / Interface Zoom / Code Editor Font）、Keybindings、About 标签；保存在可执行文件旁的 `settings.toml`（旧版 `%APPDATA%` 中的 JSON 设置会在首次启动时自动迁移）。
+- **集合运行器**：运行集合或文件夹前先在对话框中选择环境、迭代次数、请求间延迟和可选的 CSV/JSON 数据文件（每行注入一组变量，总轮数为迭代次数 × 数据行数）；Runner 标签页汇总通过/失败/跳过与耗时，提供官方风格 "Filter by:" All / Passed / Failed / Skipped 计数筛选，数据驱动时按迭代编号显示，运行中可随时取消（"Cancel Execution"），结束后 "Run Again" 重复原配置。
 - **右下角 Toast 通知**：保存、复制、导入等操作的反馈同时以右下角浮动通知显示（成功绿色、错误红色），几秒后自动消失。
 - **全局搜索**：`Ctrl+K` 或侧栏搜索按钮，跨请求搜索名称、URL、查询参数、请求头、请求体、变量和文档，点击结果直接打开对应请求。
 - **集合切换器**：标题栏集合菜单可打开或新建集合，也可在最近集合之间切换；切换前会提示保存或放弃未保存的请求更改。
 - **快捷键**：18 个可自定义动作（标签、侧栏、请求、集合与环境、搜索、其它六个分区），默认键与官方 Windows 版一致；偏好设置的“快捷键”页可点击录入新组合，冲突时提示占用方，支持行级与全部重置，改键保存在 `settings.toml`。
 - **代码编辑器**：自绘编辑区（同 Winc 的做法）——语法高亮、行号、长行软折行，光标/选区/点击与字形精确对齐；支持 Ctrl+Z / Ctrl+Y 撤销重做、Ctrl+A/C/X/V、上下键跨折行段移动；`Ctrl+F` 在编辑器右上角弹出悬浮查找条（匹配计数、上一个/下一个、当前匹配高亮并自动滚动到视野）而不挤压编辑区；双击选词、三击选行。
-- **响应高亮与格式切换**：JSON/XML/HTML/JavaScript 响应语法高亮，JSON/XML/HTML/JavaScript/YAML/Raw/Hex/Base64 格式可切换；按需求只保留源码视图，不再提供渲染预览。
-- **响应体折叠**：JSON 与 JavaScript 按括号折叠（链接显示对象或数组的成员数），XML/HTML 按匹配标签折叠（跳过引号、注释和 CDATA，空元素不展开），YAML 按缩进折叠；折叠行保留源码（`"headers": {↤6↦},`、`<div>↔</div>`、`server: ↔`），点标记或链接都能展开。
+- **响应高亮与格式切换**：JSON/XML/HTML/JavaScript 响应语法高亮，格式列表对齐官方 JSON/HTML/XML/JavaScript/Raw/Hex/Base64；按需求只保留源码视图，不再提供渲染预览。
+- **响应体折叠**：JSON 与 JavaScript 按括号折叠（链接显示对象或数组的成员数），XML/HTML 按匹配标签折叠（跳过引号、注释和 CDATA，空元素不展开）；折叠行保留源码（`"headers": {↤6↦},`、`<div>↔</div>`），点标记或链接都能展开。
 - **请求体格式化与校验**：Prettify 格式化 JSON（多行美化）与 XML（同名元素合到一行）；实时校验以红字在编辑区下方提示 JSON 行列错误与 XML 标签嵌套错误。
 - **环境管理**：新建、重命名、删除环境并编辑其变量；Secrets 页可增删改密钥变量（值默认圆点掩码，眼睛按钮切换明文）；环境编辑器还列出并可创建 `.env` 文件。
 - **导入与导出**：Postman v2.1 集合、Postman 环境、Insomnia v4/v5 与 OpenAPI 3 / Swagger 2（本地文件或 URL）导入为 YAML 集合；集合可导出为 Postman v2.1、OpenAPI 3 YAML 或单文件 Swagger UI 文档（内嵌 swagger-ui-dist，离线可用）。
 - **Git**：查看变更文件并逐文件暂存/撤销暂存/丢弃（丢弃需确认）、点击文件查看带增删行着色的 diff、获取/拉取/推送、顶部提示未解决的冲突文件、后台任务运行时在 Close 旁显示处理中提示；不管理分支，面板只显示当前分支。
 - **三语界面**：简体中文 / 繁體中文 / English（默认跟随系统，偏好设置可切换）。
 - **本地优先**：无需账号、无需云端；历史和最近集合仅保存在本机用户目录。
-- **HTTPS 忽略证书校验**：内网自签名证书或主机名不匹配的 HTTPS 请求可直接发送（不校验证书链与主机名）；客户端证书支持 PFX 与 PKCS#8 PEM（按域名选择）。HTTP/2 支持 h2c 与 TLS。
+- **可选 TLS 校验**：证书链与主机名校验由偏好设置中的「SSL/TLS Certificate Verification」开关决定（默认关闭，内网自签名证书可直接使用），请求自带 `verifyTls` 时以请求为准；客户端证书支持 PFX 与 PKCS#8 PEM（按域名选择）。HTTP/2 支持 h2c 与 TLS。
 
 ## 项目结构
 
@@ -88,22 +88,23 @@ GitHub Actions 在推送 `v*` 标签时运行：先测试整个工作区，再�
 
 不带参数启动会显示欢迎页，可以打开一个集合文件夹，或从最近集合列表中选择。文件夹必须包含 `bruno.json` 或 `opencollection.yml`（两种格式会自动识别）；新建集合默认使用 YAML（OpenCollection）格式，取消勾选则创建 `.bru` 集合。
 
-- 左侧集合树选择请求：请求/文件夹可拖入文件夹或拖回根节点，同层拖动调整顺序；右键菜单（或悬浮行显示的 `⋮`）提供新建、运行、克隆、复制/粘贴、重命名、复制 URL、在文件夹中显示、设置与删除。侧栏与主区之间可拖动分隔条调整宽度。
-- 多标签页：每个请求一个标签，带未保存标记；关闭/关闭其他/全部关闭、固定/取消固定、`Ctrl+Tab` 切换，标签放不下时用 `>>` 溢出菜单。
-- 方法 + URL 栏；在 URL 输入框按 Enter 或点 **Send** 发送；`</>` 按钮打开 **Generate Code**。
-- 请求标签页：Params、Body、Headers、Auth、Docs、Examples、Vars、Script、Assert、Tests、Settings、History。WebSocket 请求使用 Message、Headers、Auth、Docs、Settings。
-- 响应标签页：Response（复制/下载/按行过滤）、Headers、Cookies、Timeline、Tests；SSE 流增加 Events。
-- Params 与 Headers 提供 **Bulk Edit**（纯文本，每行一个 `name:value`）；Body 页提供 JSON/XML 的 **Prettify**，语法错误在编辑区下方红字提示。
-- 集合设置新增 **Network** 标签：HTTP/HTTPS/SOCKS4/SOCKS5 代理（Basic 认证、bypass 列表）、客户端证书（PFX 或 PKCS#8 PEM，按域名选择）、Cookie 查看与清除，以及 HTTP 版本选择（自动 / HTTP/1.1 / HTTP/2，对应官方 `bruno.json` 的 `http.version` 字段）。服务端证书与主机名校验始终忽略。
-- 认证标签页与官方对齐：模式下拉 + 左标签/右输入的两列布局；密码类字段默认掩码（`•••`），行尾的眼睛按钮可切换明文显示。所有认证字段支持 `{{变量}}` 引用，发送时从集合变量、环境变量或系统环境变量解析。
+- 左侧集合树选择请求：请求/文件夹可拖入文件夹或拖回根节点，同层拖动调整顺序；点击集合或文件夹行打开设置，箭头按钮负责折叠；右键菜单（或悬浮行显示的 `⋮`）采用官方文案（New Request、New Folder、Run、Clone、Copy、Paste、Rename、Reveal in File Explorer、Settings、Delete）。侧栏与主区之间可拖动分隔条调整宽度。
+- 多标签页：每个请求一个标签，带未保存标记；右键菜单 New Request / Clone Request / Revert Changes / Close / Close Others / Close to the Left / Close to the Right / Close Saved / Close All，`Ctrl+Tab` 切换，`+` 新建临时请求，标签放不下时用 `>>` 溢出菜单。
+- 方法 + URL 栏（占位符 "Enter URL or paste a cURL request"；仅在有未保存更改时可 Save；URL 为空点 Generate Code 提示 "URL is required"）；在 URL 输入框按 Enter 或点 **Send** 发送；`</>` 按钮打开 **Generate Code**。
+- 请求标签页按官方顺序：Params、Body、Headers、Auth、Vars、Script、Assert、Tests、Docs、Settings（仅当请求已有示例时在 Settings 后追加 Examples 标签）。没有启用查询参数且设置了请求体模式时默认打开 Body，否则打开 Params；Script 标签在没有 Pre Request 脚本时默认打开 Post Response。WebSocket 请求使用 Message、Headers、Auth、Settings、Docs。
+- 响应标签页：Response / Headers（带计数）/ Timeline / Tests（带计数）；SSE 事件显示在 Response 标签内。标签行右侧还有格式选择、状态码（1xx/2xx 绿色、其余红色）、`Nms`/`N.NNs` 耗时、`512B`/`1.00KB` 大小，以及复制 / 保存示例 / 下载 / 清空响应按钮。
+- Params 与 Headers 提供 **Bulk Edit**（纯文本，每行一个 `name:value`）；Body 页提供 JSON/XML 的 **Prettify**，语法错误在编辑区下方红字提示。Headers 页提供官方 **Show Additional Headers (N)** 开关：请求头表上方显示集合/文件夹继承头与运行时默认头（User-Agent、Accept、Accept-Encoding、Connection、Host，含 HTTP/2 说明），取消勾选默认头会写入 `omitHeaders`；Path 参数名只读。
+- 请求 **Settings** 与官方标签页对齐：标签 chips、开关样式 URL 编码、自动跟随重定向、重定向时转发 Authorization、最大重定向（留空 = 0）、超时（毫秒，带 Override/Inherit 按钮，继承时使用偏好设置超时，0 表示不超时）。WebSocket Settings 仅显示 Timeout 与 Keep Alive Interval。
+- 集合设置使用官方标签顺序 **Overview / Headers / Vars / Auth / Script / Tests / Settings**；文件夹设置默认打开 **Headers**，标签为 **Headers / Script / Test / Vars / Auth / Docs / Settings**。Settings 页包含 HTTP/HTTPS/SOCKS4/SOCKS5 代理（Basic 认证、bypass 列表）、客户端证书（PFX 或 PKCS#8 PEM，按域名选择）、Cookie 与 HTTP 版本选择（Inherit（显示应用值）/ Auto / HTTP/1.1 / HTTP/2，写入官方 `requestSettings.http.httpVersion`）；文件夹 Settings 编辑 Tags。
+- 认证标签页与官方对齐：模式下拉采用官方顺序与文案（AWS Sig v4、Basic Auth、Bearer Token、Digest Auth、NTLM Auth、OAuth 1.0、OAuth 2.0、WSSE Auth、API Key、Akamai EdgeGrid、Inherit、No Auth），左标签/右输入布局；密码类字段默认掩码（`•••`），行尾的眼睛按钮可切换明文显示。API Key 使用官方 Add To / Header / Query Param 文案。OAuth 2.0 提供四种授权类型面板（Configuration / Token / Advanced Settings / Settings 分区）、Token ID、刷新 URL、自动获取/刷新（无刷新 URL 时禁用自动刷新）与 Additional Parameters 分页；OAuth 1.0 提供 Configuration / Signature / Advanced 分区、RSA 算法与私钥输入框（`@file(路径)` 读取相对集合的密钥文件）。所有认证字段支持 `{{变量}}` 引用，发送时从集合变量、环境变量或系统环境变量解析。
 - 生成代码对话框以右侧面板打开，窗口更大，按目标语言语法高亮（JavaScript 系、Python/Ruby、Shell/PHP）。
-- 偏好设置以右侧大面板打开，各分区（通用/主题/显示/快捷键/关于）沿左侧竖向排列；关于页包含版本、功能清单、仓库、许可与构建信息。
+- 偏好设置以右侧大面板打开，顶部为 General / Themes / Display / Keybindings / About 标签；关于页包含版本、功能清单、仓库、许可与构建信息。
 - 启动时自动恢复上次打开的集合，无需每次手动选择。
-- 响应为 `text/event-stream` 时自动按 SSE 流式解析：事件实时出现在 **Events** 标签页，长连接可在请求设置里把超时设为 0（不超时）。
-- WebSocket 请求：新建时选 **WebSocket**（或文件夹菜单 **新建 WebSocket**）；URL 栏的 **连接/断开** 管连接，**发送**（或 `Ctrl+Enter`）发送当前选中的保存消息（未连接时先自动连接，与官方一致），Message 页每条消息也有独立发送。Message 页管理保存的消息（名称/类型/内容，点击即选中，另有 Prettify），右侧是 消息/请求头 两个标签：消息日志（发送/接收/信息/错误，含时间与字节数、关闭码）与一次性发送框，请求头标签显示握手的 101 状态与响应头。Headers/Auth 与 HTTP 请求一致，Settings 提供握手超时与保活间隔。`.bru` 使用官方的 `meta type: ws` + `ws { }` + 多个 `body:ws { }` 消息块（content 恒为 `'''` 块，缺省 type 按 text 显示），YAML 集合用 `info.type: websocket` + `websocket` 块；批量 Runner 与 Postman/OpenAPI 导出按官方行为跳过 WebSocket 请求。
+- 响应为 `text/event-stream` 时自动按 SSE 流式解析：事件实时显示在 Response 标签内，长连接可在请求设置里把超时设为 0（不超时）。
+- WebSocket 请求：新建时选 **WebSocket**（或文件夹菜单 **新建 WebSocket**）；URL 栏的图标按钮 Connect / Close Connection 管连接，**发送**（或 `Ctrl+Enter`）发送当前选中的保存消息（未连接时先自动连接，与官方一致）。Message 页管理保存的消息（名称/类型 JSON/XML/TEXT 归在 Raw 分组下/内容，Add Message 与 Prettify All），右侧是 消息（带计数）/请求头（带计数）/Timeline 标签：消息日志（发送/接收/信息/错误，含时间与字节数、关闭码）、握手状态与耗时，请求头标签以 Name/Value 表显示握手响应头。Headers 与官方 WebSocket Auth 菜单工作方式同 HTTP（Basic / Bearer / API Key / OAuth 2.0 / Inherit / No Auth；OAuth 2.0 显示官方暂不支持提示且不发送认证），多个 `Sec-WebSocket-Protocol` 请求头行会合并，Settings 提供 Timeout（毫秒，未设置继承偏好设置；0=不超时）与 Keep Alive Interval。`.bru` 使用官方的 `meta type: ws` + `ws { }` + 多个 `body:ws { }` 消息块（content 恒为 `'''` 块，缺省 type 按 text 显示），YAML 集合用 `info.type: websocket` + `websocket` 块；批量 Runner 与 Postman/OpenAPI 导出按官方行为跳过 WebSocket 请求。
 - 文档导出：集合、文件夹与单个请求都能导出 Markdown 或 HTML。Markdown 含 Base URL、每个请求的方法与文档、参数表（名称/类型/是否必填/示例/说明）、认证小节（密钥打码）、请求体与 JSON 字段表、保存的响应示例以及一段可直接复制的 cURL（认证值留占位符）；HTML 是内嵌 swagger-ui-dist 与 OpenAPI 3 spec 的单文件 Swagger UI 页面（离线可用、支持锚点定位与 Try it out，base URL 按当前环境解析）。集合菜单、文件夹菜单与侧栏请求菜单分别提供 **导出文档… / 导出 HTML 文档…**（请求菜单为 **导出为 Markdown… / 导出为 HTML…**）。
-- 标题栏：左侧是应用菜单和集合下拉（打开/新建集合、切换最近集合、新建请求/文件夹、集合设置、导入导出、运行集合等，位置同官方的工作区下拉），中间是 🐱 emoji（直接用 emoji 字体当 logo）和标题，右侧是偏好设置（`Ctrl+,`）、主题切换、历史；没有单独的集合工具栏。
-- 偏好设置：外观（跟随系统/浅色/深色）、浅色与深色主题选择、新建主题文件、导入 VS Code 配色、正文字号、界面缩放、代码字体、默认布局、自动保存、清空历史、快捷键编辑，以右侧面板打开，分区沿左侧竖向排列。
+- 标题栏：左侧是应用菜单和集合下拉（打开/新建集合、切换最近集合、新建请求/文件夹、集合设置、导入导出、运行集合等，位置同官方的工作区下拉），中间是 🐱 emoji（直接用 emoji 字体当 logo）和标题，右侧是偏好设置（`Ctrl+,`）、主题切换、历史；没有单独的集合工具栏。侧栏标题栏采用官方 "Collections" 标题与 Search requests / Create collection / Open or Import collection / More actions 按钮。
+- 偏好设置：General Settings（Requests / Certificates / Cookies & Authorization / Auto Save 分组，下方为 Application）、Themes、Display（Font Size / Interface Zoom / Code Editor Font）、Keybindings 与 About，以右侧面板打开，标签横向排列。
 - 状态栏：左端是环境下拉；右端依次是变量侧栏 / 运行器 / Git 按钮、请求状态、请求数、布局切换（左右/上下）、界面缩放（− 百分比 +，点百分比回到 100%）与版本号。代码字体在下次启动时生效。
 - 快捷键：`Ctrl+S` 保存、`Ctrl+N` 新建请求、`Ctrl+Enter` 发送、`Ctrl+W` 关闭标签、`Ctrl+Tab` / `Ctrl+Shift+Tab` 切换标签、`Ctrl+K` 全局搜索、`Ctrl+,` 偏好设置；完整清单与改键见偏好设置的「快捷键」页。
 - Git 面板：显示变更文件，逐个暂存/撤销暂存/丢弃（丢弃需确认）、点击文件查看该文件的 diff（增删行着色），获取 / 拉取 / 推送，冲突文件会在顶部提示；后台任务运行时在 Close 旁显示处理中提示且不改变弹窗高度；分支管理不在这里做，面板只显示当前分支。
@@ -158,6 +159,7 @@ GitHub Actions 在推送 `v*` 标签时运行：先测试整个工作区，再�
 - `body:json`、`body:text`、`body:xml`、`body:sparql`（`body:graphql` 系列仅旧文件兼容读取，GraphQL 请求已不再支持）
 - `body:form-urlencoded`、`body:multipart-form`、`body:file`
 - `auth:basic`、`auth:bearer`、`auth:apikey`、`auth:digest`、`auth:oauth1`、`auth:oauth2`、`auth:ntlm`、`auth:awsv4`、`auth:wsse`、`auth:akamai-edgegrid`、`auth:none`、`auth:inherit`
+- `auth:oauth2:additional_params:*` 段（授权、access token、refresh token 请求的 headers/queryparams/body；在 OpenCollection YAML 中也以 `additionalParameters` 往返）
 - `vars:pre-request`、`vars:post-response`
 - `script:pre-request`、`script:post-response`、`tests`、`docs`
 - `assert` / `asserts`

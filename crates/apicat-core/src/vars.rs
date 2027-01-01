@@ -84,27 +84,420 @@ impl Vars {
         if let Some(value) = self.values.get(name) {
             return Some(value.clone());
         }
+        // A value set by a script as an object is kept as JSON text; navigate
+        // its members with the official lodash-style dot/bracket paths.
+        let mut boundaries: Vec<usize> = name
+            .char_indices()
+            .filter(|(_, ch)| *ch == '.' || *ch == '[')
+            .map(|(index, _)| index)
+            .collect();
+        boundaries.sort_unstable_by(|a, b| b.cmp(a));
+        for boundary in boundaries {
+            let base = &name[..boundary];
+            let Some(stored) = self.values.get(base) else {
+                continue;
+            };
+            let Ok(parsed) = serde_json::from_str::<serde_json::Value>(stored) else {
+                continue;
+            };
+            let rest = name[boundary..].trim_start_matches('.');
+            let path = split_json_path(rest);
+            if path.is_empty() {
+                continue;
+            }
+            let refs: Vec<&str> = path.iter().map(String::as_str).collect();
+            if let Some(value) = json_path(&parsed, &refs) {
+                return Some(value_to_string(value));
+            }
+        }
         builtin(name)
     }
 }
 
+fn rand() -> u128 {
+    Uuid::new_v4().as_u128()
+}
+
+fn pick<'a>(items: &'a [&'a str], seed: u128) -> &'a str {
+    items[(seed % items.len() as u128) as usize]
+}
+
+fn random_hex(len: usize) -> String {
+    let mut text = String::with_capacity(64);
+    while text.len() < len {
+        text.push_str(&Uuid::new_v4().simple().to_string());
+    }
+    text.truncate(len);
+    text
+}
+
+fn random_chars(len: usize, alphabet: &[u8]) -> String {
+    let mut seed = rand();
+    let mut out = String::with_capacity(len);
+    for _ in 0..len {
+        out.push(alphabet[(seed % alphabet.len() as u128) as usize] as char);
+        seed /= alphabet.len() as u128;
+        if seed == 0 {
+            seed = rand();
+        }
+    }
+    out
+}
+
+const FIRST_NAMES: &[&str] = &[
+    "Alex", "Jordan", "Taylor", "Morgan", "Casey", "Riley", "Jamie", "Avery", "Quinn", "Skyler",
+];
+const LAST_NAMES: &[&str] = &[
+    "Smith", "Johnson", "Brown", "Taylor", "Miller", "Wilson", "Moore", "Clark", "Hall", "Young",
+];
+const CITIES: &[&str] = &[
+    "Shanghai", "Beijing", "Tokyo", "London", "Paris", "Berlin", "Sydney", "Toronto", "Seattle",
+    "Austin",
+];
+const COUNTRIES: &[&str] = &[
+    "China",
+    "Japan",
+    "France",
+    "Germany",
+    "Canada",
+    "Australia",
+    "Brazil",
+    "India",
+    "Italy",
+    "Spain",
+];
+const COUNTRY_CODES: &[&str] = &["CN", "JP", "FR", "DE", "CA", "AU", "BR", "IN", "IT", "ES"];
+const CURRENCY_CODES: &[&str] = &["USD", "EUR", "CNY", "JPY", "GBP", "AUD", "CAD", "CHF"];
+const WEEKDAYS: &[&str] = &[
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+];
+const MONTHS: &[&str] = &[
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+const COLORS: &[&str] = &[
+    "red", "green", "blue", "yellow", "purple", "orange", "pink", "cyan", "teal", "gray",
+];
+const LOREM_WORDS: &[&str] = &[
+    "lorem",
+    "ipsum",
+    "dolor",
+    "sit",
+    "amet",
+    "consectetur",
+    "adipiscing",
+    "elit",
+    "sed",
+    "do",
+    "eiusmod",
+    "tempor",
+    "incididunt",
+    "ut",
+    "labore",
+    "et",
+    "dolore",
+    "magna",
+    "aliqua",
+];
+const DOMAIN_SUFFIXES: &[&str] = &["com", "net", "org", "io", "dev", "example"];
+const FILE_EXTS: &[&str] = &["txt", "json", "xml", "csv", "png", "pdf", "md", "log"];
+const MIME_TYPES: &[&str] = &[
+    "application/json",
+    "application/xml",
+    "text/plain",
+    "text/html",
+    "image/png",
+    "image/jpeg",
+];
+
 fn builtin(name: &str) -> Option<String> {
-    match name {
-        "$timestamp" => Some(Utc::now().timestamp().to_string()),
-        "$isoTimestamp" => Some(Utc::now().to_rfc3339()),
-        "$localTimestamp" => Some(Utc::now().to_rfc3339()),
-        "$randomUUID" => Some(Uuid::new_v4().to_string().to_uppercase()),
-        "$randomInt" => Some((Uuid::new_v4().as_u128() % 1000).to_string()),
+    let seed = rand();
+    let value = match name {
+        "$timestamp" => Utc::now().timestamp().to_string(),
+        "$isoTimestamp" => Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        "$localTimestamp" => Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        "$guid" | "$randomUUID" => Uuid::new_v4().to_string(),
+        "$randomNanoId" => random_chars(
+            21,
+            b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-",
+        ),
+        "$randomAlphaNumeric" => random_chars(1, b"abcdefghijklmnopqrstuvwxyz0123456789"),
+        "$randomBoolean" => {
+            if seed % 2 == 0 {
+                "true".to_string()
+            } else {
+                "false".to_string()
+            }
+        }
+        "$randomInt" => (seed % 1001).to_string(),
         "$randomString" => {
             let id = Uuid::new_v4().simple().to_string();
-            Some(id[..10].to_string())
+            id[..10].to_string()
         }
-        "$randomEmail" => Some(format!(
-            "{}@example.com",
-            &Uuid::new_v4().simple().to_string()[..10]
-        )),
-        _ => None,
-    }
+        "$randomColor" => pick(COLORS, seed).to_string(),
+        "$randomHexColor" => format!("#{:06x}", (seed & 0xff_ffff) as u32),
+        "$randomAbbreviation" => random_chars(3, b"ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
+        "$randomIP" | "$randomIPV4" => format!(
+            "{}.{}.{}.{}",
+            seed % 254 + 1,
+            (seed >> 8) % 256,
+            (seed >> 16) % 256,
+            (seed >> 24) % 254 + 1
+        ),
+        "$randomIPV6" => format!(
+            "{:x}:{:x}:{:x}:{:x}:{:x}:{:x}:{:x}:{:x}",
+            seed & 0xffff,
+            (seed >> 16) & 0xffff,
+            (seed >> 32) & 0xffff,
+            (seed >> 48) & 0xffff,
+            rand() & 0xffff,
+            rand() & 0xffff,
+            rand() & 0xffff,
+            rand() & 0xffff
+        ),
+        "$randomMACAddress" => {
+            let hex = random_hex(12);
+            (0..6)
+                .map(|index| &hex[index * 2..index * 2 + 2])
+                .collect::<Vec<_>>()
+                .join(":")
+        }
+        "$randomPassword" => random_chars(12, b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"),
+        "$randomLocale" => random_chars(2, b"ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
+        "$randomUserAgent" => format!(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/{}.0.0.0 Safari/537.36",
+            100 + seed % 30
+        ),
+        "$randomProtocol" => {
+            if seed % 2 == 0 {
+                "https".to_string()
+            } else {
+                "http".to_string()
+            }
+        }
+        "$randomSemver" => format!("{}.{}.{}", seed % 10, (seed >> 8) % 20, (seed >> 16) % 50),
+        "$randomFirstName" => pick(FIRST_NAMES, seed).to_string(),
+        "$randomLastName" => pick(LAST_NAMES, seed).to_string(),
+        "$randomFullName" => format!(
+            "{} {}",
+            pick(FIRST_NAMES, seed),
+            pick(LAST_NAMES, seed >> 8)
+        ),
+        "$randomNamePrefix" => pick(&["Mr.", "Ms.", "Dr.", "Prof."], seed).to_string(),
+        "$randomNameSuffix" => pick(&["Jr.", "Sr.", "II", "III"], seed).to_string(),
+        "$randomJobArea" => pick(&["Engineering", "Marketing", "Sales", "Operations"], seed).to_string(),
+        "$randomJobDescriptor" => pick(&["Senior", "Lead", "Principal", "Global"], seed).to_string(),
+        "$randomJobTitle" => pick(
+            &["Software Engineer", "Product Manager", "Designer", "Data Analyst"],
+            seed,
+        )
+        .to_string(),
+        "$randomJobType" => pick(&["Manager", "Specialist", "Coordinator", "Director"], seed).to_string(),
+        "$randomPhoneNumber" => format!(
+            "555-{:04}",
+            seed % 10_000
+        ),
+        "$randomPhoneNumberExt" => format!("555-{:04} x{:03}", seed % 10_000, (seed >> 8) % 1000),
+        "$randomCity" => pick(CITIES, seed).to_string(),
+        "$randomStreetName" => pick(
+            &["Main", "Oak", "Maple", "Cedar", "Pine", "Lake", "Hill", "Park"],
+            seed,
+        )
+        .to_string(),
+        "$randomStreetAddress" => format!("{} {} Street", seed % 9999 + 1, pick(&["Main", "Oak", "Maple", "Cedar"], seed >> 8)),
+        "$randomCountry" => pick(COUNTRIES, seed).to_string(),
+        "$randomCountryCode" => pick(COUNTRY_CODES, seed).to_string(),
+        "$randomLatitude" => format!("{:.6}", ((seed % 18000) as f64 / 100.0) - 90.0),
+        "$randomLongitude" => format!("{:.6}", ((seed % 36000) as f64 / 100.0) - 180.0),
+        "$randomAvatarImage" => format!("https://picsum.photos/seed/{}/128/128", seed % 1000),
+        "$randomImageUrl" => format!("https://picsum.photos/seed/{}/640/480", seed % 1000),
+        "$randomAbstractImage" => format!("https://picsum.photos/seed/abstract{}/640/480", seed % 1000),
+        "$randomAnimalsImage" => format!("https://picsum.photos/seed/animals{}/640/480", seed % 1000),
+        "$randomBusinessImage" => format!("https://picsum.photos/seed/business{}/640/480", seed % 1000),
+        "$randomCatsImage" => format!("https://picsum.photos/seed/cats{}/640/480", seed % 1000),
+        "$randomCityImage" => format!("https://picsum.photos/seed/city{}/640/480", seed % 1000),
+        "$randomFoodImage" => format!("https://picsum.photos/seed/food{}/640/480", seed % 1000),
+        "$randomNightlifeImage" => format!("https://picsum.photos/seed/nightlife{}/640/480", seed % 1000),
+        "$randomFashionImage" => format!("https://picsum.photos/seed/fashion{}/640/480", seed % 1000),
+        "$randomPeopleImage" => format!("https://picsum.photos/seed/people{}/640/480", seed % 1000),
+        "$randomNatureImage" => format!("https://picsum.photos/seed/nature{}/640/480", seed % 1000),
+        "$randomSportsImage" => format!("https://picsum.photos/seed/sports{}/640/480", seed % 1000),
+        "$randomTransportImage" => format!("https://picsum.photos/seed/transport{}/640/480", seed % 1000),
+        "$randomImageDataUri" => "data:image/png;base64,iVBORw0KGgo=".to_string(),
+        "$randomBankAccount" => random_chars(10, b"0123456789"),
+        "$randomBankAccountName" => format!("{} {}", pick(FIRST_NAMES, seed), pick(LAST_NAMES, seed >> 8)),
+        "$randomCreditCardMask" => format!("**** **** **** {:04}", seed % 10_000),
+        "$randomBankAccountBic" => format!("{bank}US33", bank = random_chars(4, b"ABCDEFGHIJKLMNOPQRSTUVWXYZ")),
+        "$randomBankAccountIban" => format!("CN{:018}", seed % 1_000_000_000_000_000_000),
+        "$randomCurrencyCode" => pick(CURRENCY_CODES, seed).to_string(),
+        "$randomCurrencyName" => pick(&["US Dollar", "Euro", "Chinese Yuan", "Japanese Yen"], seed).to_string(),
+        "$randomCurrencySymbol" => pick(&["$", "€", "¥", "£"], seed).to_string(),
+        "$randomBitcoin" => format!("1{:030}", random_chars(30, b"0123456789abcdef")),
+        "$randomTransactionType" => pick(
+            &["payment", "invoice", "transfer", "deposit", "withdrawal"],
+            seed,
+        )
+        .to_string(),
+        "$randomCompanyName" => format!(
+            "{} {}",
+            pick(&["Acme", "Globex", "Initech", "Umbrella", "Stark", "Wayne"], seed),
+            pick(&["Labs", "Systems", "Group", "Holdings"], seed >> 8)
+        ),
+        "$randomCompanySuffix" => pick(&["Inc.", "LLC", "Ltd.", "Corp."], seed).to_string(),
+        "$randomBs" => format!(
+            "{} {} {}",
+            pick(&["implement", "leverage", "integrate", "streamline"], seed),
+            pick(&["mission-critical", "holistic", "scalable", "seamless"], seed >> 8),
+            pick(&["platforms", "solutions", "synergies", "workflows"], seed >> 16)
+        ),
+        "$randomBsAdjective" => {
+            pick(&["mission-critical", "holistic", "scalable", "seamless"], seed).to_string()
+        }
+        "$randomBsBuzz" => {
+            pick(&["implement", "leverage", "integrate", "streamline"], seed).to_string()
+        }
+        "$randomBsNoun" => pick(&["platforms", "solutions", "synergies", "workflows"], seed).to_string(),
+        "$randomCatchPhrase" => format!(
+            "{} {} {}",
+            pick(&["Adaptive", "Robust", "Integrated", "User-centric"], seed),
+            pick(&["24/7", "real-time", "distributed", "global"], seed >> 8),
+            pick(&["architecture", "interface", "framework", "system"], seed >> 16)
+        ),
+        "$randomCatchPhraseAdjective" => {
+            pick(&["Adaptive", "Robust", "Integrated", "User-centric"], seed).to_string()
+        }
+        "$randomCatchPhraseDescriptor" => {
+            pick(&["24/7", "real-time", "distributed", "global"], seed).to_string()
+        }
+        "$randomCatchPhraseNoun" => {
+            pick(&["architecture", "interface", "framework", "system"], seed).to_string()
+        }
+        "$randomDatabaseColumn" => pick(&["id", "name", "email", "created_at", "updated_at"], seed).to_string(),
+        "$randomDatabaseType" => pick(&["varchar", "int", "boolean", "timestamp", "text"], seed).to_string(),
+        "$randomDatabaseCollation" => pick(&["utf8_general_ci", "en_US.UTF-8", "C"], seed).to_string(),
+        "$randomDatabaseEngine" => pick(&["InnoDB", "PostgreSQL", "SQLite", "Memory"], seed).to_string(),
+        "$randomDateFuture" => (Utc::now() + chrono::Duration::seconds((seed % 31_536_000) as i64))
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        "$randomDatePast" => (Utc::now() - chrono::Duration::seconds((seed % 31_536_000) as i64))
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        "$randomDateRecent" => (Utc::now() - chrono::Duration::seconds((seed % 86_400) as i64))
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        "$randomWeekday" => pick(WEEKDAYS, seed).to_string(),
+        "$randomMonth" => pick(MONTHS, seed).to_string(),
+        "$randomDomainName" => format!("{}.{}", pick(LOREM_WORDS, seed), pick(DOMAIN_SUFFIXES, seed >> 8)),
+        "$randomDomainSuffix" => pick(DOMAIN_SUFFIXES, seed).to_string(),
+        "$randomDomainWord" => pick(LOREM_WORDS, seed).to_string(),
+        "$randomEmail" => format!(
+            "{}{}@{}.{}",
+            pick(FIRST_NAMES, seed).to_lowercase(),
+            seed % 1000,
+            pick(LOREM_WORDS, seed >> 8),
+            pick(DOMAIN_SUFFIXES, seed >> 16)
+        ),
+        "$randomExampleEmail" => format!(
+            "{}{}@example.com",
+            pick(FIRST_NAMES, seed).to_lowercase(),
+            seed % 1000
+        ),
+        "$randomUserName" => format!("{}{}", pick(FIRST_NAMES, seed).to_lowercase(), seed % 1000),
+        "$randomUrl" => format!(
+            "https://{}.{}",
+            pick(LOREM_WORDS, seed),
+            pick(DOMAIN_SUFFIXES, seed >> 8)
+        ),
+        "$randomFileName" => format!("{}.{}", pick(LOREM_WORDS, seed), pick(FILE_EXTS, seed >> 8)),
+        "$randomFileType" => pick(&["text", "application", "image"], seed).to_string(),
+        "$randomFileExt" => pick(FILE_EXTS, seed).to_string(),
+        "$randomCommonFileName" => format!("{}.{}", pick(LOREM_WORDS, seed), pick(&["txt", "json", "csv"], seed >> 8)),
+        "$randomCommonFileType" => pick(&["text", "application"], seed).to_string(),
+        "$randomCommonFileExt" => pick(&["txt", "json", "csv", "xml"], seed).to_string(),
+        "$randomFilePath" => format!("/tmp/{}/{}", pick(LOREM_WORDS, seed), pick(LOREM_WORDS, seed >> 8)),
+        "$randomDirectoryPath" => format!("/{}", pick(LOREM_WORDS, seed)),
+        "$randomMimeType" => pick(MIME_TYPES, seed).to_string(),
+        "$randomPrice" => format!("{}.{}", seed % 1000, (seed >> 8) % 100),
+        "$randomProduct" => pick(&["Chair", "Table", "Lamp", "Keyboard", "Mouse", "Monitor"], seed).to_string(),
+        "$randomProductAdjective" => pick(&["Premium", "Compact", "Ergonomic", "Sleek"], seed).to_string(),
+        "$randomProductMaterial" => pick(&["Wood", "Metal", "Plastic", "Glass"], seed).to_string(),
+        "$randomProductName" => format!(
+            "{} {}",
+            pick(&["Premium", "Compact", "Ergonomic"], seed),
+            pick(&["Chair", "Lamp", "Keyboard"], seed >> 8)
+        ),
+        "$randomDepartment" => pick(&["Books", "Electronics", "Clothing", "Home"], seed).to_string(),
+        "$randomNoun" | "$randomWord" => pick(LOREM_WORDS, seed).to_string(),
+        "$randomVerb" => pick(&["run", "build", "parse", "send"], seed).to_string(),
+        "$randomIngverb" => pick(&["running", "building", "parsing", "sending"], seed).to_string(),
+        "$randomAdjective" => pick(&["fast", "secure", "simple", "modern"], seed).to_string(),
+        "$randomWords" | "$randomLoremWords" => format!(
+            "{} {} {}",
+            pick(LOREM_WORDS, seed),
+            pick(LOREM_WORDS, seed >> 8),
+            pick(LOREM_WORDS, seed >> 16)
+        ),
+        "$randomPhrase" => format!(
+            "{} {} {}",
+            pick(LOREM_WORDS, seed),
+            pick(LOREM_WORDS, seed >> 8),
+            pick(LOREM_WORDS, seed >> 16)
+        ),
+        "$randomLoremWord" => pick(LOREM_WORDS, seed).to_string(),
+        "$randomLoremSentence" => format!(
+            "{} {}. {} {}.",
+            pick(LOREM_WORDS, seed),
+            pick(LOREM_WORDS, seed >> 8),
+            pick(LOREM_WORDS, seed >> 16),
+            pick(LOREM_WORDS, seed >> 24)
+        ),
+        "$randomLoremSentences" => format!(
+            "{} {}. {} {}.",
+            pick(LOREM_WORDS, seed),
+            pick(LOREM_WORDS, seed >> 8),
+            pick(LOREM_WORDS, seed >> 16),
+            pick(LOREM_WORDS, seed >> 24)
+        ),
+        "$randomLoremText" | "$randomLoremParagraph" => format!(
+            "{} {} {} {} {}.",
+            pick(LOREM_WORDS, seed),
+            pick(LOREM_WORDS, seed >> 8),
+            pick(LOREM_WORDS, seed >> 16),
+            pick(LOREM_WORDS, seed >> 24),
+            pick(LOREM_WORDS, seed >> 32)
+        ),
+        "$randomLoremParagraphs" => format!(
+            "{} {} {} {} {}.",
+            pick(LOREM_WORDS, seed),
+            pick(LOREM_WORDS, seed >> 8),
+            pick(LOREM_WORDS, seed >> 16),
+            pick(LOREM_WORDS, seed >> 24),
+            pick(LOREM_WORDS, seed >> 32)
+        ),
+        "$randomLoremSlug" => format!("{}-{}", pick(LOREM_WORDS, seed), pick(LOREM_WORDS, seed >> 8)),
+        "$randomLoremLines" => format!(
+            "{} {}\n{} {}",
+            pick(LOREM_WORDS, seed),
+            pick(LOREM_WORDS, seed >> 8),
+            pick(LOREM_WORDS, seed >> 16),
+            pick(LOREM_WORDS, seed >> 24)
+        ),
+        _ => return None,
+    };
+    Some(value)
 }
 
 /// The `{{?name}}` prompt variables of a text, in order of first appearance
@@ -189,6 +582,14 @@ pub fn prompt_variables_of_request(request: &crate::model::Request) -> Vec<Strin
             texts.push(row.value.as_str());
         }
     }
+    let mut extra_texts: Vec<&str> = Vec::new();
+    for (_, fields) in &request.extra_auth {
+        for row in fields {
+            extra_texts.push(row.key.as_str());
+            extra_texts.push(row.value.as_str());
+        }
+    }
+    texts.extend(extra_texts);
     let mut out: Vec<String> = Vec::new();
     for text in texts {
         for name in extract_prompt_variables(text) {
@@ -202,16 +603,41 @@ pub fn prompt_variables_of_request(request: &crate::model::Request) -> Vec<Strin
 
 /// Replaces {{name}} placeholders until no known variable remains, leaving unknown ones intact.
 pub fn interpolate(input: &str, vars: &Vars) -> String {
-    interpolate_at(input, vars, 0)
+    interpolate_at(input, vars, 0, false)
 }
 
-fn interpolate_at(input: &str, vars: &Vars, depth: usize) -> String {
+/// The JSON-body interpolation of the official app: the values of dynamic
+/// (`{{$...}}`) variables are escaped so generated newlines or quotes cannot
+/// break the JSON string they land in.
+pub fn interpolate_json(input: &str, vars: &Vars) -> String {
+    interpolate_at(input, vars, 0, true)
+}
+
+fn escape_json_string(value: &str) -> String {
+    if !value.contains(['\\', '\n', '\r', '\t', '"']) {
+        return value.to_string();
+    }
+    let mut out = String::with_capacity(value.len() + 8);
+    for ch in value.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '"' => out.push_str("\\\""),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn interpolate_at(input: &str, vars: &Vars, depth: usize, escape_json: bool) -> String {
     if depth >= 10 || !input.contains("{{") {
         return input.to_string();
     }
     let mut current = input.to_string();
     for _ in 0..10 {
-        let Some(next) = interpolate_once(&current, vars, depth) else {
+        let Some(next) = interpolate_once(&current, vars, depth, escape_json) else {
             return current;
         };
         if next == current {
@@ -222,7 +648,7 @@ fn interpolate_at(input: &str, vars: &Vars, depth: usize) -> String {
     current
 }
 
-fn interpolate_once(input: &str, vars: &Vars, depth: usize) -> Option<String> {
+fn interpolate_once(input: &str, vars: &Vars, depth: usize, escape_json: bool) -> Option<String> {
     let mut out = String::with_capacity(input.len());
     let mut rest = input;
     let mut replaced = false;
@@ -236,10 +662,17 @@ fn interpolate_once(input: &str, vars: &Vars, depth: usize) -> Option<String> {
         let name = &after[..end];
         match vars.resolve_one(name) {
             Some(value) => {
+                let is_dynamic =
+                    name.trim().starts_with('$') && !vars.values.contains_key(name.trim());
+                let value = if escape_json && is_dynamic {
+                    escape_json_string(&value)
+                } else {
+                    value
+                };
                 // A cycle such as a = "{{b}}", b = "{{a}}" would recurse
                 // forever; stop at the same depth budget the passes use.
                 if depth + 1 < 10 {
-                    out.push_str(&interpolate_at(&value, vars, depth + 1));
+                    out.push_str(&interpolate_at(&value, vars, depth + 1, escape_json));
                 } else {
                     out.push_str(&value);
                 }
@@ -355,6 +788,35 @@ mod tests {
     fn keeps_unknown_vars() {
         let vars = Vars::new();
         assert_eq!(interpolate("{{unknown}}", &vars), "{{unknown}}");
+    }
+
+    #[test]
+    fn resolves_object_members_with_dot_and_bracket_paths() {
+        let mut vars = Vars::new();
+        vars.insert("cfg", r#"{"nested":{"host":"local"},"arr":[1,2]}"#);
+        assert_eq!(
+            interpolate("{{cfg.nested.host}}/{{cfg.arr[1]}}", &vars),
+            "local/2"
+        );
+        // A literal dotted name still wins over path navigation.
+        vars.insert("cfg.nested.host", "literal");
+        assert_eq!(interpolate("{{cfg.nested.host}}", &vars), "literal");
+    }
+
+    #[test]
+    fn json_interpolation_escapes_dynamic_values() {
+        let mut vars = Vars::new();
+        vars.insert("lines", "{{$randomLoremLines}}");
+        let text = interpolate_json(r#"{"text":"{{lines}}","id":"{{$randomUUID}}"}"#, &vars);
+        let parsed: serde_json::Value =
+            serde_json::from_str(&text).expect("the interpolated JSON stays valid");
+        assert!(parsed["text"]
+            .as_str()
+            .is_some_and(|text| text.contains('\n')));
+        assert!(parsed["id"].as_str().is_some_and(|id| id.len() == 36));
+        // Dynamic variables outside JSON are spliced verbatim.
+        let plain = interpolate(r#"{"text":"{{lines}}"}"#, &vars);
+        assert!(plain.contains('\n'));
     }
 
     #[test]

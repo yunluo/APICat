@@ -106,23 +106,29 @@ pub(crate) fn overflow_tabs<'u, 'a, V: PartialEq + Clone + 'u, T: Display + Clon
         });
 }
 
-/// The request pane tabs, with the indicators the official app shows: a
-/// count of the enabled entries, or a dot when the tab holds something.
-/// The tab a freshly opened request starts on: GET requests have no body, so
-/// they land on Params; everything else opens the Body tab.
+/// The tab a freshly opened request starts on, following the official
+/// `getDefaultRequestPaneTab`: with no enabled query params and a body mode
+/// set, the request opens on Body; otherwise Params. WebSocket requests open
+/// on their Message tab.
 pub(crate) fn default_request_tab(request: &Request) -> usize {
     if request.is_websocket() {
-        // The Message tab is the only editable content of an opened socket.
         return 1;
     }
-    if request.method.eq_ignore_ascii_case("GET") {
-        0
-    } else {
+    let has_enabled_params = request
+        .query
+        .iter()
+        .any(|param| param.enabled && (!param.key.is_empty() || !param.value.is_empty()));
+    if !has_enabled_params && request.body_kind != BodyKind::None {
         1
+    } else {
+        0
     }
 }
 
-pub(crate) fn request_tabs(request: &Request) -> Vec<(usize, String)> {
+/// The request pane tabs, in the official order, with the indicators the
+/// official app shows: a count of the enabled entries, or a dot when the tab
+/// holds something.
+pub(crate) fn request_tabs(request: &Request, inherited_has_auth: bool) -> Vec<(usize, String)> {
     // The blank row the tables keep at their bottom is not a real entry.
     let count = |rows: &[KeyValue]| {
         rows.iter()
@@ -130,25 +136,24 @@ pub(crate) fn request_tabs(request: &Request) -> Vec<(usize, String)> {
             .count()
     };
     let headers = count(&request.headers);
-    let has_auth = !matches!(request.auth_mode, AuthMode::None | AuthMode::Inherit);
+    let has_auth = match request.auth_mode {
+        AuthMode::None => false,
+        AuthMode::Inherit => inherited_has_auth,
+        _ => true,
+    };
     let has_docs = !request.docs.trim().is_empty();
     let has_tags = !request.tags.is_empty();
-    // A WebSocket request has no params, body modes, scripts, assertions or
-    // tests; the official pane offers Message, Headers, Auth, Docs and
-    // Settings.
+    // The official WebSocket pane offers Message, Headers, Auth, Settings and
+    // Docs, in that order.
     if request.is_websocket() {
         let entries: [(usize, &str, Indicator); 5] = [
-            (
-                1,
-                tr("Message"),
-                Indicator::Count(request.ws_messages.len()),
-            ),
+            (1, tr("Message"), Indicator::None),
             (2, tr("Headers"), Indicator::Count(headers)),
             (3, tr("Auth"), Indicator::Dot(has_auth)),
+            (10, tr("Settings"), Indicator::None),
             (8, tr("Docs"), Indicator::Dot(has_docs)),
-            (10, tr("Settings"), Indicator::Dot(has_tags)),
         ];
-        return labeled_tabs(entries);
+        return labeled_tabs(&entries);
     }
     let params = count(&request.query);
     let vars = count(&request.vars_pre) + count(&request.vars_post);
@@ -158,37 +163,40 @@ pub(crate) fn request_tabs(request: &Request) -> Vec<(usize, String)> {
         !request.script_pre.trim().is_empty() || !request.script_post.trim().is_empty();
     let has_tests = !request.tests.trim().is_empty();
 
-    // Docs sits right after Auth (user preference); the tab index is the
-    // content selector, so the label order here is display-only.
-    let entries: [(usize, &str, Indicator); 12] = [
+    // Official order: Params, Body, Headers, Auth, Vars, Script, Assert,
+    // Tests, Docs, Settings. Examples is the only extra tab, kept after the
+    // official ones and only while the request actually has examples.
+    let mut entries: Vec<(usize, &str, Indicator)> = vec![
         (0, tr("Params"), Indicator::Count(params)),
         (1, tr("Body"), Indicator::Dot(has_body)),
         (2, tr("Headers"), Indicator::Count(headers)),
         (3, tr("Auth"), Indicator::Dot(has_auth)),
-        (8, tr("Docs"), Indicator::Dot(has_docs)),
-        (12, tr("Examples"), Indicator::Count(request.examples.len())),
         (4, tr("Vars"), Indicator::Count(vars)),
         (5, tr("Script"), Indicator::Dot(has_script)),
         (6, tr("Assert"), Indicator::Count(asserts)),
         (7, tr("Tests"), Indicator::Dot(has_tests)),
+        (8, tr("Docs"), Indicator::Dot(has_docs)),
         (10, tr("Settings"), Indicator::Dot(has_tags)),
-        (11, tr("History"), Indicator::Count(0)),
     ];
-    labeled_tabs(entries)
+    if !request.examples.is_empty() {
+        entries.push((12, tr("Examples"), Indicator::Count(request.examples.len())));
+    }
+    labeled_tabs(&entries)
 }
 
 /// Turns tab entries into their labels, with the count or dot indicator.
-fn labeled_tabs<const N: usize>(entries: [(usize, &str, Indicator); N]) -> Vec<(usize, String)> {
+fn labeled_tabs(entries: &[(usize, &str, Indicator)]) -> Vec<(usize, String)> {
     entries
-        .into_iter()
+        .iter()
         .map(|(index, label, indicator)| {
             let label = match indicator {
-                Indicator::Count(count) if count > 0 => format!("{label} {count}"),
+                Indicator::Count(count) if *count > 0 => format!("{label} {count}"),
                 Indicator::Count(_) => label.to_string(),
                 Indicator::Dot(true) => format!("{label} •"),
                 Indicator::Dot(false) => label.to_string(),
+                Indicator::None => label.to_string(),
             };
-            (index, label)
+            (*index, label)
         })
         .collect()
 }
@@ -199,24 +207,34 @@ enum Indicator {
     Count(usize),
     /// Whether the tab holds anything.
     Dot(bool),
+    /// No indicator, as on the official WebSocket Message/Settings tabs.
+    None,
 }
-/// Response tabs mirror the official pane: Response, Headers, Cookies,
-/// Timeline, Tests. Streams add an Events tab.
-pub(crate) fn response_tabs(has_events: bool) -> Vec<(usize, String)> {
-    let mut tabs: Vec<(usize, String)> = [
-        (0, tr("Response")),
-        (1, tr("Headers")),
-        (2, tr("Cookies")),
-        (3, tr("Timeline")),
-        (4, tr("Tests")),
+/// Response tabs mirror the official pane: Response, Headers (with its
+/// enabled header count), Timeline, Tests (with its result count).
+pub(crate) fn response_tabs(
+    headers_count: usize,
+    tests_total: usize,
+    tests_failed: usize,
+) -> Vec<(usize, String)> {
+    let headers = if headers_count > 0 {
+        format!("{} {headers_count}", tr("Headers"))
+    } else {
+        tr("Headers").to_string()
+    };
+    let tests = if tests_total == 0 {
+        tr("Tests").to_string()
+    } else if tests_failed > 0 {
+        format!("{} {tests_failed}", tr("Tests"))
+    } else {
+        format!("{} {tests_total}", tr("Tests"))
+    };
+    vec![
+        (0, tr("Response").to_string()),
+        (1, headers),
+        (2, tr("Timeline").to_string()),
+        (3, tests),
     ]
-    .into_iter()
-    .map(|(index, label)| (index, label.to_string()))
-    .collect();
-    if has_events {
-        tabs.push((5, tr("Events").to_string()));
-    }
-    tabs
 }
 
 pub(crate) fn prefs_tabs() -> Vec<(usize, String)> {
@@ -224,7 +242,7 @@ pub(crate) fn prefs_tabs() -> Vec<(usize, String)> {
         (0, tr("General")),
         (1, tr("Themes")),
         (2, tr("Display")),
-        (3, tr("Key bindings")),
+        (3, tr("Keybindings")),
         (4, tr("About")),
     ]
     .into_iter()
@@ -232,24 +250,35 @@ pub(crate) fn prefs_tabs() -> Vec<(usize, String)> {
     .collect()
 }
 
-/// The APICat logo, embedded for the title bar and window icon.
+/// The settings tabs, in the official order: collection settings offer
+/// Overview, Headers, Vars, Auth, Script, Tests and Settings; folder settings
+/// offer Headers, Script, Test, Vars, Auth, Docs and Settings.
 pub(crate) fn settings_tabs(is_collection: bool) -> Vec<(usize, String)> {
-    let mut tabs: Vec<(usize, String)> = [
-        (0, tr("Overview")),
-        (1, tr("Headers")),
-        (2, tr("Auth")),
-        (3, tr("Vars")),
-        (4, tr("Script")),
-        (5, tr("Tests")),
-        (6, tr("Docs")),
-    ]
-    .into_iter()
-    .map(|(index, label)| (index, label.to_string()))
-    .collect();
-    if is_collection {
-        tabs.push((7, tr("Network").to_string()));
-    }
-    tabs
+    let entries: &[(usize, &str)] = if is_collection {
+        &[
+            (0, tr("Overview")),
+            (1, tr("Headers")),
+            (3, tr("Vars")),
+            (2, tr("Auth")),
+            (4, tr("Script")),
+            (5, tr("Tests")),
+            (7, tr("Settings")),
+        ]
+    } else {
+        &[
+            (1, tr("Headers")),
+            (4, tr("Script")),
+            (5, tr("Test")),
+            (3, tr("Vars")),
+            (2, tr("Auth")),
+            (6, tr("Docs")),
+            (7, tr("Settings")),
+        ]
+    };
+    entries
+        .iter()
+        .map(|(index, label)| (*index, label.to_string()))
+        .collect()
 }
 
 /// An action requested from the tab strip.
@@ -338,22 +367,40 @@ impl ApicatApp {
                         self.sync_selection();
                     }
                 }
-                TabAction::Pin(index, pinned) => {
-                    if let Some(editor) = self.editors.get_mut(index) {
-                        editor.pinned = pinned;
+                TabAction::NewRequest => {
+                    if self.collection.is_some() {
+                        self.begin_new_item(false);
+                        ui.open_dialog("new-item");
                     }
                 }
+                TabAction::CloneRequest(path) => {
+                    self.clone_item(path);
+                }
+                TabAction::RevertChanges(index) => {
+                    let Some(editor) = self.editors.get(index) else {
+                        continue;
+                    };
+                    let path = editor.path.clone();
+                    let transient = editor.transient;
+                    let Some(request) = self
+                        .collection
+                        .as_ref()
+                        .and_then(|collection| collection.find(&path))
+                        .and_then(|item| item.request.clone())
+                    else {
+                        continue;
+                    };
+                    let mut fresh = Editor::new(path, request);
+                    fresh.transient = transient;
+                    self.editors[index] = fresh;
+                }
                 TabAction::Close(index) => {
-                    if self.editors.get(index).is_some_and(|editor| editor.pinned) {
-                        self.set_status(tr("The tab is pinned"), true);
-                    } else {
-                        self.close_tab(index, ui);
-                    }
+                    self.close_tab(index, ui);
                 }
                 TabAction::CloseOthers(keep) => {
                     let mut dirty = None;
                     for index in (0..self.editors.len()).rev() {
-                        if index == keep || self.editors[index].pinned {
+                        if index == keep {
                             continue;
                         }
                         if self.editors[index].dirty() {
@@ -368,12 +415,42 @@ impl ApicatApp {
                         self.close_tab(index, ui);
                     }
                 }
+                TabAction::CloseLeftOf(keep) => {
+                    let mut dirty = None;
+                    for index in (0..keep.min(self.editors.len())).rev() {
+                        if self.editors[index].dirty() {
+                            dirty = Some(index);
+                            continue;
+                        }
+                        self.close_tab_now(index);
+                    }
+                    if let Some(index) = dirty {
+                        self.close_tab(index, ui);
+                    }
+                }
+                TabAction::CloseRightOf(keep) => {
+                    let mut dirty = None;
+                    for index in ((keep + 1).min(self.editors.len())..self.editors.len()).rev() {
+                        if self.editors[index].dirty() {
+                            dirty = Some(index);
+                            continue;
+                        }
+                        self.close_tab_now(index);
+                    }
+                    if let Some(index) = dirty {
+                        self.close_tab(index, ui);
+                    }
+                }
+                TabAction::CloseSaved => {
+                    for index in (0..self.editors.len()).rev() {
+                        if !self.editors[index].dirty() {
+                            self.close_tab_now(index);
+                        }
+                    }
+                }
                 TabAction::CloseAll => {
                     let mut dirty = None;
                     for index in (0..self.editors.len()).rev() {
-                        if self.editors[index].pinned {
-                            continue;
-                        }
                         if self.editors[index].dirty() {
                             dirty = Some(index);
                             continue;
@@ -419,7 +496,6 @@ impl ApicatApp {
                         let method = editor.request.method.clone();
                         let name = truncate_chars(&editor.request.name, 30);
                         let dirty = editor.dirty();
-                        let pinned = editor.pinned;
                         let width = tab_width(&name);
                         let (_, response) = ui
                             .row()
@@ -442,21 +518,7 @@ impl ApicatApp {
                                     ui.text("\u{2022}").font_bold().text_color(t.accent);
                                 }
                                 ui.spacer();
-                                if pinned {
-                                    // The pin replaces the close button: click
-                                    // it to let the tab close again.
-                                    if ui
-                                        .button("")
-                                        .icon(IconName::Pin)
-                                        .icon_only()
-                                        .ghost()
-                                        .small()
-                                        .tooltip(tr("Unpin tab"))
-                                        .clicked()
-                                    {
-                                        actions.push(TabAction::Pin(index, false));
-                                    }
-                                } else if ui
+                                if ui
                                     .button("")
                                     .icon(IconName::Close)
                                     .icon_only()
@@ -478,21 +540,35 @@ impl ApicatApp {
                         }
                         // The menu is declarative: it must be declared every
                         // frame, or the framework drops it after one frame.
+                        let path = editor.path.clone();
                         ui.context_menu(&response).children(|ui| {
-                            if ui
-                                .menu_item(tr(if pinned { "Unpin tab" } else { "Pin tab" }))
-                                .clicked()
-                            {
-                                actions.push(TabAction::Pin(index, !pinned));
+                            if ui.menu_item(tr("New Request")).clicked() {
+                                actions.push(TabAction::NewRequest);
+                            }
+                            if ui.menu_item(tr("Clone Request")).clicked() {
+                                actions.push(TabAction::CloneRequest(path.clone()));
+                            }
+                            if ui.menu_item(tr("Revert Changes")).clicked() {
+                                actions.push(TabAction::RevertChanges(index));
                             }
                             ui.menu_separator();
                             if ui.menu_item(tr("Close")).clicked() {
                                 actions.push(TabAction::Close(index));
                             }
-                            if count > 1 && ui.menu_item(tr("Close others")).clicked() {
+                            if count > 1 && ui.menu_item(tr("Close Others")).clicked() {
                                 actions.push(TabAction::CloseOthers(index));
                             }
-                            if ui.menu_item(tr("Close all")).clicked() {
+                            if index > 0 && ui.menu_item(tr("Close to the Left")).clicked() {
+                                actions.push(TabAction::CloseLeftOf(index));
+                            }
+                            if index + 1 < count && ui.menu_item(tr("Close to the Right")).clicked()
+                            {
+                                actions.push(TabAction::CloseRightOf(index));
+                            }
+                            if ui.menu_item(tr("Close Saved")).clicked() {
+                                actions.push(TabAction::CloseSaved);
+                            }
+                            if ui.menu_item(tr("Close All")).clicked() {
                                 actions.push(TabAction::CloseAll);
                             }
                         });
@@ -573,7 +649,7 @@ impl ApicatApp {
                         .icon_only()
                         .ghost()
                         .small()
-                        .tooltip(tr("New transient request"))
+                        .tooltip(tr("New Transient Request"))
                         .response();
                     if plus.clicked() {
                         self.new_transient_request();
@@ -612,15 +688,64 @@ mod tests {
     use super::*;
 
     #[test]
-    fn opens_get_requests_on_params_and_the_rest_on_body() {
+    fn opens_on_body_when_a_body_mode_is_set_and_no_param_is_enabled() {
+        // Official getDefaultRequestPaneTab: no enabled params plus a body
+        // mode opens Body; otherwise Params. The HTTP method alone does not
+        // decide the tab.
         let mut request = Request::default();
-        for method in ["GET", "get"] {
-            request.method = method.to_string();
-            assert_eq!(default_request_tab(&request), 0, "{method}");
-        }
-        for method in ["POST", "PUT", "PATCH", "DELETE", ""] {
-            request.method = method.to_string();
-            assert_eq!(default_request_tab(&request), 1, "{method}");
-        }
+        assert_eq!(default_request_tab(&request), 0);
+        request.method = "POST".to_string();
+        assert_eq!(default_request_tab(&request), 0);
+        request.body_kind = BodyKind::Json;
+        assert_eq!(default_request_tab(&request), 1);
+        request.query.push(KeyValue::new("a", "1"));
+        assert_eq!(default_request_tab(&request), 0);
+        request.query[0].enabled = false;
+        assert_eq!(default_request_tab(&request), 1);
+        request = Request::default();
+        request.method = "GET".to_string();
+        request.body_kind = BodyKind::Text;
+        assert_eq!(default_request_tab(&request), 1);
+    }
+
+    #[test]
+    fn request_tabs_follow_the_official_order_and_ws_set() {
+        let mut request = Request::default();
+        let indices = |tabs: Vec<(usize, String)>| -> Vec<usize> {
+            tabs.into_iter().map(|(index, _)| index).collect()
+        };
+        assert_eq!(
+            indices(request_tabs(&request, false)),
+            vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 10]
+        );
+        request
+            .examples
+            .push(apicat_core::model::RequestExample::default());
+        assert_eq!(
+            indices(request_tabs(&request, false)),
+            vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12]
+        );
+        request.kind = apicat_core::model::RequestKind::Ws;
+        let tabs = request_tabs(&request, false);
+        assert_eq!(indices(tabs.clone()), vec![1, 2, 3, 10, 8]);
+        // Official WebSocket Message and Settings tabs carry no indicator.
+        assert_eq!(tabs[0].1, tr("Message"));
+        assert_eq!(tabs[3].1, tr("Settings"));
+    }
+
+    #[test]
+    fn response_tabs_use_the_official_set_and_counts() {
+        let bare = response_tabs(0, 0, 0);
+        assert_eq!(
+            bare.iter().map(|(index, _)| *index).collect::<Vec<_>>(),
+            vec![0, 1, 2, 3]
+        );
+        assert_eq!(bare[1].1, tr("Headers"));
+        assert_eq!(bare[3].1, tr("Tests"));
+        let counted = response_tabs(3, 4, 0);
+        assert_eq!(counted[1].1, format!("{} 3", tr("Headers")));
+        assert_eq!(counted[3].1, format!("{} 4", tr("Tests")));
+        let failed = response_tabs(0, 4, 2);
+        assert_eq!(failed[3].1, format!("{} 2", tr("Tests")));
     }
 }

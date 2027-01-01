@@ -57,9 +57,7 @@ pub(crate) struct WsState {
     log: Vec<WsEntry>,
     /// The saved message the Message tab edits.
     pub message_index: usize,
-    /// The one-off message composer's draft.
-    pub draft: String,
-    /// The response pane's tab: 0 = messages, 1 = handshake headers.
+    /// The response pane's tab: 0 = messages, 1 = handshake headers, 2 = timeline.
     pub response_tab: usize,
     /// The handshake response's headers, for the Headers tab.
     handshake_headers: Vec<(String, String)>,
@@ -562,8 +560,8 @@ pub(crate) fn ws_messages_tab(
     let t = ui.theme();
     if editor.request.ws_messages.is_empty() {
         ui.column().gap(8).children(|ui| {
-            ui.text(tr("No messages yet")).muted();
-            if ui.button(tr("Add message")).small().clicked() {
+            ui.text(tr("No WebSocket messages available")).muted();
+            if ui.button(tr("Add message")).small().ghost().clicked() {
                 action = EditorAction::WsAddMessage;
             }
         });
@@ -598,19 +596,20 @@ pub(crate) fn ws_messages_tab(
             .icon_only()
             .ghost()
             .small()
-            .tooltip(tr("Add message"))
+            .tooltip(tr("Add Message"))
             .clicked()
         {
             action = EditorAction::WsAddMessage;
         }
-        if ui
-            .button("")
-            .icon(IconName::Trash)
-            .icon_only()
-            .ghost()
-            .small()
-            .tooltip(tr("Delete message"))
-            .clicked()
+        if editor.request.ws_messages.len() > 1
+            && ui
+                .button("")
+                .icon(IconName::Trash)
+                .icon_only()
+                .ghost()
+                .small()
+                .tooltip(tr("Delete"))
+                .clicked()
         {
             action = EditorAction::WsDeleteMessage(editor.ws.message_index);
         }
@@ -624,7 +623,7 @@ pub(crate) fn ws_messages_tab(
             .icon_only()
             .ghost()
             .small()
-            .tooltip(tr("Prettify"))
+            .tooltip(tr("Prettify All"))
             .disabled(!formattable)
             .clicked()
         {
@@ -639,16 +638,17 @@ pub(crate) fn ws_messages_tab(
         ui.text_input(&mut message.name).w(220);
         ui.text(tr("Type")).text_sm().muted();
         let label = match message.kind.to_ascii_lowercase().as_str() {
-            "json" => "json",
-            "xml" => "xml",
-            _ => "text",
+            "json" => "JSON",
+            "xml" => "XML",
+            _ => "TEXT",
         };
         let trigger = ui.button(label).small().ghost().response();
         ui.dropdown_menu(&trigger).children(|ui| {
-            for kind in ["json", "xml", "text"] {
-                let selected = label == kind;
+            ui.menu_label(tr("Raw"));
+            for (kind, text) in [("json", "JSON"), ("xml", "XML"), ("text", "TEXT")] {
+                let selected = label == text;
                 if ui
-                    .menu_item(kind)
+                    .menu_item(text)
                     .when(selected, |item| item.icon(IconName::Check))
                     .clicked()
                 {
@@ -658,24 +658,13 @@ pub(crate) fn ws_messages_tab(
         });
         ui.spacer();
         if ui
-            .button(tr("Send message"))
+            .button(tr("Send"))
             .primary()
             .icon(IconName::Send)
             .clicked()
         {
             action = EditorAction::WsSend(index);
         }
-        ui.text(if editor.ws.connected {
-            tr("Connected")
-        } else {
-            tr("Not connected")
-        })
-        .text_sm()
-        .text_color(if editor.ws.connected {
-            t.success
-        } else {
-            t.muted_foreground
-        });
     });
 
     let kind = match message.kind.to_ascii_lowercase().as_str() {
@@ -742,20 +731,48 @@ pub(crate) fn ws_response_panel(ui: &mut Ui<'_>, editor: &mut Editor) -> Respons
         .gap(6)
         .bg(t.surface)
         .children(|ui| {
-            ui.row().w_fill().gap(8).items_center().children(|ui| {
-                if editor.ws.connecting {
-                    ui.text(tr("Connecting...")).text_sm().muted();
-                } else if editor.ws.connected {
-                    ui.text(tr("Connected")).text_sm().text_color(t.success);
+            let message_count = editor.ws.log.len();
+            let header_count = editor.ws.handshake_headers.len();
+            let status = editor.ws.handshake_status;
+            let handshake_ms = editor.ws.handshake_ms;
+            let mut tabs: Vec<(usize, String)> = Vec::new();
+            tabs.push((
+                0,
+                if message_count > 0 {
+                    format!("{} {message_count}", tr("Messages"))
                 } else {
-                    ui.text(tr("Disconnected")).text_sm().muted();
+                    tr("Messages").to_string()
+                },
+            ));
+            tabs.push((
+                1,
+                if header_count > 0 {
+                    format!("{} {header_count}", tr("Headers"))
+                } else {
+                    tr("Headers").to_string()
+                },
+            ));
+            tabs.push((2, tr("Timeline").to_string()));
+            ui.row().w_fill().gap(8).items_center().children(|ui| {
+                ui.column().w_fill().children(|ui| {
+                    ui.tabs(&mut editor.ws.response_tab, &tabs).line();
+                });
+                if status != 0 {
+                    let color = if (100..300).contains(&status) || status == 1000 {
+                        t.success
+                    } else {
+                        t.danger
+                    };
+                    ui.text(format_args!("{status}"))
+                        .mono()
+                        .font_bold()
+                        .text_color(color);
                 }
-                if editor.ws.handshake_ms > 0 {
-                    ui.text(format_args!("{} ms", editor.ws.handshake_ms))
+                if handshake_ms > 0 {
+                    ui.text(crate::response::format_duration(handshake_ms))
                         .text_sm()
                         .muted();
                 }
-                ui.spacer();
                 if ui
                     .button("")
                     .icon(IconName::Trash)
@@ -769,36 +786,18 @@ pub(crate) fn ws_response_panel(ui: &mut Ui<'_>, editor: &mut Editor) -> Respons
                     editor.ws.reset_response();
                 }
             });
-            let tabs = [(0usize, tr("Messages")), (1, tr("Headers"))];
-            ui.tabs(&mut editor.ws.response_tab, &tabs).line();
             match editor.ws.response_tab {
-                1 => ws_headers_tab(ui, &editor.ws.handshake_headers, editor.ws.handshake_status),
+                1 => ws_headers_tab(ui, &editor.ws.handshake_headers),
+                2 => ws_timeline_tab(ui, status, handshake_ms, editor.ws.connected_url.as_str()),
                 _ => {
                     // The log follows the newest message until the reader
                     // scrolls away.
                     ui.scroll().w_fill().h_fill().stick_to_end().children(|ui| {
                         if editor.ws.log.is_empty() {
-                            ui.text(tr("No messages yet")).muted();
+                            ui.text(tr("No messages yet.")).muted();
                         }
                         for entry in &editor.ws.log {
                             ws_entry(ui, entry);
-                        }
-                    });
-                    ui.row().w_fill().gap(6).items_center().children(|ui| {
-                        let input = ui
-                            .text_input(&mut editor.ws.draft)
-                            .placeholder(tr("Type a message"))
-                            .w_fill();
-                        let submitted = input.submitted();
-                        let clicked = ui
-                            .button(tr("Send"))
-                            .primary()
-                            .icon(IconName::Send)
-                            .disabled(!editor.ws.connected)
-                            .clicked();
-                        if (clicked || submitted) && !editor.ws.draft.trim().is_empty() {
-                            let text = std::mem::take(&mut editor.ws.draft);
-                            send_over(&mut editor.ws, text);
                         }
                     });
                 }
@@ -807,27 +806,62 @@ pub(crate) fn ws_response_panel(ui: &mut Ui<'_>, editor: &mut Editor) -> Respons
     ResponseAction::None
 }
 
-/// The handshake's response headers, as the official WS Heads tab lists them.
-fn ws_headers_tab(ui: &mut Ui<'_>, headers: &[(String, String)], status: u16) {
+/// The WebSocket Timeline tab: the handshake's status, duration and URL.
+fn ws_timeline_tab(ui: &mut Ui<'_>, status: u16, handshake_ms: u128, url: &str) {
     let t = ui.theme();
-    if headers.is_empty() && status == 0 {
-        ui.text(tr("No handshake response headers yet")).muted();
+    ui.text(tr("Summary")).text_sm().muted().font_bold();
+    ui.row().w_fill().gap(8).children(|ui| {
+        ui.text(tr("Status")).text_sm().muted().w(120);
+        if status != 0 {
+            let color = if (100..300).contains(&status) || status == 1000 {
+                t.success
+            } else {
+                t.danger
+            };
+            ui.text(format_args!("{status}"))
+                .mono()
+                .text_sm()
+                .text_color(color);
+        } else {
+            ui.text(tr("no response")).text_sm().muted();
+        }
+    });
+    ui.row().w_fill().gap(8).children(|ui| {
+        ui.text(tr("URL")).text_sm().muted().w(120);
+        ui.text(url.to_string()).mono().text_sm().selectable();
+    });
+    ui.row().w_fill().gap(8).children(|ui| {
+        ui.text(tr("Duration")).text_sm().muted().w(120);
+        ui.text(crate::response::format_duration(handshake_ms))
+            .mono()
+            .text_sm();
+    });
+}
+
+/// The handshake's response headers, as the official WS Headers tab lists
+/// them.
+fn ws_headers_tab(ui: &mut Ui<'_>, headers: &[(String, String)]) {
+    let t = ui.theme();
+    if headers.is_empty() {
+        ui.text(tr("No headers received")).muted();
         return;
     }
-    ui.scroll().w_fill().h_fill().children(|ui| {
-        if status != 0 {
-            ui.row().w_fill().gap(8).py(3).children(|ui| {
-                ui.text(":status")
-                    .mono()
-                    .text_sm()
-                    .text_color(t.muted_foreground)
-                    .w(220.0);
-                ui.text(format_args!("{status}"))
-                    .mono()
-                    .text_sm()
-                    .text_color(t.foreground);
+    ui.row()
+        .w_fill()
+        .h(30)
+        .gap(8)
+        .items_center()
+        .border(1, t.border)
+        .rounded(t.radius_sm)
+        .children(|ui| {
+            ui.row().w(220.0).children(|ui| {
+                ui.text(tr("Name")).text_sm().font_bold();
             });
-        }
+            ui.row().w_fill().children(|ui| {
+                ui.text(tr("Value")).text_sm().font_bold();
+            });
+        });
+    ui.scroll().w_fill().h_fill().children(|ui| {
         for (name, value) in headers {
             ui.row().w_fill().gap(8).py(3).children(|ui| {
                 ui.text(name.clone())

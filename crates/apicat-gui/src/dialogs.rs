@@ -3,7 +3,7 @@
 use super::*;
 use crate::env_editor::split_secret_vars;
 use crate::markdown::{docs_preview, docs_toggle};
-use crate::request::{auth_editor, kv_editor, method_color};
+use crate::request::{auth_editor, kv_editor, kv_table, method_color, tags_editor};
 use crate::sidebar::count_folders;
 use crate::tabs::prefs_tabs;
 use crate::tabs::{scrollable_tabs, settings_tabs};
@@ -19,12 +19,7 @@ impl ApicatApp {
                     (
                         collection.config.name.clone(),
                         collection.defaults.clone(),
-                        collection
-                            .config
-                            .http
-                            .as_ref()
-                            .and_then(|http| http.version.clone())
-                            .unwrap_or_default(),
+                        collection.config.http_version().unwrap_or("").to_string(),
                         collection.root.clone(),
                         (
                             all_requests(collection).len(),
@@ -60,11 +55,15 @@ impl ApicatApp {
                     )
                 }
             };
+        let is_collection = matches!(target, SettingsTarget::Collection);
         self.settings_target = Some(target);
         // The dialog renders through `ui.dialog`, which shows only an open
         // key, so opening it here is what makes the settings visible.
         ui.open_dialog("settings-dialog");
-        self.settings_tab = 0;
+        // Official collection settings open on Overview, folders on Headers.
+        self.settings_tab = if is_collection { 0 } else { 1 };
+        self.settings_script_tab = 0;
+        self.settings_tag_input.clear();
         self.settings_docs_preview = true;
         self.settings_name = name;
         self.settings_defaults = defaults;
@@ -114,13 +113,25 @@ impl ApicatApp {
                 } else {
                     Some(self.settings_certs.clone())
                 };
-                let version = self.settings_http_version.trim().to_ascii_lowercase();
-                config.http = match version.as_str() {
-                    "http1" | "http2" => Some(apicat_core::model::HttpSettings {
-                        version: Some(version),
-                    }),
-                    _ => None,
+                // The official bruno.json stores the collection's HTTP version
+                // in requestSettings.http.httpVersion (auto / "1.1" / "2");
+                // inherit omits the slot, and the legacy `http` field is
+                // migrated away.
+                let version =
+                    apicat_core::model::normalize_http_version(&self.settings_http_version);
+                let mut settings = config.request_settings.take().unwrap_or_default();
+                settings.http = version.map(|version| apicat_core::model::HttpSettings {
+                    version: Some(version.to_string()),
+                });
+                config.request_settings = if settings.http.is_none()
+                    && settings.graphql.is_none()
+                    && settings.extra.is_empty()
+                {
+                    None
+                } else {
+                    Some(settings)
                 };
+                config.http = None;
                 rename_collection(&root, &self.settings_name)
                     .and_then(|()| {
                         save_defaults(&collection_file(&root), &self.settings_defaults, true)
@@ -505,13 +516,25 @@ impl ApicatApp {
                                 });
                             }
                         });
+                        ui.separator();
+                        ui.row().w_fill().items_center().children(|ui| {
+                            ui.text(tr("Docs")).text_sm().muted().font_bold();
+                            ui.spacer();
+                            docs_toggle(ui, &mut self.settings_docs_preview);
+                        });
+                        if self.settings_docs_preview {
+                            ui.scroll().w_fill().h(180).children(|ui| {
+                                docs_preview(ui, &defaults.docs);
+                            });
+                        } else {
+                            ui.text_input(&mut defaults.docs).multiline(8).w_fill();
+                        }
                     } else {
                         ui.text(scope_settings_note).text_sm().muted();
                     }
                 }
                 1 => {
-                    ui.text(tr("Headers")).text_sm().muted().font_bold();
-                    kv_editor(ui, &mut defaults.headers, "Header", tr("Value"));
+                    kv_table(ui, &mut defaults.headers, tr("Name"), tr("Value"));
                 }
                 2 => {
                     // The collection is the chain root: nothing to inherit
@@ -536,42 +559,39 @@ impl ApicatApp {
                         &mut defaults.auth_mode,
                         &mut defaults.auth_fields,
                         &mut self.auth_visible,
+                        &mut self.auth_oauth2_tab,
+                        &mut defaults.extra_auth,
                         inherited,
                         None,
                     );
                 }
                 3 => {
-                    ui.text(tr("Pre-request variables"))
-                        .text_sm()
-                        .muted()
-                        .font_bold();
-                    kv_editor(ui, &mut defaults.vars_pre, "Variable", tr("Value"));
+                    ui.text(tr("Pre Request")).text_sm().muted().font_bold();
+                    kv_table(ui, &mut defaults.vars_pre, tr("Name"), tr("Value"));
                     ui.separator();
-                    ui.text(tr("Post-response variables"))
-                        .text_sm()
-                        .muted()
-                        .font_bold();
-                    kv_editor(ui, &mut defaults.vars_post, "Variable", tr("Value"));
+                    ui.text(tr("Post Response")).text_sm().muted().font_bold();
+                    kv_table(ui, &mut defaults.vars_post, tr("Name"), tr("Expr"));
                 }
                 4 => {
-                    ui.text(tr("Pre-request script"))
-                        .text_sm()
-                        .muted()
-                        .font_bold();
-                    ui.text_input(&mut defaults.script_pre)
-                        .multiline(8)
-                        .w_fill();
-                    ui.separator();
-                    ui.text(tr("Post-response script"))
-                        .text_sm()
-                        .muted()
-                        .font_bold();
-                    ui.text_input(&mut defaults.script_post)
-                        .multiline(8)
-                        .w_fill();
+                    let tabs = vec![
+                        (0usize, tr("Pre Request").to_string()),
+                        (1, tr("Post Response").to_string()),
+                    ];
+                    ui.tabs(&mut self.settings_script_tab, &tabs).line();
+                    match self.settings_script_tab {
+                        0 => {
+                            ui.text_input(&mut defaults.script_pre)
+                                .multiline(12)
+                                .w_fill();
+                        }
+                        _ => {
+                            ui.text_input(&mut defaults.script_post)
+                                .multiline(12)
+                                .w_fill();
+                        }
+                    }
                 }
                 5 => {
-                    ui.text(tr("Tests")).text_sm().muted().font_bold();
                     ui.text_input(&mut defaults.tests).multiline(12).w_fill();
                 }
                 6 => {
@@ -590,15 +610,28 @@ impl ApicatApp {
                     }
                 }
                 _ => {
-                    network_settings(
-                        ui,
-                        &mut self.settings_http_version,
-                        &mut self.settings_proxy,
-                        &mut self.settings_proxy_port,
-                        &mut self.settings_certs,
-                        &mut self.settings_cookies,
-                        collection_root.as_deref(),
-                    );
+                    if is_collection {
+                        network_settings(
+                            ui,
+                            &mut self.settings_http_version,
+                            &self.settings.http_version,
+                            &mut self.settings_proxy,
+                            &mut self.settings_proxy_port,
+                            &mut self.settings_certs,
+                            &mut self.settings_cookies,
+                            collection_root.as_deref(),
+                        );
+                    } else {
+                        ui.text(tr("Configure settings for this folder."))
+                            .text_sm()
+                            .muted();
+                        ui.text(tr("Tags")).text_sm().muted().font_bold();
+                        tags_editor(
+                            ui,
+                            &mut self.settings_defaults.tags,
+                            &mut self.settings_tag_input,
+                        );
+                    }
                 }
             }
             ui.row().justify_end().gap(8).children(|ui| {
@@ -696,7 +729,116 @@ impl ApicatApp {
     }
 
     pub(crate) fn prefs_general(&mut self, ui: &mut Ui<'_>) {
-        ui.text(tr("Language")).text_sm().muted().font_bold();
+        ui.text(tr("General Settings")).font_bold();
+        ui.text(tr("Requests")).text_sm().muted().font_bold();
+        ui.row().gap(6).items_center().children(|ui| {
+            ui.text(tr("HTTP Version")).text_sm().muted();
+            ui.text(tr("Beta")).text_sm().muted();
+        });
+        {
+            let versions = ["auto", "1.1", "2"];
+            let labels: Vec<(usize, String)> = [
+                tr("Auto").to_string(),
+                "HTTP/1.1".to_string(),
+                "HTTP/2".to_string(),
+            ]
+            .into_iter()
+            .enumerate()
+            .collect();
+            let current = apicat_core::model::normalize_http_version(&self.settings.http_version)
+                .unwrap_or("1.1");
+            let mut version_index = versions
+                .iter()
+                .position(|version| *version == current)
+                .unwrap_or(1);
+            if ui.select(&mut version_index, &labels).w_fill().changed() {
+                self.settings.http_version = versions[version_index].to_string();
+                let _ = self.settings.save();
+            }
+        }
+        ui.text(tr("Select the HTTP version to use for sending the request"))
+            .text_sm()
+            .muted();
+        ui.text(tr("Request Timeout (ms)")).text_sm().muted();
+        {
+            let mut timeout = self.settings.request_timeout_ms.to_string();
+            if ui
+                .text_input(&mut timeout)
+                .placeholder("0")
+                .w(140)
+                .changed()
+            {
+                if let Ok(value) = timeout.trim().parse::<u64>() {
+                    self.settings.request_timeout_ms = value;
+                    let _ = self.settings.save();
+                }
+            }
+        }
+        ui.text(tr(
+            "Set maximum time to wait before aborting the request; 0 disables the timeout.",
+        ))
+        .text_sm()
+        .muted();
+        ui.separator();
+        ui.text(tr("Certificates")).text_sm().muted().font_bold();
+        let mut verify_tls = self.settings.verify_tls;
+        if ui
+            .switch(&mut verify_tls, tr("SSL/TLS Certificate Verification"))
+            .changed()
+        {
+            self.settings.verify_tls = verify_tls;
+            let _ = self.settings.save();
+        }
+        ui.text(tr(
+            "When off, HTTPS certificates are accepted without verification, as intranet deployments need.",
+        ))
+        .text_sm()
+        .muted();
+        ui.separator();
+        ui.text(tr("Cookies & Authorization"))
+            .text_sm()
+            .muted()
+            .font_bold();
+        let mut store_cookies = self.settings.store_cookies;
+        if ui
+            .switch(&mut store_cookies, tr("Store Cookies automatically"))
+            .changed()
+        {
+            self.settings.store_cookies = store_cookies;
+            let _ = self.settings.save();
+        }
+        let mut send_cookies = self.settings.send_cookies;
+        if ui
+            .switch(&mut send_cookies, tr("Send Cookies automatically"))
+            .changed()
+        {
+            self.settings.send_cookies = send_cookies;
+            let _ = self.settings.save();
+        }
+        ui.separator();
+        ui.text(tr("Auto Save")).text_sm().muted().font_bold();
+        let mut auto_save = self.settings.auto_save;
+        if ui.switch(&mut auto_save, tr("Enable Auto Save")).changed() {
+            self.settings.auto_save = auto_save;
+            let _ = self.settings.save();
+        }
+        ui.text(tr("Auto Save Delay (ms)")).text_sm().muted();
+        let mut delay = self.settings.auto_save_delay_ms.to_string();
+        if ui
+            .text_input(&mut delay)
+            .placeholder("1500")
+            .w(140)
+            .disabled(!self.settings.auto_save)
+            .changed()
+        {
+            if let Ok(value) = delay.trim().parse::<u64>() {
+                self.settings.auto_save_delay_ms = value.clamp(200, 60_000);
+                let _ = self.settings.save();
+            }
+        }
+        ui.separator();
+        ui.text(tr("Application")).text_sm().muted().font_bold();
+        ui.text(tr("Language")).text_sm().muted();
         let options: Vec<(UiLanguage, String)> = UiLanguage::ALL
             .iter()
             .map(|mode| {
@@ -718,11 +860,9 @@ impl ApicatApp {
         {
             let _ = self.settings.save();
         }
-        ui.separator();
-        ui.text(tr("Startup")).text_sm().muted().font_bold();
         let mut open_first = self.settings.open_first_request;
         if ui
-            .checkbox(
+            .switch(
                 &mut open_first,
                 tr("Open the first request when a collection loads"),
             )
@@ -731,57 +871,6 @@ impl ApicatApp {
             self.settings.open_first_request = open_first;
             let _ = self.settings.save();
         }
-        ui.separator();
-        ui.text(tr("Saving")).text_sm().muted().font_bold();
-        let mut auto_save = self.settings.auto_save;
-        if ui
-            .checkbox(&mut auto_save, tr("Save the open request automatically"))
-            .changed()
-        {
-            self.settings.auto_save = auto_save;
-            let _ = self.settings.save();
-        }
-        if self.settings.auto_save {
-            let mut delay = self.settings.auto_save_delay_ms.to_string();
-            ui.row().gap(10).items_center().children(|ui| {
-                ui.text(tr("After")).text_sm().muted();
-                if ui
-                    .text_input(&mut delay)
-                    .placeholder("1500")
-                    .w(100)
-                    .changed()
-                {
-                    if let Ok(value) = delay.trim().parse::<u64>() {
-                        self.settings.auto_save_delay_ms = value.clamp(200, 60_000);
-                        let _ = self.settings.save();
-                    }
-                }
-                ui.text(tr("milliseconds without changes"))
-                    .text_sm()
-                    .muted();
-            });
-            ui.text(tr(
-                "The request is saved quietly; Ctrl+S still saves at once.",
-            ))
-            .text_sm()
-            .muted();
-        }
-        ui.separator();
-        ui.text(tr("Network")).text_sm().muted().font_bold();
-        let mut verify_tls = self.settings.verify_tls;
-        if ui
-            .checkbox(&mut verify_tls, tr("Verify TLS certificates"))
-            .changed()
-        {
-            self.settings.verify_tls = verify_tls;
-            let _ = self.settings.save();
-        }
-        ui.text(tr(
-            "When off, HTTPS certificates are accepted without verification, as intranet deployments need.",
-        ))
-        .text_sm()
-        .muted();
-        ui.separator();
         ui.text(tr("History")).text_sm().muted().font_bold();
         let data_dir = History::path()
             .parent()
@@ -817,7 +906,7 @@ impl ApicatApp {
             self.theme_set = ThemeSet::load(&themes_dir());
             self.prefs_themes_loaded = true;
         }
-        ui.text(tr("Light theme")).text_sm().muted().font_bold();
+        ui.text(tr("Light Theme")).text_sm().muted().font_bold();
         let light: Vec<(String, String)> = theme_entries(&self.theme_set, false)
             .into_iter()
             .map(|entry| (entry.id.clone(), entry.name.clone()))
@@ -834,7 +923,7 @@ impl ApicatApp {
             self.theme_dirty = true;
             let _ = self.settings.save();
         }
-        ui.text(tr("Dark theme")).text_sm().muted().font_bold();
+        ui.text(tr("Dark Theme")).text_sm().muted().font_bold();
         let dark: Vec<(String, String)> = theme_entries(&self.theme_set, true)
             .into_iter()
             .map(|entry| (entry.id.clone(), entry.name.clone()))
@@ -935,7 +1024,7 @@ impl ApicatApp {
             let _ = self.settings.save();
         }
         ui.separator();
-        ui.text(tr("Text size")).text_sm().muted().font_bold();
+        ui.text(tr("Font Size")).text_sm().muted().font_bold();
         ui.row().gap(10).items_center().children(|ui| {
             let font_size = &mut self.settings.font_size;
             if ui.slider(font_size, 12.0..=16.0).w(240).changed() {
@@ -947,7 +1036,7 @@ impl ApicatApp {
                 .muted();
         });
         ui.separator();
-        ui.text(tr("Interface zoom")).text_sm().muted().font_bold();
+        ui.text(tr("Interface Zoom")).text_sm().muted().font_bold();
         ui.row().gap(10).items_center().children(|ui| {
             let mut zoom = self.settings.zoom;
             if ui.slider(&mut zoom, ZOOM_MIN..=ZOOM_MAX).w(240).changed() {
@@ -959,7 +1048,10 @@ impl ApicatApp {
                 .muted();
         });
         ui.separator();
-        ui.text(tr("Code font")).text_sm().muted().font_bold();
+        ui.text(tr("Code Editor Font"))
+            .text_sm()
+            .muted()
+            .font_bold();
         // Reading the installed fonts opens every font file, so it runs once,
         // off the interface thread.
         if self.code_fonts.is_none() && self.code_font_rx.is_none() {
@@ -1778,6 +1870,7 @@ impl ApicatApp {
 pub(crate) fn network_settings(
     ui: &mut Ui<'_>,
     http_version: &mut String,
+    app_http_version: &str,
     proxy: &mut ProxyConfig,
     proxy_port: &mut String,
     certs: &mut ClientCertificateSettings,
@@ -1785,27 +1878,35 @@ pub(crate) fn network_settings(
     collection_root: Option<&Path>,
 ) {
     ui.scroll().h(380).w_fill().children(|ui| {
-        ui.text(tr("HTTP version")).text_sm().muted().font_bold();
+        ui.text(tr("HTTP Version")).text_sm().muted().font_bold();
         ui.row().w_fill().gap(8).items_center().children(|ui| {
-            let versions = ["auto", "http1", "http2"];
+            let versions = ["inherit", "auto", "1.1", "2"];
+            let app_label = match apicat_core::model::normalize_http_version(app_http_version) {
+                Some("auto") => "Auto",
+                Some("2") => "HTTP/2",
+                _ => "HTTP/1.1",
+            };
             let labels: Vec<(usize, String)> = [
-                tr("Auto (negotiate)").to_string(),
+                format!("{} ({app_label})", tr("Inherit")),
+                tr("Auto").to_string(),
                 "HTTP/1.1".to_string(),
                 "HTTP/2".to_string(),
             ]
             .into_iter()
             .enumerate()
             .collect();
+            let normalized =
+                apicat_core::model::normalize_http_version(http_version).unwrap_or("inherit");
             let mut version_index = versions
                 .iter()
-                .position(|version| version.eq_ignore_ascii_case(http_version.trim()))
+                .position(|version| *version == normalized)
                 .unwrap_or(0);
             if ui.select(&mut version_index, &labels).w(190).changed() {
                 *http_version = versions[version_index].to_string();
             }
         });
         ui.text(tr(
-            "The HTTP protocol version used for requests in this collection.",
+            "Choose the HTTP version for HTTP requests in this collection. Select Inherit to use the app default.",
         ))
         .text_sm()
         .muted();
@@ -2649,7 +2750,7 @@ impl ApicatApp {
         }
         let mut save = false;
         ui.dialog("save-example")
-            .title(tr("Save as example"))
+            .title(tr("Save Response as Example"))
             .children(|ui| {
                 ui.row().w_fill().gap(8).items_center().children(|ui| {
                     ui.row().w(90).children(|ui| {

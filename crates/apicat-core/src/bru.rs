@@ -582,22 +582,58 @@ pub fn parse_request(text: &str) -> Request {
                 auth_token = entry_value(&section.entries, "mode");
             }
             "settings" => {
-                // Zero is a meaningful timeout ("no timeout", as the Settings
-                // tab documents), so it survives a save, like the official
-                // parser keeps it.
-                req.timeout_ms = entry_value(&section.entries, "timeout").parse::<u64>().ok();
+                // Mirrors the official `bruToJson` settings rule: a settings
+                // block always yields an explicit timeout (default 0, "no
+                // timeout") and an encodeUrl (default false), keeps
+                // `timeout: inherit` verbatim and accepts the same numeric
+                // limits. Zero is a meaningful timeout, so it survives a save.
+                let timeout = entry_value(&section.entries, "timeout");
+                if timeout.trim() == "inherit" {
+                    req.timeout_inherit = true;
+                    req.timeout_ms = None;
+                } else {
+                    req.timeout_inherit = false;
+                    req.timeout_ms = Some(
+                        timeout
+                            .trim()
+                            .parse::<i64>()
+                            .ok()
+                            .and_then(|value| u64::try_from(value).ok())
+                            .unwrap_or(0),
+                    );
+                }
                 req.keep_alive_ms = entry_value(&section.entries, "keepAliveInterval")
-                    .parse::<u64>()
+                    .trim()
+                    .parse::<f64>()
                     .ok()
-                    .filter(|v| *v > 0);
-                req.follow_redirects =
-                    parse_bool(&entry_value(&section.entries, "followRedirects"));
+                    .filter(|value| value.is_finite() && *value > 0.0)
+                    .map(|value| value as u64)
+                    .filter(|value| *value > 0);
+                req.follow_redirects = section
+                    .entries
+                    .iter()
+                    .find(|entry| {
+                        entry.key.eq_ignore_ascii_case("followRedirects") && entry.enabled
+                    })
+                    .map(|entry| entry.value.trim() == "true");
+                req.forward_authorization_header = section
+                    .entries
+                    .iter()
+                    .find(|entry| {
+                        entry.key.eq_ignore_ascii_case("forwardAuthorizationHeader")
+                            && entry.enabled
+                    })
+                    .map(|entry| entry.value.trim() == "true");
                 req.max_redirects = entry_value(&section.entries, "maxRedirects")
-                    .parse::<u32>()
+                    .trim()
+                    .parse::<f64>()
                     .ok()
-                    .filter(|v| *v <= 50);
+                    .filter(|value| value.is_finite() && *value >= 0.0)
+                    .map(|value| value.trunc())
+                    .and_then(|value| u32::try_from(value as u64).ok());
                 req.verify_tls = parse_bool(&entry_value(&section.entries, "verifyTls"));
-                req.encode_url = parse_bool(&entry_value(&section.entries, "encodeUrl"));
+                req.encode_url = Some(entry_value(&section.entries, "encodeUrl").trim() == "true");
+                req.omit_headers = omit_header_list(&entry_value(&section.entries, "omitHeaders"));
             }
             name if name.starts_with("body:") => {
                 let token = name[5..].to_string();
@@ -760,6 +796,23 @@ fn parse_bool(value: &str) -> Option<bool> {
         "false" | "no" | "0" => Some(false),
         _ => None,
     }
+}
+
+/// The `omitHeaders: [ ... ]` list of a settings block: the line-based parser
+/// joins its items with newlines; a single-line `[a, b]` form is accepted too.
+fn omit_header_list(value: &str) -> Vec<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let inner = trimmed.strip_prefix('[').unwrap_or(trimmed);
+    let inner = inner.strip_suffix(']').unwrap_or(inner);
+    inner
+        .split([',', '\n'])
+        .map(|item| item.trim().trim_matches('"').trim())
+        .filter(|item| !item.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 /// Reads one saved WebSocket message from its `body:ws` entries. The
@@ -963,7 +1016,21 @@ pub fn write_request(req: &Request) -> String {
     }
     // Auth blocks saved by other tools stay in the file.
     for (token, fields) in &req.extra_auth {
-        write_kv_section(&mut out, &format!("auth:{token}"), fields);
+        if token.starts_with("oauth2:additional_params:") {
+            // The official writer skips unnamed additional parameters (an
+            // empty editor row is not persisted).
+            let named: Vec<KeyValue> = fields
+                .iter()
+                .filter(|field| !field.key.trim().is_empty())
+                .cloned()
+                .collect();
+            if named.is_empty() {
+                continue;
+            }
+            write_kv_section(&mut out, &format!("auth:{token}"), &named);
+        } else {
+            write_kv_section(&mut out, &format!("auth:{token}"), fields);
+        }
     }
     if (req.auth_mode == AuthMode::None || req.auth_mode == AuthMode::Inherit)
         && !req.extra_auth.is_empty()
@@ -1024,14 +1091,19 @@ pub fn write_request(req: &Request) -> String {
         write_text_section(&mut out, "docs", &req.docs);
     }
     if req.timeout_ms.is_some()
+        || req.timeout_inherit
         || req.keep_alive_ms.is_some()
         || req.follow_redirects.is_some()
+        || req.forward_authorization_header.is_some()
         || req.max_redirects.is_some()
         || req.verify_tls.is_some()
         || req.encode_url.is_some()
+        || !req.omit_headers.is_empty()
     {
         out.push_str("\nsettings {\n");
-        if let Some(timeout) = req.timeout_ms {
+        if req.timeout_inherit {
+            out.push_str("  timeout: inherit\n");
+        } else if let Some(timeout) = req.timeout_ms {
             out.push_str(&format!("  timeout: {}\n", timeout));
         }
         if let Some(keep_alive) = req.keep_alive_ms {
@@ -1039,6 +1111,9 @@ pub fn write_request(req: &Request) -> String {
         }
         if let Some(follow) = req.follow_redirects {
             out.push_str(&format!("  followRedirects: {}\n", follow));
+        }
+        if let Some(forward) = req.forward_authorization_header {
+            out.push_str(&format!("  forwardAuthorizationHeader: {}\n", forward));
         }
         if let Some(redirects) = req.max_redirects {
             out.push_str(&format!("  maxRedirects: {}\n", redirects));
@@ -1048,6 +1123,16 @@ pub fn write_request(req: &Request) -> String {
         }
         if let Some(encode) = req.encode_url {
             out.push_str(&format!("  encodeUrl: {}\n", encode));
+        }
+        if !req.omit_headers.is_empty() {
+            out.push_str("  omitHeaders: [\n");
+            for header in &req.omit_headers {
+                let header = header.trim();
+                if !header.is_empty() {
+                    out.push_str(&format!("    {header}\n"));
+                }
+            }
+            out.push_str("  ]\n");
         }
         out.push_str("}\n");
     }
@@ -1143,7 +1228,8 @@ pub fn write_environment(env: &Environment) -> String {
 }
 
 pub fn write_collection_config(config: &CollectionConfig) -> String {
-    serde_json::to_string_pretty(config).unwrap_or_else(|_| "{}".to_string()) + "\n"
+    serde_json::to_string_pretty(&config.clone().normalized()).unwrap_or_else(|_| "{}".to_string())
+        + "\n"
 }
 
 /// The lines of every top-level `example { }` block, balanced across the
@@ -1757,15 +1843,7 @@ mod tests {
   }
 }"#;
         let config = parse_collection_config(text);
-        assert_eq!(
-            config
-                .http
-                .as_ref()
-                .expect("http parsed")
-                .version
-                .as_deref(),
-            Some("http1")
-        );
+        assert_eq!(config.http_version(), Some("1.1"));
         let proxy = config.proxy.as_ref().expect("proxy parsed");
         assert!(proxy.enabled);
         assert_eq!(proxy.protocol, "socks5");
@@ -1776,17 +1854,14 @@ mod tests {
         assert_eq!(certs.certs[0].pfx_file_path, "client.pfx");
         assert_eq!(certs.certs[0].passphrase, "secret");
 
+        // Saving migrates the legacy `http` field to the official
+        // requestSettings.http.httpVersion shape.
         let written = write_collection_config(&config);
+        assert!(written.contains("requestSettings"));
+        assert!(written.contains("\"httpVersion\": \"1.1\""));
+        assert!(!written.contains("\"http1\""));
         let reparsed = parse_collection_config(&written);
-        assert_eq!(
-            reparsed
-                .http
-                .as_ref()
-                .expect("http kept")
-                .version
-                .as_deref(),
-            Some("http1")
-        );
+        assert_eq!(reparsed.http_version(), Some("1.1"));
         assert_eq!(
             reparsed.proxy.as_ref().expect("proxy kept").bypass_proxy,
             "localhost,*.internal"
@@ -1884,6 +1959,65 @@ tests {
         assert_eq!(again.timeout_ms, Some(60000));
         assert_eq!(again.verify_tls, Some(false));
         assert_eq!(again.encode_url, Some(true));
+    }
+
+    #[test]
+    fn settings_keep_the_official_inherit_forward_and_omit_fields() {
+        let input = concat!(
+            "meta {\n  name: Settings\n  type: http\n}\n\n",
+            "get {\n  url: https://example.com/send\n}\n\n",
+            "settings {\n  timeout: inherit\n  forwardAuthorizationHeader: false\n",
+            "  encodeUrl: false\n  maxRedirects: 0\n",
+            "  omitHeaders: [\n    User-Agent\n    Accept\n  ]\n}\n",
+        );
+        let req = parse_request(input);
+        assert!(req.timeout_inherit);
+        assert_eq!(req.timeout_ms, None);
+        assert_eq!(req.forward_authorization_header, Some(false));
+        assert_eq!(req.encode_url, Some(false));
+        assert_eq!(req.max_redirects, Some(0));
+        assert_eq!(
+            req.omit_headers,
+            vec!["User-Agent".to_string(), "Accept".to_string()]
+        );
+        let written = write_request(&req);
+        assert!(written.contains("timeout: inherit"), "{written}");
+        assert!(
+            written.contains("forwardAuthorizationHeader: false"),
+            "{written}"
+        );
+        assert!(written.contains("maxRedirects: 0"), "{written}");
+        assert!(written.contains("omitHeaders: ["), "{written}");
+        assert!(written.contains("User-Agent"), "{written}");
+        let again = parse_request(&written);
+        assert_eq!(again.timeout_inherit, true);
+        assert_eq!(again.timeout_ms, None);
+        assert_eq!(again.forward_authorization_header, Some(false));
+        assert_eq!(again.omit_headers, req.omit_headers);
+        assert_eq!(again.max_redirects, Some(0));
+    }
+
+    #[test]
+    fn settings_defaults_follow_the_official_parser() {
+        // A settings block always yields timeout 0 and encodeUrl false when
+        // they are absent, like the official `bruToJson` settings rule.
+        let req = parse_request(
+            "meta {\n  name: Defaults\n  type: http\n}\n\nget {\n  url: https://example.com\n}\n\nsettings {\n  followRedirects: true\n}\n",
+        );
+        assert_eq!(req.timeout_ms, Some(0));
+        assert!(!req.timeout_inherit);
+        assert_eq!(req.encode_url, Some(false));
+        assert_eq!(req.follow_redirects, Some(true));
+        assert_eq!(req.forward_authorization_header, None);
+        assert_eq!(req.max_redirects, None);
+
+        // Without a settings block nothing is set and the fields inherit.
+        let plain = parse_request(
+            "meta {\n  name: Plain\n  type: http\n}\n\nget {\n  url: https://example.com\n}\n",
+        );
+        assert_eq!(plain.timeout_ms, None);
+        assert_eq!(plain.encode_url, None);
+        assert_eq!(plain.follow_redirects, None);
     }
 
     #[test]
@@ -2287,5 +2421,40 @@ example {
         assert_eq!(again.kind, RequestKind::Ws);
         assert_eq!(again.ws_messages, request.ws_messages);
         assert_eq!(again.headers, request.headers);
+    }
+
+    #[test]
+    fn round_trips_oauth2_additional_parameter_sections() {
+        let text = "meta {\n  name: OAuth2 Additional Params\n  type: http\n}\n\nget {\n  url: https://api.usebruno.com/protected\n  body: none\n  auth: oauth2\n}\n\nauth:oauth2 {\n  grant_type: authorization_code\n  client_id: cid\n  client_secret: secret\n  authorization_url: https://auth.example.com/authorize\n  access_token_url: https://auth.example.com/token\n}\n\nauth:oauth2:additional_params:auth_req:headers {\n  auth-header: auth-header-value\n  ~disabled-auth-header: disabled-auth-header-value\n}\n\nauth:oauth2:additional_params:access_token_req:body {\n  token-body: token-body-value\n  ~disabled-token-body: disabled-token-body-value\n}\n\nauth:oauth2:additional_params:refresh_token_req:queryparams {\n  refresh-query: refresh-query-value\n}\n";
+        let request = parse_request(text);
+        assert_eq!(request.auth_mode, AuthMode::OAuth2);
+        assert_eq!(request.auth_field("grant_type"), "authorization_code");
+        assert_eq!(request.extra_auth.len(), 3);
+        let headers = request
+            .extra_auth
+            .iter()
+            .find(|(name, _)| name == "oauth2:additional_params:auth_req:headers")
+            .expect("auth headers");
+        assert_eq!(headers.1.len(), 2);
+        assert!(headers.1[0].enabled);
+        assert_eq!(headers.1[0].key, "auth-header");
+        assert!(!headers.1[1].enabled);
+        assert_eq!(headers.1[1].key, "disabled-auth-header");
+
+        let written = write_request(&request);
+        assert!(
+            written.contains("auth:oauth2:additional_params:auth_req:headers {"),
+            "{written}"
+        );
+        assert!(written.contains("~disabled-auth-header"), "{written}");
+        let again = parse_request(&written);
+        assert_eq!(again.extra_auth.len(), 3);
+        let headers = again
+            .extra_auth
+            .iter()
+            .find(|(name, _)| name == "oauth2:additional_params:auth_req:headers")
+            .expect("auth headers after roundtrip");
+        assert_eq!(headers.1.len(), 2);
+        assert!(!headers.1[1].enabled);
     }
 }

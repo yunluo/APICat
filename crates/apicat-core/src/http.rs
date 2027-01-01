@@ -31,13 +31,32 @@ pub struct MultipartPart {
     pub content_type: Option<String>,
 }
 
-/// Cached OAuth2 tokens: key -> (token, expiry).
-fn oauth2_cache(
-) -> &'static std::sync::Mutex<std::collections::HashMap<String, (String, std::time::Instant)>> {
+/// One cached OAuth2 credential set, mirroring the official store's
+/// in-memory token cache (including the refresh token and both token kinds).
+#[derive(Debug, Clone)]
+struct CachedOAuth2 {
+    tokens: crate::auth::OAuth2Tokens,
+    expires_at: std::time::Instant,
+}
+
+/// Cached OAuth2 credentials: key -> tokens and expiry.
+fn oauth2_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, CachedOAuth2>> {
     static CACHE: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::HashMap<String, (String, std::time::Instant)>>,
+        std::sync::Mutex<std::collections::HashMap<String, CachedOAuth2>>,
     > = std::sync::OnceLock::new();
     CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// Additional token-request parameters parsed from the official
+/// `auth:oauth2:additional_params:*` sections.
+#[derive(Debug, Clone, Default)]
+pub struct OAuth2AdditionalParams {
+    pub token_headers: Vec<(String, String)>,
+    pub token_query: Vec<(String, String)>,
+    pub token_body: Vec<(String, String)>,
+    pub refresh_headers: Vec<(String, String)>,
+    pub refresh_query: Vec<(String, String)>,
+    pub refresh_body: Vec<(String, String)>,
 }
 
 /// Auth schemes that need work at transport time (a 401 handshake or a
@@ -52,11 +71,21 @@ pub enum AuthExecution {
     OAuth2 {
         grant_type: String,
         token_url: String,
+        refresh_token_url: String,
         client_id: String,
         client_secret: String,
         scope: String,
         username: String,
         password: String,
+        credentials_id: String,
+        credentials_placement: String,
+        token_placement: String,
+        token_header_prefix: String,
+        token_query_key: String,
+        token_source: String,
+        auto_fetch_token: bool,
+        auto_refresh_token: bool,
+        additional: OAuth2AdditionalParams,
     },
     Ntlm {
         username: String,
@@ -111,6 +140,10 @@ impl PreparedRequest {
 pub struct HttpOptions {
     pub timeout_ms: u64,
     pub follow_redirects: bool,
+    /// Maximum redirects to follow when `follow_redirects` is true; once the
+    /// chain reaches it the last 3xx response is returned, as the official
+    /// app does (default 5).
+    pub max_redirects: u32,
     pub verify_tls: bool,
     pub insecure: bool,
     pub user_agent: String,
@@ -124,24 +157,44 @@ pub struct HttpOptions {
     /// Set by the UI so a running request can abort itself between phases
     /// and while a streaming response is consumed.
     pub cancel: Option<Arc<AtomicBool>>,
-    /// `http1` pins HTTP/1.1, `http2` uses prior knowledge; anything else
-    /// negotiates.
+    /// The official modes: `auto` negotiates, `1.1` pins HTTP/1.1 and `2`
+    /// uses HTTP/2 with prior knowledge. Legacy `http1`/`http2` are accepted.
     pub http_version: Option<String>,
+    /// Whether Authorization and Proxy-Authorization are forwarded across a
+    /// cross-origin redirect (default true, as in the official app).
+    pub forward_authorization_header: bool,
+    /// Default headers (`User-Agent`, `Accept`, ...) to leave off the wire.
+    pub omit_headers: Vec<String>,
+    /// Save response cookies into the collection cookie jar.
+    pub store_cookies: bool,
+    /// Send cookies from the collection cookie jar with requests.
+    pub send_cookies: bool,
+}
+
+/// The runtime identifier the official app sends as the default User-Agent.
+pub fn default_user_agent() -> String {
+    format!("bruno-runtime/{}", env!("CARGO_PKG_VERSION"))
 }
 
 impl Default for HttpOptions {
     fn default() -> Self {
         Self {
-            timeout_ms: 30_000,
+            // 0 means no timeout, the official default preference.
+            timeout_ms: 0,
             follow_redirects: true,
+            max_redirects: 5,
             verify_tls: true,
             insecure: false,
-            user_agent: format!("APICat/{}", env!("CARGO_PKG_VERSION")),
+            user_agent: default_user_agent(),
             proxy: None,
             client_certificates: None,
             collection_root: None,
             cancel: None,
             http_version: None,
+            forward_authorization_header: true,
+            omit_headers: Vec::new(),
+            store_cookies: true,
+            send_cookies: true,
         }
     }
 }
@@ -228,9 +281,23 @@ pub fn send_with_events(
     options: &HttpOptions,
     sink: Option<&(dyn Fn(SseEvent) + Send + Sync)>,
 ) -> Result<HttpResponse> {
-    let client = cached_client(options, &request.url)?;
-    let result = dispatch(&client.client, request, options, sink);
-    persist_cookies(client.cookie_jar.as_deref(), client.cookie_path.as_deref());
+    if options.send_cookies && options.store_cookies {
+        let client = cached_client(options, &request.url)?;
+        let result = dispatch(&client.client, request, options, sink);
+        persist_cookies(client.cookie_jar.as_deref(), client.cookie_path.as_deref());
+        return result;
+    }
+    // With either cookie preference off the cookie jar must not leak between
+    // sends through the pooled client, so this send uses its own client.
+    let built = build_client(options, &request.url)?;
+    let result = dispatch(&built.client, request, options, sink);
+    if options.store_cookies && !options.send_cookies {
+        merge_cookies(
+            built.cookie_jar.as_deref(),
+            built.cookie_path.as_deref(),
+            &request.url,
+        );
+    }
     result
 }
 
@@ -283,10 +350,13 @@ fn cached_client(options: &HttpOptions, request_url: &str) -> Result<BuiltClient
 fn client_key(options: &HttpOptions, request_url: &str) -> String {
     use std::fmt::Write;
     let mut key = String::new();
+    // Redirects are followed by the request loop, not the client, so only
+    // settings that shape the client (version, proxy, certificate, cookies)
+    // belong in the key.
     let _ = write!(
         key,
-        "redirect={};version={:?};proxy={:?};",
-        options.follow_redirects, options.http_version, options.proxy
+        "version={:?};proxy={:?};",
+        options.http_version, options.proxy
     );
     if let Some(settings) = options.client_certificates.as_ref() {
         if settings.enabled {
@@ -304,6 +374,11 @@ fn client_key(options: &HttpOptions, request_url: &str) -> String {
         }
     }
     let _ = write!(key, "root={:?}", options.collection_root.as_deref());
+    let omit_accept_encoding = options
+        .omit_headers
+        .iter()
+        .any(|name| name.trim().eq_ignore_ascii_case("accept-encoding"));
+    let _ = write!(key, "omit_ae={omit_accept_encoding};");
     // The proxy environment the client picks up on its own. Folding it into
     // the key makes a system proxy toggle or an edited variable take effect
     // without a restart, at the price of one pooled client per state.
@@ -356,19 +431,26 @@ fn system_proxy_fingerprint() -> String {
 
 fn build_client(options: &HttpOptions, request_url: &str) -> Result<BuiltClient> {
     let mut builder = reqwest::blocking::Client::builder()
-        .redirect(if options.follow_redirects {
-            reqwest::redirect::Policy::limited(10)
-        } else {
-            reqwest::redirect::Policy::none()
-        })
+        // Redirects are handled by `execute_once`, because the official app
+        // can keep Authorization on cross-origin redirects and returns the
+        // last 3xx response once the redirect limit is reached.
+        .redirect(reqwest::redirect::Policy::none())
         // Intranet deployments use self-signed certificates and mismatched
         // hostnames, so verification is off unless the global preference or
         // the request turns it on.
         .tls_danger_accept_invalid_certs(!options.verify_tls)
         .tls_danger_accept_invalid_hostnames(!options.verify_tls);
+    // Without Accept-Encoding the client must not quietly add its own.
+    if options
+        .omit_headers
+        .iter()
+        .any(|name| name.trim().eq_ignore_ascii_case("accept-encoding"))
+    {
+        builder = builder.no_gzip().no_deflate().no_brotli();
+    }
     match options.http_version.as_deref() {
-        Some("http1") => builder = builder.http1_only(),
-        Some("http2") => {
+        Some("auto") => {}
+        Some("2") | Some("http2") => {
             builder = builder
                 .http2_prior_knowledge()
                 // The 64 KB default receive window throttles large downloads;
@@ -377,7 +459,8 @@ fn build_client(options: &HttpOptions, request_url: &str) -> Result<BuiltClient>
                 .http2_initial_stream_window_size(4 * 1024 * 1024)
                 .http2_initial_connection_window_size(8 * 1024 * 1024)
         }
-        _ => {}
+        // Official default and explicit HTTP/1.1 (`1.1`, legacy `http1`).
+        _ => builder = builder.http1_only(),
     }
     if let Some(config) = options.proxy.as_ref() {
         if let Some(proxy) = proxy_for(config)? {
@@ -396,9 +479,20 @@ fn build_client(options: &HttpOptions, request_url: &str) -> Result<BuiltClient>
         .collection_root
         .as_ref()
         .map(|root| root.join(".bruno").join("cookies.json"));
-    let cookie_jar = cookie_path.as_ref().map(|path| {
-        let store = load_cookies(path);
-        Arc::new(CookieStoreMutex::new(store))
+    let cookie_jar = cookie_path.as_ref().and_then(|path| {
+        if !options.send_cookies && !options.store_cookies {
+            return None;
+        }
+        // "Send Cookies automatically" off starts an empty in-memory jar so
+        // stored cookies are not sent; its new cookies merge into the file
+        // afterwards. "Store Cookies automatically" off still sends the
+        // stored cookies, but the caller discards the mutated jar.
+        let store = if options.send_cookies {
+            load_cookies(path)
+        } else {
+            cookie_store::CookieStore::default()
+        };
+        Some(Arc::new(CookieStoreMutex::new(store)))
     });
     if let Some(jar) = cookie_jar.as_ref() {
         builder = builder.cookie_provider(Arc::clone(jar));
@@ -427,6 +521,15 @@ fn dispatch(
     match &request.auth {
         AuthExecution::None => execute_once(client, request, options, sink, &timeline),
         AuthExecution::Digest { username, password } => {
+            let present = |value: &str| {
+                let trimmed = value.trim();
+                !trimmed.is_empty() && trimmed != "undefined"
+            };
+            // The official digest interceptor is skipped without credentials
+            // and never retries a request that already carries Authorization.
+            if !present(username) || !present(password) || request.has_header("authorization") {
+                return execute_once(client, request, options, sink, &timeline);
+            }
             let first = execute_once(client, request, options, sink, &timeline)?;
             if first.status != 401 {
                 return Ok(first);
@@ -434,15 +537,31 @@ fn dispatch(
             let Some(challenge_header) = first.header("www-authenticate") else {
                 return Ok(first);
             };
-            if !challenge_header.to_ascii_lowercase().starts_with("digest") {
+            if !challenge_header
+                .trim()
+                .to_ascii_lowercase()
+                .starts_with("digest")
+            {
                 return Ok(first);
+            }
+            let challenge = crate::auth::parse_digest_challenge(challenge_header);
+            // Official validation: realm and nonce are required, and only MD5
+            // is supported (any other advertised algorithm rejects the retry).
+            if challenge.get("realm").is_none_or(|value| value.is_empty())
+                || challenge.get("nonce").is_none_or(|value| value.is_empty())
+            {
+                return Ok(first);
+            }
+            if let Some(algorithm) = challenge.get("algorithm") {
+                if !algorithm.eq_ignore_ascii_case("MD5") {
+                    return Ok(first);
+                }
             }
             let url = url::Url::parse(&request.url)?;
             let uri = match url.query() {
                 Some(query) => format!("{}?{}", url.path(), query),
                 None => url.path().to_string(),
             };
-            let challenge = crate::auth::parse_digest_challenge(challenge_header);
             let value = crate::auth::digest_authorization(
                 username,
                 password,
@@ -459,53 +578,211 @@ fn dispatch(
         AuthExecution::OAuth2 {
             grant_type,
             token_url,
+            refresh_token_url,
             client_id,
             client_secret,
             scope,
             username,
             password,
+            credentials_id,
+            credentials_placement,
+            token_placement,
+            token_header_prefix,
+            token_query_key,
+            token_source,
+            auto_fetch_token,
+            auto_refresh_token,
+            additional,
         } => {
-            if token_url.trim().is_empty() {
-                return Err(anyhow!("OAuth2 access token URL is not configured"));
-            }
-            let cache_key = format!(
-                "{token_url}\u{1f}{grant_type}\u{1f}{client_id}\u{1f}{client_secret}\u{1f}{scope}\u{1f}{username}"
-            );
-            let now = std::time::Instant::now();
-            if let Some((token, expires_at)) = oauth2_cache()
-                .lock()
-                .ok()
-                .and_then(|cache| cache.get(&cache_key).cloned())
-            {
-                if expires_at > now {
-                    let mut authorized = request.clone();
-                    authorized.header("Authorization", format!("Bearer {token}"));
-                    return execute_once(client, &authorized, options, sink, &timeline);
+            let auto_fetch_token = *auto_fetch_token;
+            let auto_refresh_token = *auto_refresh_token;
+            // Validation messages and requirements follow the official
+            // desktop OAuth2 utilities.
+            match grant_type.as_str() {
+                "client_credentials" => {
+                    if token_url.trim().is_empty() {
+                        return Err(anyhow!(
+                            "Access Token URL is required for OAuth2 client credentials flow"
+                        ));
+                    }
+                    if client_id.is_empty() {
+                        return Err(anyhow!(
+                            "Client ID is required for OAuth2 client credentials flow"
+                        ));
+                    }
+                }
+                "password" => {
+                    if token_url.trim().is_empty() {
+                        return Err(anyhow!(
+                            "Access Token URL is required for OAuth2 password credentials flow"
+                        ));
+                    }
+                    if username.is_empty() {
+                        return Err(anyhow!(
+                            "Username is required for OAuth2 password credentials flow"
+                        ));
+                    }
+                    if password.is_empty() {
+                        return Err(anyhow!(
+                            "Password is required for OAuth2 password credentials flow"
+                        ));
+                    }
+                    if client_id.is_empty() {
+                        return Err(anyhow!(
+                            "Client ID is required for OAuth2 password credentials flow"
+                        ));
+                    }
+                }
+                other => {
+                    return Err(anyhow!(
+                        "Unsupported grant type: {other}. Supported types: client_credentials, password"
+                    ));
                 }
             }
-            let body = crate::auth::oauth2_token_request_body(
-                grant_type,
-                client_id,
-                client_secret,
-                scope,
-                username,
-                password,
-            );
-            let mut token_request = client
-                .post(token_url)
-                .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(body);
-            if let Some(timeout) = request_timeout(options) {
-                token_request = token_request.timeout(timeout);
+            // The official credential store is keyed by collection, token URL
+            // and credentials id.
+            let collection_scope = options
+                .collection_root
+                .as_ref()
+                .map(|root| root.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let cache_key = format!("{collection_scope}\u{1f}{token_url}\u{1f}{credentials_id}");
+            let now = std::time::Instant::now();
+            let cached = oauth2_cache()
+                .lock()
+                .ok()
+                .and_then(|cache| cache.get(&cache_key).cloned());
+            let mut token: Option<String> = None;
+            let mut should_fetch = false;
+            if let Some(entry) = cached {
+                if entry.expires_at > now {
+                    token = entry.tokens.selected(token_source);
+                } else if auto_refresh_token && entry.tokens.refresh_token.is_some() {
+                    let refresh_url = if refresh_token_url.trim().is_empty() {
+                        token_url.as_str()
+                    } else {
+                        refresh_token_url.as_str()
+                    };
+                    let (basic, fields) = crate::auth::oauth2_refresh_fields(
+                        client_id,
+                        client_secret,
+                        entry.tokens.refresh_token.as_deref().unwrap_or_default(),
+                        credentials_placement,
+                    );
+                    let refreshed = post_oauth2_token(
+                        client,
+                        refresh_url,
+                        basic,
+                        fields,
+                        &additional.refresh_headers,
+                        &additional.refresh_query,
+                        &additional.refresh_body,
+                        request_timeout(options),
+                    );
+                    match refreshed {
+                        Ok(tokens) => {
+                            if let Ok(mut cache) = oauth2_cache().lock() {
+                                cache.insert(
+                                    cache_key.clone(),
+                                    CachedOAuth2 {
+                                        expires_at: now + tokens.ttl(),
+                                        tokens: tokens.clone(),
+                                    },
+                                );
+                            }
+                            token = tokens.selected(token_source);
+                        }
+                        Err(_) => {
+                            // A failed refresh clears the stored credentials,
+                            // then falls back to a fresh fetch or the expired
+                            // token as the official flow does.
+                            if let Ok(mut cache) = oauth2_cache().lock() {
+                                cache.remove(&cache_key);
+                            }
+                            if auto_fetch_token {
+                                should_fetch = true;
+                            } else {
+                                token = entry.tokens.selected(token_source);
+                            }
+                        }
+                    }
+                } else if auto_refresh_token {
+                    if auto_fetch_token {
+                        if let Ok(mut cache) = oauth2_cache().lock() {
+                            cache.remove(&cache_key);
+                        }
+                        should_fetch = true;
+                    } else {
+                        token = entry.tokens.selected(token_source);
+                    }
+                } else if auto_fetch_token {
+                    if let Ok(mut cache) = oauth2_cache().lock() {
+                        cache.remove(&cache_key);
+                    }
+                    should_fetch = true;
+                } else {
+                    token = entry.tokens.selected(token_source);
+                }
+            } else if auto_fetch_token {
+                should_fetch = true;
             }
-            let token_response = token_request.send().context("requesting OAuth2 token")?;
-            let token_body = token_response.text().context("reading token response")?;
-            let (token, ttl) = crate::auth::oauth2_access_token_with_expiry(&token_body)?;
-            if let Ok(mut cache) = oauth2_cache().lock() {
-                cache.insert(cache_key, (token.clone(), now + ttl));
+            if should_fetch {
+                let (basic, fields) = crate::auth::oauth2_token_fields(
+                    grant_type,
+                    client_id,
+                    client_secret,
+                    scope,
+                    username,
+                    password,
+                    credentials_placement,
+                );
+                let tokens = post_oauth2_token(
+                    client,
+                    token_url,
+                    basic,
+                    fields,
+                    &additional.token_headers,
+                    &additional.token_query,
+                    &additional.token_body,
+                    request_timeout(options),
+                )?;
+                if let Ok(mut cache) = oauth2_cache().lock() {
+                    cache.insert(
+                        cache_key,
+                        CachedOAuth2 {
+                            expires_at: now + tokens.ttl(),
+                            tokens: tokens.clone(),
+                        },
+                    );
+                }
+                token = tokens.selected(token_source);
             }
+            let Some(token) = token.filter(|token| !token.is_empty()) else {
+                // No token to attach: the request proceeds as configured.
+                return execute_once(client, request, options, sink, &timeline);
+            };
             let mut authorized = request.clone();
-            authorized.header("Authorization", format!("Bearer {token}"));
+            if token_placement == "header" {
+                // Official: `${tokenHeaderPrefix} ${token}`.trim(), so an
+                // empty prefix sends the bare token.
+                let mut value = String::new();
+                if !token_header_prefix.is_empty() {
+                    value.push_str(token_header_prefix);
+                    value.push(' ');
+                }
+                value.push_str(&token);
+                authorized.header("Authorization", value.trim().to_string());
+            } else {
+                let key = if token_query_key.trim().is_empty() {
+                    "access_token"
+                } else {
+                    token_query_key.as_str()
+                };
+                if let Ok(url) = url::Url::parse(&authorized.url) {
+                    let updated = crate::urls::url_with_query_param(&url, key, &token);
+                    authorized.url = updated.to_string();
+                }
+            }
             execute_once(client, &authorized, options, sink, &timeline)
         }
         AuthExecution::Ntlm {
@@ -554,6 +831,83 @@ fn request_timeout(options: &HttpOptions) -> Option<Duration> {
     }
 }
 
+/// Sets a header, replacing an existing header of the same name
+/// case-insensitively (the object-assignment semantics the official token
+/// request uses for its additional parameters).
+fn set_header_ci(headers: &mut Vec<(String, String)>, name: &str, value: &str) {
+    if let Some(existing) = headers
+        .iter_mut()
+        .find(|(key, _)| key.eq_ignore_ascii_case(name))
+    {
+        existing.1 = value.to_string();
+    } else {
+        headers.push((name.to_string(), value.to_string()));
+    }
+}
+
+/// Sends one OAuth2 token or refresh POST with the official base headers,
+/// credentials placement and additional parameters, returning the parsed
+/// token response.
+#[allow(clippy::too_many_arguments)]
+fn post_oauth2_token(
+    client: &reqwest::blocking::Client,
+    url: &str,
+    basic: Option<String>,
+    mut fields: Vec<(String, String)>,
+    extra_headers: &[(String, String)],
+    extra_query: &[(String, String)],
+    extra_body: &[(String, String)],
+    timeout: Option<Duration>,
+) -> Result<crate::auth::OAuth2Tokens> {
+    let final_url = if extra_query.is_empty() {
+        url.to_string()
+    } else {
+        let mut parsed =
+            url::Url::parse(url).with_context(|| format!("Invalid token URL: {url}"))?;
+        {
+            let mut pairs = parsed.query_pairs_mut();
+            for (name, value) in extra_query {
+                pairs.append_pair(name, value);
+            }
+        }
+        parsed.to_string()
+    };
+    let mut headers: Vec<(String, String)> = vec![
+        (
+            CONTENT_TYPE.to_string(),
+            "application/x-www-form-urlencoded".to_string(),
+        ),
+        ("Accept".to_string(), "application/json".to_string()),
+    ];
+    if let Some(basic) = basic {
+        set_header_ci(&mut headers, "Authorization", &basic);
+    }
+    for (name, value) in extra_headers {
+        set_header_ci(&mut headers, name, value);
+    }
+    for (name, value) in extra_body {
+        crate::auth::oauth2_set_form_field(&mut fields, name, value);
+    }
+    let body = crate::auth::oauth2_encode_fields(&fields);
+    let mut header_map = HeaderMap::new();
+    for (name, value) in &headers {
+        let Ok(name) = HeaderName::from_bytes(name.trim().as_bytes()) else {
+            continue;
+        };
+        let Ok(value) = HeaderValue::from_str(value) else {
+            continue;
+        };
+        header_map.insert(name, value);
+    }
+    let mut request = client.post(&final_url).headers(header_map).body(body);
+    if let Some(timeout) = timeout {
+        request = request.timeout(timeout);
+    }
+    let response = request.send().context("requesting OAuth2 token")?;
+    let token_body = response.text().context("reading token response")?;
+    crate::auth::oauth2_parse_tokens(&token_body)
+}
+
 fn load_cookies(path: &Path) -> cookie_store::CookieStore {
     let loaded = std::fs::File::open(path)
         .ok()
@@ -569,6 +923,10 @@ fn persist_cookies(jar: Option<&CookieStoreMutex>, path: Option<&Path>) {
     let Ok(store) = jar.lock() else {
         return;
     };
+    save_cookie_store(&store, path);
+}
+
+fn save_cookie_store(store: &cookie_store::CookieStore, path: &Path) {
     let Some(parent) = path.parent() else {
         return;
     };
@@ -579,7 +937,60 @@ fn persist_cookies(jar: Option<&CookieStoreMutex>, path: Option<&Path>) {
         return;
     };
     let mut writer = std::io::BufWriter::new(file);
-    let _ = cookie_store::serde::json::save_incl_expired_and_nonpersistent(&store, &mut writer);
+    let _ = cookie_store::serde::json::save_incl_expired_and_nonpersistent(store, &mut writer);
+}
+
+/// Merges the cookies a send collected in an empty jar into the persisted
+/// jar, for "Send Cookies automatically" off with storing still on.
+fn merge_cookies(jar: Option<&CookieStoreMutex>, path: Option<&Path>, request_url: &str) {
+    let (Some(jar), Some(path)) = (jar, path) else {
+        return;
+    };
+    let Ok(new_cookies) = jar.lock() else {
+        return;
+    };
+    if new_cookies.iter_any().next().is_none() {
+        return;
+    }
+    let mut store = load_cookies(path);
+    let fallback_host = url::Url::parse(request_url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_string))
+        .unwrap_or_default();
+    for cookie in new_cookies.iter_any() {
+        let domain = cookie
+            .domain()
+            .map(|domain| domain.trim_start_matches('.').to_string())
+            .filter(|domain| !domain.is_empty())
+            .unwrap_or_else(|| fallback_host.clone());
+        let path_part = cookie.path().unwrap_or("/");
+        let scheme = if cookie.secure().unwrap_or(false) {
+            "https"
+        } else {
+            "http"
+        };
+        let Ok(url) = url::Url::parse(&format!("{scheme}://{domain}{path_part}")) else {
+            continue;
+        };
+        let _ = store.insert(cookie.clone(), &url);
+    }
+    save_cookie_store(&store, path);
+    drop(new_cookies);
+    // The pooled client for the ordinary send+store path keeps its own jar
+    // in memory; fold the merged cookies into it so the next default send
+    // sees what this one stored.
+    if let Ok(cache) = client_cache().lock() {
+        for built in cache.values() {
+            if built.cookie_path.as_deref() != Some(path) {
+                continue;
+            }
+            if let Some(jar) = built.cookie_jar.as_ref() {
+                if let Ok(mut locked) = jar.lock() {
+                    *locked = load_cookies(path);
+                }
+            }
+        }
+    }
 }
 
 fn proxy_for(config: &ProxyConfig) -> Result<Option<reqwest::Proxy>> {
@@ -717,40 +1128,77 @@ fn domain_matches(pattern: &str, host: &str) -> bool {
     host == pattern || (wildcard && host.ends_with(&format!(".{pattern}")))
 }
 
-fn execute_once(
-    client: &reqwest::blocking::Client,
-    request: &PreparedRequest,
-    options: &HttpOptions,
-    sink: Option<&(dyn Fn(SseEvent) + Send + Sync)>,
-    timeline: &ResponseTimeline,
-) -> Result<HttpResponse> {
-    let user_agent = options.user_agent.as_str();
-    if is_cancelled(options) {
-        return Err(anyhow!("request was cancelled"));
+/// The default headers the official runtime adds to every HTTP request when
+/// the request does not name them itself and they are not in `omitHeaders`.
+/// Called while the request is built, before auth signs the headers.
+pub(crate) fn add_default_headers(headers: &mut Vec<(String, String)>, options: &HttpOptions) {
+    let omitted: Vec<String> = options
+        .omit_headers
+        .iter()
+        .map(|name| name.trim().to_ascii_lowercase())
+        .filter(|name| !name.is_empty())
+        .collect();
+    let has = |headers: &[(String, String)], name: &str| {
+        headers
+            .iter()
+            .any(|(key, _)| key.eq_ignore_ascii_case(name))
+    };
+    if !has(headers, "user-agent")
+        && !options.user_agent.is_empty()
+        && !omitted.iter().any(|name| name == "user-agent")
+    {
+        headers.push(("User-Agent".to_string(), options.user_agent.clone()));
     }
-    let method = Method::from_bytes(request.method.trim().to_ascii_uppercase().as_bytes())
-        .with_context(|| format!("invalid HTTP method: {}", request.method))?;
-    let mut headers = HeaderMap::new();
-    for (name, value) in &request.headers {
+    if !has(headers, "accept") && !omitted.iter().any(|name| name == "accept") {
+        headers.push((
+            "Accept".to_string(),
+            "application/json, text/plain, */*".to_string(),
+        ));
+    }
+    if !has(headers, "accept-encoding") && !omitted.iter().any(|name| name == "accept-encoding") {
+        headers.push((
+            "Accept-Encoding".to_string(),
+            "gzip, compress, deflate, br".to_string(),
+        ));
+    }
+    // HTTP/2 forbids Connection; the official default header list drops it
+    // for version 2 (and Auto strips it when HTTP/2 is negotiated).
+    let http2 = matches!(
+        options.http_version.as_deref(),
+        Some("2") | Some("http2") | Some("http/2") | Some("auto")
+    );
+    if !http2 && !has(headers, "connection") && !omitted.iter().any(|name| name == "connection") {
+        headers.push(("Connection".to_string(), "keep-alive".to_string()));
+    }
+}
+
+/// Sends one HTTP hop without following redirects. The request body is built
+/// from `body` every time so a 307/308 redirect can resend it.
+fn send_hop(
+    client: &reqwest::blocking::Client,
+    method: &str,
+    url: &url::Url,
+    headers: &[(String, String)],
+    body: &PreparedBody,
+    options: &HttpOptions,
+) -> Result<reqwest::blocking::Response> {
+    let method = Method::from_bytes(method.as_bytes())
+        .with_context(|| format!("invalid HTTP method: {method}"))?;
+    let mut header_map = HeaderMap::new();
+    for (name, value) in headers {
         let Ok(name) = HeaderName::from_bytes(name.trim().as_bytes()) else {
             continue;
         };
         let Ok(value) = HeaderValue::from_str(value) else {
             continue;
         };
-        headers.append(name, value);
+        header_map.append(name, value);
     }
-    if !headers.contains_key("user-agent") {
-        if let Ok(value) = HeaderValue::from_str(user_agent) {
-            headers.insert("user-agent", value);
-        }
-    }
-
-    let mut request_builder = client.request(method, &request.url).headers(headers);
+    let mut request_builder = client.request(method, url.as_str()).headers(header_map);
     if let Some(timeout) = request_timeout(options) {
         request_builder = request_builder.timeout(timeout);
     }
-    match &request.body {
+    match body {
         PreparedBody::None => {}
         PreparedBody::Text(bytes) => {
             request_builder = request_builder.body(bytes.clone());
@@ -795,12 +1243,84 @@ fn execute_once(
             request_builder = request_builder.multipart(form);
         }
     }
+    request_builder.send().context("sending request")
+}
 
+fn execute_once(
+    client: &reqwest::blocking::Client,
+    request: &PreparedRequest,
+    options: &HttpOptions,
+    sink: Option<&(dyn Fn(SseEvent) + Send + Sync)>,
+    timeline: &ResponseTimeline,
+) -> Result<HttpResponse> {
     if is_cancelled(options) {
         return Err(anyhow!("request was cancelled"));
     }
+    let mut method = request.method.trim().to_ascii_uppercase();
+    Method::from_bytes(method.as_bytes())
+        .with_context(|| format!("invalid HTTP method: {}", request.method))?;
+    let mut headers = request.headers.clone();
+    let mut url =
+        url::Url::parse(&request.url).with_context(|| format!("invalid URL {}", request.url))?;
+    let mut body = request.body.clone();
     let started = Instant::now();
-    let response = request_builder.send().context("sending request")?;
+    let mut followed: u32 = 0;
+    let response = loop {
+        if is_cancelled(options) {
+            return Err(anyhow!("request was cancelled"));
+        }
+        let response = send_hop(client, &method, &url, &headers, &body, options)?;
+        let status = response.status();
+        // The official redirect set; 300/304 and other statuses are ordinary
+        // responses.
+        let is_redirect = matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308);
+        if options.follow_redirects && is_redirect && followed < options.max_redirects {
+            let location = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|value| value.to_str().ok())
+                .map(str::trim)
+                .filter(|location| !location.is_empty())
+                .map(str::to_string);
+            let Some(location) = location else {
+                break response;
+            };
+            let Ok(next_url) = url.join(&location) else {
+                break response;
+            };
+            // Drain the redirect body so the connection can be reused.
+            let _ = response.bytes();
+            let same_origin = url.host_str() == next_url.host_str()
+                && url.port_or_known_default() == next_url.port_or_known_default()
+                && url.scheme() == next_url.scheme();
+            // 301/302/303 become GET (except HEAD) and drop the body and its
+            // headers; 307/308 keep the method and body.
+            if matches!(status.as_u16(), 301 | 302 | 303) && method != "HEAD" {
+                method = "GET".to_string();
+                body = PreparedBody::None;
+                headers.retain(|(name, _)| {
+                    let lower = name.trim().to_ascii_lowercase();
+                    lower != "content-length" && lower != "content-type"
+                });
+            }
+            if !same_origin {
+                // AWS SigV4 signs a host-specific request; its x-amz-* headers
+                // never cross origins, and Authorization/Proxy-Authorization
+                // follow the forwardAuthorizationHeader setting.
+                headers.retain(|(name, _)| !name.trim().to_ascii_lowercase().starts_with("x-amz-"));
+                if !options.forward_authorization_header {
+                    headers.retain(|(name, _)| {
+                        let lower = name.trim().to_ascii_lowercase();
+                        lower != "authorization" && lower != "proxy-authorization"
+                    });
+                }
+            }
+            url = next_url;
+            followed += 1;
+            continue;
+        }
+        break response;
+    };
     let wait_ms = started.elapsed().as_millis();
     let status = response.status();
     let final_url = response.url().to_string();

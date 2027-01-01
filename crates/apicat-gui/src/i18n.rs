@@ -236,6 +236,20 @@ fn hans(key: &str) -> Option<&'static str> {
         "Assertions" => "断言",
         "Documentation" => "文档",
         "Bulk Edit" => "批量编辑",
+        "Inherited & Runtime Headers" => "继承与运行时请求头",
+        "Request Headers" => "请求头",
+        "Show Additional Headers ({count})" => "显示附加请求头（{count}）",
+        "Hide Additional Headers" => "隐藏附加请求头",
+        "Automatically added at runtime" => "运行时自动添加",
+        "Automatically added at runtime. Required by HTTP, cannot be omitted" => {
+            "运行时自动添加。HTTP 协议必需，不可省略"
+        }
+        "Not sent if HTTP/2 is negotiated (forbidden in HTTP/2)" => {
+            "协商为 HTTP/2 时不发送（HTTP/2 禁止该请求头）"
+        }
+        "Sent as :authority if HTTP/2 is negotiated" => {
+            "协商为 HTTP/2 时以 :authority 发送"
+        }
         "Key/Value Edit" => "键值编辑",
         "No request history yet" => "暂无请求历史",
         "Requests you send from this request will show up here." => {
@@ -254,6 +268,13 @@ fn hans(key: &str) -> Option<&'static str> {
         }
         "Encode URL" => "URL 编码",
         "Timeout (ms)" => "超时（毫秒）",
+        "Timeout" => "超时",
+        "Timeout in milliseconds" => "超时时间（毫秒）",
+        "Keep Alive Interval" => "保活间隔",
+        "Keep the websocket alive by sending ping requests to the server at every interval (in milliseconds)" => {
+            "按此间隔向服务器发送 ping 以保持 WebSocket 连接（毫秒）"
+        }
+        "0 (zero) = off" => "0 表示关闭",
         "Format JSON" => "格式化 JSON",
         "Username" => "用户名",
         "Password" => "密码",
@@ -261,9 +282,15 @@ fn hans(key: &str) -> Option<&'static str> {
         "Key" => "键",
         "Value" => "值",
         "Placement" => "位置",
+        "Additional Parameters" => "附加参数",
+        "Authorization" => "认证",
+        "Send In" => "发送位置",
+        "Add Parameter" => "添加参数",
         "Grant type" => "授权类型",
         "Client Credentials" => "客户端凭证",
         "Password Credentials" => "密码凭证",
+        "Authorization Code" => "授权码",
+        "Implicit" => "隐式",
         "Access token URL" => "令牌地址",
         "Client ID" => "客户端 ID",
         "Client secret" => "客户端密钥",
@@ -295,6 +322,9 @@ fn hans(key: &str) -> Option<&'static str> {
         "Folders" => "文件夹",
         "HTTP version" => "HTTP 版本",
         "Auto (negotiate)" => "自动（协商）",
+        "Choose the HTTP version for HTTP requests in this collection. Select Inherit to use the app default." => {
+            "选择此集合中 HTTP 请求使用的 HTTP 版本；选择“继承”则使用应用默认值。"
+        }
         "The HTTP protocol version used for requests in this collection." => {
             "集合内请求使用的 HTTP 协议版本。"
         }
@@ -304,6 +334,10 @@ fn hans(key: &str) -> Option<&'static str> {
             "填 0 表示不超时，例如 SSE 长连接。"
         }
         "Network" => "网络",
+        "SSL/TLS Certificate Verification" => "SSL/TLS 证书校验",
+        "Cookies & Authorization" => "Cookie 与认证",
+        "Store Cookies automatically" => "自动保存 Cookie",
+        "Send Cookies automatically" => "自动发送 Cookie",
         "Proxy" => "代理",
         "Use a proxy for requests" => "为请求使用代理",
         "Protocol" => "协议",
@@ -330,6 +364,10 @@ fn hans(key: &str) -> Option<&'static str> {
         "Optional, or use DOMAIN\\user" => "可选，或使用 DOMAIN\\用户",
         "Consumer key" => "消费方 Key",
         "Consumer secret" => "消费方密钥",
+        "Private key" => "私钥",
+        "Paste the PEM private key, or @file(path) to read a key file relative to the collection." => {
+            "粘贴 PEM 私钥，或使用 @file(路径) 读取相对于集合目录的密钥文件。"
+        }
         "Token secret" => "令牌密钥",
         "Signature method" => "签名方法",
         "Add params to" => "添加参数到",
@@ -343,6 +381,33 @@ fn hans(key: &str) -> Option<&'static str> {
         "Timestamp" => "时间戳",
         "Auto-generated" => "自动生成",
         "Header" => "请求头",
+        "Add Credentials to" => "凭据添加位置",
+        "Request Body" => "请求体",
+        "Basic Auth Header" => "Basic 认证请求头",
+        "Add token to" => "令牌添加位置",
+        "Query Param Key" => "查询参数键",
+        "Header Prefix" => "请求头前缀",
+        "Token Source" => "令牌来源",
+        "Access Token" => "访问令牌",
+        "ID Token" => "ID 令牌",
+        "Token ID" => "令牌 ID",
+        "Authorization URL" => "授权 URL",
+        "State" => "状态",
+        "Use PKCE" => "使用 PKCE",
+        "Refresh Token URL" => "刷新令牌 URL",
+        "Automatically fetch token if not found" => "未找到令牌时自动获取",
+        "Auto refresh token (with refresh URL)" => "自动刷新令牌（需提供刷新 URL）",
+        "OAuth 2 not yet supported by WebSockets. Using no auth instead." => {
+            "WebSocket 暂不支持 OAuth 2，将不使用认证。"
+        }
+        "Callback URL" => "回调 URL",
+        "Verifier" => "验证码",
+        "Include Body Hash" => "包含请求体哈希",
+        "Profile Name" => "配置文件名称",
+        "Base URL" => "基础 URL",
+        "Headers to sign" => "参与签名的请求头",
+        "Comma-separated header names" => "以逗号分隔的请求头名称",
+        "Max body size" => "最大请求体大小",
         "Query parameters " => "查询参数",
         "This request has no body." => "此请求没有请求体。",
         "This auth mode is not supported by the Rust core yet." => {
@@ -619,6 +684,28 @@ fn hans(key: &str) -> Option<&'static str> {
         "URL Encoding" => "URL 编码",
         "Encode URL characters automatically." => "自动编码 URL 字符。",
         "Automatically follow query parameters in the URL." => "自动跟随 URL 中的查询参数。",
+        "Automatically encode query parameters in the URL" => "自动编码 URL 中的查询参数",
+        "Automatically Follow Redirects" => "自动跟随重定向",
+        "Follow HTTP redirects automatically" => "自动跟随 HTTP 重定向",
+        "Forward Authorization on Redirect" => "重定向时转发授权",
+        "Send Authorization and Proxy-Authorization headers when a redirect points to a different origin." => {
+            "当重定向指向不同源时，发送 Authorization 和 Proxy-Authorization 请求头。"
+        }
+        "Max Redirects" => "最大重定向次数",
+        "Set a limit for the number of redirects to follow" => "设置允许跟随的重定向次数上限",
+        "Set maximum time to wait before aborting the request." => "设置在终止请求前的最大等待时间。",
+        "Leave empty to inherit the Preferences timeout; 0 disables the timeout." => {
+            "留空则继承偏好设置中的超时时间；0 表示不超时。"
+        }
+        "HTTP Version" => "HTTP 版本",
+        "Auto" => "自动",
+        "Select the HTTP version to use for sending the request" => {
+            "选择发送请求时使用的 HTTP 版本"
+        }
+        "Request Timeout (ms)" => "请求超时（毫秒）",
+        "Set maximum time to wait before aborting the request; 0 disables the timeout." => {
+            "设置在终止请求前的最大等待时间；0 表示不超时。"
+        }
         "Path parameters are substituted into the URL" => "路径参数会替换到 URL 中",
         "Configure request settings for this item." => "配置此项的请求设置。",
         "Open collection settings" => "打开集合设置",
@@ -856,6 +943,102 @@ fn hans(key: &str) -> Option<&'static str> {
         "File / Binary" => "文件 / 二进制",
         ".ENV FILES" => ".env 文件",
         "ENVIRONMENTS" => "环境",
+        ".env Files" => ".env 文件",
+        "Access Key ID" => "访问密钥 ID",
+        "Access Token URL" => "访问令牌 URL",
+        "Add Message" => "添加消息",
+        "Add Params To" => "参数添加位置",
+        "Add To" => "添加到",
+        "Override" => "覆盖",
+        "Add File" => "添加文件",
+        "File" => "文件",
+        "Selected" => "已选",
+        "Advanced" => "高级",
+        "Advanced Settings" => "高级设置",
+        "All" => "全部",
+        "Application" => "应用",
+        "Auto Save" => "自动保存",
+        "Auto Save Delay (ms)" => "自动保存延迟（毫秒）",
+        "Auto fetch token" => "自动获取令牌",
+        "Beta" => "测试版",
+        "Cancel Execution" => "取消执行",
+        "Certificates" => "证书",
+        "Client Secret" => "客户端密钥",
+        "Client Token" => "客户端令牌",
+        "Clone Request" => "克隆请求",
+        "Close All" => "全部关闭",
+        "Close Connection" => "关闭连接",
+        "Close Others" => "关闭其他",
+        "Close Saved" => "关闭已保存",
+        "Close to the Left" => "关闭左侧",
+        "Close to the Right" => "关闭右侧",
+        "Code Editor Font" => "代码编辑器字体",
+        "Collection Environment" => "集合环境",
+        "Collection Variable" => "集合变量",
+        "Configuration" => "配置",
+        "Configure settings for this folder." => "配置此文件夹的设置。",
+        "Consumer Key" => "消费者 Key",
+        "Consumer Secret" => "消费者密钥",
+        "Copy response to clipboard" => "复制响应到剪贴板",
+        "Create .env file" => "创建 .env 文件",
+        "Create collection" => "创建集合",
+        "Create environment" => "创建环境",
+        "Dark Theme" => "深色主题",
+        "Enable Auto Save" => "启用自动保存",
+        "Exclude Tags" => "排除标签",
+        "Filter by:" => "筛选：",
+        "Folder Variable" => "文件夹变量",
+        "Font Size" => "字号",
+        "Form" => "表单",
+        "General Settings" => "通用设置",
+        "Global Environment" => "全局环境",
+        "Grant Type" => "授权类型",
+        "Headers to Sign" => "待签名请求头",
+        "Include Tags" => "包含标签",
+        "Interface Zoom" => "界面缩放",
+        "Keybindings" => "快捷键",
+        "Light Theme" => "浅色主题",
+        "Max Body Size" => "最大正文大小",
+        "New Request Here" => "在此新建请求",
+        "New Transient Request" => "新建临时请求",
+        "No .env files" => "无 .env 文件",
+        "No WebSocket messages available" => "暂无 WebSocket 消息",
+        "No environments" => "暂无环境",
+        "No headers received" => "未收到响应头",
+        "No messages yet." => "暂无消息。",
+        "No tests found" => "未找到测试",
+        "No variables available" => "无可用变量",
+        "Open or Import collection" => "打开或导入集合",
+        "Other" => "其他",
+        "Path variables are automatically added whenever the :name template is used in the URL. For example: https://example.com/v1/users/:id" => "路径变量会在 URL 中使用 :name 模板时自动添加。例如：https://example.com/v1/users/:id",
+        "Prettify All" => "全部美化",
+        "Private Key" => "私钥",
+        "Process Env (.env)" => "进程环境（.env）",
+        "Query Param" => "查询参数",
+        "Query Params" => "查询参数",
+        "Raw" => "原始",
+        "Request Variable" => "请求变量",
+        "Reveal in File Explorer" => "在文件资源管理器中显示",
+        "Revert Changes" => "还原更改",
+        "Run Again" => "再次运行",
+        "Runtime Variable" => "运行时变量",
+        "Save Response as Example" => "将响应保存为示例",
+        "Save current response as example" => "将当前响应保存为示例",
+        "Save response to file" => "将响应保存到文件",
+        "Secret Access Key" => "秘密访问密钥",
+        "Session Token" => "会话令牌",
+        "Signature" => "签名",
+        "Signature Method" => "签名方法",
+        "Test" => "测试",
+        "This request does not use any variables" => "此请求未使用任何变量",
+        "Token Secret" => "令牌密钥",
+        "URL is required" => "必须填写 URL",
+        "e.g. Production ready" => "例如 Production ready",
+        "e.g. Work in progress" => "例如 Work in progress",
+        "AWS Sig V4" => "AWS Sig V4",
+        "AWS Sig v4" => "AWS Sig v4",
+        "WSSE Auth" => "WSSE 认证",
+        "NTLM Auth" => "NTLM 认证",
         _ => return None,
     })
 }
@@ -949,6 +1132,9 @@ fn hant(key: &str) -> Option<&'static str> {
         "Built with" => "建構於",
         "In the spirit of the official Bruno, usebruno.com." => "致敬官方 Bruno（usebruno.com）。",
         "Show the rendered documentation." => "顯示轉譯後的文件。",
+        "A program or full command line. pwsh is the default; Windows PowerShell is used when it is not installed." => {
+            "程式或完整命令列。預設使用 pwsh；未安裝時回退到 Windows PowerShell。"
+        }
         "Runner" => "執行器",
         "Close runner" => "關閉執行器",
         "Close" => "關閉",
@@ -1009,6 +1195,20 @@ fn hant(key: &str) -> Option<&'static str> {
         "Assertions" => "斷言",
         "Documentation" => "文件",
         "Bulk Edit" => "批次編輯",
+        "Inherited & Runtime Headers" => "繼承與執行階段標頭",
+        "Request Headers" => "請求標頭",
+        "Show Additional Headers ({count})" => "顯示附加標頭（{count}）",
+        "Hide Additional Headers" => "隱藏附加標頭",
+        "Automatically added at runtime" => "執行階段自動加入",
+        "Automatically added at runtime. Required by HTTP, cannot be omitted" => {
+            "執行階段自動加入。HTTP 協定必需，不可省略"
+        }
+        "Not sent if HTTP/2 is negotiated (forbidden in HTTP/2)" => {
+            "協商為 HTTP/2 時不傳送（HTTP/2 禁止此標頭）"
+        }
+        "Sent as :authority if HTTP/2 is negotiated" => {
+            "協商為 HTTP/2 時以 :authority 傳送"
+        }
         "Key/Value Edit" => "鍵值編輯",
         "No request history yet" => "尚無請求歷史",
         "Requests you send from this request will show up here." => {
@@ -1027,6 +1227,13 @@ fn hant(key: &str) -> Option<&'static str> {
         }
         "Encode URL" => "URL 編碼",
         "Timeout (ms)" => "逾時（毫秒）",
+        "Timeout" => "逾時",
+        "Timeout in milliseconds" => "逾時時間（毫秒）",
+        "Keep Alive Interval" => "保持連線間隔",
+        "Keep the websocket alive by sending ping requests to the server at every interval (in milliseconds)" => {
+            "依此間隔向伺服器傳送 ping 以保持 WebSocket 連線（毫秒）"
+        }
+        "0 (zero) = off" => "0 表示關閉",
         "Format JSON" => "格式化 JSON",
         "Username" => "使用者名稱",
         "Password" => "密碼",
@@ -1034,9 +1241,15 @@ fn hant(key: &str) -> Option<&'static str> {
         "Key" => "鍵",
         "Value" => "值",
         "Placement" => "位置",
+        "Additional Parameters" => "附加參數",
+        "Authorization" => "驗證",
+        "Send In" => "傳送位置",
+        "Add Parameter" => "新增參數",
         "Grant type" => "授權類型",
         "Client Credentials" => "用戶端憑證",
         "Password Credentials" => "密碼憑證",
+        "Authorization Code" => "授權碼",
+        "Implicit" => "隱式",
         "Access token URL" => "權杖網址",
         "Client ID" => "用戶端 ID",
         "Client secret" => "用戶端密鑰",
@@ -1069,6 +1282,9 @@ fn hant(key: &str) -> Option<&'static str> {
         "Folders" => "資料夾",
         "HTTP version" => "HTTP 版本",
         "Auto (negotiate)" => "自動（協商）",
+        "Choose the HTTP version for HTTP requests in this collection. Select Inherit to use the app default." => {
+            "選擇此集合中 HTTP 請求使用的 HTTP 版本；選擇「繼承」則使用應用預設值。"
+        }
         "The HTTP protocol version used for requests in this collection." => {
             "集合內請求使用的 HTTP 協定版本。"
         }
@@ -1078,6 +1294,10 @@ fn hant(key: &str) -> Option<&'static str> {
             "填 0 表示不逾時，例如 SSE 長連線。"
         }
         "Network" => "網路",
+        "SSL/TLS Certificate Verification" => "SSL/TLS 憑證驗證",
+        "Cookies & Authorization" => "Cookie 與驗證",
+        "Store Cookies automatically" => "自動儲存 Cookie",
+        "Send Cookies automatically" => "自動傳送 Cookie",
         "Proxy" => "代理",
         "Use a proxy for requests" => "為請求使用代理",
         "Protocol" => "協定",
@@ -1104,6 +1324,10 @@ fn hant(key: &str) -> Option<&'static str> {
         "Optional, or use DOMAIN\\user" => "選用，或使用 DOMAIN\\使用者",
         "Consumer key" => "消費方 Key",
         "Consumer secret" => "消費方密鑰",
+        "Private key" => "私鑰",
+        "Paste the PEM private key, or @file(path) to read a key file relative to the collection." => {
+            "貼上 PEM 私鑰，或使用 @file(路徑) 讀取相對於集合目錄的金鑰檔案。"
+        }
         "Token secret" => "權杖密鑰",
         "Signature method" => "簽章方法",
         "Add params to" => "將參數加入",
@@ -1117,6 +1341,34 @@ fn hant(key: &str) -> Option<&'static str> {
         "Timestamp" => "時間戳記",
         "Auto-generated" => "自動產生",
         "Header" => "標頭",
+        "Add Credentials to" => "憑證加入位置",
+        "Request Body" => "請求主體",
+        "Basic Auth Header" => "Basic 驗證標頭",
+        "Add token to" => "權杖加入位置",
+        "Query Param Key" => "查詢參數鍵",
+        "Header Prefix" => "標頭前綴",
+        "Token Source" => "權杖來源",
+        "Access Token" => "存取權杖",
+        "ID Token" => "ID 權杖",
+        "Token ID" => "權杖 ID",
+        "Authorization URL" => "授權 URL",
+        "State" => "狀態",
+        "Use PKCE" => "使用 PKCE",
+        "Refresh Token URL" => "重新整理權杖 URL",
+        "Automatically fetch token if not found" => "找不到權杖時自動取得",
+        "Auto refresh token (with refresh URL)" => "自動重新整理權杖（需提供重新整理 URL）",
+        "OAuth 2 not yet supported by WebSockets. Using no auth instead." => {
+            "WebSocket 尚未支援 OAuth 2，將不使用驗證。"
+        }
+        "Callback URL" => "回呼 URL",
+        "Verifier" => "驗證碼",
+        "Include Body Hash" => "包含請求主體雜湊",
+        "Profile Name" => "設定檔名稱",
+        "Base URL" => "基礎 URL",
+        "Headers to sign" => "參與簽名的標頭",
+        "Comma-separated header names" => "以逗號分隔的標頭名稱",
+        "Max body size" => "最大請求主體大小",
+        "Query parameters " => "查詢參數",
         "This request has no body." => "此請求沒有主體。",
         "This auth mode is not supported by the Rust core yet." => {
             "Rust 版核心尚不支援此驗證模式。"
@@ -1301,6 +1553,7 @@ fn hant(key: &str) -> Option<&'static str> {
         "Settings saved" => "設定已儲存",
         "Saved" => "已儲存",
         "Renamed" => "已重新命名",
+        "renamed-req" => "renamed-req",
         "Enter a new name" => "請輸入新名稱",
         "Enter a name for the new item" => "請輸入新條目的名稱",
         "Enter a collection name" => "請輸入集合名稱",
@@ -1381,6 +1634,28 @@ fn hant(key: &str) -> Option<&'static str> {
         "URL Encoding" => "URL 編碼",
         "Encode URL characters automatically." => "自動編碼 URL 字元。",
         "Automatically follow query parameters in the URL." => "自動跟隨 URL 中的查詢參數。",
+        "Automatically encode query parameters in the URL" => "自動編碼 URL 中的查詢參數",
+        "Automatically Follow Redirects" => "自動跟隨重新導向",
+        "Follow HTTP redirects automatically" => "自動跟隨 HTTP 重新導向",
+        "Forward Authorization on Redirect" => "重新導向時轉送授權",
+        "Send Authorization and Proxy-Authorization headers when a redirect points to a different origin." => {
+            "當重新導向指向不同來源時，傳送 Authorization 和 Proxy-Authorization 標頭。"
+        }
+        "Max Redirects" => "最大重新導向次數",
+        "Set a limit for the number of redirects to follow" => "設定允許跟隨的重新導向次數上限",
+        "Set maximum time to wait before aborting the request." => "設定在終止請求前的最大等待時間。",
+        "Leave empty to inherit the Preferences timeout; 0 disables the timeout." => {
+            "留空則繼承偏好設定中的逾時時間；0 表示不逾時。"
+        }
+        "HTTP Version" => "HTTP 版本",
+        "Auto" => "自動",
+        "Select the HTTP version to use for sending the request" => {
+            "選擇傳送請求時使用的 HTTP 版本"
+        }
+        "Request Timeout (ms)" => "請求逾時（毫秒）",
+        "Set maximum time to wait before aborting the request; 0 disables the timeout." => {
+            "設定在終止請求前的最大等待時間；0 表示不逾時。"
+        }
         "Path parameters are substituted into the URL" => "路徑參數會替換到 URL 中",
         "Configure request settings for this item." => "設定此項的請求設定。",
         "Open collection settings" => "開啟集合設定",
@@ -1618,6 +1893,102 @@ fn hant(key: &str) -> Option<&'static str> {
         "File / Binary" => "檔案 / 二進位",
         ".ENV FILES" => ".env 檔案",
         "ENVIRONMENTS" => "環境",
+        ".env Files" => ".env 檔案",
+        "Access Key ID" => "存取金鑰 ID",
+        "Access Token URL" => "存取權杖 URL",
+        "Add Message" => "新增訊息",
+        "Add Params To" => "參數加入位置",
+        "Add To" => "加入至",
+        "Override" => "覆寫",
+        "Add File" => "新增檔案",
+        "File" => "檔案",
+        "Selected" => "已選取",
+        "Advanced" => "進階",
+        "Advanced Settings" => "進階設定",
+        "All" => "全部",
+        "Application" => "應用程式",
+        "Auto Save" => "自動儲存",
+        "Auto Save Delay (ms)" => "自動儲存延遲（毫秒）",
+        "Auto fetch token" => "自動取得權杖",
+        "Beta" => "測試版",
+        "Cancel Execution" => "取消執行",
+        "Certificates" => "憑證",
+        "Client Secret" => "用戶端密鑰",
+        "Client Token" => "用戶端權杖",
+        "Clone Request" => "複製請求",
+        "Close All" => "全部關閉",
+        "Close Connection" => "關閉連線",
+        "Close Others" => "關閉其他",
+        "Close Saved" => "關閉已儲存",
+        "Close to the Left" => "關閉左側",
+        "Close to the Right" => "關閉右側",
+        "Code Editor Font" => "程式碼編輯器字型",
+        "Collection Environment" => "集合環境",
+        "Collection Variable" => "集合變數",
+        "Configuration" => "設定",
+        "Configure settings for this folder." => "設定此資料夾的設定。",
+        "Consumer Key" => "消費者 Key",
+        "Consumer Secret" => "消費者密鑰",
+        "Copy response to clipboard" => "複製回應到剪貼簿",
+        "Create .env file" => "建立 .env 檔案",
+        "Create collection" => "建立集合",
+        "Create environment" => "建立環境",
+        "Dark Theme" => "深色主題",
+        "Enable Auto Save" => "啟用自動儲存",
+        "Exclude Tags" => "排除標籤",
+        "Filter by:" => "篩選：",
+        "Folder Variable" => "資料夾變數",
+        "Font Size" => "字級",
+        "Form" => "表單",
+        "General Settings" => "一般設定",
+        "Global Environment" => "全域環境",
+        "Grant Type" => "授權類型",
+        "Headers to Sign" => "待簽章標頭",
+        "Include Tags" => "包含標籤",
+        "Interface Zoom" => "介面縮放",
+        "Keybindings" => "快速鍵",
+        "Light Theme" => "淺色主題",
+        "Max Body Size" => "最大主體大小",
+        "New Request Here" => "在此新增請求",
+        "New Transient Request" => "新增臨時請求",
+        "No .env files" => "無 .env 檔案",
+        "No WebSocket messages available" => "尚無 WebSocket 訊息",
+        "No environments" => "尚無環境",
+        "No headers received" => "未收到回應標頭",
+        "No messages yet." => "尚無訊息。",
+        "No tests found" => "找不到測試",
+        "No variables available" => "無可用變數",
+        "Open or Import collection" => "開啟或匯入集合",
+        "Other" => "其他",
+        "Path variables are automatically added whenever the :name template is used in the URL. For example: https://example.com/v1/users/:id" => "路徑變數會在 URL 中使用 :name 範本時自動加入。例如：https://example.com/v1/users/:id",
+        "Prettify All" => "全部美化",
+        "Private Key" => "私密金鑰",
+        "Process Env (.env)" => "處理程序環境（.env）",
+        "Query Param" => "查詢參數",
+        "Query Params" => "查詢參數",
+        "Raw" => "原始",
+        "Request Variable" => "請求變數",
+        "Reveal in File Explorer" => "在檔案總管中顯示",
+        "Revert Changes" => "還原變更",
+        "Run Again" => "再次執行",
+        "Runtime Variable" => "執行時變數",
+        "Save Response as Example" => "將回應儲存為範例",
+        "Save current response as example" => "將目前回應儲存為範例",
+        "Save response to file" => "將回應儲存至檔案",
+        "Secret Access Key" => "秘密存取金鑰",
+        "Session Token" => "工作階段權杖",
+        "Signature" => "簽章",
+        "Signature Method" => "簽章方法",
+        "Test" => "測試",
+        "This request does not use any variables" => "此請求未使用任何變數",
+        "Token Secret" => "權杖密鑰",
+        "URL is required" => "必須填寫 URL",
+        "e.g. Production ready" => "例如 Production ready",
+        "e.g. Work in progress" => "例如 Work in progress",
+        "AWS Sig V4" => "AWS Sig V4",
+        "AWS Sig v4" => "AWS Sig v4",
+        "WSSE Auth" => "WSSE 認證",
+        "NTLM Auth" => "NTLM 認證",
         "English" => "English",
         "简体中文" => "简体中文",
         "繁體中文" => "繁體中文",

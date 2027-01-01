@@ -266,11 +266,21 @@ impl AuthMode {
             AuthMode::ApiKey => "API Key",
             AuthMode::Digest => "Digest Auth",
             AuthMode::OAuth2 => "OAuth 2.0",
-            AuthMode::AwsV4 => "AWS Signature v4",
-            AuthMode::Wsse => "WSSE",
+            AuthMode::AwsV4 => "AWS Sig V4",
+            AuthMode::Wsse => "WSSE Auth",
             AuthMode::Ntlm => "NTLM",
             AuthMode::Oauth1 => "OAuth 1.0",
             AuthMode::EdgeGrid => "Akamai EdgeGrid",
+        }
+    }
+
+    /// The label the official auth mode menu shows, where it differs from the
+    /// humanized label (`humanizeRequestAuthMode` vs the menu items).
+    pub fn menu_label(self) -> &'static str {
+        match self {
+            AuthMode::AwsV4 => "AWS Sig v4",
+            AuthMode::Ntlm => "NTLM Auth",
+            _ => self.label(),
         }
     }
 
@@ -308,21 +318,40 @@ impl AuthMode {
                 "consumer_secret",
                 "access_token",
                 "token_secret",
+                "callback_url",
+                "verifier",
                 "signature_method",
+                "private_key",
+                "privateKeyType",
                 "add_params_to",
+                "placement",
                 "realm",
                 "nonce",
                 "timestamp",
                 "version",
+                "include_body_hash",
             ],
             AuthMode::OAuth2 => &[
                 "grant_type",
+                "callback_url",
+                "authorization_url",
                 "access_token_url",
+                "refresh_token_url",
                 "client_id",
                 "client_secret",
                 "scope",
+                "state",
+                "pkce",
                 "username",
                 "password",
+                "credentials_placement",
+                "credentials_id",
+                "token_source",
+                "token_placement",
+                "token_header_prefix",
+                "token_query_key",
+                "auto_fetch_token",
+                "auto_refresh_token",
             ],
             AuthMode::AwsV4 => &[
                 "accessKeyId",
@@ -330,6 +359,7 @@ impl AuthMode {
                 "sessionToken",
                 "service",
                 "region",
+                "profileName",
             ],
             AuthMode::EdgeGrid => &[
                 "clientToken",
@@ -337,6 +367,9 @@ impl AuthMode {
                 "clientSecret",
                 "nonce",
                 "timestamp",
+                "baseURL",
+                "headersToSign",
+                "maxBodySize",
             ],
         }
     }
@@ -444,11 +477,15 @@ pub struct Request {
     pub tags: Vec<String>,
     #[serde(default)]
     pub timeout_ms: Option<u64>,
+    /// `settings.timeout` written as `inherit` in the official formats: the
+    /// request follows the Preferences timeout instead of carrying a number.
+    #[serde(default)]
+    pub timeout_inherit: bool,
     /// The WebSocket keep-alive interval in milliseconds: the session pings
     /// the server this often. None or 0 disables it.
     #[serde(default)]
     pub keep_alive_ms: Option<u64>,
-    /// Maximum redirects to follow; None uses the built-in default of 10.
+    /// Maximum redirects to follow; None uses the built-in default of 5.
     #[serde(default)]
     pub max_redirects: Option<u32>,
     #[serde(default)]
@@ -457,6 +494,14 @@ pub struct Request {
     pub verify_tls: Option<bool>,
     #[serde(default)]
     pub encode_url: Option<bool>,
+    /// Whether an Authorization header is forwarded across a cross-origin
+    /// redirect; None or true forwards it, as in the official app.
+    #[serde(default)]
+    pub forward_authorization_header: Option<bool>,
+    /// Default headers (such as User-Agent or Accept) the request leaves off
+    /// the wire; `Host` is never omitted and explicit headers always win.
+    #[serde(default)]
+    pub omit_headers: Vec<String>,
     /// Auth blocks from the .bru file other than the active one, kept
     /// verbatim (token + fields) so a save never drops the data that other
     /// tools wrote. The active block lives in auth_mode/auth_fields.
@@ -539,6 +584,11 @@ impl Request {
             method: method.into().to_uppercase(),
             url: String::new(),
             auth_mode: AuthMode::None,
+            // Official `DEFAULT_HTTP_ITEM_SETTINGS` for a newly created
+            // request: URL encoding on, Authorization not forwarded across
+            // origins.
+            encode_url: Some(true),
+            forward_authorization_header: Some(false),
             ..Self::default()
         }
     }
@@ -643,13 +693,92 @@ impl RequestDefaults {
     }
 }
 
-/// The official `http` block of bruno.json. An absent or `auto` version means
-/// the connection negotiates (ALPN for TLS); `http1` pins HTTP/1.1 and
-/// `http2` uses HTTP/2 with prior knowledge.
+/// One `httpVersion` setting of the official `requestSettings` block. The
+/// values match the OpenCollection schema: `auto`, `1.1` or `2` (older
+/// APICat builds wrote `http1`/`http2`; normalization accepts both).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct HttpSettings {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "httpVersion",
+        alias = "version",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub version: Option<String>,
+}
+
+/// The official `requestSettings` block of bruno.json: an HTTP version per
+/// request type. An absent, `inherit` or invalid value resolves to the
+/// application preference.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RequestSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http: Option<HttpSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graphql: Option<HttpSettings>,
+    #[serde(default, flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+/// Normalizes an HTTP version setting to the official OpenCollection modes
+/// (`auto`, `1.1`, `2`). Legacy APICat values (`http1`, `http2`) and
+/// `inherit`/blank resolve to `None`, meaning "inherit".
+pub fn normalize_http_version(value: &str) -> Option<&'static str> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "auto" => Some("auto"),
+        "1.1" | "http1" | "http/1.1" | "http/1" => Some("1.1"),
+        "2" | "http2" | "http/2" => Some("2"),
+        _ => None,
+    }
+}
+
+impl CollectionConfig {
+    /// The collection's HTTP version setting, preferring the official
+    /// `requestSettings.http.httpVersion` over the legacy `http.version`
+    /// field, normalized to `auto` / `1.1` / `2`.
+    pub fn http_version(&self) -> Option<&'static str> {
+        self.request_settings
+            .as_ref()
+            .and_then(|settings| settings.http.as_ref())
+            .and_then(|http| http.version.as_deref())
+            .and_then(normalize_http_version)
+            .or_else(|| {
+                self.http
+                    .as_ref()
+                    .and_then(|http| http.version.as_deref())
+                    .and_then(normalize_http_version)
+            })
+    }
+
+    /// Rewrites the configuration into the official bruno.json shape: the
+    /// HTTP version lives in `requestSettings.http.httpVersion` (or is
+    /// omitted for inherit), the legacy `http` field is dropped and
+    /// non-official spellings (`http1`, `http2`) are normalized.
+    pub fn normalized(mut self) -> Self {
+        let effective = self.http_version().map(str::to_string);
+        let mut settings = self.request_settings.take().unwrap_or_default();
+        if let Some(graphql) = settings.graphql.take() {
+            let normalized = graphql
+                .version
+                .as_deref()
+                .and_then(normalize_http_version)
+                .map(str::to_string);
+            settings.graphql = normalized.map(|version| HttpSettings {
+                version: Some(version),
+            });
+        }
+        settings.http = effective.map(|version| HttpSettings {
+            version: Some(version),
+        });
+        self.request_settings =
+            if settings.http.is_none() && settings.graphql.is_none() && settings.extra.is_empty() {
+                None
+            } else {
+                Some(settings)
+            };
+        self.http = None;
+        self
+    }
 }
 
 /// bruno.json. Unknown fields are preserved so opening and saving keeps generator metadata.
@@ -661,7 +790,15 @@ pub struct CollectionConfig {
     pub name: String,
     #[serde(rename = "type", default = "default_collection_type")]
     pub kind: String,
-    /// The official `http` block: `{ "version": "auto" | "http1" | "http2" }`.
+    /// The official `requestSettings` block: `{ "http": { "httpVersion": "auto" | "1.1" | "2" } }`.
+    #[serde(
+        rename = "requestSettings",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub request_settings: Option<RequestSettings>,
+    /// Legacy APICat field `{ "version": "http1" | "http2" }`; read for
+    /// backwards compatibility, migrated into `requestSettings` on save.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub http: Option<HttpSettings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -777,6 +914,7 @@ impl Default for CollectionConfig {
             version: default_version(),
             name: String::new(),
             kind: default_collection_type(),
+            request_settings: None,
             http: None,
             proxy: None,
             client_certificates: None,

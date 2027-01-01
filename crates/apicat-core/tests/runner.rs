@@ -44,7 +44,7 @@ fn runs_request_with_vars_headers_asserts_and_tests() {
 }
 
 get {
-  url: {{base}}/hello
+  url: {{base}}/hello?q=42
   body: none
   auth: none
 }
@@ -238,7 +238,7 @@ fn fetches_an_oauth2_token_and_sends_the_bearer_header() {
     std::fs::write(
         dir.join("OAuth.bru"),
         format!(
-            "meta {{\n  name: OAuth\n  type: http\n  seq: 1\n}}\n\nget {{\n  url: http://127.0.0.1:{port}/resource\n  body: none\n  auth: oauth2\n}}\n\nauth:oauth2 {{\n  grant_type: client_credentials\n  access_token_url: http://127.0.0.1:{port}/token\n  client_id: cid\n  client_secret: csecret\n  scope: read\n}}\n"
+            "meta {{\n  name: OAuth\n  type: http\n  seq: 1\n}}\n\nget {{\n  url: http://127.0.0.1:{port}/resource\n  body: none\n  auth: oauth2\n}}\n\nauth:oauth2 {{\n  grant_type: client_credentials\n  access_token_url: http://127.0.0.1:{port}/token\n  client_id: cid\n  client_secret: csecret\n  scope: read\n  token_header_prefix: Bearer\n}}\n"
         ),
     )
     .unwrap();

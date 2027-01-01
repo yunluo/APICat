@@ -13,11 +13,13 @@
 | 方法段选择器 + `auth:`/`body:` 子键 | ✅ |
 | query/path/header 表（含 `~` 禁用、引号键、冒号键、`{braces}` 键） | ✅ |
 | **多 auth 段共存**（basic/bearer/digest/wsse/awsv4/oauth2 + `auth { mode }` 选择器） | ✅ 已修复：未激活段保留在 `extra_auth`，写回不再丢失 |
+| `auth:oauth2:additional_params:*` 段（auth/access_token/refresh 请求的 headers/queryparams/body） | ✅ 解析为额外 auth 段（保留启用态与 `~`），OAuth2 令牌/刷新请求会插值并发送；OpenCollection YAML `auth.additionalParameters.{authorizationRequest,accessTokenRequest,refreshTokenRequest}` 与同一组段双向往返 |
+| OAuth1 `private_key` 的 `@file(path)` / 内联 PEM | ✅ `.bru` 的 `@file(...)` 保留为文件文本，发送时按集合根解析相对路径；YAML `privateKey: { type, value }` 归一为 `.bru` 的 `private_key` / `privateKeyType` 并写回；RSA-SHA1/256/512 使用 PKCS#8 或 PKCS#1 PEM |
 | `body:file` 的 `@file(path) @contentType(...)` 注解 | ✅（value 内注解；multipart 行尾的 `@contentType(...)` 读成该行的 content-type，写回时补上；`@file(a\|b)` 多文件、多行值 `''' ... ''' @contentType(...)` 均支持；相对路径按集合根解析） |
 | `vars:pre-request / post-response`（`~` 禁用、`@` 本地） | ✅ |
 | `assert` 段 | ✅ |
 | `script / tests / docs` 文本块与三引号多行 | ✅ |
-| `settings` 段：`timeout`、`followRedirects`、`verifyTls`、`encodeUrl`、`maxRedirects` | ✅ 已补 `maxRedirects`（解析、应用于 reqwest 重定向策略，`.bru` 与 YAML 集合都会写回）；`timeout: 0` 按官方语义保留为“不超时” |
+| `settings` 段：`timeout`（`inherit` / 0 / 毫秒）、`followRedirects`、`forwardAuthorizationHeader`、`maxRedirects`、`encodeUrl`、`omitHeaders`、`keepAliveInterval`、`verifyTls`（扩展） | ✅ 官方默认值：存在 settings 段时总是显式产出 `timeout`（默认 0）与 `encodeUrl`（默认 false）；布尔字段按严格 `"true"` 读取；`maxRedirects` 按数字截断（移除旧 50 上限）并应用；`omitHeaders` 列表可解析/写回；OpenCollection YAML 设置（`encodeUrl`、`followRedirects`、`maxRedirects`、`forwardAuthorizationHeader`、`omitHeaders`、`timeout` 数字/inherit）采用官方默认值（encodeUrl/follow/forward 默认 true，maxRedirects 默认 5） |
 | **`@description("...")` 行注解** | ✅ 已修复：不再被误解析为变量；query/headers/vars/assert 各行写回时都会带出 |
 | 自定义方法（`http { method: FETCH }`） | ✅ |
 | 集合级 `collection.bru`（headers/auth 选择器/vars/scripts） | ✅ |
@@ -30,6 +32,20 @@
 - **多个 auth 段的激活规则**：无 `auth:` 选择器时我们激活第一个块（上游行为待进一步确认）。
 
 ## 功能批次核对记录
+
+### 请求 / 认证 / 脚本 / 格式对齐检查（2027-01-01）
+
+对照官方源码：请求运行时（`bruno-electron/src/ipc/network/{prepare-request,interpolate-vars,index,ws-event-handlers}.js`）、认证辅助（`bruno-requests/src/auth`、`bruno-electron/src/utils/{oauth2,collection}.js`）、YAML 转换（`bruno-filestore/src/formats/yml/common/auth-oauth2.ts`、`bruno-lang/v2/src/{bruToJson,jsonToBru}.js`）、脚本运行时（`bruno-js/src/{bru,bruno-request,bruno-response,cookie-list}.js`）、代码生成（`bruno-common/src/generate-code/har/index.ts`、`snippet-generator.js`）。
+
+| 项 | 官方 | 我们 | 结果 |
+|---|---|---|---|
+| 请求设置 / 重定向 / 默认请求头 | maxRedirects 默认 5、followRedirects=false→0、超限返回最后一个 3xx、301/302/303→GET（保留 HEAD/307/308）、跨域移除 `x-amz-*` 与 Authorization（除非 forwardAuthorizationHeader）、默认 UA/Accept/Accept-Encoding/Connection、omitHeaders | 一致；手动重定向循环，默认头在认证签名前加入并受 omitHeaders / 脚本 deleteHeader 抑制；补充 brotli 解码以支持官方 `br` 编码 | ✅ |
+| URL 构建 | WHATWG 显式协议判断、无协议走 http、encodeUrl 路径解码再编码 / 查询内容无关、整段与 OData 路径参数原始值替换、API Key query `URLSearchParams.set` | 一致；查询表不再重复追加，仅在 URL 无查询时回退使用 | ✅ |
+| 认证 | Digest MD5 字段顺序、WSSE 十六进制 nonce + base64(十六进制 SHA1)、EdgeGrid EG1 规范签名、AWS V4 profile ini 回退、OAuth1 HMAC/PLAINTEXT/RSA + `@file` 私钥 + body hash、OAuth2 客户端/密码令牌、附加参数、刷新、credentialsId 缓存、id_token 来源、autoFetch/autoRefresh 回退 | 一致；OAuth2 授权码/隐式交互流程与 PKCE 仅解析/保留/界面具备，未执行；OAuth2 令牌仅进程内缓存 | 🟡 |
+| 插值 / 脚本 | 前置脚本看到未插值原始占位符、环境/全局/运行时优先级、后置脚本前先跑 `$res.*` 变量、断言先于 tests、`res` 可调用 + Buffer/Uint8Array 数据、JSON 模拟值转义、执行模式、runner 控制（含 `setNextRequest(null)`） | 上述已对齐；缺 `bru.cookies`、`bru.sendRequest`、`bru.runRequest`、`getTestResults`/`getAssertionResults`、OAuth2 凭据变量、`req.onFail`、`Buffer`、`require` | 🟡 |
+| WebSocket / SSE | 子协议合并、握手超时继承、保活 ping、官方认证菜单；SSE 支持 BOM/孤立 CR/跨块 CRLF | 已对齐；WebSocket OAuth2 不获取令牌（与官方界面提示一致） | 🟡 |
+| 代码生成 | 查询表为主、URL 查询回退，URL 查询替换而非追加 | 已对齐 | ✅ |
+| YAML 认证往返 | OAuth2 嵌套 credentials/resourceOwner/tokenConfig/settings/additionalParameters、OAuth1 privateKey 映射 | 双向已对齐并有测试 | ✅ |
 
 ### GraphQL Schema 内省（2026-12-09，0.1.31 已移除）
 

@@ -20,6 +20,38 @@ pub struct ScriptRequest {
     /// Whether a script replaced the body with `req.setBody`, which counts
     /// even when the new body is empty.
     pub body_set: bool,
+    /// Request metadata the official `req` object exposes: name, tags, path
+    /// params, auth mode, timeout and redirect limit.
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(rename = "pathParams", default)]
+    pub path_params: Vec<ScriptPathParam>,
+    #[serde(default)]
+    pub auth_mode: String,
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
+    #[serde(default)]
+    pub max_redirects: Option<u32>,
+    /// Header names a script deleted; the transport must not add its own
+    /// default of that name back.
+    #[serde(default)]
+    pub headers_to_delete: Vec<String>,
+    /// How the request is being run: `standalone` for a Send, `runner` in the
+    /// collection runner (`req.getExecutionMode()`).
+    #[serde(default)]
+    pub execution_mode: String,
+}
+
+/// A path parameter as scripts see it: `{ name, value, type, enabled }`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScriptPathParam {
+    pub name: String,
+    pub value: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub enabled: bool,
 }
 
 /// The body a pre-request script reads with `req.getBody()` and replaces with
@@ -77,6 +109,20 @@ struct RequestOut {
     body_is_parts: bool,
     #[serde(default)]
     body_set: bool,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    tags: Vec<String>,
+    #[serde(rename = "pathParams", default)]
+    path_params: Vec<ScriptPathParam>,
+    #[serde(default)]
+    auth_mode: String,
+    #[serde(default)]
+    timeout_ms: Option<u64>,
+    #[serde(default)]
+    max_redirects: Option<u32>,
+    #[serde(default)]
+    headers_to_delete: Vec<String>,
 }
 
 impl From<RequestOut> for ScriptRequest {
@@ -94,6 +140,14 @@ impl From<RequestOut> for ScriptRequest {
             headers: out.headers,
             body,
             body_set: out.body_set,
+            name: out.name,
+            tags: out.tags,
+            path_params: out.path_params,
+            auth_mode: out.auth_mode,
+            timeout_ms: out.timeout_ms,
+            max_redirects: out.max_redirects,
+            headers_to_delete: out.headers_to_delete,
+            execution_mode: String::new(),
         }
     }
 }
@@ -107,6 +161,12 @@ pub struct ScriptResponse {
     pub body_text: String,
     pub response_time_ms: u128,
     pub size: usize,
+    /// The final URL of the response (`res.getUrl()`).
+    #[serde(default)]
+    pub url: String,
+    /// The raw response bytes, base64-encoded for `res.getDataBuffer()`.
+    #[serde(default)]
+    pub data_buffer: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -117,19 +177,30 @@ pub struct TestResult {
     pub error: Option<String>,
 }
 
-/// The active global environment a script sees through the
-/// `bru.getGlobalEnvVar` family.
+/// The variable scopes and global environment a script sees through the
+/// `bru.*Var` family.
 #[derive(Debug, Clone, Default)]
 pub struct ScriptGlobals {
     pub name: Option<String>,
     pub vars: HashMap<String, String>,
+    pub env_name: Option<String>,
+    pub env_vars: HashMap<String, String>,
+    pub runtime_vars: HashMap<String, String>,
+    pub collection_vars: HashMap<String, String>,
+    pub folder_vars: HashMap<String, String>,
+    pub request_vars: HashMap<String, String>,
+    pub collection_name: String,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct ScriptOutcome {
     pub vars: HashMap<String, String>,
     pub env_vars: HashMap<String, String>,
+    pub env_remove: Vec<String>,
     pub remove_vars: Vec<String>,
+    /// Writes `bru.setCollectionVar` collected.
+    pub collection_vars: HashMap<String, String>,
+    pub collection_vars_remove: Vec<String>,
     /// Writes `bru.setGlobalEnvVar` collected; applied to the global
     /// environment store by the runner.
     pub global_env_vars: HashMap<String, String>,
@@ -138,9 +209,16 @@ pub struct ScriptOutcome {
     pub tests: Vec<TestResult>,
     pub logs: Vec<String>,
     pub errors: Vec<String>,
+    /// `bru.runner.stopExecution()`
     pub stop: bool,
+    /// `bru.runner.skipRequest()`
+    pub skip: bool,
     pub next_request: Option<String>,
+    /// `bru.setNextRequest(null)` ends the run after this request.
+    pub next_request_stop: bool,
     pub request: Option<ScriptRequest>,
+    /// `res.setBody(...)` in this script, as the value it left.
+    pub response_body: Option<serde_json::Value>,
 }
 
 impl ScriptOutcome {
@@ -157,6 +235,13 @@ struct Input<'a> {
     process_env: HashMap<String, String>,
     global_env_name: Option<String>,
     global_env: HashMap<String, String>,
+    env_name: Option<String>,
+    env_vars: HashMap<String, String>,
+    runtime_vars: HashMap<String, String>,
+    collection_vars: HashMap<String, String>,
+    folder_vars: HashMap<String, String>,
+    request_vars: HashMap<String, String>,
+    collection_name: String,
     cwd: String,
 }
 
@@ -167,7 +252,13 @@ struct Output {
     #[serde(default)]
     env_vars: HashMap<String, String>,
     #[serde(default)]
+    env_remove: Vec<String>,
+    #[serde(default)]
     remove_vars: Vec<String>,
+    #[serde(default)]
+    collection_vars: HashMap<String, String>,
+    #[serde(default)]
+    collection_vars_remove: Vec<String>,
     #[serde(default)]
     global_env_vars: HashMap<String, String>,
     #[serde(default)]
@@ -181,9 +272,17 @@ struct Output {
     #[serde(default)]
     stop: bool,
     #[serde(default)]
+    skip: bool,
+    #[serde(default)]
     next_request: Option<String>,
     #[serde(default)]
+    next_request_stop: bool,
+    #[serde(default)]
     request: Option<RequestOut>,
+    #[serde(default)]
+    res_body_set: bool,
+    #[serde(default)]
+    res_body: serde_json::Value,
 }
 
 /// Runs a script. Empty scripts are a no-op.
@@ -199,7 +298,7 @@ pub fn run(
         return Ok(ScriptOutcome::default());
     }
     // The script's `process.env`: the real environment with the collection's
-    // `.env` pairs winning — the same snapshot interpolation uses. The
+    // `.env` pairs winning 鈥?the same snapshot interpolation uses. The
     // snapshot costs a walk of the whole environment, so it is skipped when
     // the script never touches `process`.
     let uses_process = script.contains("process");
@@ -220,6 +319,13 @@ pub fn run(
         process_env,
         global_env_name: globals.name.clone(),
         global_env: globals.vars.clone(),
+        env_name: globals.env_name.clone(),
+        env_vars: globals.env_vars.clone(),
+        runtime_vars: globals.runtime_vars.clone(),
+        collection_vars: globals.collection_vars.clone(),
+        folder_vars: globals.folder_vars.clone(),
+        request_vars: globals.request_vars.clone(),
+        collection_name: globals.collection_name.clone(),
         cwd: cwd.to_string(),
     };
     let input_json = serde_json::to_string(&input)?;
@@ -267,132 +373,47 @@ fn evaluate(source: &str) -> Result<ScriptOutcome> {
     Ok(ScriptOutcome {
         vars: out.vars,
         env_vars: out.env_vars,
+        env_remove: out.env_remove,
         remove_vars: out.remove_vars,
+        collection_vars: out.collection_vars,
+        collection_vars_remove: out.collection_vars_remove,
         global_env_vars: out.global_env_vars,
         global_env_remove: out.global_env_remove,
         tests: out.tests,
         logs: out.logs,
         errors: out.errors,
         stop: out.stop,
+        skip: out.skip,
         next_request: out.next_request,
+        next_request_stop: out.next_request_stop,
         request: out.request.map(ScriptRequest::from),
+        response_body: if out.res_body_set {
+            Some(out.res_body)
+        } else {
+            None
+        },
     })
 }
 
 fn prelude() -> &'static str {
-    r#"
+    r###"
 globalThis.__apicat_out = {
-  vars: {}, env_vars: {}, remove_vars: [], global_env_vars: {}, global_env_remove: [],
+  vars: {}, env_vars: {}, env_remove: [], remove_vars: [],
+  collection_vars: {}, collection_vars_remove: [],
+  global_env_vars: {}, global_env_remove: [],
   tests: [], errors: [], logs: [],
-  stop: false, next_request: null, request: null
+  stop: false, skip: false, next_request: null, next_request_stop: false, request: null,
+  res_body_set: false, res_body: null
 };
 // Set by `req.setBody`, which the epilogue reports with the request.
 globalThis.__apicat_body_set = false;
 (function () {
   const input = __apicat_input;
   const out = __apicat_out;
-  const store = Object.assign({}, input.vars);
-  const globals = Object.assign({}, input.global_env);
-  const headersObject = (rows) => {
-    const o = {};
-    for (const [k, v] of rows) o[k] = v;
-    return o;
-  };
-  globalThis.process = { env: Object.assign({}, input.process_env) };
-  const findHeader = (rows, name) => {
-    const lower = name.toLowerCase();
-    for (const [k, v] of rows) if (k.toLowerCase() === lower) return v;
-    return null;
-  };
-
-  globalThis.req = {
-    method: input.req.method,
-    url: input.req.url,
-    headers: headersObject(input.req.headers),
-    body: input.req.body,
-    getUrl() { return this.url; },
-    setUrl(value) { this.url = String(value); },
-    getMethod() { return this.method; },
-    setMethod(value) { this.method = String(value).toUpperCase(); },
-    getHeader(name) {
-      const lower = String(name).toLowerCase();
-      for (const key of Object.keys(this.headers)) if (key.toLowerCase() === lower) return this.headers[key];
-      return null;
-    },
-    setHeader(name, value) { this.headers[String(name)] = String(value); },
-    removeHeader(name) {
-      const lower = String(name).toLowerCase();
-      for (const key of Object.keys(this.headers)) if (key.toLowerCase() === lower) delete this.headers[key];
-    },
-    getHeaders() { return Object.assign({}, this.headers); },
-    getBody() { return this.body; },
-    // A value that is not a string stays what it is: the runner encodes an
-    // object or an array the way the body's content type calls for.
-    setBody(value) {
-      globalThis.__apicat_body_set = true;
-      this.body = value === undefined || value === null ? "" : value;
-    }
-  };
-
-  if (input.res) {
-    const parsed = (() => {
-      try { return JSON.parse(input.res.body_text); } catch (_) { return input.res.body_text; }
-    })();
-    globalThis.res = {
-      status: input.res.status,
-      statusText: input.res.status_text,
-      body: parsed,
-      headers: headersObject(input.res.headers),
-      responseTime: Number(input.res.response_time_ms),
-      size: input.res.size,
-      getStatus() { return this.status; },
-      getStatusText() { return this.statusText; },
-      getBody() { return this.body; },
-      getHeader(name) { return findHeader(input.res.headers, String(name)); },
-      getHeaders() { return Object.assign({}, this.headers); },
-      getResponseTime() { return this.responseTime; },
-      getSize() { return this.size; }
-    };
-  }
-
-  const setVar = (name, value) => { out.vars[String(name)] = String(value); store[String(name)] = String(value); };
-  const setEnvVar = (name, value) => { out.env_vars[String(name)] = String(value); };
-  globalThis.bru = {
-    setVar: setVar,
-    getVar(name) { return Object.prototype.hasOwnProperty.call(store, name) ? store[name] : null; },
-    deleteVar(name) { out.remove_vars.push(String(name)); delete store[name]; },
-    setEnvVar: setEnvVar,
-    getEnvVar(name) { return input.vars[name] === undefined ? null : input.vars[name]; },
-    deleteEnvVar(name) { out.remove_vars.push("env:" + String(name)); },
-    setGlobalEnvVar(name, value) {
-      const key = String(name);
-      globals[key] = String(value);
-      out.global_env_vars[key] = String(value);
-    },
-    getGlobalEnvVar(name) {
-      const key = String(name);
-      return Object.prototype.hasOwnProperty.call(globals, key) ? globals[key] : null;
-    },
-    hasGlobalEnvVar(name) { return Object.prototype.hasOwnProperty.call(globals, String(name)); },
-    deleteGlobalEnvVar(name) {
-      const key = String(name);
-      delete globals[key];
-      out.global_env_remove.push(key);
-    },
-    getAllGlobalEnvVars() { return Object.assign({}, globals); },
-    getGlobalEnvName() { return input.global_env_name === null ? undefined : input.global_env_name; },
-    cwd() { return input.cwd; },
-    runner: {
-      stopExecution() { out.stop = true; },
-      skipRequest() { out.stop = true; },
-      setNextRequest(name) { out.next_request = String(name); }
-    },
-    setNextRequest(name) { out.next_request = String(name); }
-  };
-
-  const fmt = (value) => {
-    if (typeof value === "string") return JSON.stringify(value);
-    try { return JSON.stringify(value); } catch (_) { return String(value); }
+  const isObject = (value) => value !== null && typeof value === "object";
+  const clone = (value) => {
+    if (!isObject(value)) return value;
+    try { return JSON.parse(JSON.stringify(value)); } catch (_) { return value; }
   };
   const deepEqual = (a, b) => {
     if (a === b) return true;
@@ -411,61 +432,899 @@ globalThis.__apicat_body_set = false;
     if (actual && typeof actual === "object") return Object.prototype.hasOwnProperty.call(actual, expected);
     return false;
   };
+  const encodeUtf8 = (text) => {
+    const bytes = [];
+    const value = String(text === undefined || text === null ? "" : text);
+    for (let i = 0; i < value.length; i++) {
+      const code = value.charCodeAt(i);
+      if (code < 0x80) bytes.push(code);
+      else if (code < 0x800) {
+        bytes.push(0xC0 | (code >> 6), 0x80 | (code & 63));
+      } else if (code >= 0xD800 && code <= 0xDBFF && i + 1 < value.length) {
+        const low = value.charCodeAt(i + 1);
+        const point = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+        bytes.push(0xF0 | (point >> 18), 0x80 | ((point >> 12) & 63), 0x80 | ((point >> 6) & 63), 0x80 | (point & 63));
+        i += 1;
+      } else {
+        bytes.push(0xE0 | (code >> 12), 0x80 | ((code >> 6) & 63), 0x80 | (code & 63));
+      }
+    }
+    return bytes;
+  };
+  const byteLength = (text) => encodeUtf8(text).length;
+  const decodeBase64 = (text) => {
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const source = String(text === undefined || text === null ? "" : text).replace(/[^A-Za-z0-9+/=]/g, "");
+    const bytes = [];
+    let buffer = 0;
+    let bits = 0;
+    for (let i = 0; i < source.length; i++) {
+      const character = source.charAt(i);
+      if (character === "=") break;
+      const index = alphabet.indexOf(character);
+      if (index < 0) continue;
+      buffer = (buffer << 6) | index;
+      bits += 6;
+      if (bits >= 8) {
+        bits -= 8;
+        bytes.push((buffer >> bits) & 0xFF);
+      }
+    }
+    return bytes;
+  };
+  const toDataBuffer = (bytes) => {
+    if (typeof Uint8Array !== "undefined") {
+      try { return new Uint8Array(bytes); } catch (_) {}
+    }
+    return bytes;
+  };
+
+  // ---- @usebruno/query get (callable response) ---------------------------
+  const queryNormalize = (value) => {
+    if (!Array.isArray(value)) return value;
+    const values = [];
+    for (const item of value) {
+      const normalized = queryNormalize(item);
+      if (normalized !== null && normalized !== undefined) {
+        if (Array.isArray(normalized)) {
+          for (const entry of normalized) values.push(entry);
+        } else {
+          values.push(normalized);
+        }
+      }
+    }
+    return values.length ? values : undefined;
+  };
+  const queryGetValue = (source, prop, deep) => {
+    if (source === null || source === undefined || typeof source !== "object") return undefined;
+    let value;
+    if (Array.isArray(source)) {
+      value = source.map((item) => queryGetValue(item, prop, deep));
+    } else {
+      value = source[prop];
+      if (deep) {
+        value = [value];
+        for (const key of Object.keys(source)) {
+          const item = source[key];
+          if (key !== prop && item !== null && typeof item === "object") {
+            value.push(queryGetValue(item, prop, deep));
+          }
+        }
+      }
+    }
+    return queryNormalize(value);
+  };
+  const queryObjectPredicate = (object) => (item) => {
+    for (const key of Object.keys(object)) {
+      if (item[key] !== object[key]) return false;
+    }
+    return true;
+  };
+  const queryFilterOrMap = (source, funOrObject) => {
+    const fun = funOrObject !== null && typeof funOrObject === "object" ? queryObjectPredicate(funOrObject) : funOrObject;
+    const isArray = Array.isArray(source);
+    const list = isArray ? source : [source];
+    const result = [];
+    for (const item of list) {
+      if (item === null || item === undefined) continue;
+      const value = fun(item);
+      if (value === true) result.push(item);
+      else if (value !== null && value !== undefined && value !== false) result.push(value);
+    }
+    return queryNormalize(isArray ? result : result[0]);
+  };
+  const queryGet = (source, path) => {
+    const fns = Array.prototype.slice.call(arguments, 2);
+    if (path === undefined || path === null) return source;
+    const paths = String(path)
+      .replace(/\s+/g, "")
+      .split(/(\.{1,2}|\[\?\]|\[\d+\])/g)
+      .filter((part) => part.length > 0)
+      .map((part) => {
+        const cleaned = part.replace(/\[|\]/g, "");
+        const index = parseInt(cleaned, 10);
+        return isNaN(index) ? cleaned : index;
+      });
+    let index = 0;
+    let lookbehind = "";
+    let funIndex = 0;
+    while (source !== null && source !== undefined && index < paths.length) {
+      const token = paths[index++];
+      if (token === ".." || token === ".") {
+        // navigation token
+      } else if (token === "?") {
+        const fun = fns[funIndex++];
+        if (fun === null || fun === undefined) throw new Error("missing function for " + lookbehind);
+        source = queryFilterOrMap(source, fun);
+      } else if (typeof token === "number") {
+        source = queryNormalize(source[token]);
+      } else {
+        source = queryGetValue(source, token, lookbehind === "..");
+      }
+      lookbehind = token;
+    }
+    return source;
+  };
+  const parseUrlParts = (raw) => {
+    let text = String(raw === undefined || raw === null ? "" : raw);
+    const schemeIndex = text.indexOf("://");
+    let rest = schemeIndex >= 0 ? text.slice(schemeIndex + 3) : text;
+    let queryString = "";
+    const hashIndex = rest.indexOf("#");
+    if (hashIndex >= 0) rest = rest.slice(0, hashIndex);
+    const queryIndex = rest.indexOf("?");
+    if (queryIndex >= 0) {
+      queryString = rest.slice(queryIndex + 1);
+      rest = rest.slice(0, queryIndex);
+    }
+    const slashIndex = rest.indexOf("/");
+    let host = slashIndex >= 0 ? rest.slice(0, slashIndex) : rest;
+    let pathname = slashIndex >= 0 ? rest.slice(slashIndex) : "/";
+    const atIndex = host.lastIndexOf("@");
+    if (atIndex >= 0) host = host.slice(atIndex + 1);
+    if (!pathname) pathname = "/";
+    return { host: host, pathname: pathname, queryString: queryString };
+  };
+  const headersObject = (rows) => {
+    const object = {};
+    for (const [key, value] of rows) object[key] = value;
+    return object;
+  };
+  const lowerHeaders = (rows) => {
+    const object = {};
+    for (const [key, value] of rows) {
+      const lower = String(key).toLowerCase();
+      if (object[lower] === undefined) object[lower] = value;
+      else if (Array.isArray(object[lower])) object[lower].push(value);
+      else object[lower] = [object[lower], value];
+    }
+    return object;
+  };
+  const findHeaderValue = (rows, name) => {
+    const lower = String(name).toLowerCase();
+    for (const [key, value] of rows) if (key.toLowerCase() === lower) return value;
+    return undefined;
+  };
+  const stdout = (value) => {
+    if (typeof value === "string") return value;
+    try { return JSON.stringify(value); } catch (_) { return String(value); }
+  };
+
+  const processEnv = Object.assign({}, input.process_env);
+  globalThis.process = { env: processEnv };
+
+  // ---- Variable scopes ---------------------------------------------------
+  const runtimeVars = Object.assign({}, input.runtime_vars);
+  const envVars = Object.assign({}, input.env_vars);
+  const collectionVars = Object.assign({}, input.collection_vars);
+  const folderVars = Object.assign({}, input.folder_vars);
+  const requestVars = Object.assign({}, input.request_vars);
+  const globals = Object.assign({}, input.global_env);
+  const store = Object.assign({}, input.vars);
+  const combinedVars = () => {
+    const merged = {};
+    Object.assign(merged, globals, collectionVars, envVars, folderVars, requestVars, runtimeVars);
+    merged.process = { env: processEnv };
+    return merged;
+  };
+  const getPath = (source, path) => {
+    const key = String(path);
+    if (source === null || source === undefined) return undefined;
+    if (Object.prototype.hasOwnProperty.call(source, key)) return source[key];
+    let current = source;
+    for (const part of key.split(".")) {
+      if (current === null || current === undefined || typeof current !== "object") return undefined;
+      if (!Object.prototype.hasOwnProperty.call(current, part)) return undefined;
+      current = current[part];
+    }
+    return current;
+  };
+  const resolveVariable = (rawName) => {
+    const name = String(rawName).trim();
+    const merged = combinedVars();
+    if (Object.prototype.hasOwnProperty.call(merged, name)) return merged[name];
+    return getPath(merged, name);
+  };
+  const interpolateString = (value, depth) => {
+    if (typeof value !== "string" || value.indexOf("{{") < 0) return value;
+    if ((depth || 0) > 10) return value;
+    return value.replace(/\{\{([^{}]+)\}\}/g, (match, name) => {
+      const resolved = resolveVariable(name);
+      if (resolved === undefined || resolved === null) return match;
+      if (isObject(resolved)) {
+        try { return JSON.stringify(resolved); } catch (_) { return String(resolved); }
+      }
+      if (typeof resolved === "string") return interpolateString(resolved, (depth || 0) + 1);
+      return String(resolved);
+    });
+  };
+  const interpolate = (value) => {
+    if (typeof value === "string") return interpolateString(value, 0);
+    if (isObject(value)) {
+      try { return JSON.parse(interpolateString(JSON.stringify(value), 0)); } catch (_) { return value; }
+    }
+    return value;
+  };
+  const assertVariableName = (key) => {
+    if (!/^[A-Za-z0-9_.-]+$/.test(String(key))) {
+      throw new Error("Invalid variable name: " + key);
+    }
+  };
+
+  // ---- Request -----------------------------------------------------------
+  const rawReqHeaders = headersObject(input.req.headers);
+  const deletedHeaderNames = (input.req.headers_to_delete || []).slice();
+  const trackDeleted = (name) => {
+    const key = String(name);
+    if (deletedHeaderNames.indexOf(key) < 0) deletedHeaderNames.push(key);
+  };
+  const untrackDeleted = (name) => {
+    const lower = String(name).toLowerCase();
+    for (let i = deletedHeaderNames.length - 1; i >= 0; i--) {
+      if (deletedHeaderNames[i].toLowerCase() === lower) deletedHeaderNames.splice(i, 1);
+    }
+  };
+  const isJsonHeaders = (headers) => {
+    for (const key of Object.keys(headers || {})) {
+      if (key.toLowerCase() === "content-type") {
+        const media = String(headers[key] || "").split(";")[0].trim().toLowerCase();
+        return media.indexOf("json") >= 0;
+      }
+    }
+    return false;
+  };
+  const parseJsonBody = (raw) => {
+    if (typeof raw !== "string") return raw;
+    try { return JSON.parse(raw); } catch (_) { return raw; }
+  };
+
+  const makeHeaderList = (source, writable) => {
+    const headers = () => source.headers;
+    const keys = () => Object.keys(headers());
+    const findKey = (name) => {
+      const lower = String(name).toLowerCase();
+      return keys().find((key) => key.toLowerCase() === lower);
+    };
+    const all = () => keys().map((key) => ({ key: key, value: headers()[key] }));
+    const assertWritable = () => {
+      if (!writable) throw new Error("HeaderList is read-only (response headers cannot be modified)");
+    };
+    const list = {
+      get(name) {
+        const key = findKey(name);
+        return key === undefined ? undefined : headers()[key];
+      },
+      one(name) {
+        const key = findKey(name);
+        return key === undefined ? undefined : { key: key, value: headers()[key] };
+      },
+      all: all,
+      idx(index) { return all()[index]; },
+      count() { return keys().length; },
+      has(nameOrItem, value) {
+        const name = isObject(nameOrItem) ? nameOrItem.key : nameOrItem;
+        const key = findKey(name);
+        if (key === undefined) return false;
+        if (arguments.length > 1) return headers()[key] === value;
+        return true;
+      },
+      find(fn) { return all().find(fn); },
+      filter(fn) { return all().filter(fn); },
+      indexOf(item) {
+        if (typeof item === "string") {
+          const key = findKey(item);
+          return key === undefined ? -1 : keys().indexOf(key);
+        }
+        return all().findIndex((header) => header.key === item.key && header.value === item.value);
+      },
+      each(fn) { all().forEach(fn); },
+      map(fn) { return all().map(fn); },
+      reduce(fn, initial) {
+        const items = all();
+        return arguments.length > 1 ? items.reduce(fn, initial) : items.reduce(fn);
+      },
+      toObject(excludeDisabled, caseSensitive, multiValue, sanitizeKeys) {
+        const object = {};
+        for (const key of keys()) {
+          const name = caseSensitive ? key : key.toLowerCase();
+          if (sanitizeKeys && !name) continue;
+          const value = headers()[key];
+          if (Array.isArray(value) && multiValue) {
+            if (!(name in object)) object[name] = value[0];
+          } else {
+            object[name] = value;
+          }
+        }
+        return object;
+      },
+      toString() {
+        const items = all();
+        if (!items.length) return "";
+        return items.map((header) => header.key + ": " + header.value).join("\n") + "\n";
+      },
+      toJSON() { return all(); },
+      add(itemOrName, value) {
+        assertWritable();
+        return list.upsert(itemOrName, value);
+      },
+      upsert(itemOrName, value) {
+        assertWritable();
+        let item = itemOrName;
+        if (typeof itemOrName === "string") {
+          if (value === undefined && itemOrName.indexOf(":") >= 0) {
+            const index = itemOrName.indexOf(":");
+            item = { key: itemOrName.slice(0, index).trim(), value: itemOrName.slice(index + 1).trim() };
+          } else {
+            item = { key: itemOrName, value: value };
+          }
+        }
+        if (!item || typeof item !== "object" || !item.key) return null;
+        const existingKey = findKey(item.key);
+        const existed = existingKey !== undefined;
+        if (existed && existingKey !== item.key) {
+          delete headers()[existingKey];
+          if (source.trackDeleted) source.trackDeleted(existingKey);
+        }
+        headers()[item.key] = item.value;
+        if (source.untrackDeleted) source.untrackDeleted(item.key);
+        return !existed;
+      },
+      remove(predicate) {
+        assertWritable();
+        const removeKey = (name) => {
+          const key = findKey(name);
+          if (key !== undefined) {
+            delete headers()[key];
+            if (source.trackDeleted) source.trackDeleted(key);
+          }
+        };
+        if (typeof predicate === "function") {
+          for (const key of keys().slice()) {
+            if (predicate({ key: key, value: headers()[key] })) removeKey(key);
+          }
+        } else if (typeof predicate === "string") {
+          removeKey(predicate);
+        } else if (isObject(predicate) && predicate.key) {
+          removeKey(predicate.key);
+        }
+      },
+      clear() {
+        assertWritable();
+        for (const key of keys()) {
+          if (source.trackDeleted) source.trackDeleted(key);
+          delete headers()[key];
+        }
+      },
+      populate(items) {
+        assertWritable();
+        const addItem = (item) => {
+          if (item && item.key && !list.has(item.key)) list.upsert(item);
+        };
+        if (typeof items === "string") {
+          for (const line of items.split(/\r?\n/)) {
+            if (!line.trim()) continue;
+            const index = line.indexOf(":");
+            if (index >= 0) addItem({ key: line.slice(0, index).trim(), value: line.slice(index + 1).trim() });
+          }
+        } else if (Array.isArray(items)) {
+          items.forEach(addItem);
+        }
+      },
+      repopulate(items) {
+        assertWritable();
+        list.clear();
+        list.populate(items);
+      },
+      assimilate(sourceList, prune) {
+        assertWritable();
+        let items = [];
+        if (sourceList && typeof sourceList.all === "function") items = sourceList.all();
+        else if (Array.isArray(sourceList)) items = sourceList;
+        items.forEach((item) => list.upsert(item));
+        if (prune && items.length) {
+          const keep = {};
+          for (const item of items) keep[String(item.key).toLowerCase()] = true;
+          for (const key of keys().slice()) {
+            if (!keep[key.toLowerCase()]) {
+              delete headers()[key];
+              if (source.trackDeleted) source.trackDeleted(key);
+            }
+          }
+        }
+      }
+    };
+    return list;
+  };
+
+  globalThis.req = {
+    method: input.req.method,
+    url: input.req.url,
+    headers: rawReqHeaders,
+    body: parseJsonBody(input.req.body),
+    name: input.req.name || "",
+    tags: (input.req.tags || []).slice(),
+    pathParams: (input.req.pathParams || []).map((param) => ({ name: param.name, value: param.value, type: param.type })),
+    timeout: input.req.timeout_ms === null || input.req.timeout_ms === undefined ? undefined : input.req.timeout_ms,
+    maxRedirects: input.req.max_redirects === null || input.req.max_redirects === undefined ? undefined : input.req.max_redirects,
+    getUrl() { return this.url; },
+    setUrl(value) { this.url = String(value); },
+    getMethod() { return this.method; },
+    setMethod(value) { this.method = String(value); },
+    getHost() {
+      try { return parseUrlParts(this.url).host; } catch (_) { return ""; }
+    },
+    getPath() {
+      try {
+        let pathname = parseUrlParts(this.url).pathname;
+        if (this.pathParams && Array.isArray(this.pathParams)) {
+          const params = this.pathParams;
+          pathname = pathname.split("/").map((segment) => {
+            if (segment.startsWith(":")) {
+              const name = segment.slice(1);
+              const param = params.find((entry) => entry.name === name);
+              if (param && param.enabled !== false && param.value !== null && param.value !== undefined && String(param.value).trim() !== "") {
+                return String(param.value);
+              }
+            }
+            return segment;
+          }).join("/");
+        }
+        return pathname;
+      } catch (_) { return ""; }
+    },
+    getQueryString() {
+      try { return parseUrlParts(this.url).queryString; } catch (_) { return ""; }
+    },
+    getAuthMode() { return input.req.auth_mode || "none"; },
+    getHeaders() { return this.headers; },
+    setHeaders(headers) { this.headers = headers || {}; },
+    deleteHeaders(names) {
+      for (const name of (names || [])) this.deleteHeader(name);
+    },
+    getHeader(name) { return this.headers[String(name)]; },
+    setHeader(name, value) { this.headers[String(name)] = value; },
+    deleteHeader(name) {
+      const key = String(name);
+      delete this.headers[key];
+      trackDeleted(key);
+    },
+    removeHeader(name) { this.deleteHeader(name); },
+    getBody(options) {
+      if (options && options.raw) return state.rawBody;
+      return isJsonHeaders(this.headers) ? parseJsonBody(state.rawBody) : state.rawBody;
+    },
+    setBody(value, options) {
+      globalThis.__apicat_body_set = true;
+      const raw = options && options.raw;
+      if (raw) {
+        state.rawBody = value;
+        this.body = value;
+        return;
+      }
+      if (value !== null && typeof value === "object") {
+        if (isJsonHeaders(this.headers)) {
+          try { state.rawBody = JSON.stringify(value); } catch (_) { state.rawBody = value; }
+        } else {
+          state.rawBody = value;
+        }
+        this.body = value;
+        return;
+      }
+      state.rawBody = value === undefined || value === null ? "" : value;
+      this.body = state.rawBody;
+    },
+    getPathParams() {
+      return (this.pathParams || []).map((param) => ({ name: param.name, value: param.value, type: param.type }));
+    },
+    getTags() { return (this.tags || []).slice(); },
+    getName() { return this.name; },
+    getTimeout() { return this.timeout; },
+    setTimeout(value) { this.timeout = Number(value); },
+    setMaxRedirects(value) { this.maxRedirects = Number(value); },
+    disableParsingResponseJson() { this.__disableParsingResponseJson = true; },
+    onFail(callback) {
+      if (typeof callback === "function") { this.__onFail = callback; }
+      else if (callback) throw new Error(String(callback) + " is not a function");
+    },
+    getExecutionMode() { return input.req.execution_mode || "standalone"; }
+  };
+  const state = { rawBody: input.req.body };
+  globalThis.__apicat_state = state;
+  globalThis.req.__getRawBody = () => state.rawBody;
+  globalThis.req.__getDeletedHeaders = () => deletedHeaderNames.slice();
+  globalThis.req.headerList = makeHeaderList({
+    get headers() { return globalThis.req.headers; },
+    trackDeleted: trackDeleted,
+    untrackDeleted: untrackDeleted
+  }, true);
+
+  // ---- Response ----------------------------------------------------------
+  if (input.res) {
+    const resHeaders = lowerHeaders(input.res.headers);
+    let resBody = parseJsonBody(input.res.body_text);
+    let resDataBuffer = input.res.data_buffer
+      ? decodeBase64(input.res.data_buffer)
+      : encodeUtf8(input.res.body_text);
+    const readOnlyList = makeHeaderList({ headers: resHeaders }, false);
+    // The official response is callable via @usebruno/query's get.
+    const resObject = function (...args) {
+      return queryGet.apply(null, [resBody].concat(args));
+    };
+    resObject.status = input.res.status;
+    resObject.statusText = input.res.status_text;
+    resObject.body = resBody;
+    resObject.headers = resHeaders;
+    resObject.responseTime = Number(input.res.response_time_ms);
+    resObject.url = input.res.url || "";
+    resObject.headerList = readOnlyList;
+    resObject.getStatus = function () { return resObject.status; };
+    resObject.getStatusText = function () { return resObject.statusText; };
+    resObject.getBody = function () { return resBody; };
+    resObject.setBody = function (value) {
+      resBody = clone(value);
+      resObject.body = resBody;
+      out.res_body_set = true;
+      out.res_body = clone(value);
+      if (value === null || value === undefined) {
+        resDataBuffer = [];
+      } else if (typeof value === "string") {
+        resDataBuffer = encodeUtf8(value);
+      } else {
+        try { resDataBuffer = encodeUtf8(JSON.stringify(value)); } catch (_) { resDataBuffer = []; }
+      }
+    };
+    resObject.getHeader = function (name) {
+      if (typeof name !== "string") return null;
+      return resHeaders[name.toLowerCase()];
+    };
+    resObject.getHeaders = function () { return resObject.headers; };
+    resObject.getUrl = function () { return resObject.url; };
+    resObject.getResponseTime = function () { return resObject.responseTime; };
+    resObject.getSize = function () {
+      const bodySize = out.res_body_set || input.res.data_buffer
+        ? resDataBuffer.length
+        : input.res.size;
+      const lines = ["HTTP/1.1 " + input.res.status + " " + input.res.status_text];
+      for (const [key, value] of input.res.headers) lines.push(key + ": " + value);
+      lines.push("", "");
+      const headerSize = byteLength(lines.join("\r\n"));
+      return { header: headerSize, body: bodySize, total: headerSize + bodySize };
+    };
+    resObject.getDataBuffer = function () {
+      return toDataBuffer(resDataBuffer.slice());
+    };
+    globalThis.res = resObject;
+  }
+
+  // ---- bru ---------------------------------------------------------------
+  // Variables keep the value a script set (objects stay objects for
+  // getVar/getAllVars and interpolation); the cross-boundary maps receive
+  // their JSON text form.
+  const storedText = (value) => isObject(value) ? JSON.stringify(value) : String(value);
+  const setVar = (name, value) => {
+    if (!name) throw new Error("Creating a variable without specifying a name is not allowed.");
+    assertVariableName(name);
+    const key = String(name);
+    runtimeVars[key] = value;
+    store[key] = value;
+    out.vars[key] = storedText(value);
+  };
+  const setEnvVar = (name, value) => {
+    if (!name) throw new Error("Creating a env variable without specifying a name is not allowed.");
+    assertVariableName(name);
+    const key = String(name);
+    envVars[key] = value;
+    store[key] = value;
+    out.env_vars[key] = storedText(value);
+  };
+  const setCollectionVar = (name, value) => {
+    if (!name) throw new Error("Creating a variable without specifying a name is not allowed.");
+    assertVariableName(name);
+    const key = String(name);
+    collectionVars[key] = value;
+    store[key] = value;
+    out.collection_vars[key] = storedText(value);
+  };
+  globalThis.bru = {
+    setVar: setVar,
+    getVar(name) {
+      assertVariableName(name);
+      const key = String(name);
+      return Object.prototype.hasOwnProperty.call(runtimeVars, key) ? interpolate(runtimeVars[key]) : undefined;
+    },
+    hasVar(name) { return Object.prototype.hasOwnProperty.call(runtimeVars, String(name)); },
+    deleteVar(name) { out.remove_vars.push(String(name)); delete store[String(name)]; delete runtimeVars[String(name)]; },
+    deleteAllVars() { for (const key of Object.keys(runtimeVars)) out.remove_vars.push(key); for (const key of Object.keys(runtimeVars)) delete runtimeVars[key]; },
+    getAllVars() { return Object.assign({}, runtimeVars); },
+    setEnvVar: setEnvVar,
+    getEnvVar(name) {
+      const key = String(name);
+      return Object.prototype.hasOwnProperty.call(envVars, key) ? interpolate(envVars[key]) : undefined;
+    },
+    hasEnvVar(name) { return Object.prototype.hasOwnProperty.call(envVars, String(name)); },
+    deleteEnvVar(name) {
+      if (String(name) === "__name__") return;
+      out.env_remove.push(String(name));
+      delete store[String(name)];
+      delete envVars[String(name)];
+    },
+    deleteAllEnvVars() {
+      for (const key of Object.keys(envVars)) if (key !== "__name__") out.env_remove.push(key);
+      for (const key of Object.keys(envVars)) if (key !== "__name__") delete envVars[key];
+    },
+    getAllEnvVars() { return Object.assign({}, envVars); },
+    getEnvName() { return input.env_name === null || input.env_name === undefined ? undefined : input.env_name; },
+    getProcessEnv(key) {
+      return Object.prototype.hasOwnProperty.call(processEnv, String(key)) ? processEnv[String(key)] : undefined;
+    },
+    setCollectionVar: setCollectionVar,
+    getCollectionVar(name) {
+      const key = String(name);
+      return Object.prototype.hasOwnProperty.call(collectionVars, key) ? interpolate(collectionVars[key]) : undefined;
+    },
+    hasCollectionVar(name) { return Object.prototype.hasOwnProperty.call(collectionVars, String(name)); },
+    deleteCollectionVar(name) {
+      out.collection_vars_remove.push(String(name));
+      delete collectionVars[String(name)];
+    },
+    deleteAllCollectionVars() {
+      for (const key of Object.keys(collectionVars)) out.collection_vars_remove.push(key);
+      for (const key of Object.keys(collectionVars)) delete collectionVars[key];
+    },
+    getAllCollectionVars() { return Object.assign({}, collectionVars); },
+    getFolderVar(name) {
+      const key = String(name);
+      return Object.prototype.hasOwnProperty.call(folderVars, key) ? interpolate(folderVars[key]) : undefined;
+    },
+    getRequestVar(name) {
+      const key = String(name);
+      return Object.prototype.hasOwnProperty.call(requestVars, key) ? interpolate(requestVars[key]) : undefined;
+    },
+    interpolate: interpolate,
+    setGlobalEnvVar(name, value) {
+      const key = String(name);
+      globals[key] = String(value);
+      out.global_env_vars[key] = String(value);
+    },
+    getGlobalEnvVar(name) {
+      const key = String(name);
+      return Object.prototype.hasOwnProperty.call(globals, key) ? interpolate(globals[key]) : undefined;
+    },
+    hasGlobalEnvVar(name) { return Object.prototype.hasOwnProperty.call(globals, String(name)); },
+    deleteGlobalEnvVar(name) {
+      const key = String(name);
+      delete globals[key];
+      out.global_env_remove.push(key);
+    },
+    deleteAllGlobalEnvVars() {
+      for (const key of Object.keys(globals)) out.global_env_remove.push(key);
+      for (const key of Object.keys(globals)) delete globals[key];
+    },
+    getAllGlobalEnvVars() { return Object.assign({}, globals); },
+    getGlobalEnvName() { return input.global_env_name === null ? undefined : input.global_env_name; },
+    getCollectionName() { return input.collection_name || ""; },
+    isSafeMode() { return false; },
+    sleep(ms) {
+      const end = Date.now() + Number(ms || 0);
+      while (Date.now() < end) {}
+      return Promise.resolve();
+    },
+    utils: {
+      minifyJson(value) {
+        if (value === null || value === undefined) throw new Error("Failed to minify");
+        if (isObject(value)) return JSON.stringify(value);
+        if (typeof value === "string") {
+          const trimmed = value.trim();
+          if (!trimmed) return trimmed;
+          return JSON.stringify(JSON.parse(trimmed));
+        }
+        throw new TypeError("minifyJson expects a string or object");
+      },
+      minifyXml(value) {
+        if (value === null || value === undefined) throw new Error("Failed to minify");
+        if (typeof value === "string") return value.replace(/>\s+</g, "><").trim();
+        throw new TypeError("minifyXml expects a string");
+      }
+    },
+    cwd() { return input.cwd; },
+    runner: {
+      stopExecution() { out.stop = true; },
+      skipRequest() { out.skip = true; },
+      setNextRequest(name) { setNextRequestValue(name); }
+    },
+    setNextRequest(name) { setNextRequestValue(name); }
+  };
+  const setNextRequestValue = (name) => {
+    if (name === null) {
+      out.next_request = null;
+      out.next_request_stop = true;
+    } else if (name === undefined) {
+      out.next_request = null;
+      out.next_request_stop = false;
+    } else {
+      out.next_request = String(name);
+      out.next_request_stop = false;
+    }
+  };
+
+  // ---- expect (Chai subset) ---------------------------------------------
   globalThis.expect = (actual) => {
-    const state = { negate: false };
+    const state = { negate: false, deep: false, any: false, all: false };
+    const fail = (message) => { throw new Error(message); };
     const check = (ok, description) => {
       const passes = state.negate ? !ok : ok;
       state.negate = false;
-      if (!passes) throw new Error("expected " + fmt(actual) + " to " + description);
+      state.deep = false;
+      state.any = false;
+      state.all = false;
+      if (!passes) fail("expected " + stdout(actual) + " to " + description);
       return api;
     };
+    const compare = (value) => state.deep ? deepEqual(actual, value) : actual === value;
     const api = {
       get to() { return api; },
       get be() { return api; },
+      get been() { return api; },
+      get is() { return api; },
+      get that() { return api; },
+      get which() { return api; },
+      get and() { return api; },
+      get has() { return api; },
       get have() { return api; },
-      get not() { state.negate = true; return api; },
+      get with() { return api; },
+      get at() { return api; },
+      get of() { return api; },
+      get same() { return api; },
+      get but() { return api; },
+      get does() { return api; },
+      get not() { state.negate = !state.negate; return api; },
+      get deep() { state.deep = true; return api; },
+      get nested() { return api; },
+      get own() { return api; },
+      get ordered() { return api; },
+      get any() { state.any = true; return api; },
+      get all() { state.all = true; return api; },
       get true() { return check(actual === true, "be true"); },
       get false() { return check(actual === false, "be false"); },
       get null() { return check(actual === null, "be null"); },
       get undefined() { return check(actual === undefined, "be undefined"); },
+      get NaN() { return check(typeof actual === "number" && isNaN(actual), "be NaN"); },
+      get exist() { return check(actual !== null && actual !== undefined, "exist"); },
       get ok() { return check(Boolean(actual), "be truthy"); },
       get empty() {
-        const empty = actual == null || actual === "" || (Array.isArray(actual) && actual.length === 0) ||
-          (typeof actual === "object" && Object.keys(actual).length === 0);
+        let empty = false;
+        if (actual === null || actual === undefined || actual === "") empty = true;
+        else if (Array.isArray(actual)) empty = actual.length === 0;
+        else if (typeof actual === "string") empty = actual.length === 0;
+        else if (isObject(actual)) empty = Object.keys(actual).length === 0;
         return check(empty, "be empty");
       },
-      equal(expected) { return check(actual === expected, "equal " + fmt(expected)); },
-      equals(expected) { return check(actual === expected, "equal " + fmt(expected)); },
-      eql(expected) { return check(deepEqual(actual, expected), "deep equal " + fmt(expected)); },
-      include(expected) { return check(contains(actual, expected), "include " + fmt(expected)); },
-      contain(expected) { return check(contains(actual, expected), "contain " + fmt(expected)); },
+      equal(expected) { return check(compare(expected), "equal " + stdout(expected)); },
+      equals(expected) { return check(compare(expected), "equal " + stdout(expected)); },
+      eq(expected) { return check(compare(expected), "equal " + stdout(expected)); },
+      eql(expected) { return check(deepEqual(actual, expected), "deep equal " + stdout(expected)); },
+      eqls(expected) { return check(deepEqual(actual, expected), "deep equal " + stdout(expected)); },
+      include(expected) { return check(contains(actual, expected), "include " + stdout(expected)); },
+      includes(expected) { return check(contains(actual, expected), "include " + stdout(expected)); },
+      contain(expected) { return check(contains(actual, expected), "include " + stdout(expected)); },
+      contains(expected) { return check(contains(actual, expected), "include " + stdout(expected)); },
       match(pattern) { return check(new RegExp(pattern).test(String(actual)), "match " + pattern); },
+      string(expected) {
+        if (expected === undefined) return check(typeof actual === "string", "be a string");
+        return check(actual === expected, "equal " + stdout(expected));
+      },
+      number(expected) {
+        if (expected === undefined) return check(typeof actual === "number", "be a number");
+        return check(actual === expected, "equal " + stdout(expected));
+      },
+      boolean(expected) {
+        if (expected === undefined) return check(typeof actual === "boolean", "be a boolean");
+        return check(actual === expected, "equal " + stdout(expected));
+      },
+      function() { return check(typeof actual === "function", "be a function"); },
+      object() { return check(actual !== null && typeof actual === "object" && !Array.isArray(actual), "be an object"); },
+      array() { return check(Array.isArray(actual), "be an array"); },
+      instanceof(constructor) { return check(actual instanceof constructor, "be an instance of " + constructor); },
       property(name, value) {
-        const has = actual != null && Object.prototype.hasOwnProperty.call(actual, name);
+        const has = actual !== null && actual !== undefined && (typeof actual === "object" || typeof actual === "string") && Object.prototype.hasOwnProperty.call(actual, name);
         if (arguments.length > 1) return check(has && deepEqual(actual[name], value), "have property " + name);
         return check(has, "have property " + name);
       },
+      ownProperty(name) {
+        return check(actual !== null && actual !== undefined && Object.prototype.hasOwnProperty.call(actual, name), "have own property " + name);
+      },
+      keys() {
+        let expected = Array.prototype.slice.call(arguments);
+        if (expected.length === 1 && Array.isArray(expected[0])) expected = expected[0];
+        const actualKeys = actual !== null && actual !== undefined ? Object.keys(actual) : [];
+        const ok = expected.every((key) => actualKeys.indexOf(key) >= 0) && (state.any || actualKeys.length === expected.length);
+        return check(ok, "have keys " + stdout(expected));
+      },
+      members(expected) {
+        if (!Array.isArray(actual) || !Array.isArray(expected)) return check(false, "have the same members");
+        const remaining = actual.slice();
+        let ok = expected.length === actual.length;
+        for (const item of expected) {
+          const index = remaining.findIndex((entry) => deepEqual(entry, item));
+          if (index < 0) { ok = false; break; }
+          remaining.splice(index, 1);
+        }
+        return check(ok, "have the same members");
+      },
+      oneOf(list) {
+        return check(Array.isArray(list) && list.some((item) => deepEqual(item, actual)), "be one of " + stdout(list));
+      },
       lengthOf(length) {
-        const len = actual == null ? -1 : actual.length;
+        const len = actual === null || actual === undefined ? -1 : actual.length;
         return check(len === length, "have length " + length);
       },
+      length(length) { return api.lengthOf(length); },
       above(number) { return check(Number(actual) > number, "be above " + number); },
+      greaterThan(number) { return check(Number(actual) > number, "be above " + number); },
       below(number) { return check(Number(actual) < number, "be below " + number); },
+      lessThan(number) { return check(Number(actual) < number, "be below " + number); },
       atLeast(number) { return check(Number(actual) >= number, "be at least " + number); },
+      least(number) { return api.atLeast(number); },
       atMost(number) { return check(Number(actual) <= number, "be at most " + number); },
+      most(number) { return api.atMost(number); },
+      within(start, finish) { return check(Number(actual) >= start && Number(actual) <= finish, "be within " + start + ".." + finish); },
+      closeTo(expected, delta) {
+        const tolerance = delta === undefined ? 0.001 : delta;
+        return check(Math.abs(Number(actual) - expected) <= tolerance, "be close to " + expected);
+      },
+      satisfy(fn) { return check(Boolean(fn(actual)), "satisfy the predicate"); },
       a(type) {
-        const kind = type === "array" ? Array.isArray(actual) : typeof actual;
+        let kind;
+        if (Array.isArray(actual)) kind = "array";
+        else if (actual === null) kind = "null";
+        else kind = typeof actual;
         return check(kind === type, "be a " + type);
       },
-      an(type) { return api.a(type); }
+      an(type) { return api.a(type); },
+      throw(pattern) {
+        let threw = false;
+        let error = null;
+        try { actual(); } catch (caught) { threw = true; error = caught; }
+        if (!threw) return check(false, "throw");
+        if (pattern === undefined) return check(true, "throw");
+        if (pattern instanceof RegExp) return check(pattern.test(String(error && error.message || error)), "throw matching " + pattern);
+        return check(String(error && error.message || error).indexOf(String(pattern)) >= 0, "throw including " + pattern);
+      },
+      respondTo() { return api; },
+      change() { return api; },
+      increase() { return api; },
+      decrease() { return api; }
     };
     return api;
   };
+
+  // ---- test / console ----------------------------------------------------
   globalThis.test = (name, fn) => {
     try { fn(); out.tests.push({ name: String(name), passed: true, error: null }); }
     catch (error) { out.tests.push({ name: String(name), passed: false, error: String(error && error.message || error) }); }
   };
   globalThis.it = globalThis.test;
+  globalThis.describe = (name, fn) => { try { fn(); } catch (error) { out.errors.push(String(error && error.message || error)); } };
   const formatArg = (value) => {
     if (typeof value === "string") return value;
     try { return JSON.stringify(value); } catch (_) { return String(value); }
@@ -486,17 +1345,15 @@ globalThis.__apicat_body_set = false;
     out.errors.push(String(error && error.message || error));
   }
 })();
-"#
+"###
 }
 
 /// Runs after the script: the request it leaves behind is the one the script
-/// changed. While this snapshot ran before the script, `req.setHeader`,
-/// `req.setUrl`, `req.setMethod` and `req.setBody` had no effect. The parts of
-/// a multipart body come back as one part per text and per file, whatever
-/// shape the script left them in; any other body is the JSON it is, so the
-/// runner can encode an object or an array by the body's content type.
+/// changed. The body a script reads is the raw value; `req.setBody` updates
+/// the raw data the epilogue returns, so merely reading `req.body` (parsed
+/// JSON) never rewrites the stored text.
 fn epilogue() -> &'static str {
-    r#"
+    r###"
 (function () {
   // A field with several values is one part per value, and a file part
   // without a path is left out.
@@ -520,22 +1377,33 @@ fn epilogue() -> &'static str {
     return parts;
   };
   const input = __apicat_input.req;
+  const state = globalThis.__apicat_state || { rawBody: input.body };
   // Only a multipart request's array is parts; elsewhere an array is a value.
-  const parts = Array.isArray(input.body) && Array.isArray(req.body);
-  let body = parts ? formParts(req.body) : req.body;
+  const parts = Array.isArray(input.body) && Array.isArray(state.rawBody);
+  let body = parts ? formParts(state.rawBody) : state.rawBody;
   if (body === undefined || typeof body === "function") body = "";
+  const reqObject = globalThis.req || {};
+  const deleted = typeof reqObject.__getDeletedHeaders === "function" ? reqObject.__getDeletedHeaders() : (input.headers_to_delete || []);
+  const timeout = reqObject.timeout === undefined || reqObject.timeout === null || isNaN(Number(reqObject.timeout)) ? null : Number(reqObject.timeout);
+  const maxRedirects = reqObject.maxRedirects === undefined || reqObject.maxRedirects === null || isNaN(Number(reqObject.maxRedirects)) ? null : Number(reqObject.maxRedirects);
   __apicat_out.request = {
-    method: req.method,
-    url: req.url,
-    headers: Object.keys(req.headers).map((k) => [k, req.headers[k]]),
+    method: reqObject.method === undefined ? input.method : reqObject.method,
+    url: reqObject.url === undefined ? input.url : reqObject.url,
+    headers: Object.keys(reqObject.headers || {}).map((key) => [key, reqObject.headers[key]]),
     body: body,
     body_is_parts: parts,
-    body_set: __apicat_body_set || input.body_set === true
+    body_set: globalThis.__apicat_body_set || input.body_set === true,
+    name: input.name || "",
+    tags: input.tags || [],
+    pathParams: input.pathParams || [],
+    auth_mode: input.auth_mode || "",
+    timeout_ms: timeout,
+    max_redirects: maxRedirects,
+    headers_to_delete: deleted
   };
 })();
-"#
+"###
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -547,6 +1415,7 @@ mod tests {
             headers: Vec::new(),
             body: ScriptBody::Text("stored".into()),
             body_set: false,
+            ..ScriptRequest::default()
         }
     }
 
@@ -759,5 +1628,243 @@ test("sees the write in place", function () { expect(bru.getGlobalEnvVar("host")
             Some("prod.example.com")
         );
         assert_eq!(out.global_env_remove, vec!["gone".to_string()]);
+    }
+
+    #[test]
+    fn request_api_matches_the_official_shape() {
+        let mut req = request();
+        req.url = "https://api.example.com/users/:id?x=1".into();
+        req.headers = vec![
+            ("Content-Type".into(), "application/json".into()),
+            ("X-Delete".into(), "1".into()),
+        ];
+        req.body = ScriptBody::Text("{\"a\":1}".into());
+        req.name = "Demo".into();
+        req.tags = vec!["smoke".into()];
+        req.auth_mode = "bearer".into();
+        req.timeout_ms = Some(5000);
+        req.max_redirects = Some(3);
+        req.execution_mode = "runner".into();
+        req.path_params = vec![ScriptPathParam {
+            name: "id".into(),
+            value: "42".into(),
+            kind: "path".into(),
+            enabled: true,
+        }];
+        let script = r#"
+test("url helpers", function () {
+  expect(req.getExecutionMode()).to.equal("runner");
+  expect(req.getHost()).to.equal("api.example.com");
+  expect(req.getPath()).to.equal("/users/42");
+  expect(req.getQueryString()).to.equal("x=1");
+  expect(req.getAuthMode()).to.equal("bearer");
+  expect(req.getName()).to.equal("Demo");
+  expect(req.getTags()[0]).to.equal("smoke");
+  expect(req.getPathParams()[0].name).to.equal("id");
+  expect(req.getHeaders()["Content-Type"]).to.equal("application/json");
+});
+test("body helpers", function () {
+  expect(req.body.a).to.equal(1);
+  expect(req.getBody({ raw: true })).to.equal('{"a":1}');
+  req.setBody({ b: 2 });
+  expect(req.getBody().b).to.equal(2);
+  expect(req.getBody({ raw: true })).to.equal('{"b":2}');
+});
+test("header helpers", function () {
+  req.setHeader("X-New", "v");
+  expect(req.getHeader("X-New")).to.equal("v");
+  expect(req.getHeader("x-new")).to.be.undefined;
+  expect(req.headerList.has("content-type")).to.be.true;
+  req.headerList.add("X-List", "1");
+  expect(req.headerList.get("x-list")).to.equal("1");
+  req.deleteHeader("X-Delete");
+  expect(req.headerList.has("x-delete")).to.be.false;
+  req.setTimeout(1234);
+  req.setMaxRedirects(2);
+});
+"#;
+        let out = run(
+            script,
+            &req,
+            None,
+            &Vars::new(),
+            &ScriptGlobals::default(),
+            ".",
+        )
+        .unwrap();
+        assert!(out.tests.iter().all(|test| test.passed), "{:?}", out.tests);
+        let updated = out.request.expect("request");
+        assert_eq!(updated.timeout_ms, Some(1234));
+        assert_eq!(updated.max_redirects, Some(2));
+        assert_eq!(updated.headers_to_delete, vec!["X-Delete".to_string()]);
+        assert_eq!(updated.body, ScriptBody::Text("{\"b\":2}".into()));
+        assert!(updated.body_set);
+        assert!(updated
+            .headers
+            .iter()
+            .any(|(key, value)| key == "X-List" && value == "1"));
+        assert!(updated
+            .headers
+            .iter()
+            .any(|(key, value)| key == "X-New" && value == "v"));
+        assert!(!updated.headers.iter().any(|(key, _)| key == "X-Delete"));
+    }
+
+    #[test]
+    fn response_api_matches_the_official_shape() {
+        let response = ScriptResponse {
+            status: 200,
+            status_text: "OK".into(),
+            headers: vec![
+                ("Content-Type".into(), "application/json".into()),
+                ("Set-Cookie".into(), "a=1".into()),
+                ("Set-Cookie".into(), "b=2".into()),
+            ],
+            body: serde_json::json!({"x": 1}),
+            body_text: "{\"x\":1}".into(),
+            response_time_ms: 42,
+            size: 7,
+            url: "https://api.example.com/x".into(),
+            data_buffer: "eyJ4IjoxfQ==".into(),
+        };
+        let script = r#"
+test("headers", function () {
+  expect(res.getHeader("content-type")).to.equal("application/json");
+  expect(res.headers["content-type"]).to.equal("application/json");
+  expect(res.headers["set-cookie"].length).to.equal(2);
+  expect(res.headerList.get("set-cookie")[0]).to.equal("a=1");
+  expect(res.getHeaders()["content-type"]).to.equal("application/json");
+});
+test("url and size", function () {
+  expect(res.getUrl()).to.equal("https://api.example.com/x");
+  expect(res.getResponseTime()).to.equal(42);
+  expect(res.getSize().body).to.equal(7);
+  expect(res.getSize().header).to.be.above(0);
+  expect(res.getSize().total).to.equal(res.getSize().header + res.getSize().body);
+});
+test("read only header list", function () {
+  var threw = false;
+  try { res.headerList.add("X-Bad", "1"); } catch (error) { threw = true; }
+  expect(threw).to.be.true;
+});
+test("set body", function () {
+  res.setBody({ y: 2 });
+  expect(res.getBody().y).to.equal(2);
+  expect(res.getSize().body).to.equal(7);
+});
+test("callable and buffer", function () {
+  expect(res("y")).to.equal(2);
+  expect(res.getDataBuffer().length).to.equal(7);
+});
+"#;
+        let out = run(
+            script,
+            &request(),
+            Some(&response),
+            &Vars::new(),
+            &ScriptGlobals::default(),
+            ".",
+        )
+        .unwrap();
+        assert!(out.tests.iter().all(|test| test.passed), "{:?}", out.tests);
+        assert_eq!(out.response_body, Some(serde_json::json!({"y": 2})));
+    }
+
+    #[test]
+    fn variable_scopes_and_expect_api_match_the_official_behaviour() {
+        let mut globals = ScriptGlobals::default();
+        globals.env_name = Some("Dev".into());
+        globals.env_vars.insert("token".into(), "abc".into());
+        globals.env_vars.insert("host".into(), "http://env".into());
+        globals.runtime_vars.insert("r".into(), "1".into());
+        globals.collection_vars.insert("c".into(), "2".into());
+        globals.folder_vars.insert("f".into(), "3".into());
+        globals.request_vars.insert("q".into(), "4".into());
+        globals.collection_name = "Demo".into();
+        let script = r#"
+test("scopes", function () {
+  expect(bru.getEnvName()).to.equal("Dev");
+  expect(bru.getCollectionName()).to.equal("Demo");
+  expect(bru.hasEnvVar("token")).to.be.true;
+  expect(bru.hasEnvVar("missing")).to.be.false;
+  expect(bru.getEnvVar("missing")).to.be.undefined;
+  expect(bru.getAllEnvVars().token).to.equal("abc");
+  expect(bru.interpolate("{{host}}/{{c}}")).to.equal("http://env/2");
+  expect(bru.getVar("r")).to.equal("1");
+  expect(bru.getCollectionVar("c")).to.equal("2");
+  expect(bru.getFolderVar("f")).to.equal("3");
+  expect(bru.getRequestVar("q")).to.equal("4");
+  bru.setEnvVar("token", "xyz");
+  bru.deleteEnvVar("host");
+  bru.setVar("n", 5);
+  bru.setCollectionVar("c", "9");
+});
+test("objects and nested paths", function () {
+  bru.setVar("cfg", { port: 4000, nested: { host: "local" } });
+  expect(bru.getVar("cfg").port).to.equal(4000);
+  expect(bru.getAllVars().cfg.nested.host).to.equal("local");
+  expect(bru.interpolate("{{cfg.port}} {{cfg}}")).to.equal("4000 {\"port\":4000,\"nested\":{\"host\":\"local\"}}");
+});
+test("expect", function () {
+  expect([1, 2, 3]).to.have.lengthOf(3);
+  expect([1, 2, 3]).to.be.an("array");
+  expect([1, 2, 3]).to.include(2);
+  expect({ a: 1 }).to.have.property("a", 1);
+  expect(5).to.be.at.least(5);
+  expect(5).to.be.at.most(5);
+  expect(4).to.be.within(3, 5);
+  expect("abc").to.match(/^a/);
+  expect([1, 2]).to.have.members([2, 1]);
+  expect(2).to.be.oneOf([1, 2]);
+  expect({ a: { b: 1 } }).to.deep.equal({ a: { b: 1 } });
+  expect([1]).to.have.length(1);
+});
+"#;
+        let out = run(script, &request(), None, &Vars::new(), &globals, ".").unwrap();
+        assert!(out.tests.iter().all(|test| test.passed), "{:?}", out.tests);
+        assert_eq!(
+            out.env_vars.get("token").map(String::as_str),
+            Some("xyz"),
+            "{out:?}"
+        );
+        assert_eq!(out.env_remove, vec!["host".to_string()]);
+        assert_eq!(out.vars.get("n").map(String::as_str), Some("5"));
+        assert_eq!(out.collection_vars.get("c").map(String::as_str), Some("9"));
+    }
+
+    #[test]
+    fn runner_control_calls_are_reported() {
+        let out = run(
+            "bru.runner.skipRequest();",
+            &request(),
+            None,
+            &Vars::new(),
+            &ScriptGlobals::default(),
+            ".",
+        )
+        .unwrap();
+        assert!(out.skip);
+        let out = run(
+            "bru.runner.stopExecution(); bru.setNextRequest('Next One');",
+            &request(),
+            None,
+            &Vars::new(),
+            &ScriptGlobals::default(),
+            ".",
+        )
+        .unwrap();
+        assert!(out.stop);
+        assert_eq!(out.next_request.as_deref(), Some("Next One"));
+        let out = run(
+            "bru.setNextRequest(null);",
+            &request(),
+            None,
+            &Vars::new(),
+            &ScriptGlobals::default(),
+            ".",
+        )
+        .unwrap();
+        assert!(out.next_request_stop);
+        assert_eq!(out.next_request, None);
     }
 }

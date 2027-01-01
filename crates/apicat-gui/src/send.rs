@@ -93,6 +93,10 @@ impl ApicatApp {
         }
         self.set_status(tr("Sending request..."), false);
         let verify_tls = self.settings.verify_tls;
+        let timeout_ms = Some(self.settings.request_timeout_ms);
+        let http_version = Some(self.settings.http_version.clone());
+        let store_cookies = self.settings.store_cookies;
+        let send_cookies = self.settings.send_cookies;
         std::thread::spawn(move || {
             let event_sender = sender.clone();
             let event_path = path.clone();
@@ -101,6 +105,10 @@ impl ApicatApp {
                 runtime_vars,
                 prompt_vars,
                 verify_tls,
+                timeout_ms,
+                http_version,
+                store_cookies,
+                send_cookies,
                 cancel: Some(cancel_flag),
                 on_event: Some(Arc::new(move |event| {
                     let _ = event_sender.send(SendMessage::Event {

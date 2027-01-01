@@ -261,7 +261,7 @@ impl ApicatApp {
                         .gap(4)
                         .items_center()
                         .children(|ui| {
-                            ui.text(tr("ENVIRONMENTS")).text_sm().muted().font_bold();
+                            ui.text(tr("Environments")).text_sm().muted().font_bold();
                             ui.spacer();
                             if ui
                                 .button("")
@@ -269,7 +269,7 @@ impl ApicatApp {
                                 .icon_only()
                                 .ghost()
                                 .small()
-                                .tooltip(tr("New environment"))
+                                .tooltip(tr("Create environment"))
                                 .clicked()
                             {
                                 create = true;
@@ -290,9 +290,7 @@ impl ApicatApp {
                     });
                     ui.scroll().h_fill().px(6).children(|ui| {
                         if names.is_empty() {
-                            ui.text(tr("No environments found. Create one above."))
-                                .muted()
-                                .text_sm();
+                            ui.text(tr("No environments")).muted().text_sm();
                         }
                         for (index, name) in names.iter().enumerate() {
                             let selected = self.env_edit_index == index;
@@ -358,12 +356,12 @@ impl ApicatApp {
                                 .icon_only()
                                 .ghost()
                                 .small()
-                                .tooltip(tr("Toggle .env files"))
+                                .tooltip(tr("Create .env file"))
                                 .clicked()
                             {
                                 self.envfiles_open = !self.envfiles_open;
                             }
-                            ui.text(tr(".ENV FILES")).text_sm().muted();
+                            ui.text(tr(".env Files")).text_sm().muted();
                             ui.spacer();
                             if ui
                                 .button("")
@@ -371,7 +369,7 @@ impl ApicatApp {
                                 .icon_only()
                                 .ghost()
                                 .small()
-                                .tooltip(tr("Add .env file"))
+                                .tooltip(tr("Create .env file"))
                                 .clicked()
                             {
                                 envfile = true;
@@ -385,7 +383,7 @@ impl ApicatApp {
                                 .map(crate::env_editor::dotenv_files)
                                 .unwrap_or_default();
                             if files.is_empty() {
-                                ui.text(tr("No .env files in the collection root."))
+                                ui.text(tr("No .env files"))
                                     .muted()
                                     .text_sm();
                             }

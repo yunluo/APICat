@@ -122,11 +122,25 @@ impl ApicatApp {
                             .icon_only()
                             .ghost()
                             .small()
-                            .tooltip(tr("New collection"))
+                            .tooltip(tr("Create collection"))
                             .clicked()
                         {
                             self.new_collection_name = "My API".to_string();
                             ui.open_dialog("new-collection");
+                        }
+                        if ui
+                            .button("")
+                            .icon(IconName::FolderOpen)
+                            .icon_only()
+                            .ghost()
+                            .small()
+                            .tooltip(tr("Open or Import collection"))
+                            .clicked()
+                        {
+                            ui.show_file_dialog(
+                                "open-collection",
+                                FileDialog::open_folder().title(tr("Open collection")),
+                            );
                         }
                         // CPUI's More icon draws tiny circles that vanish in
                         // icon-only buttons; a literal vertical ellipsis
@@ -262,7 +276,9 @@ impl ApicatApp {
             let search = self.search.to_lowercase();
             let (_, scroll_response) = ui.scroll().w_fill().h_fill().children_with_response(|ui| {
                 // The collection itself is the tree's root row, as in the
-                // official sidebar: a chevron and the collection name.
+                // official sidebar: a chevron that collapses the tree and a
+                // name that opens the collection settings.
+                let mut root_chevron = false;
                 let (_, root_response) = ui
                     .row()
                     .w_fill()
@@ -272,29 +288,40 @@ impl ApicatApp {
                     .items_center()
                     .hover(|style| style.bg(hover_row(&t)))
                     .children_with_response(|ui| {
-                        ui.icon(if open {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })
-                        .size(16)
-                        .text_color(Color::hex(0xa0a0a0));
+                        if ui
+                            .button("")
+                            .icon(if open {
+                                IconName::ChevronDown
+                            } else {
+                                IconName::ChevronRight
+                            })
+                            .icon_only()
+                            .ghost()
+                            .small()
+                            .tooltip(if open { tr("Collapse") } else { tr("Expand") })
+                            .response()
+                            .clicked()
+                        {
+                            root_chevron = true;
+                        }
                         ui.text(collection_name.clone()).truncate();
                     });
-                if root_response.clicked() {
+                if root_chevron {
                     open = !open;
+                } else if root_response.clicked() {
+                    action = Some(SidebarAction::CollectionSettings);
                 }
                 // The menu is declarative: it must be declared every
                 // frame, or the framework drops it after one frame.
                 ui.context_menu(&root_response).children(|ui| {
-                    if ui.menu_item(tr("New request")).clicked() {
+                    if ui.menu_item(tr("New Request")).clicked() {
                         action = Some(SidebarAction::NewRequest(collection_root.clone()));
                     }
-                    if ui.menu_item(tr("New folder")).clicked() {
+                    if ui.menu_item(tr("New Folder")).clicked() {
                         action = Some(SidebarAction::NewFolder(collection_root.clone()));
                     }
                     ui.menu_separator();
-                    if ui.menu_item(tr("Run collection")).clicked() {
+                    if ui.menu_item(tr("Run")).clicked() {
                         action = Some(SidebarAction::RunCollection);
                     }
                     if ui.menu_item(tr("Export documentation...")).clicked() {
@@ -313,10 +340,10 @@ impl ApicatApp {
                         action = Some(SidebarAction::Paste(collection_root.clone()));
                     }
                     ui.menu_separator();
-                    if ui.menu_item(tr("Show in folder")).clicked() {
+                    if ui.menu_item(tr("Reveal in File Explorer")).clicked() {
                         action = Some(SidebarAction::ShowInFolder(collection_root.clone()));
                     }
-                    if ui.menu_item(tr("Collection settings")).clicked() {
+                    if ui.menu_item(tr("Settings")).clicked() {
                         action = Some(SidebarAction::CollectionSettings);
                     }
                     if ui.menu_item(tr("Refresh collection")).clicked() {
@@ -469,11 +496,6 @@ impl ApicatApp {
             SidebarAction::NewFolder(parent) => {
                 self.reset_new_item(parent, 1);
                 ui.open_dialog("new-item");
-            }
-            SidebarAction::Toggle(path) => {
-                if !self.collapsed.remove(&path) {
-                    self.collapsed.insert(path);
-                }
             }
             SidebarAction::Rename(path, is_folder) => {
                 self.rename_item(ui, path, is_folder);
@@ -862,31 +884,19 @@ pub(crate) fn render_level(
 
 /// The menu of a folder row, shared by its right-click menu and the `⋮`
 /// button at the end of the row.
-fn folder_menu(ui: &mut Ui<'_>, item: &Item, open: bool, action: &mut Option<SidebarAction>) {
-    if ui.menu_item(tr("New request")).clicked() {
+fn folder_menu(ui: &mut Ui<'_>, item: &Item, _open: bool, action: &mut Option<SidebarAction>) {
+    if ui.menu_item(tr("New Request")).clicked() {
         *action = Some(SidebarAction::NewRequest(item.path.clone()));
+    }
+    if ui.menu_item(tr("New Folder")).clicked() {
+        *action = Some(SidebarAction::NewFolder(item.path.clone()));
     }
     if ui.menu_item(tr("New WebSocket")).clicked() {
         *action = Some(SidebarAction::NewWebSocket(item.path.clone()));
     }
-    if ui.menu_item(tr("New folder")).clicked() {
-        *action = Some(SidebarAction::NewFolder(item.path.clone()));
-    }
-    if ui
-        .menu_item(if open { tr("Collapse") } else { tr("Expand") })
-        .clicked()
-    {
-        *action = Some(SidebarAction::Toggle(item.path.clone()));
-    }
     ui.menu_separator();
-    if ui.menu_item(tr("Run folder")).clicked() {
+    if ui.menu_item(tr("Run")).clicked() {
         *action = Some(SidebarAction::RunFolder(item.path.clone()));
-    }
-    if ui.menu_item(tr("Export documentation...")).clicked() {
-        *action = Some(SidebarAction::ExportFolderMarkdown(item.path.clone()));
-    }
-    if ui.menu_item(tr("Export HTML documentation...")).clicked() {
-        *action = Some(SidebarAction::ExportFolderHtml(item.path.clone()));
     }
     if ui.menu_item(tr("Clone")).clicked() {
         *action = Some(SidebarAction::Duplicate(item.path.clone()));
@@ -900,9 +910,15 @@ fn folder_menu(ui: &mut Ui<'_>, item: &Item, open: bool, action: &mut Option<Sid
     if ui.menu_item(tr("Rename")).clicked() {
         *action = Some(SidebarAction::Rename(item.path.clone(), true));
     }
-    ui.menu_separator();
-    if ui.menu_item(tr("Show in folder")).clicked() {
+    if ui.menu_item(tr("Reveal in File Explorer")).clicked() {
         *action = Some(SidebarAction::ShowInFolder(item.path.clone()));
+    }
+    ui.menu_separator();
+    if ui.menu_item(tr("Export documentation...")).clicked() {
+        *action = Some(SidebarAction::ExportFolderMarkdown(item.path.clone()));
+    }
+    if ui.menu_item(tr("Export HTML documentation...")).clicked() {
+        *action = Some(SidebarAction::ExportFolderHtml(item.path.clone()));
     }
     if ui.menu_item(tr("Settings")).clicked() {
         *action = Some(SidebarAction::FolderSettings(item.path.clone()));
@@ -918,11 +934,17 @@ fn folder_menu(ui: &mut Ui<'_>, item: &Item, open: bool, action: &mut Option<Sid
 fn request_menu(
     ui: &mut Ui<'_>,
     item: &Item,
-    selected: &mut Option<PathBuf>,
+    _selected: &mut Option<PathBuf>,
     action: &mut Option<SidebarAction>,
 ) {
-    if ui.menu_item(tr("Open")).clicked() {
-        *selected = Some(item.path.clone());
+    if ui.menu_item(tr("Clone")).clicked() {
+        *action = Some(SidebarAction::Duplicate(item.path.clone()));
+    }
+    if ui.menu_item(tr("Copy")).clicked() {
+        *action = Some(SidebarAction::Copy(item.path.clone(), false));
+    }
+    if ui.menu_item(tr("Rename")).clicked() {
+        *action = Some(SidebarAction::Rename(item.path.clone(), false));
     }
     if item
         .request
@@ -932,40 +954,30 @@ fn request_menu(
     {
         *action = Some(SidebarAction::GenerateCode(item.path.clone()));
     }
-    if let Some(parent) = item.path.parent().map(Path::to_path_buf) {
-        if ui.menu_item(tr("New request here")).clicked() {
-            *action = Some(SidebarAction::NewRequest(parent));
-        }
+    if ui.menu_item(tr("Copy URL")).clicked() {
+        *action = Some(SidebarAction::CopyUrl(item.path.clone()));
     }
     ui.menu_separator();
-    if ui.menu_item(tr("Clone")).clicked() {
-        *action = Some(SidebarAction::Duplicate(item.path.clone()));
-    }
-    if ui.menu_item(tr("Copy")).clicked() {
-        *action = Some(SidebarAction::Copy(item.path.clone(), false));
+    if let Some(parent) = item.path.parent().map(Path::to_path_buf) {
+        if ui.menu_item(tr("New Request Here")).clicked() {
+            *action = Some(SidebarAction::NewRequest(parent));
+        }
     }
     if let Some(parent) = item.path.parent().map(Path::to_path_buf) {
         if ui.menu_item(tr("Paste")).clicked() {
             *action = Some(SidebarAction::Paste(parent));
         }
     }
-    if ui.menu_item(tr("Rename")).clicked() {
-        *action = Some(SidebarAction::Rename(item.path.clone(), false));
-    }
-    if ui.menu_item(tr("Copy URL")).clicked() {
-        *action = Some(SidebarAction::CopyUrl(item.path.clone()));
-    }
-    ui.menu_separator();
     if ui.menu_item(tr("Export as Markdown...")).clicked() {
         *action = Some(SidebarAction::ExportRequestMarkdown(item.path.clone()));
     }
     if ui.menu_item(tr("Export as HTML...")).clicked() {
         *action = Some(SidebarAction::ExportRequestHtml(item.path.clone()));
     }
-    ui.menu_separator();
-    if ui.menu_item(tr("Show in folder")).clicked() {
+    if ui.menu_item(tr("Reveal in File Explorer")).clicked() {
         *action = Some(SidebarAction::ShowInFolder(item.path.clone()));
     }
+    ui.menu_separator();
     if ui.menu_item(tr("Delete")).danger().clicked() {
         *action = Some(SidebarAction::Delete(item.path.clone(), false));
     }
@@ -998,6 +1010,7 @@ pub(crate) fn render_row(
         // open themselves while filtering.
         let open = !search.trim().is_empty() || !collapsed.contains(&item.path);
         let mut show_menu = false;
+        let mut folder_chevron = false;
         let (_, row_response) = ui
             .row()
             .w_fill()
@@ -1015,13 +1028,22 @@ pub(crate) fn render_row(
                     .w_fill()
                     .items_center()
                     .children(|ui| {
-                        ui.icon(if open {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })
-                        .size(16)
-                        .text_color(Color::hex(0xa0a0a0));
+                        if ui
+                            .button("")
+                            .icon(if open {
+                                IconName::ChevronDown
+                            } else {
+                                IconName::ChevronRight
+                            })
+                            .icon_only()
+                            .ghost()
+                            .small()
+                            .tooltip(if open { tr("Collapse") } else { tr("Expand") })
+                            .response()
+                            .clicked()
+                        {
+                            folder_chevron = true;
+                        }
                         ui.text(item.name.clone()).truncate();
                         ui.spacer();
                         if show_dots {
@@ -1056,8 +1078,12 @@ pub(crate) fn render_row(
         }
         let clicked = row_response.clicked();
         let secondary = row_response.secondary_clicked();
-        if clicked && !show_menu && !secondary && !collapsed.remove(&item.path) {
-            collapsed.insert(item.path.clone());
+        if folder_chevron {
+            if !collapsed.remove(&item.path) {
+                collapsed.insert(item.path.clone());
+            }
+        } else if clicked && !show_menu && !secondary {
+            *action = Some(SidebarAction::FolderSettings(item.path.clone()));
         }
         if search.is_empty() {
             ui.drag_source(&row_response, || DraggedItem {

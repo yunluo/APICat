@@ -178,15 +178,20 @@ impl Snippet {
         let vars = if interpolate { &vars } else { &empty };
         let interp = |text: &str| vars::interpolate(text, vars);
 
-        let mut url = interp(&request.url);
-        for param in &request.path_params {
-            if param.enabled && !param.key.is_empty() {
-                let value = interp(&param.value);
-                url = url.replace(&format!(":{}", param.key), &encode_path(&value));
-            }
+        // The official builder prepends the default scheme when interpolation
+        // is off, substitutes path parameters in full segments, and leaves
+        // them alone while placeholders are preserved.
+        let mut url = if interpolate {
+            interp(&request.url)
+        } else {
+            crate::urls::prepend_default_scheme(&request.url)
+        };
+        if interpolate {
+            url = crate::urls::substitute_path_params(&url, &request.path_params, vars);
         }
 
         let (auth_mode, auth_fields) = resolve_auth(collection, &chain, request);
+        let mut query_auth: Option<(String, String)> = None;
         let auth = match auth_mode {
             AuthMode::Basic => Auth::Basic {
                 user: auth_field(&auth_fields, "username", vars),
@@ -202,9 +207,9 @@ impl Snippet {
                 if placement.eq_ignore_ascii_case("queryparams")
                     || placement.eq_ignore_ascii_case("query")
                 {
-                    let encoded = encode_pair(&name, &value);
-                    url.push(if url.contains('?') { '&' } else { '?' });
-                    url.push_str(&encoded);
+                    if !name.is_empty() && !value.is_empty() {
+                        query_auth = Some((name, value));
+                    }
                     Auth::None
                 } else if name.is_empty() {
                     Auth::None
@@ -215,20 +220,28 @@ impl Snippet {
             _ => Auth::None,
         };
 
-        let query: Vec<(String, String)> = request
+        // The query table is the primary source (the editor keeps it in step
+        // with the URL); a URL query is only parsed when the table has no
+        // enabled rows, matching the official buildQueryString. The URL's own
+        // query is replaced rather than appended to, so a synced URL never
+        // sends every parameter twice.
+        let mut query: Vec<(String, String)> = request
             .query
             .iter()
-            .filter(|row| row.enabled && !row.key.is_empty())
+            .filter(|row| row.enabled && !row.key.trim().is_empty())
             .map(|row| (interp(&row.key), interp(&row.value)))
             .collect();
+        if let Some(pair) = query_auth {
+            query.push(pair);
+        }
         if !query.is_empty() {
+            let (base, _) = crate::urls::split_on_first_outside_templates(&url, '?');
             let encoded = query
                 .iter()
                 .map(|(key, value)| encode_pair(key, value))
                 .collect::<Vec<_>>()
                 .join("&");
-            url.push(if url.contains('?') { '&' } else { '?' });
-            url.push_str(&encoded);
+            url = format!("{base}?{encoded}");
         }
 
         let mut headers = effective_headers(collection, &chain, request, vars);
@@ -379,10 +392,6 @@ fn encode_pair(key: &str, value: &str) -> String {
     let mut serializer = form_urlencoded::Serializer::new(String::new());
     serializer.append_pair(key, value);
     serializer.finish()
-}
-
-fn encode_path(value: &str) -> String {
-    percent_encoding::utf8_percent_encode(value, percent_encoding::NON_ALPHANUMERIC).to_string()
 }
 
 fn encode_form(fields: &[(String, String)]) -> String {
@@ -1342,6 +1351,44 @@ mod tests {
             false,
         );
         assert!(code.contains("{{host}}/get"));
+    }
+
+    #[test]
+    fn a_synced_url_query_is_not_added_twice() {
+        let mut request = request();
+        request.url = "{{host}}/get?q=hello%20world&page=2".to_string();
+        request.query = vec![
+            KeyValue::new("q", "hello world"),
+            KeyValue::new("page", "2"),
+        ];
+        let code = generate(
+            Target::ShellCurl,
+            &collection(),
+            Path::new("/tmp/demo.bru"),
+            &request,
+            Some("Local"),
+            true,
+        );
+        assert!(code.contains("https://httpbin.org/get?q=hello+world&page=2"));
+        assert!(!code.contains("q=hello%20world"));
+        assert_eq!(code.matches("page=").count(), 1);
+    }
+
+    #[test]
+    fn a_url_query_is_used_when_the_table_is_empty() {
+        let mut request = request();
+        request.url = "{{host}}/get?q=hello+world".to_string();
+        request.query.clear();
+        let code = generate(
+            Target::ShellCurl,
+            &collection(),
+            Path::new("/tmp/demo.bru"),
+            &request,
+            Some("Local"),
+            true,
+        );
+        assert!(code.contains("https://httpbin.org/get?q=hello+world"));
+        assert_eq!(code.matches("q=").count(), 1);
     }
 
     #[test]

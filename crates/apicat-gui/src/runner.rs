@@ -63,11 +63,19 @@ impl ApicatApp {
         self.runner_rx = Some(receiver);
         self.set_status(tr("Running..."), false);
         let verify_tls = self.settings.verify_tls;
+        let timeout_ms = Some(self.settings.request_timeout_ms);
+        let http_version = Some(self.settings.http_version.clone());
+        let store_cookies = self.settings.store_cookies;
+        let send_cookies = self.settings.send_cookies;
         std::thread::spawn(move || {
             let options = RunOptions {
                 environment: environment.clone(),
                 runtime_vars,
                 verify_tls,
+                timeout_ms,
+                http_version,
+                store_cookies,
+                send_cookies,
                 cancel: Some(cancel_flag),
                 iterations,
                 delay_ms,
@@ -120,11 +128,19 @@ impl ApicatApp {
         self.rerun_rx = Some(receiver);
         self.set_status(trf("Running {name}...", &[("name", &request.name)]), false);
         let verify_tls = self.settings.verify_tls;
+        let timeout_ms = Some(self.settings.request_timeout_ms);
+        let http_version = Some(self.settings.http_version.clone());
+        let store_cookies = self.settings.store_cookies;
+        let send_cookies = self.settings.send_cookies;
         std::thread::spawn(move || {
             let options = RunOptions {
                 environment: environment.clone(),
                 runtime_vars,
                 verify_tls,
+                timeout_ms,
+                http_version,
+                store_cookies,
+                send_cookies,
                 ..RunOptions::default()
             };
             let run = run_single(
@@ -293,15 +309,15 @@ impl ApicatApp {
                 });
                 ui.row().gap(8).children(|ui| {
                     ui.column().gap(4).children(|ui| {
-                        ui.text(tr("Include tags")).text_sm().muted();
+                        ui.text(tr("Include Tags")).text_sm().muted();
                         ui.text_input(&mut state.tags.include)
-                            .placeholder(tr("comma separated"))
+                            .placeholder(tr("e.g. Production ready"))
                             .w(200.0);
                     });
                     ui.column().gap(4).children(|ui| {
-                        ui.text(tr("Exclude tags")).text_sm().muted();
+                        ui.text(tr("Exclude Tags")).text_sm().muted();
                         ui.text_input(&mut state.tags.exclude)
-                            .placeholder(tr("comma separated"))
+                            .placeholder(tr("e.g. Work in progress"))
                             .w(200.0);
                     });
                 });
@@ -438,7 +454,13 @@ impl ApicatApp {
                         ui.text(environment).text_sm().muted();
                     }
                     ui.spacer();
-                    if running && ui.button(tr("Cancel")).small().outline().clicked() {
+                    if running
+                        && ui
+                            .button(tr("Cancel Execution"))
+                            .small()
+                            .outline()
+                            .clicked()
+                    {
                         cancel_requested = true;
                     }
                 });
@@ -477,13 +499,49 @@ impl ApicatApp {
                         ))
                         .text_sm()
                         .muted();
-                        ui.text(format_args!("{} ms", summary.duration_ms))
+                        ui.text(crate::response::format_duration(summary.duration_ms))
                             .text_sm()
                             .muted();
                         ui.spacer();
-                        ui.text_input(&mut runner.filter)
-                            .placeholder(tr("Filter requests"))
-                            .w(160);
+                        ui.text(tr("Filter by:")).text_sm().muted();
+                        for (key, label, count) in [
+                            ("all", tr("All"), summary.runs.len()),
+                            (
+                                "passed",
+                                tr("Passed"),
+                                summary
+                                    .runs
+                                    .iter()
+                                    .filter(|run| run.success && !run.skipped)
+                                    .count(),
+                            ),
+                            (
+                                "failed",
+                                tr("Failed"),
+                                summary
+                                    .runs
+                                    .iter()
+                                    .filter(|run| !run.success && !run.skipped)
+                                    .count(),
+                            ),
+                            ("skipped", tr("Skipped"), summary.skipped()),
+                        ] {
+                            let active =
+                                runner.filter.is_empty() && key == "all" || runner.filter == key;
+                            let button = ui.button(format!("{label} {count}")).small();
+                            let button = if active {
+                                button.primary()
+                            } else {
+                                button.outline()
+                            };
+                            if button.clicked() {
+                                runner.filter = if key == "all" {
+                                    String::new()
+                                } else {
+                                    key.to_string()
+                                };
+                            }
+                        }
                     });
                 // A request name, or the passed / failed / skipped bucket.
                 let query = runner.filter.trim().to_lowercase();
@@ -555,7 +613,7 @@ impl ApicatApp {
                                     .text_sm()
                                     .mono()
                                     .text_color(status_color);
-                                ui.text(format_args!("{} ms", run.duration_ms))
+                                ui.text(crate::response::format_duration(run.duration_ms))
                                     .text_sm()
                                     .muted();
                                 if !running
@@ -603,7 +661,7 @@ impl ApicatApp {
                 .justify_end()
                 .gap(8)
                 .children(|ui| {
-                    ui.button(tr("Run again"))
+                    ui.button(tr("Run Again"))
                         .small()
                         .outline()
                         .icon(IconName::Play)

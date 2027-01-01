@@ -707,6 +707,10 @@ pub fn create_request_from_curl(
     request.body_form = parsed.body_form;
     request.auth_mode = parsed.auth_mode;
     request.auth_fields = parsed.auth_fields;
+    // The official From cURL dialog creates its request with
+    // `{ encodeUrl: false, forwardAuthorizationHeader: false }`.
+    request.encode_url = Some(false);
+    request.forward_authorization_header = Some(false);
     request.seq = next_seq(dir);
     save_request(&path, &request)?;
     Ok(path)
@@ -850,6 +854,7 @@ pub fn create_collection_with_format(root: &Path, name: &str, yaml: bool) -> Res
         version: "1".to_string(),
         name: name.clone(),
         kind: "collection".to_string(),
+        request_settings: None,
         http: None,
         proxy: None,
         client_certificates: None,
