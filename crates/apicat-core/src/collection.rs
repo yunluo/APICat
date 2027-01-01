@@ -1441,7 +1441,7 @@ mod manage_tests {
     #[test]
     fn renames_a_request_and_its_file() {
         let root = temp_collection();
-        let path = root.join("first.bru");
+        let path = root.join("First.bru");
         let renamed = rename_request(&path, "Renamed Req").expect("rename");
         assert_eq!(renamed, root.join("Renamed Req.bru"));
         assert!(!path.exists());
@@ -1453,8 +1453,8 @@ mod manage_tests {
     #[test]
     fn deletes_requests_and_folders() {
         let root = temp_collection();
-        let request = root.join("first.bru");
-        let folder = root.join("group");
+        let request = root.join("First.bru");
+        let folder = root.join("Group");
         delete_request(&request).expect("delete request");
         delete_folder(&folder).expect("delete folder");
         assert!(!request.exists());
@@ -1465,11 +1465,11 @@ mod manage_tests {
     #[test]
     fn duplicates_and_renames_folders() {
         let root = temp_collection();
-        let folder = root.join("group");
+        let folder = root.join("Group");
         let renamed = rename_folder(&folder, "Renamed Group").expect("rename folder");
         assert_eq!(renamed, root.join("Renamed Group"));
         assert!(renamed.join("folder.bru").is_file());
-        let copy = duplicate_request(&root.join("first.bru")).expect("duplicate");
+        let copy = duplicate_request(&root.join("First.bru")).expect("duplicate");
         let request = read_request(&copy).expect("read copy");
         assert!(request.name.ends_with("copy"));
         assert!(copy.exists());
@@ -1488,7 +1488,7 @@ mod manage_tests {
     #[test]
     fn moves_requests_between_folders_and_keeps_tree_order() {
         let root = temp_collection();
-        let folder = root.join("group");
+        let folder = root.join("Group");
         let first = root.join("First.bru");
         let todo = root.join("Get todo.bru");
 
@@ -1525,7 +1525,7 @@ mod manage_tests {
     #[test]
     fn clones_folders_and_pastes_items_into_folders() {
         let root = temp_collection();
-        let folder = root.join("group");
+        let folder = root.join("Group");
         let first = root.join("First.bru");
 
         let clone = duplicate_item(&folder).expect("clone folder");

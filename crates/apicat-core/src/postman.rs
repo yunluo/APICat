@@ -1020,7 +1020,7 @@ mod tests {
         let root = import_postman(&source, &output).expect("import");
         assert!(root.join("opencollection.yml").is_file());
         assert!(!root.join("environments").join("Local.yml").exists());
-        let folder = root.join("todos");
+        let folder = root.join("Todos");
         assert!(folder.is_dir());
         let first = read_request(&folder.join("Get todo.yml")).expect("read");
         assert_eq!(first.method, "GET");

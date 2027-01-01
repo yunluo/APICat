@@ -56,7 +56,8 @@ APICat is a Rust API client compatible with [Bruno](https://www.usebruno.com/)'s
 ## Requirements
 
 - Rust **1.89+** (CPUI's MSRV; verified with Rust 1.100).
-- Windows 10/11 is the only target platform.
+- Supported release targets: Windows 10/11 (x86_64, x86, ARM64), Linux (x86_64, x86, ARM64), and macOS (Intel x86_64 and Apple Silicon ARM64).
+- macOS releases are 64-bit only; macOS no longer supports 32-bit applications.
 - The demo collection calls `https://httpbin.org`.
 
 ## Build
@@ -83,7 +84,13 @@ During development:
 cargo run -p apicat-gui -- examples\demo-collection
 ```
 
-GitHub Actions runs on a pushed `v*` tag: it tests the workspace, builds the release and creates a GitHub Release named after the tag with `APICat-<tag>-windows-x64.zip` attached (containing `APICat.exe`).
+GitHub Actions tests on Windows, Linux and macOS, then a pushed `v*` tag builds and publishes release archives for the supported OS/architecture targets:
+
+| Platform | Architecture | Archive |
+| --- | --- | --- |
+| Windows | x86_64 / x86 / ARM64 | `.zip` |
+| Linux | x86_64 / x86 / ARM64 | `.tar.gz` |
+| macOS | x86_64 / ARM64 | `.zip` |
 
 ## Desktop app
 

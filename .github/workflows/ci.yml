@@ -25,53 +25,150 @@ env:
 # in parallel; publishing waits for both.
 jobs:
   test:
-    name: Test (Windows x64)
-    runs-on: windows-latest
+    name: Test (${{ matrix.label }} x64)
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows
+            label: Windows
+            runner: windows-latest
+          - os: linux
+            label: Linux
+            runner: ubuntu-24.04
+          - os: macos
+            label: macOS
+            runner: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux build dependencies
+        if: matrix.os == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config libssl-dev libfontconfig1-dev \
+            libx11-dev libxcursor-dev libxi-dev libxrandr-dev \
+            libxkbcommon-dev libwayland-dev
       - uses: Swatinem/rust-cache@v2
         with:
           cache-bin: false
           cache-on-failure: true
-          # Tag caches cannot be restored by other tags; only main pushes
-          # persist caches, and tags restore them from the default branch.
+          key: test-${{ matrix.os }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Run tests
         run: cargo test --workspace --locked
 
   build:
-    name: Release build (Windows x64)
-    runs-on: windows-latest
+    name: ${{ matrix.os }}-${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows
+            arch: x64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: windows
+            arch: x86
+            runner: windows-latest
+            target: i686-pc-windows-msvc
+          - os: windows
+            arch: arm64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+          - os: linux
+            arch: x64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - os: linux
+            arch: x86
+            runner: ubuntu-24.04
+            target: i686-unknown-linux-gnu
+          - os: linux
+            arch: arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - os: macos
+            arch: x64
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+          - os: macos
+            arch: arm64
+            runner: macos-15
+            target: aarch64-apple-darwin
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
           cache-bin: false
           cache-on-failure: true
+          key: release-${{ matrix.target }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install Linux build dependencies
+        if: matrix.os == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config libssl-dev libfontconfig1-dev \
+            libx11-dev libxcursor-dev libxi-dev libxrandr-dev \
+            libxkbcommon-dev libwayland-dev
+          if [[ "${{ matrix.arch }}" == "x86" ]]; then
+            sudo dpkg --add-architecture i386
+            sudo apt-get update
+            sudo apt-get install -y \
+              gcc-i686-linux-gnu g++-i686-linux-gnu \
+              libssl-dev:i386 libfontconfig1-dev:i386 \
+              libx11-dev:i386 libxcursor-dev:i386 libxi-dev:i386 \
+              libxrandr-dev:i386 libxkbcommon-dev:i386 libwayland-dev:i386
+            echo "CARGO_TARGET_I686_UNKNOWN_LINUX_GNU_LINKER=i686-linux-gnu-gcc" >> "$GITHUB_ENV"
+            echo "CC_i686_unknown_linux_gnu=i686-linux-gnu-gcc" >> "$GITHUB_ENV"
+            echo "CXX_i686_unknown_linux_gnu=i686-linux-gnu-g++" >> "$GITHUB_ENV"
+            echo "PKG_CONFIG_ALLOW_CROSS=1" >> "$GITHUB_ENV"
+            echo "PKG_CONFIG_LIBDIR=/usr/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig" >> "$GITHUB_ENV"
+            echo "OPENSSL_LIB_DIR=/usr/lib/i386-linux-gnu" >> "$GITHUB_ENV"
+          fi
       - name: Build release
-        run: cargo build --release -p apicat-gui --locked
-      - name: Stage and zip APICat.exe
-        if: startsWith(github.ref, 'refs/tags/v')
+        run: cargo build --release -p apicat-gui --locked --target ${{ matrix.target }}
+      - name: Package Windows archive
+        if: startsWith(github.ref, 'refs/tags/v') && matrix.os == 'windows'
         shell: pwsh
         run: |
-          # The archive holds one top-level folder named after the release
-          # and architecture, so the extracted files identify themselves.
-          $stage = "dist/APICat-${{ github.ref_name }}-windows-x64"
-          New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          Copy-Item target/release/apicat.exe "$stage/APICat.exe" -Force
-          Compress-Archive -Path $stage `
-            -DestinationPath "dist/APICat-${{ github.ref_name }}-windows-x64.zip" -Force
-      - name: Upload APICat zip artifact
+          $name = "APICat-${{ github.ref_name }}-${{ matrix.os }}-${{ matrix.arch }}"
+          New-Item -ItemType Directory -Force -Path "dist/$name" | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/apicat.exe" "dist/$name/APICat.exe" -Force
+          Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip" -Force
+      - name: Package Linux archive
+        if: startsWith(github.ref, 'refs/tags/v') && matrix.os == 'linux'
+        shell: bash
+        run: |
+          name="APICat-${{ github.ref_name }}-${{ matrix.os }}-${{ matrix.arch }}"
+          mkdir -p "dist/$name"
+          cp "target/${{ matrix.target }}/release/apicat" "dist/$name/APICat"
+          chmod +x "dist/$name/APICat"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+      - name: Package macOS archive
+        if: startsWith(github.ref, 'refs/tags/v') && matrix.os == 'macos'
+        shell: bash
+        run: |
+          name="APICat-${{ github.ref_name }}-${{ matrix.os }}-${{ matrix.arch }}"
+          mkdir -p "dist/$name"
+          cp "target/${{ matrix.target }}/release/apicat" "dist/$name/APICat"
+          chmod +x "dist/$name/APICat"
+          (cd dist && zip -qry "$name.zip" "$name")
+      - name: Upload release archive
         if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@v4
         with:
-          name: APICat-windows-x64
-          path: dist/APICat-*.zip
+          name: APICat-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/APICat-${{ github.ref_name }}-${{ matrix.os }}-${{ matrix.arch }}.*
           if-no-files-found: error
 
   release:
@@ -81,17 +178,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Download APICat zip artifact
+      - name: Download release artifacts
         uses: actions/download-artifact@v4
         with:
-          name: APICat-windows-x64
           path: dist
+          merge-multiple: true
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           name: APICat ${{ github.ref_name }}
           target_commitish: ${{ github.sha }}
-          files: dist/APICat-*.zip
+          files: dist/APICat-*
           generate_release_notes: true
           make_latest: true

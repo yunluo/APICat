@@ -30,6 +30,7 @@
 | Auto update | ✅ | none | ❌ | L |
 | Telemetry/privacy toggle | ✅ | no telemetry and no toggle UI | 🟡 | S |
 | Developer tools (Console/Network/Terminal/Performance) | ✅ Devtools | none (script console logs stay in the run data only) | ❌ | M |
+| Cross-platform release packaging | — | ✅ CI matrix publishes Windows x86_64/x86/ARM64, Linux x86_64/x86/ARM64, and macOS x86_64/ARM64 archives on `v*` tags | ✅ | — |
 
 ## 2. Protocols and request types
 

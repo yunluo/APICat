@@ -30,6 +30,7 @@
 | 自动更新 | ✅ | 无 | ❌ | L |
 | 遥测/隐私开关 | ✅ | 无遥测，也无开关界面 | 🟡 | S |
 | 开发者工具（Console/Network/Terminal/Performance） | ✅ Devtools | 无（脚本 console 日志仅保留在运行数据中） | ❌ | M |
+| 跨平台发布打包 | — | ✅ CI 矩阵在 `v*` 标签上发布 Windows x86_64/x86/ARM64、Linux x86_64/x86/ARM64 与 macOS x86_64/ARM64 压缩包 | ✅ | — |
 
 ## 二、协议与请求类型
 
