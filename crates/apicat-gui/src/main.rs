@@ -211,6 +211,9 @@ enum TabAction {
     CloneRequest(PathBuf),
     RevertChanges(usize),
     Close(usize),
+    /// The tab menu's Close, which saves unsaved changes before closing as
+    /// the official menu does (the tab's × button still asks).
+    SaveAndClose(usize),
     CloseOthers(usize),
     CloseLeftOf(usize),
     CloseRightOf(usize),
@@ -541,9 +544,11 @@ struct ApicatApp {
     pending_collection: Option<PathBuf>,
     /// Request selected from history while its collection switch is pending.
     pending_request_after_collection: Option<PathBuf>,
-    /// Set while the "close all tabs" shortcut is closing the tabs one by
-    /// one, so the answer to the unsaved-changes prompt continues the run.
-    close_all_pending: bool,
+    /// Paths of tabs a batch close (Close All/Others/Left/Right) still has to
+    /// close once the unsaved-changes prompt for the current tab is answered.
+    close_batch: Vec<PathBuf>,
+    /// The tab a batch close keeps active (Close Others/Left/Right).
+    close_batch_keep: Option<PathBuf>,
     new_item_kind: usize,
     new_item_name: String,
     new_item_parent: PathBuf,
@@ -571,6 +576,8 @@ struct ApicatApp {
     env_index: usize,
     environment: Option<String>,
     env_edit_index: usize,
+    /// The environment waiting on the delete confirmation dialog.
+    env_delete_index: Option<usize>,
     env_edit_vars: Vec<KeyValue>,
     /// The secret rows of the environment being edited, kept apart from
     /// `env_edit_vars` so the two tables stay independent.
@@ -709,7 +716,8 @@ impl ApicatApp {
             pending_close: None,
             pending_collection: None,
             pending_request_after_collection: None,
-            close_all_pending: false,
+            close_batch: Vec::new(),
+            close_batch_keep: None,
             pending_rename: None,
             rename_name: String::new(),
             pending_delete: None,
@@ -772,6 +780,7 @@ impl ApicatApp {
             env_index: 0,
             environment: None,
             env_edit_index: 0,
+            env_delete_index: None,
             env_edit_vars: Vec::new(),
             env_edit_secrets: Vec::new(),
             env_secrets_shown: false,
@@ -996,7 +1005,19 @@ impl ApicatApp {
                 self.send_current(ui);
             }
             Action::CloseTab => {
-                if let Some(index) = self.active_tab {
+                if self.env_editor_active {
+                    // The environments editor is the view on screen; close it
+                    // before falling back to the request tabs beneath it.
+                    self.env_editor_active = false;
+                } else if self.runner_active && self.runner.is_some() {
+                    if self.runner.as_ref().is_some_and(|runner| runner.running) {
+                        self.set_status(tr("A run is in progress; wait for it to finish"), true);
+                    } else {
+                        self.rerun_rx = None;
+                        self.runner = None;
+                        self.runner_active = false;
+                    }
+                } else if let Some(index) = self.active_tab {
                     self.close_tab(index, ui);
                 }
             }
@@ -1067,30 +1088,81 @@ impl ApicatApp {
     }
 
     /// Closes every open tab, asking about the unsaved ones one by one.
-    fn close_all_tabs(&mut self, ui: &mut Ui<'_>) {
-        self.close_all_pending = true;
-        self.close_all_tabs_step(ui);
+    pub(crate) fn close_all_tabs(&mut self, ui: &mut Ui<'_>) {
+        let targets = (0..self.editors.len()).collect();
+        self.close_tabs_batch(ui, targets, None);
     }
 
-    /// Closes the tabs one by one; the unsaved ones ask first, and the
-    /// rest wait for the answer.
-    pub(crate) fn close_all_tabs_step(&mut self, ui: &mut Ui<'_>) {
-        while let Some(index) = self.editors.iter().position(|editor| editor.dirty()) {
+    /// Closes the given tabs, closing the saved ones right away and asking
+    /// about the unsaved ones one by one. `keep` stays focused while it
+    /// remains open (Close Others / Close to the Left / Close to the Right).
+    pub(crate) fn close_tabs_batch(
+        &mut self,
+        ui: &mut Ui<'_>,
+        targets: Vec<usize>,
+        keep: Option<usize>,
+    ) {
+        self.close_batch_keep = keep
+            .and_then(|index| self.editors.get(index))
+            .map(|editor| editor.path.clone());
+        let mut dirty_paths = Vec::new();
+        let mut clean = Vec::new();
+        for index in targets {
             let Some(editor) = self.editors.get(index) else {
-                break;
+                continue;
             };
-            if editor.transient {
+            if editor.transient || !editor.dirty() {
+                clean.push(index);
+            } else {
+                dirty_paths.push(editor.path.clone());
+            }
+        }
+        // Close from the right so the remaining clean indices stay valid.
+        clean.sort_unstable();
+        for index in clean.into_iter().rev() {
+            self.close_tab_now(index);
+        }
+        self.close_batch = dirty_paths;
+        self.close_batch_step(ui);
+    }
+
+    /// Continues a batch close: prompts for the next unsaved tab, or finishes
+    /// once every target tab is gone.
+    pub(crate) fn close_batch_step(&mut self, ui: &mut Ui<'_>) {
+        while let Some(path) = self.close_batch.first().cloned() {
+            let Some(index) = self.editors.iter().position(|editor| editor.path == path) else {
+                self.close_batch.remove(0);
+                continue;
+            };
+            if self.editors[index].transient || !self.editors[index].dirty() {
+                self.close_batch.remove(0);
                 self.close_tab_now(index);
+                self.focus_close_batch_keep();
                 continue;
             }
             self.pending_close = Some(index);
-            ui.open_dialog("close-tab");
+            if !ui.is_dialog_open("close-tab") {
+                ui.open_dialog("close-tab");
+            }
+            self.focus_close_batch_keep();
             return;
         }
-        while !self.editors.is_empty() {
-            self.close_tab_now(0);
-        }
-        self.close_all_pending = false;
+        self.pending_close = None;
+        self.focus_close_batch_keep();
+        self.close_batch_keep = None;
+    }
+
+    /// Points the active tab back at the tab a batch close keeps, if that tab
+    /// is still open.
+    fn focus_close_batch_keep(&mut self) {
+        let Some(keep) = &self.close_batch_keep else {
+            return;
+        };
+        let Some(index) = self.editors.iter().position(|editor| &editor.path == keep) else {
+            return;
+        };
+        self.active_tab = Some(index);
+        self.selected = Some(keep.clone());
     }
 
     /// Swaps the request and response panes.
@@ -1773,6 +1845,7 @@ impl App for ApicatApp {
                                     // The variables sidebar docks right of the
                                     // request pane, dragging on its own divider.
                                     ui.resizable(&mut vars_width)
+                                        .size_second()
                                         .min(280.0)
                                         .max(560.0)
                                         .first(|ui| {

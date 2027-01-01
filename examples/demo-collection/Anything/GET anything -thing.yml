@@ -29,7 +29,7 @@ runtime:
       value: GET
     - expression: res.body.args.q
       operator: eq
-      value: '1'
+      value: '"1"'
 settings:
   encodeUrl: true
   timeout: 30000

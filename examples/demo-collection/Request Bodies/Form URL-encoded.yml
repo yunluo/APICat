@@ -18,7 +18,7 @@ runtime:
     - type: tests
       code: |-
         test("sends the form fields", function() {
-          expect(res.getBody().form.title).to.equal(bru.getVar("title"));
+          expect(res.getBody().form.title).to.equal(bru.getEnvVar("title"));
           expect(res.getBody().form.note).to.equal("from form");
           const headers = res.getBody().headers;
           const type = headers["Content-Type"] || headers["content-type"];

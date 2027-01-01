@@ -13,7 +13,7 @@ runtime:
     - type: tests
       code: |-
         test("sends the bearer token", function() {
-          expect(res.getBody().token).to.equal(bru.getVar("bearer_token"));
+          expect(res.getBody().token).to.equal(bru.getEnvVar("bearer_token"));
         });
   assertions:
     - expression: res.status

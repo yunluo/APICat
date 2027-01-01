@@ -22,20 +22,20 @@ runtime:
     - type: before-request
       code: |-
         // Send the title along as a header as well.
-        req.setHeader("X-Demo-Title", bru.getVar("title"));
+        req.setHeader("X-Demo-Title", bru.getEnvVar("title"));
     - type: after-response
       code: console.log("Echoed title:", res.getBody().json.title);
     - type: tests
       code: |-
         test("echoes the posted json", function() {
           expect(res.getBody().method).to.equal("POST");
-          expect(res.getBody().json.title).to.equal(bru.getVar("title"));
+          expect(res.getBody().json.title).to.equal(bru.getEnvVar("title"));
           expect(res.getBody().json.completed).to.equal(false);
         });
         test("echoes the header set by the pre-request script", function() {
           const headers = res.getBody().headers;
           const value = headers["X-Demo-Title"] || headers["x-demo-title"];
-          expect(value).to.equal(bru.getVar("title"));
+          expect(value).to.equal(bru.getEnvVar("title"));
         });
   assertions:
     - expression: res.status

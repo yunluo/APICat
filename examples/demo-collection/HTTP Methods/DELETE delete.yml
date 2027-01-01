@@ -27,7 +27,7 @@ runtime:
       value: DELETE
     - expression: res.body.args.id
       operator: eq
-      value: '42'
+      value: '"42"'
 settings:
   encodeUrl: true
   timeout: 30000

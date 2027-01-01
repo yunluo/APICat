@@ -258,7 +258,7 @@ pub(crate) fn kv_table_with(
             }
             if flags.content_type {
                 ui.row().w(112).children(|ui| {
-                    ui.text("Content-Type").text_sm().font_bold();
+                    ui.text(tr("Content-Type")).text_sm().font_bold();
                 });
             }
             ui.row().w(112).children(|ui| {
@@ -320,7 +320,9 @@ pub(crate) fn kv_table_with(
                     // default. Written back only once it changed, so a row the
                     // table merely shows is not an edit.
                     let mut content_type = row.content_type.clone().unwrap_or_default();
-                    ui.text_input(&mut content_type).placeholder("Auto").w(112);
+                    ui.text_input(&mut content_type)
+                        .placeholder(tr("Auto"))
+                        .w(112);
                     if content_type != row.content_type.clone().unwrap_or_default() {
                         row.content_type = (!content_type.is_empty()).then_some(content_type);
                     }
@@ -1006,6 +1008,21 @@ fn set_header_omitted(omit_headers: &mut Vec<String>, name: &str, enabled: bool)
     }
 }
 
+/// Whether two tables hold the same rows once the trailing placeholder row
+/// the editors add at the bottom is ignored.
+fn same_rows_ignoring_blank(a: &[KeyValue], b: &[KeyValue]) -> bool {
+    fn trimmed_len(rows: &[KeyValue]) -> usize {
+        let mut n = rows.len();
+        while n > 0 && rows[n - 1].key.is_empty() && rows[n - 1].value.is_empty() {
+            n -= 1;
+        }
+        n
+    }
+    let a_len = trimmed_len(a);
+    let b_len = trimmed_len(b);
+    a_len == b_len && a[..a_len] == b[..b_len]
+}
+
 pub(crate) fn sync_url_and_query(editor: &mut Editor) {
     if editor.request.is_websocket() {
         editor.url_sync = editor.request.url.clone();
@@ -1019,7 +1036,7 @@ pub(crate) fn sync_url_and_query(editor: &mut Editor) {
             apicat_core::urls::sync_path_param_rows(&url, &editor.request.path_params);
         editor.url_sync = editor.request.url.clone();
         editor.query_sync = editor.request.query.clone();
-    } else if editor.request.query != editor.query_sync {
+    } else if !same_rows_ignoring_blank(&editor.request.query, &editor.query_sync) {
         editor.request.url =
             apicat_core::urls::url_with_query_rows(&editor.request.url, &editor.request.query);
         editor.url_sync = editor.request.url.clone();
@@ -1455,7 +1472,7 @@ pub(crate) fn request_panel(
     // A table edit may have happened during this frame (typing in a cell,
     // the bulk editor, a Set-as-variable rewrite): mirror it into the URL so
     // the next frame's URL bar shows the query the official editor builds.
-    if editor.request.query != editor.query_sync {
+    if !same_rows_ignoring_blank(&editor.request.query, &editor.query_sync) {
         editor.request.url =
             apicat_core::urls::url_with_query_rows(&editor.request.url, &editor.request.query);
         editor.url_sync = editor.request.url.clone();
@@ -1512,7 +1529,7 @@ pub(crate) fn body_tab(ui: &mut Ui<'_>, editor: &mut Editor, code_rows: u32, fin
         BodyKind::FormUrlEncoded => {
             // The same key/value table as the params and headers tabs, as in
             // the official form bodies.
-            kv_table(ui, &mut editor.request.body_form, "Key", tr("Value"));
+            kv_table(ui, &mut editor.request.body_form, tr("Key"), tr("Value"));
         }
         BodyKind::MultipartForm => {
             // The official multipart table has a Content-Type column as well.
@@ -1520,7 +1537,7 @@ pub(crate) fn body_tab(ui: &mut Ui<'_>, editor: &mut Editor, code_rows: u32, fin
             let _ = kv_table_with(
                 ui,
                 &mut editor.request.body_form,
-                "Key",
+                tr("Key"),
                 tr("Value"),
                 None,
                 TableFlags {

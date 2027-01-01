@@ -17,7 +17,7 @@ runtime:
         test("adds the API key header", function() {
           const headers = res.getBody().headers;
           const value = headers["X-Api-Key"] || headers["x-api-key"];
-          expect(value).to.equal(bru.getVar("api_key"));
+          expect(value).to.equal(bru.getEnvVar("api_key"));
         });
   assertions:
     - expression: res.status

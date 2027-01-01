@@ -357,6 +357,8 @@ impl ApicatApp {
         let current = self.active_tab.unwrap_or(0) as isize;
         let next = (current + direction).rem_euclid(count as isize) as usize;
         self.active_tab = Some(next);
+        self.runner_active = false;
+        self.env_editor_active = false;
         self.sync_selection();
     }
 
@@ -401,49 +403,39 @@ impl ApicatApp {
                 TabAction::Close(index) => {
                     self.close_tab(index, ui);
                 }
-                TabAction::CloseOthers(keep) => {
-                    let mut dirty = None;
-                    for index in (0..self.editors.len()).rev() {
-                        if index == keep {
-                            continue;
+                TabAction::SaveAndClose(index) => {
+                    let Some(editor) = self.editors.get(index) else {
+                        continue;
+                    };
+                    let (dirty, transient) = (editor.dirty(), editor.transient);
+                    if transient {
+                        if dirty {
+                            // A transient request has no file yet: saving asks
+                            // where to keep it, then replaces this tab.
+                            self.active_tab = Some(index);
+                            self.sync_selection();
+                            self.begin_save_transient(ui);
+                        } else {
+                            self.close_tab_now(index);
                         }
-                        if self.editors[index].dirty() {
-                            dirty = Some(index);
-                            continue;
-                        }
+                    } else if !dirty || self.save_editor_at(index) {
                         self.close_tab_now(index);
                     }
-                    self.active_tab = Some(keep.min(self.editors.len().saturating_sub(1)));
-                    self.sync_selection();
-                    if let Some(index) = dirty {
-                        self.close_tab(index, ui);
-                    }
+                }
+                TabAction::CloseOthers(keep) => {
+                    let targets = (0..self.editors.len())
+                        .filter(|index| *index != keep)
+                        .collect();
+                    self.close_tabs_batch(ui, targets, Some(keep));
                 }
                 TabAction::CloseLeftOf(keep) => {
-                    let mut dirty = None;
-                    for index in (0..keep.min(self.editors.len())).rev() {
-                        if self.editors[index].dirty() {
-                            dirty = Some(index);
-                            continue;
-                        }
-                        self.close_tab_now(index);
-                    }
-                    if let Some(index) = dirty {
-                        self.close_tab(index, ui);
-                    }
+                    let targets = (0..keep.min(self.editors.len())).collect();
+                    self.close_tabs_batch(ui, targets, Some(keep));
                 }
                 TabAction::CloseRightOf(keep) => {
-                    let mut dirty = None;
-                    for index in ((keep + 1).min(self.editors.len())..self.editors.len()).rev() {
-                        if self.editors[index].dirty() {
-                            dirty = Some(index);
-                            continue;
-                        }
-                        self.close_tab_now(index);
-                    }
-                    if let Some(index) = dirty {
-                        self.close_tab(index, ui);
-                    }
+                    let targets =
+                        ((keep + 1).min(self.editors.len())..self.editors.len()).collect();
+                    self.close_tabs_batch(ui, targets, Some(keep));
                 }
                 TabAction::CloseSaved => {
                     for index in (0..self.editors.len()).rev() {
@@ -453,17 +445,7 @@ impl ApicatApp {
                     }
                 }
                 TabAction::CloseAll => {
-                    let mut dirty = None;
-                    for index in (0..self.editors.len()).rev() {
-                        if self.editors[index].dirty() {
-                            dirty = Some(index);
-                            continue;
-                        }
-                        self.close_tab_now(index);
-                    }
-                    if let Some(index) = dirty {
-                        self.close_tab(index, ui);
-                    }
+                    self.close_all_tabs(ui);
                 }
                 TabAction::CloseRunner => {
                     if self.runner.as_ref().is_some_and(|runner| runner.running) {
@@ -496,7 +478,12 @@ impl ApicatApp {
                 .children(|ui| {
                     let count = self.editors.len();
                     for (index, editor) in self.editors.iter().enumerate() {
-                        let active = self.active_tab == Some(index);
+                        // While the environments editor or runner owns the main
+                        // area no request tab is active, so clicking the
+                        // previously active request returns to it.
+                        let active = self.active_tab == Some(index)
+                            && !self.env_editor_active
+                            && !self.runner_active;
                         let method = editor.request.method.clone();
                         let name = truncate_chars(&editor.request.name, 30);
                         let dirty = editor.dirty();
@@ -557,7 +544,7 @@ impl ApicatApp {
                             }
                             ui.menu_separator();
                             if ui.menu_item(tr("Close")).clicked() {
-                                actions.push(TabAction::Close(index));
+                                actions.push(TabAction::SaveAndClose(index));
                             }
                             if count > 1 && ui.menu_item(tr("Close Others")).clicked() {
                                 actions.push(TabAction::CloseOthers(index));

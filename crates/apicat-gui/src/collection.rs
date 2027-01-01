@@ -20,6 +20,8 @@ impl ApicatApp {
 impl ApicatApp {
     pub(crate) fn open_request(&mut self, path: PathBuf) {
         self.selected = Some(path.clone());
+        self.runner_active = false;
+        self.env_editor_active = false;
         if let Some(index) = self.editors.iter().position(|editor| editor.path == path) {
             self.active_tab = Some(index);
             return;
@@ -729,6 +731,11 @@ impl ApicatApp {
                     self.editors.iter_mut().find(|editor| editor.path == path)
                 {
                     editor.path = new_path.clone();
+                    // Keep the open tab's name and baseline in step with the
+                    // renamed file, so saving later cannot write the old name
+                    // back or mark the tab dirty.
+                    editor.request.name = name.clone();
+                    editor.snapshot.name = name.clone();
                 }
                 if self.selected.as_ref() == Some(&path) {
                     self.selected = Some(new_path);

@@ -1386,10 +1386,19 @@ fn epilogue() -> &'static str {
   const deleted = typeof reqObject.__getDeletedHeaders === "function" ? reqObject.__getDeletedHeaders() : (input.headers_to_delete || []);
   const timeout = reqObject.timeout === undefined || reqObject.timeout === null || isNaN(Number(reqObject.timeout)) ? null : Number(reqObject.timeout);
   const maxRedirects = reqObject.maxRedirects === undefined || reqObject.maxRedirects === null || isNaN(Number(reqObject.maxRedirects)) ? null : Number(reqObject.maxRedirects);
+  // Header objects hold values the way the official script API does: an
+  // undefined or null value (`req.setHeader('X', bru.getVar('missing'))`)
+  // omits the header, and other values go out as text.
+  const headerEntries = Object.keys(reqObject.headers || {}).flatMap((key) => {
+    const value = reqObject.headers[key];
+    if (value === undefined || value === null) return [];
+    const text = Array.isArray(value) ? value.map((item) => String(item)).join(", ") : String(value);
+    return [[String(key), text]];
+  });
   __apicat_out.request = {
-    method: reqObject.method === undefined ? input.method : reqObject.method,
-    url: reqObject.url === undefined ? input.url : reqObject.url,
-    headers: Object.keys(reqObject.headers || {}).map((key) => [key, reqObject.headers[key]]),
+    method: reqObject.method === undefined || reqObject.method === null ? input.method : String(reqObject.method),
+    url: reqObject.url === undefined || reqObject.url === null ? input.url : String(reqObject.url),
+    headers: headerEntries,
     body: body,
     body_is_parts: parts,
     body_set: globalThis.__apicat_body_set || input.body_set === true,
@@ -1866,5 +1875,28 @@ test("expect", function () {
         .unwrap();
         assert!(out.next_request_stop);
         assert_eq!(out.next_request, None);
+    }
+
+    #[test]
+    fn undefined_headers_are_omitted_and_other_values_become_text() {
+        let script = r#"
+req.setHeader("X-Missing", bru.getVar("missing"));
+req.setHeader("X-Null", null);
+req.setHeader("X-Number", 42);
+"#;
+        let out = run(
+            script,
+            &request(),
+            None,
+            &Vars::new(),
+            &ScriptGlobals::default(),
+            ".",
+        )
+        .expect("the script output stays valid JSON");
+        let updated = out.request.expect("the request is returned");
+        assert_eq!(
+            updated.headers,
+            vec![("X-Number".to_string(), "42".to_string())]
+        );
     }
 }

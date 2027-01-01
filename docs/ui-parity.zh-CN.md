@@ -62,6 +62,18 @@
 | WebSocket | 请求页官方标签顺序/指示、空态 "No WebSocket messages available"、Add Message/Delete/Prettify All 提示、Raw 分组下 JSON/XML/TEXT、图标式 Connect/Close Connection；响应 Messages/Headers(+计数)/Timeline 标签、握手状态/耗时在标签行、Headers Name/Value + "No headers received"、"No messages yet."、移除一次性发送框 | 手风琴消息行/双击改名/行内悬停发送布局未对齐；响应日志展开/格式/复制未对齐；WS 状态文案简化为状态码 |
 | 设置 / 框架 | 集合标签官方顺序 Overview/Headers/Vars/Auth/Script/Tests/Settings（Docs 移入 Overview；文件夹标签 Headers/Script/Test/Vars/Auth/Docs/Settings 默认 Headers，文件夹 Settings = Tags）；Headers/Vars 使用 Name/Value/Description 表格 + Bulk Edit；Script 子标签；请求标签右键官方文案/动作（New Request/Clone Request/Revert Changes/Close/Close Others/Close to the Left/Close to the Right/Close Saved/Close All）并移除 pin；侧栏头部官方 Search/Create collection/Open or Import/More 按钮，点击集合/文件夹行打开设置、箭头折叠，菜单官方文案；变量侧栏默认 Used in request、计数、官方分组标题、隐藏空分组；环境编辑器官方大小写/文案；运行器 Filter by 按钮与 Cancel Execution/Run Again | 官方 CollectionHeader、状态栏按钮（Search/Cookies/Dev Tools/Notifications/GitHub）、工作区模型、API Specs/Mock Servers 分区未做；标签预览斜体/双击固定/中键关闭、拖拽排序、滚动箭头未做；集合/文件夹设置仍为对话框全局保存；偏好设置仍为对话框横向标签并缺官方标签/字段；环境导入/搜索/导出/行操作、变量行内定义/复制/对象展开/跳转未对齐；运行器请求选择面板/响应预览未对齐；侧栏 More 菜单排序/全部关闭/终端/全部保存未对齐 |
 
+## 界面实测修复（2027-01-01）
+
+在运行中的应用上按区域逐项实测（请求、响应、环境、搜索、运行器、偏好设置、快捷键、菜单）发现并修复：
+
+- 标签页：菜单 Close 静默保存未保存更改后再关闭（标签 × 与 Ctrl+W 仍弹出保存/放弃确认，对齐官方 `RequestTabMenu` / `useKeybinding`）；Close Others / Close to the Left / Close to the Right / Close All 逐个提示所有未保存标签，点取消或按 Esc 会中止剩余关闭并保留其余标签；从环境编辑器或运行器页点击此前处于激活状态的请求标签可切回该请求，且主区域被环境/运行器占用时请求标签不再显示激活态。
+- 请求编辑：只在末尾多出空白占位行的查询表不再被当作改动（打开 GET 请求不再标脏，也不会丢掉 URL 里的查询串）；重命名请求同步更新已打开标签与编辑器的名称。
+- 环境编辑器：保存时忽略末尾空白占位行；删除环境前弹出确认对话框；`.env` 展开/折叠提示改为 Collapse/Expand；Name/Value/Content-Type/Auto 等界面文案走 `tr()`。
+- 全局搜索：输入时立即基于当前查询刷新结果列表。
+- 变量侧栏：宽度调整作用于右侧停靠栏（不再把左侧集合栏撑宽）。
+- 断言与脚本：断言右值为带引号字符串时按官方求值器去掉引号并作为字符串比较（`eq "42"` 匹配字符串 `"42"`，未加引号的 `eq 42` 不匹配）；脚本 `req.setHeader` 收到 undefined/null 时忽略该头、其余值转文本后写回；示例集合脚本改用官方 `bru.getEnvVar`，字符串断言使用带引号写法。
+- 仍存差距：批量关闭未做官方 `SaveRequestsModal` 列表式确认（此处为逐个标签提示）；关闭临时标签会直接丢弃临时文件（官方会先确认，保存关闭时走保存到集合对话框）。
+
 ## APICat 已有而官方没有/不同的点
 
 - 请求页 **Examples** 标签：官方从侧栏子行打开独立 ResponseExample 编辑器；此处仅在有示例时保留请求内列表标签。

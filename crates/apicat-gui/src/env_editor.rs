@@ -54,6 +54,9 @@ impl ApicatApp {
         let index = self.env_edit_index;
         let mut vars = self.env_edit_vars.clone();
         vars.extend(self.env_edit_secrets.clone());
+        // The tables always keep one blank placeholder row at the bottom;
+        // it is an invitation to add a pair, not a variable to write out.
+        vars.retain(|row| !(row.key.is_empty() && row.value.is_empty()));
         let secrets = self
             .env_edit_secrets
             .iter()
@@ -356,7 +359,11 @@ impl ApicatApp {
                                 .icon_only()
                                 .ghost()
                                 .small()
-                                .tooltip(tr("Create .env file"))
+                                .tooltip(if self.envfiles_open {
+                                    tr("Collapse")
+                                } else {
+                                    tr("Expand")
+                                })
                                 .clicked()
                             {
                                 self.envfiles_open = !self.envfiles_open;
@@ -485,7 +492,8 @@ impl ApicatApp {
             ui.open_dialog("rename-env");
         }
         if delete {
-            self.delete_selected_env();
+            self.env_delete_index = Some(self.env_edit_index);
+            ui.open_dialog("delete-env");
             return;
         }
         if reset {
@@ -523,6 +531,55 @@ impl ApicatApp {
         if confirm {
             self.rename_selected_env();
             ui.close_dialog("rename-env");
+        }
+    }
+
+    /// Confirmation dialog for deleting an environment from the environments
+    /// editor, matching the official delete modal.
+    pub(crate) fn delete_env_dialog(&mut self, ui: &mut Ui<'_>) {
+        if !ui.is_dialog_open("delete-env") {
+            self.env_delete_index = None;
+            return;
+        }
+        let Some(index) = self.env_delete_index else {
+            ui.close_dialog("delete-env");
+            return;
+        };
+        let name = self
+            .collection
+            .as_ref()
+            .and_then(|collection| collection.environments.get(index))
+            .map(|env| env.name.clone());
+        let Some(name) = name else {
+            self.env_delete_index = None;
+            ui.close_dialog("delete-env");
+            return;
+        };
+        let mut confirm = false;
+        let mut cancel = false;
+        ui.dialog("delete-env")
+            .title(tr("Delete environment"))
+            .children(|ui| {
+                ui.text(trf("Delete the environment {name}?", &[("name", &name)]));
+                ui.text(tr("This cannot be undone.")).muted().text_sm();
+                ui.row().justify_end().gap(8).children(|ui| {
+                    if ui.button(tr("Cancel")).outline().clicked() {
+                        cancel = true;
+                    }
+                    if ui.button(tr("Delete")).danger().clicked() {
+                        confirm = true;
+                    }
+                });
+            });
+        if cancel {
+            self.env_delete_index = None;
+            ui.close_dialog("delete-env");
+        }
+        if confirm {
+            self.env_edit_index = index;
+            self.env_delete_index = None;
+            self.delete_selected_env();
+            ui.close_dialog("delete-env");
         }
     }
 

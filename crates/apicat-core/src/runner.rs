@@ -2830,11 +2830,19 @@ enum Rhs {
 }
 
 fn parse_rhs(operand: &str) -> Rhs {
-    match operand.trim() {
+    let trimmed = operand.trim();
+    // A quoted literal is a string operand, as the official template
+    // evaluation strips matching single or double quotes.
+    for quote in ['"', '\''] {
+        if trimmed.len() >= 2 && trimmed.starts_with(quote) && trimmed.ends_with(quote) {
+            return Rhs::Text(trimmed[1..trimmed.len() - 1].to_string());
+        }
+    }
+    match trimmed {
         "true" => Rhs::Bool(true),
         "false" => Rhs::Bool(false),
         "null" => Rhs::Null,
-        trimmed => trimmed
+        _ => trimmed
             .parse::<f64>()
             .map(Rhs::Number)
             .unwrap_or_else(|_| Rhs::Text(operand.to_string())),
@@ -3504,6 +3512,11 @@ mod tests {
             ("eq hello", actual_string("hello"), true),
             ("eq null", Actual::Null, true),
             ("eq null", actual_string("null"), false),
+            // Quoted operands are strings, so a numeric-looking JSON string
+            // matches only when quoted.
+            ("eq \"42\"", actual_string("42"), true),
+            ("eq '42'", actual_string("42"), true),
+            ("eq 42", actual_string("42"), false),
             ("neq 200", actual_number("404"), true),
             ("neq 200", actual_number("200"), false),
             ("gt 100", actual_number("101"), true),

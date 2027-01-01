@@ -8,6 +8,19 @@ use crate::sidebar::count_folders;
 use crate::tabs::prefs_tabs;
 use crate::tabs::{scrollable_tabs, settings_tabs};
 
+/// A copy of table rows without the blank placeholder row the editors keep
+/// at the bottom, so examples never persist it.
+fn rows_without_blank_tail(rows: &[KeyValue]) -> Vec<KeyValue> {
+    let mut out = rows.to_vec();
+    while out
+        .last()
+        .is_some_and(|row| row.key.is_empty() && row.value.is_empty())
+    {
+        out.pop();
+    }
+    out
+}
+
 impl ApicatApp {
     pub(crate) fn open_settings(&mut self, ui: &mut Ui<'_>, target: SettingsTarget) {
         let (name, defaults, http_version, location, stats, proxy, certs, stored_cookies) =
@@ -177,6 +190,7 @@ impl ApicatApp {
         self.settings_dialog(ui);
         self.git_dialog(ui);
         self.discard_changes_dialog(ui);
+        self.delete_env_dialog(ui);
         self.preferences_dialog(ui);
         self.generate_code_dialog(ui);
         self.run_config_dialog(ui);
@@ -1272,6 +1286,12 @@ impl ApicatApp {
     pub(crate) fn close_tab_dialog(&mut self, ui: &mut Ui<'_>) {
         if !ui.is_dialog_open("close-tab") {
             self.pending_close = None;
+            // A batch close asks about dirty tabs one at a time. Opening the
+            // next prompt in the same frame as closing the previous one can be
+            // lost, so continue from the next frame once the dialog is closed.
+            if !self.close_batch.is_empty() {
+                self.close_batch_step(ui);
+            }
             return;
         }
         let Some(index) = self.pending_close else {
@@ -1305,35 +1325,50 @@ impl ApicatApp {
                     }
                 });
             });
+        // Escape or a click on the scrim dismisses the prompt and cancels the
+        // rest of the batch close, just like Cancel.
+        if ui.dialog_dismissed("close-tab") {
+            self.pending_close = None;
+            self.close_batch.clear();
+            self.close_batch_keep = None;
+            return;
+        }
         match choice {
             1 => {
                 if self.save_editor_at(index) {
                     self.close_tab_now(index);
                     self.pending_close = None;
+                    if !self.close_batch.is_empty() {
+                        self.close_batch.remove(0);
+                    }
                     ui.close_dialog("close-tab");
-                    self.continue_close_all(ui);
+                    self.continue_close_batch(ui);
                 }
             }
             2 => {
                 self.close_tab_now(index);
                 self.pending_close = None;
+                if !self.close_batch.is_empty() {
+                    self.close_batch.remove(0);
+                }
                 ui.close_dialog("close-tab");
-                self.continue_close_all(ui);
+                self.continue_close_batch(ui);
             }
             3 => {
                 self.pending_close = None;
-                self.close_all_pending = false;
+                self.close_batch.clear();
+                self.close_batch_keep = None;
                 ui.close_dialog("close-tab");
             }
             _ => {}
         }
     }
 
-    /// Continues closing every tab after the user answered the unsaved
+    /// Continues closing a batch of tabs after the user answered the unsaved
     /// changes prompt.
-    fn continue_close_all(&mut self, ui: &mut Ui<'_>) {
-        if self.close_all_pending {
-            self.close_all_tabs_step(ui);
+    fn continue_close_batch(&mut self, ui: &mut Ui<'_>) {
+        if !self.close_batch.is_empty() {
+            self.close_batch_step(ui);
         }
     }
 
@@ -1704,21 +1739,24 @@ impl ApicatApp {
             return;
         }
         let mut chosen: Option<PathBuf> = None;
+        // Key the cached hits by the query they were computed for, before the
+        // text input below can edit the live query during this frame.
+        let searched_query = self.global_search_query.clone();
         // The scan runs once per query change, not once per frame.
-        if self.global_search_query.trim().is_empty() {
+        if searched_query.trim().is_empty() {
             self.global_search_hits = None;
         } else if self
             .global_search_hits
             .as_ref()
-            .map(|(query, _)| query != &self.global_search_query)
+            .map(|(query, _)| query != &searched_query)
             .unwrap_or(true)
         {
             let hits = self
                 .collection
                 .as_ref()
-                .map(|collection| search(collection, &self.global_search_query))
+                .map(|collection| search(collection, &searched_query))
                 .unwrap_or_default();
-            self.global_search_hits = Some((self.global_search_query.clone(), hits));
+            self.global_search_hits = Some((searched_query.clone(), hits));
         }
         let hits = self
             .global_search_hits
@@ -1783,9 +1821,10 @@ impl ApicatApp {
                     }
                 });
             });
-        // The cached hits go back for the next frame; the cache is keyed on
-        // the query, so the scan reruns when the query changes.
-        self.global_search_hits = Some((self.global_search_query.clone(), hits));
+        // The cached hits go back for the next frame keyed by the query they
+        // were computed for, so a query edited during rendering rescans next
+        // frame instead of reusing stale results under the new key.
+        self.global_search_hits = Some((searched_query, hits));
         if let Some(path) = chosen {
             ui.close_dialog("global-search");
             self.global_search_open = false;
@@ -2204,7 +2243,7 @@ impl ApicatApp {
                 .map(|(_, target)| self.scope_has_key(target, &name))
                 .unwrap_or(false);
         let mut save = false;
-        let preview = format!("{{{{{{{}}}}}}}", state.name.trim());
+        let preview = ["{{", state.name.trim(), "}}"].concat();
         ui.dialog("set-as-variable")
             .title(tr("Set as variable"))
             .children(|ui| {
@@ -2462,7 +2501,7 @@ impl ApicatApp {
                     _ => &mut editor.request.query,
                 };
                 if let Some(row) = rows.get_mut(row_index) {
-                    row.value = format!("{{{{{{{}}}}}}}", name);
+                    row.value = ["{{", name.as_str(), "}}"].concat();
                 }
             }
         }
@@ -2813,7 +2852,7 @@ impl ApicatApp {
             request.body_kind,
             BodyKind::FormUrlEncoded | BodyKind::MultipartForm | BodyKind::File
         ) {
-            request.body_form.clone()
+            rows_without_blank_tail(&request.body_form)
         } else {
             Vec::new()
         };
@@ -2845,9 +2884,9 @@ impl ApicatApp {
                 } else {
                     Some(request.body_kind.token().to_string())
                 },
-                query: request.query.clone(),
-                path: request.path_params.clone(),
-                headers: request.headers.clone(),
+                query: rows_without_blank_tail(&request.query),
+                path: rows_without_blank_tail(&request.path_params),
+                headers: rows_without_blank_tail(&request.headers),
                 body_text: body_content,
                 body_form,
             },
