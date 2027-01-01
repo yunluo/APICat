@@ -198,6 +198,7 @@ fn hans(key: &str) -> Option<&'static str> {
         // Request pane
         "Save" => "保存",
         "Send" => "发送",
+        "+ Add Custom" => "+ 自定义",
         // WebSocket request pane
         "Message" => "消息",
         "Messages" => "消息",
@@ -1042,6 +1043,7 @@ fn hans(key: &str) -> Option<&'static str> {
         "This request does not use any variables" => "此请求未使用任何变量",
         "Token Secret" => "令牌密钥",
         "URL is required" => "必须填写 URL",
+        "cURL command imported successfully" => "cURL 命令导入成功",
         "e.g. Production ready" => "例如 Production ready",
         "e.g. Work in progress" => "例如 Work in progress",
         "AWS Sig V4" => "AWS Sig V4",
@@ -1166,6 +1168,7 @@ fn hant(key: &str) -> Option<&'static str> {
         "More" => "更多",
         "Save" => "儲存",
         "Send" => "傳送",
+        "+ Add Custom" => "+ 自訂",
         // WebSocket request pane
         "Message" => "訊息",
         "Messages" => "訊息",
@@ -2001,6 +2004,7 @@ fn hant(key: &str) -> Option<&'static str> {
         "This request does not use any variables" => "此請求未使用任何變數",
         "Token Secret" => "權杖密鑰",
         "URL is required" => "必須填寫 URL",
+        "cURL command imported successfully" => "cURL 命令匯入成功",
         "e.g. Production ready" => "例如 Production ready",
         "e.g. Work in progress" => "例如 Work in progress",
         "AWS Sig V4" => "AWS Sig V4",

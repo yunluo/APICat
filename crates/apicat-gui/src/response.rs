@@ -225,6 +225,7 @@ pub(crate) fn response_panel(
     editor: &mut Editor,
     sending: bool,
     empty_hints: &[(String, String)],
+    pane_width: f32,
 ) -> ResponseAction {
     // A WebSocket request has no response body: its pane is the message log
     // and the composer.
@@ -262,12 +263,15 @@ pub(crate) fn response_panel(
             body_cache.format = None;
         }
     }
+    // Official RequestTabPanel/ResponsePane: the pane keeps the theme base
+    // background, px-4 horizontal padding, a 1rem gap under the tab strip
+    // and 1rem along the bottom (the old surface fill came from the body card).
     ui.column()
         .w_fill()
         .h_fill()
-        .p(10)
-        .gap(6)
-        .bg(t.surface)
+        .px(16)
+        .pb(16)
+        .gap(16)
         .children(|ui| {
             let response_tab = &mut editor.response_tab;
             let response = editor.response.as_ref();
@@ -302,7 +306,6 @@ pub(crate) fn response_panel(
             // under ">>". Measure the right-hand controls so the tab strip
             // gets the exact remainder; CPUI paints a growing child's content
             // even when the row leaves it no room, which would overlap them.
-            let ui_font = Font::ui(t.font_size);
             let small_font = Font::ui(t.font_size_sm);
             let mut groups: Vec<f32> = Vec::new();
             if active_tab == 0 && response.is_some() {
@@ -319,13 +322,13 @@ pub(crate) fn response_panel(
                 let mut status_items = 0usize;
                 if let Some(status) = run.status {
                     let label = format!("{status} {}", run.status_text);
-                    status_width += text_width(ui, ui_font, label.trim_end()) + 6.0;
+                    status_width += text_width(ui, small_font, label.trim_end()) + 8.0;
                     status_items += 1;
                 }
-                status_width += text_width(ui, small_font, &format_duration(run.duration_ms)) + 2.0;
-                status_width += text_width(ui, small_font, &human_size(run.response_size)) + 2.0;
+                status_width += text_width(ui, small_font, &format_duration(run.duration_ms)) + 8.0;
+                status_width += text_width(ui, small_font, &human_size(run.response_size)) + 8.0;
                 status_items += 2;
-                status_width += 6.0 * (status_items - 1) as f32;
+                status_width += 8.0 * (status_items - 1) as f32;
                 groups.push(status_width);
                 let action_count = if active_tab != 2 {
                     if has_body {
@@ -342,7 +345,7 @@ pub(crate) fn response_panel(
             }
             let groups_width: f32 = groups.iter().sum();
             let reserve = groups_width + groups.len() as f32 * 8.0;
-            let available = ui.available_width();
+            let available = (pane_width - 32.0).max(0.0);
             let tabs_width = (available - reserve).max(0.0);
             let active_width = tabs
                 .iter()
@@ -445,29 +448,36 @@ pub(crate) fn response_panel(
                         ui.text(tr("Sending...")).muted();
                     });
             } else {
-                // Official Placeholder: the send icon above the send / new
-                // request / edit environments shortcut rows.
+                // Official Placeholder: 150px send icon in the surface2 tone
+                // starting 20% down the pane, then the shortcut rows split into
+                // two equal halves (labels right-aligned, keys left-aligned).
+                let icon_color = if t.is_dark() {
+                    t.border_strong
+                } else {
+                    t.border
+                };
+                let top = (ui.available_width() * 0.20).max(24.0);
                 ui.column()
                     .w_fill()
                     .h_fill()
                     .items_center()
-                    .justify_center()
+                    .pt(top)
                     .gap(16)
                     .children(|ui| {
-                        ui.icon(IconName::Send)
-                            .size(110)
-                            .text_color(t.border_strong);
-                        ui.row().gap(20).children(|ui| {
-                            ui.column().gap(10).items_end().children(|ui| {
+                        ui.icon(IconName::Send).size(150).text_color(icon_color);
+                        ui.row().w_fill().items_start().children(|ui| {
+                            ui.column().w_fill().items_end().children(|ui| {
                                 for (label, _) in empty_hints {
-                                    ui.text(label.clone()).text_color(t.muted_foreground);
+                                    ui.row().px(4).py(8).children(|ui| {
+                                        ui.text(label.clone());
+                                    });
                                 }
                             });
-                            ui.column().gap(10).items_start().children(|ui| {
+                            ui.column().w_fill().items_start().children(|ui| {
                                 for (_, shortcut) in empty_hints {
-                                    ui.text(shortcut.clone())
-                                        .mono()
-                                        .text_color(t.muted_foreground);
+                                    ui.row().px(4).py(8).children(|ui| {
+                                        ui.text(shortcut.clone());
+                                    });
                                 }
                             });
                         });
@@ -588,8 +598,10 @@ fn response_header_controls(
         ui.text(label).text_sm().muted();
     }
     if let Some(run) = response {
-        ui.row().gap(6).items_center().children(|ui| {
+        ui.row().gap(8).items_center().children(|ui| {
             if let Some(status) = run.status {
+                // Official StatusCode: 12px, weight 600, no monospace; 1xx/2xx
+                // are green, 3xx/4xx/5xx red.
                 let color = if (100..300).contains(&status) {
                     t.success
                 } else {
@@ -597,7 +609,7 @@ fn response_header_controls(
                 };
                 let label = format!("{status} {}", run.status_text);
                 ui.text(label.trim_end().to_string())
-                    .mono()
+                    .text_sm()
                     .font_bold()
                     .text_color(color);
             }
@@ -695,14 +707,12 @@ pub(crate) fn response_body(
 ) {
     let t = ui.theme();
     let line_height = (t.font_size * 1.4).round();
-    // A bordered card makes the body's edge clear against the response pane.
+    // Official QueryResult: the response editor fills the pane on the theme
+    // base background with no separate card border (CodeEditor's border is
+    // the same color as its background) and no inner padding.
     ui.column()
         .w_fill()
         .h_fill()
-        .p(4)
-        .bg(t.surface)
-        .border(1, t.border)
-        .rounded(t.radius_sm)
         .overflow_hidden()
         .children(|ui| {
             ui.scroll().w_fill().h_fill().children(|ui| {
@@ -790,32 +800,59 @@ pub(crate) fn response_headers(ui: &mut Ui<'_>, run: &RequestRun) {
     let Some(response) = &run.response else {
         return;
     };
-    ui.row()
+    // Official ResponseHeaders: a rounded, bordered two-column table with
+    // 4px/8px cell padding, 1px grid lines, a transparent header row and
+    // striped odd body rows.
+    let striped = if t.is_dark() { t.muted } else { t.surface };
+    let total_width = (ui.available_width() - 2.0).max(240.0);
+    let name_w = (total_width * 0.38).clamp(140.0, 320.0);
+    ui.column()
         .w_fill()
-        .h(30)
-        .gap(8)
-        .items_center()
         .border(1, t.border)
         .rounded(t.radius_sm)
         .children(|ui| {
-            ui.row().w(220).children(|ui| {
-                ui.text(tr("Name")).text_sm().font_bold();
+            ui.row().w_fill().h(28.0).items_stretch().children(|ui| {
+                ui.row()
+                    .w(name_w)
+                    .h_fill()
+                    .items_center()
+                    .px(8.0)
+                    .children(|ui| {
+                        ui.text(tr("Name"))
+                            .text_sm()
+                            .font_bold()
+                            .text_color(t.muted_foreground);
+                    });
+                ui.vertical_separator();
+                ui.row()
+                    .w_fill()
+                    .h_fill()
+                    .items_center()
+                    .px(8.0)
+                    .children(|ui| {
+                        ui.text(tr("Value"))
+                            .text_sm()
+                            .font_bold()
+                            .text_color(t.muted_foreground);
+                    });
             });
-            ui.row().w_fill().children(|ui| {
-                ui.text(tr("Value")).text_sm().font_bold();
-            });
+            for (index, (name, value)) in response.headers.iter().enumerate() {
+                ui.separator();
+                ui.row()
+                    .w_fill()
+                    .items_stretch()
+                    .when(index % 2 == 0, |row| row.bg(striped))
+                    .children(|ui| {
+                        ui.column().w(name_w).px(8.0).py(4.0).children(|ui| {
+                            ui.text(name.as_str()).text_sm().selectable();
+                        });
+                        ui.vertical_separator();
+                        ui.column().w_fill().px(8.0).py(4.0).children(|ui| {
+                            ui.text(value.as_str()).text_sm().w_fill().selectable();
+                        });
+                    });
+            }
         });
-    for (name, value) in &response.headers {
-        ui.row().w_fill().gap(8).children(|ui| {
-            ui.text(name.as_str())
-                .mono()
-                .text_sm()
-                .font_bold()
-                .text_color(t.muted_foreground)
-                .w(220);
-            ui.text(value.as_str()).mono().text_sm().selectable();
-        });
-    }
 }
 
 pub(crate) fn response_tests(ui: &mut Ui<'_>, run: &RequestRun) {

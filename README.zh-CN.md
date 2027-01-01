@@ -11,7 +11,7 @@ APICat 是一个用 Rust 编写的 API 客户端，兼容 [Bruno](https://www.us
 - **官方风格的桌面界面**：无边框标题栏、集合侧栏、多请求标签页、请求在左/响应在右的布局、状态栏，以及亮/暗/跟随系统主题与自定义主题。
 - **`.bru` 与 OpenCollection YAML**：读取和写回请求、文件夹、集合、环境变量与集合配置；打开目录时自动识别 `bruno.json` 或 `opencollection.yml`，新建集合可选择 YAML 格式。
 - **YAML 为主力格式**：新建集合默认使用 OpenCollection YAML；请求/文件夹的 tags、响应示例、环境、默认请求配置等均按官方 filestore 的 YAML 语义读写，已知命令与字段原样保留。
-- **HTTP 请求**：GET / POST / PUT / PATCH / DELETE / HEAD / OPTIONS 等，支持查询参数、路径参数、请求头和多种请求体。
+- **HTTP 请求**：GET / POST / PUT / PATCH / DELETE / OPTIONS / HEAD / TRACE / CONNECT，支持查询参数、路径参数、请求头和多种请求体。地址栏对齐官方 QueryUrl：方法 + URL 带边框输入组、官方方法配色、纯文本发送按钮、"+ 自定义" 行内方法编辑（Enter/失焦提交，Esc 取消）、Generate Code/Save 操作；粘贴 `curl ...` 命令会把方法、URL、请求头、请求体和认证导入当前请求。
 - **请求体**：JSON、文本、XML、SPARQL、`x-www-form-urlencoded`、`multipart/form-data`、单文件上传。
 - **鉴权**：Basic、Bearer Token、API Key（Header 或查询参数）、Digest（401 质询）、OAuth 1.0（HMAC-SHA1/SHA-256/SHA-512、RSA-SHA1/SHA-256/SHA-512，支持 PKCS#8/PKCS#1 PEM 或 `@file(路径)` 私钥、PLAINTEXT）、OAuth 2.0（客户端凭证与密码授权，支持令牌/刷新请求附加参数、刷新令牌、`id_token` 来源与 `expires_in` 缓存；授权码/隐式授权的字段可编辑并可往返读写，但交互式授权流程未执行）、NTLMv2、AWS Signature v4、WSSE、Akamai EdgeGrid，并支持从文件夹/集合继承。
 - **变量**：递归解析 `{{变量}}`，支持全局环境、集合、文件夹、环境、请求和运行时变量，以及 `process.env` 与官方 `{{$...}}` 模拟数据变量（时间戳、UUID、人物/公司/金融/网络/系统/lorem 等）、对象点/方括号嵌套路径、JSON 请求体与 WebSocket JSON 消息里动态变量值的转义；集合根目录的 `.env*` 文件在打开集合时自动读入 `{{process.env.NAME}}` 与脚本的 `process.env`。

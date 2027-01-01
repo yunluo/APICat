@@ -125,6 +125,9 @@ enum EditorAction {
     GenerateCode,
     /// Generate Code was pressed while the URL is empty.
     MissingUrl,
+    /// A cURL command was pasted into the URL bar: true when imported, false
+    /// when it had no URL.
+    CurlResult(bool),
     /// A table's braces button: turn the row's value into a variable.
     /// (row index, table: 0 = query params, 1 = headers)
     SetAsVariable {
@@ -294,6 +297,14 @@ struct Editor {
     show_additional_headers: bool,
     inherited_headers_expanded: bool,
     request_headers_expanded: bool,
+    /// The URL bar's method selector is in the official "+ Add Custom" inline
+    /// input mode; `method_input` holds what is typed and `method_previous`
+    /// restores the method when the edit is cancelled.
+    method_custom: bool,
+    method_input: String,
+    method_previous: String,
+    /// The custom method input takes the focus on the frame after it opens.
+    method_focus: bool,
 }
 
 impl Editor {
@@ -343,6 +354,10 @@ impl Editor {
             show_additional_headers: false,
             inherited_headers_expanded: true,
             request_headers_expanded: true,
+            method_custom: false,
+            method_input: String::new(),
+            method_previous: String::new(),
+            method_focus: false,
         }
     }
 
@@ -716,8 +731,10 @@ impl ApicatApp {
             search: String::new(),
             sidebar_search_open: false,
             focus_sidebar_search: false,
-            split_horizontal: 620.0,
-            split_vertical: 420.0,
+            // Official default: (window - sidebar) / 2.2 for the request pane
+            // width and 380 for the vertical split's request height.
+            split_horizontal: 505.0,
+            split_vertical: 380.0,
             layout_horizontal,
             settings,
             applied_appearance: None,
@@ -1380,6 +1397,21 @@ impl ApicatApp {
             }
             _ => Vec::new(),
         };
+        // The main column's width from the window layout. Deriving the
+        // response pane width here instead of reading available_width() inside
+        // the pane avoids a first-frame feedback loop: the tab strip reserves
+        // space from the pane width, and a width taken from the window would
+        // inflate the pane's intrinsic size and never settle.
+        let window_width = ui.window_size().0;
+        let main_width = (window_width
+            - self.sidebar_width
+            - 5.0
+            - if self.vars_sidebar_open {
+                self.vars_sidebar_width + 5.0
+            } else {
+                0.0
+            })
+        .max(0.0);
         let mut response_action = ResponseAction::None;
         let (action, tab_action) = {
             let ApicatApp {
@@ -1389,6 +1421,11 @@ impl ApicatApp {
                 active_tab,
                 ..
             } = self;
+            let response_width = if layout_horizontal {
+                (main_width - *split_horizontal - 5.0).max(0.0)
+            } else {
+                main_width
+            };
             let Some(index) = *active_tab else {
                 return;
             };
@@ -1411,8 +1448,10 @@ impl ApicatApp {
             let find_want = self.find_want;
             let mut tab_action = EditorAction::None;
             if layout_horizontal {
+                // Official RequestTabPanel bounds: 350px request, 490px response.
                 ui.resizable(split_horizontal)
-                    .min(360)
+                    .min(350)
+                    .min_rest(490)
                     .first(|ui| {
                         tab_action = request_panel(
                             ui,
@@ -1426,12 +1465,15 @@ impl ApicatApp {
                         );
                     })
                     .second(|ui| {
-                        response_action = response_panel(ui, editor, sending_here, &empty_hints);
+                        response_action =
+                            response_panel(ui, editor, sending_here, &empty_hints, response_width);
                     });
             } else {
+                // Official vertical split: 150px top and bottom panes.
                 ui.resizable(split_vertical)
                     .vertical()
-                    .min(180)
+                    .min(150)
+                    .min_rest(150)
                     .first(|ui| {
                         tab_action = request_panel(
                             ui,
@@ -1445,7 +1487,8 @@ impl ApicatApp {
                         );
                     })
                     .second(|ui| {
-                        response_action = response_panel(ui, editor, sending_here, &empty_hints);
+                        response_action =
+                            response_panel(ui, editor, sending_here, &empty_hints, response_width);
                     });
             }
             (url_action, tab_action)
@@ -1473,6 +1516,12 @@ impl ApicatApp {
             }
             EditorAction::MissingUrl => {
                 self.set_status(tr("URL is required"), true);
+            }
+            EditorAction::CurlResult(true) => {
+                self.set_status(tr("cURL command imported successfully"), false);
+            }
+            EditorAction::CurlResult(false) => {
+                self.set_status(tr("Invalid cURL command"), true);
             }
             EditorAction::SetAsVariable { row, table } => {
                 if let Some(editor) = self.active_editor() {

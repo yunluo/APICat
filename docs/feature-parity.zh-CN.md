@@ -48,8 +48,8 @@
 
 | 功能 | 官方 | 当前 | 状态 | 复杂度 |
 |---|---|---|---|---|
-| 方法 + URL + 发送 | ✅ | ✅ | ✅ | — |
-| Query 参数表 | ✅ | ✅ | ✅ | — |
+| 方法 + URL + 发送 | ✅ | ✅ 对齐官方 QueryUrl/WsQueryUrl 布局：`pt-3 pb-4 px-4` 地址栏外层、34px 带边框 URL 输入组（方法选择器 + 输入框 + Generate Code/Save 图标）、6px 圆角、纯文本 `Send` 小按钮；方法选择器采用官方浅/深色方法配色、无下拉箭头、随方法色着色悬停，并支持 "+ Add Custom" 行内自定义方法（Enter/失焦提交大写，空值 Enter 回退 GET，Esc 恢复原方法）；URL 编辑时自动去除首尾空白；粘贴 `curl ...` 命令可原地导入 URL/方法/请求头/请求体/认证并给出成功或错误反馈；WebSocket 地址栏使用同一外框，含 WS 标签、Save/Connect 图标、连接中 2px 状态条与 Send | ✅ | — |
+| Query 参数表 | ✅ | ✅ 对齐官方 EditableTable 网格样式：圆角带边框、35px 行高、表头底色、1px 网格线、无边框单元格输入并支持整格点击聚焦、25px 复选框列、57px 删除列、末尾占位空白行、右对齐 "Bulk Edit" 文字链接；Headers/Vars/Assert/Path/表单表格共用该网格 | ✅ | — |
 | Path 参数表 | ✅ | ✅（`:name` 替换） | ✅ | — |
 | Headers 表 | ✅ | ✅ 另有官方"显示附加请求头（N）"开关：继承与运行时请求头区（集合/文件夹继承，请求头按名占用优先；Bruno/Axios 默认头 User-Agent/Accept/Encoding/Connection/Host，含 HTTP/2 说明），默认头行的复选框写入 `omitHeaders`（继承行与不可省略行禁用），"显示附加请求头"与 Bulk Edit 位于同一底栏；剩余差距：无跳转到来源链接、折叠状态不持久化 | 🟡 | — |
 | Body 8 种模式（官方 9 种去掉 GraphQL） | ✅ | ✅ 全部 | ✅ | — |
@@ -97,12 +97,12 @@
 | 复制 / 下载响应 | ✅ | ✅ 复制 + 保存对话框下载 | ✅ | — |
 | JSON/XML 折叠 | ✅ | ✅ 响应体折叠，样式同官方：行号右侧 ▾/▸ 标记，折叠行保留源码并以 ↤N↦（JSON 对象/数组的成员数）或 ↔ 占位，点标记或占位展开；JSON 按括号、XML/HTML 按标签（跳过注释/CDATA/属性引号、空元素），编辑区不折叠 | ✅ | — |
 | 预览格式（HTML/图片/PDF 渲染） | ✅ | 按需求取消，仅保留源码视图 | ❌ | — |
-| 响应 Headers 表 | ✅ | ✅ Name/Value 表头，空列表不显示占位文案 | ✅ | — |
+| 响应 Headers 表 | ✅ | ✅ 对齐官方网格表：圆角带边框的 Name/Value 表格、表头行、1px 网格线、4px/8px 单元格内边距、奇数行斑马纹与 12px 文字，空列表不显示占位文案 | ✅ | — |
 | Timeline（DNS/TCP/TLS/TTFB 分解） | ✅ | ✅ Timeline 标签页：方法/URL/状态/总耗时/大小 + 已发送 headers/body + 阶段耗时（DNS 解析、TCP 连接为发送前探测连接实测，等待响应含 TLS 握手与首字节，内容下载为读体耗时；每次发送新建连接，探测即真实建连开销） | ✅ | — |
 | Tests / Assert 结果与日志 | ✅ | 🟡 官方 TestResults 布局："No tests found" 空态、Tests/Assertions 分组与 "Title (N), Passed: X, Failed: Y" 汇总、勾/叉图标；结果标签显示总数/失败数上标。脚本日志仅保留在运行数据中（暂无 Dev Tools 控制台） | 🟡 | — |
 | 已发送请求预览 | ✅ | ✅ | ✅ | — |
 | 响应 Cookies 查看 | ✅ | 🟡 官方响应区无 Cookies 标签（Cookie 在全局 Cookies 弹窗查看）；APICat 已移除额外 Cookies 标签以对齐官方标签集；集合 Cookie 罐在集合设置 → Settings 查看/清除 | 🟡 | S |
-| 响应标签页结构 | ✅ | ✅ Response / Headers（+计数）/ Timeline / Tests（+计数）按官方顺序，无 Cookies 与 Events 标签；SSE 事件显示在 Response 标签内；复制/保存示例/下载/清空操作位于标签行并采用官方提示文案，Clear response 清空当前响应；按需求仅保留源码视图 | ✅ | S |
+| 响应标签页结构 | ✅ | ✅ Response / Headers（+计数）/ Timeline / Tests（+计数）按官方顺序，无 Cookies 与 Events 标签；SSE 事件显示在 Response 标签内；复制/保存示例/下载/清空操作位于标签行并采用官方提示文案，Clear response 清空当前响应；按需求仅保留源码视图；响应区采用官方底色、`px-4` 左右内边距、1rem 标签内容间距与 1rem 底部内边距，正文铺满且无独立边框卡片，状态/耗时/大小采用官方 12px 字重，静态空态采用 150px 纸飞机图标、距顶部 20% 位置与左右两列快捷键布局；WebSocket 响应区沿用同一外框 | ✅ | S |
 
 ## 六、变量、脚本与测试
 

@@ -48,8 +48,8 @@
 
 | Feature | Official | Current | Status | Complexity |
 |---|---|---|---|---|
-| Method + URL + send | ✅ | ✅ | ✅ | — |
-| Query params table | ✅ | ✅ | ✅ | — |
+| Method + URL + send | ✅ | ✅ official QueryUrl/WsQueryUrl layout: `pt-3 pb-4 px-4` URL bar wrapper, 34px bordered URL group (method selector + input + Generate Code/Save icons), 6px radius, `Send` text-only small button; method selector uses the official light/dark method palette without a caret, colored hover tint and the "+ Add Custom" inline method input (Enter/blur commit uppercase with GET fallback, Esc restores the previous method); URL is trimmed on edit; pasting a `curl ...` command imports URL/method/headers/body/auth in place with success/error feedback; the WebSocket bar uses the same frame with WS label, Save/Connect icons, a 2px connected strip and Send | ✅ | — |
+| Query params table | ✅ | ✅ official EditableTable grid styling: rounded bordered 35px-row table, header background, 1px grid lines, borderless cell inputs with full-cell click focus, 25px checkbox column, 57px delete column, placeholder blank row, right-aligned "Bulk Edit" text link; the same grid is used by Headers/Vars/Assert/Path/form tables | ✅ | — |
 | Path params table | ✅ | ✅ (`:name` substitution) | ✅ | — |
 | Headers table | ✅ | ✅ plus the official "Show Additional Headers (N)" toggle: an Inherited & Runtime Headers section (collection/folder inheritance with request headers claiming names, Bruno/Axios defaults with User-Agent/Accept/Encoding/Connection/Host, HTTP/2 notes) whose default-row checkbox writes `omitHeaders` (inherited/non-omittable rows disabled), Show/Hide Additional Headers and Bulk Edit share the bottom row; residual gap: no jump-to-source link or persisted collapse state | 🟡 | — |
 | Body in 8 modes (official 9 minus GraphQL) | ✅ | ✅ all | ✅ | — |
@@ -97,12 +97,12 @@
 | Copy / download response | ✅ | ✅ copy + save-dialog download | ✅ | — |
 | JSON/XML folding | ✅ | ✅ response folding in the official style: ▾/▸ marker right of the line number, folded line keeps the source with `↤N↦` (member count for JSON objects/arrays) or `↔` placeholder, clicking the marker or placeholder expands; JSON by brackets, XML/HTML by tags (skips comments/CDATA/attribute quotes, void elements); the editing area does not fold | ✅ | — |
 | Preview formats (HTML/image/PDF rendering) | ✅ | cancelled by request, source view only | ❌ | — |
-| Response Headers table | ✅ | ✅ Name/Value header row, no placeholder text for an empty list | ✅ | — |
+| Response Headers table | ✅ | ✅ official grid table: rounded bordered Name/Value table with header row, 1px grid lines, 4px/8px cell padding, striped odd body rows and 12px text, no placeholder text for an empty list | ✅ | — |
 | Timeline (DNS/TCP/TLS/TTFB breakdown) | ✅ | ✅ Timeline tab: method/URL/status/total time/size + sent headers/body + phase timings (DNS resolution, TCP connect measured by a pre-send probe, waiting for response incl. TLS handshake and TTFB, content download as body-read time; each send opens a new connection, so the probe is the real connection cost) | ✅ | — |
 | Tests / Assert results and logs | ✅ | 🟡 official TestResults layout: "No tests found" empty state, Tests/Assertions sections with "Title (N), Passed: X, Failed: Y", check/x icons; results tab shows count/failed superscript. Script logs stay in the run data (no Dev Tools console yet) | 🟡 | — |
 | Sent request preview | ✅ | ✅ | ✅ | — |
 | Response Cookies view | ✅ | 🟡 official has no response Cookies tab (cookies live in the global cookies modal); APICat removed its extra Cookies tab to match the official tab set; the collection cookie jar is viewable/clearable in collection settings → Settings | 🟡 | S |
-| Response tab structure | ✅ | ✅ Response / Headers (+count) / Timeline / Tests (+count) in official order, no Cookies or Events tabs; SSE events render inside the Response tab; save/copy/download/clear actions on the tab row with official tooltips, Clear response drops the shown response; source-only view by request | ✅ | S |
+| Response tab structure | ✅ | ✅ Response / Headers (+count) / Timeline / Tests (+count) in official order, no Cookies or Events tabs; SSE events render inside the Response tab; save/copy/download/clear actions on the tab row with official tooltips, Clear response drops the shown response; source-only view by request; the pane uses the official base background, `px-4` horizontal padding, 1rem tab-content gap and 1rem bottom padding, the body fills the pane with no bordered card, status/time/size use the official 12px weights and the static placeholder uses the 150px send icon with 20%-down placement and split shortcut columns; the WebSocket response pane uses the same frame | ✅ | S |
 
 ## 6. Variables, scripts and tests
 

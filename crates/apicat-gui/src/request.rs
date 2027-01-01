@@ -106,18 +106,83 @@ fn examples_tab(ui: &mut Ui<'_>, editor: &mut Editor) -> Option<usize> {
 /// them, not the loud green and orange of a traffic light.
 pub(crate) fn method_color(theme: &cpui::Theme, method: &str) -> Color {
     let dark = theme.is_dark();
+    // Official theme.request.methods values (light: green/purple/orange/red/
+    // teal/cyan hues; dark: their brighter counterparts); PATCH shares POST's
+    // purple in light themes and PUT's orange in dark ones, and WS uses the
+    // orange hue in both themes.
     match method.to_ascii_uppercase().as_str() {
-        "GET" => Color::hex(if dark { 0x7dd3a8 } else { 0x3c9d7c }),
-        "POST" => Color::hex(if dark { 0xc4a6f0 } else { 0x7a70b5 }),
-        "PUT" => Color::hex(if dark { 0xf0b87d } else { 0xb57f3d }),
-        "PATCH" => Color::hex(if dark { 0xf0d77d } else { 0xb08d1f }),
-        "DELETE" => Color::hex(if dark { 0xf0887d } else { 0xc75b63 }),
-        "OPTIONS" => Color::hex(if dark { 0x7dd3c9 } else { 0x3f9c92 }),
-        "HEAD" => Color::hex(if dark { 0x7db8f0 } else { 0x3a7fc4 }),
+        "GET" => Color::hex(if dark { 0x73e89a } else { 0x2e8a54 }),
+        "POST" => Color::hex(if dark { 0x79c8f6 } else { 0x8d43b1 }),
+        "PUT" => Color::hex(if dark { 0xf6ab79 } else { 0xc67a10 }),
+        "PATCH" => Color::hex(if dark { 0xf6ab79 } else { 0x8d43b1 }),
+        "DELETE" => Color::hex(if dark { 0xe06552 } else { 0xce4f3b }),
+        "OPTIONS" => Color::hex(if dark { 0x52e0c9 } else { 0x2e8a87 }),
+        "HEAD" => Color::hex(if dark { 0x7ddff2 } else { 0x3089a6 }),
         // WebSocket requests, as the official tree badges them.
-        "WS" => Color::hex(if dark { 0xb8a1f0 } else { 0x6f5fb5 }),
+        "WS" => Color::hex(if dark { 0xf6ab79 } else { 0xc67a10 }),
         _ => theme.muted_foreground,
     }
+}
+
+/// The header row background of the official EditableTable: sidebar.bg,
+/// which is the mantle in light themes and the base in dark ones.
+fn table_header_bg(t: &Theme) -> Color {
+    if t.is_dark() {
+        t.background
+    } else {
+        t.muted
+    }
+}
+
+/// One cell of the official grid table. The input is unframed so the table's
+/// own borders stay the only lines, and a click anywhere in the cell focuses
+/// it, as the full-height CodeMirror cell does in the official app.
+fn table_text_cell(ui: &mut Ui<'_>, width: Option<f32>, value: &mut String, placeholder: &str) {
+    table_text_cell_when(ui, width, value, placeholder, false);
+}
+
+/// Like [`table_text_cell`], with an optional disabled state (the unary
+/// assertion operand is disabled, as in the official table).
+fn table_text_cell_when(
+    ui: &mut Ui<'_>,
+    width: Option<f32>,
+    value: &mut String,
+    placeholder: &str,
+    disabled: bool,
+) {
+    let mut cell = ui.row().h(35.0).items_center().px(10.0);
+    cell = match width {
+        Some(width) => cell.w(width),
+        None => cell.w_fill(),
+    };
+    let (input, cell_response) = cell.children_with_response(|ui| {
+        ui.text_input(value)
+            .placeholder(placeholder)
+            .unframed()
+            .w_fill()
+            .disabled(disabled)
+            .response()
+    });
+    if cell_response.clicked() && !disabled {
+        ui.focus(&input);
+    }
+}
+
+/// One fixed-width header cell of the grid table.
+fn table_header_cell(ui: &mut Ui<'_>, width: Option<f32>, label: &str, t: &Theme) {
+    let mut cell = ui.row().h(35.0).items_center().px(10.0);
+    cell = match width {
+        Some(width) => cell.w(width),
+        None => cell.w_fill(),
+    };
+    cell.children(|ui| {
+        ui.text(label).text_color(t.muted_foreground);
+    });
+}
+
+/// The 1px grid line between two columns of the table.
+fn table_divider(ui: &mut Ui<'_>, t: &Theme) {
+    ui.row().w(1.0).h(35.0).bg(t.border).children(|_| {});
 }
 
 pub(crate) fn kv_editor(
@@ -232,132 +297,196 @@ pub(crate) fn kv_table_with(
         }
     }
     let last_index = rows.len();
-    // Header row, as in the official table. Its columns share the widths and
-    // the gaps of the row's inputs, so the columns line up with them.
-    ui.row()
-        .w_fill()
-        .h(34)
-        .gap(6)
-        .items_center()
-        .border(1, t.border)
-        .rounded(t.radius_sm)
-        .children(|ui| {
-            // A cell must declare children to take its place in the row: a
-            // bare `ui.row().w(n)` never lands in the layout and collapses.
-            if flags.checkbox {
-                ui.row().w(28).children(|_| {});
-            }
-            ui.row().w(104).children(|ui| {
-                ui.text(key_hint).text_sm().font_bold();
-            });
-            ui.row().w_fill().children(|ui| {
-                ui.text(value_hint).text_sm().font_bold();
-            });
-            if flags.set_var {
-                ui.row().w(28).children(|_| {});
-            }
-            if flags.content_type {
-                ui.row().w(112).children(|ui| {
-                    ui.text(tr("Content-Type")).text_sm().font_bold();
-                });
-            }
-            ui.row().w(112).children(|ui| {
-                ui.text(tr("Description")).text_sm().font_bold();
-            });
-            if flags.delete {
-                ui.row().w(36).children(|_| {});
-            }
-        });
+    let checkbox_w = if flags.checkbox { 25.0 } else { 0.0 };
+    let key_w = 104.0;
+    let set_var_w = if flags.set_var { 28.0 } else { 0.0 };
+    let content_type_w = if flags.content_type { 112.0 } else { 0.0 };
+    let description_w = 112.0;
+    // Official EditableTable delete column width.
+    let delete_w = if flags.delete { 57.0 } else { 0.0 };
+    let mut column_count = 2usize;
+    if flags.checkbox {
+        column_count += 1;
+    }
+    if flags.set_var {
+        column_count += 1;
+    }
+    if flags.content_type {
+        column_count += 1;
+    }
+    column_count += 1;
+    if flags.delete {
+        column_count += 1;
+    }
+    let dividers = (column_count - 1) as f32;
+    let total_width = (ui.available_width() - 2.0).max(200.0);
+    let value_w = (total_width
+        - checkbox_w
+        - key_w
+        - set_var_w
+        - content_type_w
+        - description_w
+        - delete_w
+        - dividers)
+        .max(80.0);
+    let header_bg = table_header_bg(&t);
     let mut remove = None;
     let mut set_var_row = None;
-    for (index, row) in rows.iter_mut().enumerate() {
-        // The blank row at the bottom has no delete button, as in the official.
-        let blank = flags.add_row && index + 1 == last_index;
-        // The inputs sit apart with a small gap: a border around the whole
-        // row made them read as one strip stuck together.
-        ui.row()
-            .w_fill()
-            .h(36)
-            .gap(6)
-            .items_center()
-            .children(|ui| {
-                if flags.checkbox {
-                    if blank {
-                        // The trailing placeholder row has nothing to enable
-                        // yet, so it shows no checked box.
-                        ui.row().w(28).children(|_| {});
+    // Official EditableTable: one rounded, bordered grid with a sticky header
+    // row, 35px rows and 1px cell borders. (No overflow_hidden: a fitting CPUI
+    // container with clip collapses to zero size.)
+    ui.column()
+        .w_fill()
+        .border(1, t.border)
+        .rounded(t.radius_lg)
+        .children(|ui| {
+            ui.row()
+                .w_fill()
+                .h(35.0)
+                .items_center()
+                .bg(header_bg)
+                .children(|ui| {
+                    if flags.checkbox {
+                        ui.row().w(checkbox_w).h(35.0).children(|_| {});
+                        table_divider(ui, &t);
+                    }
+                    table_header_cell(ui, Some(key_w), key_hint, &t);
+                    table_divider(ui, &t);
+                    table_header_cell(ui, Some(value_w), value_hint, &t);
+                    if flags.set_var {
+                        table_divider(ui, &t);
+                        ui.row().w(set_var_w).h(35.0).children(|_| {});
+                    }
+                    if flags.content_type {
+                        table_divider(ui, &t);
+                        table_header_cell(ui, Some(content_type_w), tr("Content-Type"), &t);
+                    }
+                    table_divider(ui, &t);
+                    table_header_cell(ui, Some(description_w), tr("Description"), &t);
+                    if flags.delete {
+                        table_divider(ui, &t);
+                        ui.row().w(delete_w).h(35.0).children(|_| {});
+                    }
+                });
+            for (index, row) in rows.iter_mut().enumerate() {
+                // The blank row at the bottom has no delete button, as in the official.
+                let blank = flags.add_row && index + 1 == last_index;
+                ui.separator();
+                ui.row().w_fill().h(35.0).items_center().children(|ui| {
+                    if flags.checkbox {
+                        if blank {
+                            // The trailing placeholder row has nothing to enable
+                            // yet, so it shows no checked box.
+                            ui.row().w(checkbox_w).h(35.0).children(|_| {});
+                        } else {
+                            ui.row()
+                                .w(checkbox_w)
+                                .h(35.0)
+                                .justify_center()
+                                .items_center()
+                                .children(|ui| {
+                                    ui.checkbox(&mut row.enabled, "");
+                                });
+                        }
+                        table_divider(ui, &t);
+                    }
+                    if flags.read_only_key {
+                        ui.row()
+                            .w(key_w)
+                            .h(35.0)
+                            .items_center()
+                            .px(10.0)
+                            .children(|ui| {
+                                ui.text(row.key.as_str()).w_fill().truncate();
+                            });
                     } else {
-                        ui.row().w(28).justify_center().children(|ui| {
-                            ui.checkbox(&mut row.enabled, "");
-                        });
+                        table_text_cell(ui, Some(key_w), &mut row.key, key_hint);
                     }
-                }
-                if flags.read_only_key {
-                    ui.text(row.key.as_str()).text_sm().w(104).truncate();
-                } else {
-                    ui.text_input(&mut row.key).placeholder(key_hint).w(104);
-                }
-                ui.text_input(&mut row.value)
-                    .placeholder(value_hint)
-                    .w_fill();
-                if flags.set_var {
-                    if blank {
-                        ui.row().w(28).children(|_| {});
-                    } else if ui
-                        .button("")
-                        .icon(IconName::Braces)
-                        .icon_only()
-                        .ghost()
-                        .small()
-                        .tooltip(tr("Set as variable"))
-                        .clicked()
-                    {
-                        set_var_row = Some(index);
+                    table_divider(ui, &t);
+                    table_text_cell(ui, Some(value_w), &mut row.value, value_hint);
+                    if flags.set_var {
+                        table_divider(ui, &t);
+                        if blank {
+                            ui.row().w(set_var_w).h(35.0).children(|_| {});
+                        } else {
+                            ui.row()
+                                .w(set_var_w)
+                                .h(35.0)
+                                .justify_center()
+                                .items_center()
+                                .children(|ui| {
+                                    if ui
+                                        .button("")
+                                        .icon(IconName::Braces)
+                                        .icon_only()
+                                        .ghost()
+                                        .small()
+                                        .tooltip(tr("Set as variable"))
+                                        .clicked()
+                                    {
+                                        set_var_row = Some(index);
+                                    }
+                                });
+                        }
                     }
-                }
-                if flags.content_type {
-                    // The type a part goes out with on its own; empty is the
-                    // default. Written back only once it changed, so a row the
-                    // table merely shows is not an edit.
-                    let mut content_type = row.content_type.clone().unwrap_or_default();
-                    ui.text_input(&mut content_type)
-                        .placeholder(tr("Auto"))
-                        .w(112);
-                    if content_type != row.content_type.clone().unwrap_or_default() {
-                        row.content_type = (!content_type.is_empty()).then_some(content_type);
+                    if flags.content_type {
+                        table_divider(ui, &t);
+                        // The type a part goes out with on its own; empty is the
+                        // default. Written back only once it changed, so a row the
+                        // table merely shows is not an edit.
+                        let mut content_type = row.content_type.clone().unwrap_or_default();
+                        table_text_cell(ui, Some(content_type_w), &mut content_type, tr("Auto"));
+                        if content_type != row.content_type.clone().unwrap_or_default() {
+                            row.content_type = (!content_type.is_empty()).then_some(content_type);
+                        }
                     }
-                }
-                let mut description = row.description.clone().unwrap_or_default();
-                ui.text_input(&mut description).w(112);
-                row.description = if description.is_empty() {
-                    None
-                } else {
-                    Some(description)
-                };
-                if flags.delete {
-                    if blank {
-                        ui.row().w(36).children(|_| {});
-                    } else if ui
-                        .button("")
-                        .icon(IconName::Trash)
-                        .icon_only()
-                        .ghost()
-                        .small()
-                        .w(36)
-                        .tooltip(tr("Delete"))
-                        .clicked()
-                    {
-                        remove = Some(index);
+                    table_divider(ui, &t);
+                    let mut description = row.description.clone().unwrap_or_default();
+                    table_text_cell(
+                        ui,
+                        Some(description_w),
+                        &mut description,
+                        if blank { tr("Description") } else { "" },
+                    );
+                    row.description = if description.is_empty() {
+                        None
+                    } else {
+                        Some(description)
+                    };
+                    if flags.delete {
+                        table_divider(ui, &t);
+                        if blank {
+                            ui.row().w(delete_w).h(35.0).children(|_| {});
+                        } else {
+                            ui.row()
+                                .w(delete_w)
+                                .h(35.0)
+                                .justify_center()
+                                .items_center()
+                                .children(|ui| {
+                                    if ui
+                                        .button("")
+                                        .icon(IconName::Trash)
+                                        .icon_only()
+                                        .ghost()
+                                        .small()
+                                        .tooltip(tr("Delete"))
+                                        .clicked()
+                                    {
+                                        remove = Some(index);
+                                    }
+                                });
+                        }
                     }
-                }
-            });
-    }
+                });
+            }
+        });
     if let Some(index) = remove {
         rows.remove(index);
     }
     if let Some(bulk) = bulk {
-        ui.row().w_fill().justify_end().py(4).children(|ui| {
-            if ui.button(tr("Bulk Edit")).small().ghost().clicked() {
+        ui.row().w_fill().justify_end().pt(16).pb(4).children(|ui| {
+            if ui.button(tr("Bulk Edit")).link().clicked() {
                 *bulk = true;
             }
         });
@@ -384,8 +513,8 @@ pub(crate) fn bulk_editor(
         *rows = parsed;
         parsed_text.clone_from(text);
     }
-    ui.row().w_fill().justify_end().pt(10.0).children(|ui| {
-        if ui.button(tr("Key/Value Edit")).small().ghost().clicked() {
+    ui.row().w_fill().justify_end().pt(12).children(|ui| {
+        if ui.button(tr("Key/Value Edit")).link().clicked() {
             *mode = 0;
         }
     });
@@ -514,125 +643,159 @@ pub(crate) fn assert_table(ui: &mut Ui<'_>, rows: &mut Vec<KeyValue>) {
         rows.push(KeyValue::new("", ""));
     }
     let last_index = rows.len();
-    // Header row. Its columns share the widths and the gaps of the row's
-    // inputs, so the columns line up with them.
-    ui.row()
-        .w_fill()
-        .h(34)
-        .gap(6)
-        .items_center()
-        .border(1, t.border)
-        .rounded(t.radius_sm)
-        .children(|ui| {
-            ui.row().w(28).children(|_| {});
-            ui.row().w(162).children(|ui| {
-                ui.text(tr("Expr")).text_sm().font_bold();
-            });
-            ui.row().w(144).children(|ui| {
-                ui.text(tr("Operator")).text_sm().font_bold();
-            });
-            ui.row().w_fill().children(|ui| {
-                ui.text(tr("Value")).text_sm().font_bold();
-            });
-            ui.row().w(142).children(|ui| {
-                ui.text(tr("Description")).text_sm().font_bold();
-            });
-            ui.row().w(36).children(|_| {});
-        });
+    let checkbox_w = 25.0;
+    let expr_w = 104.0;
+    let operator_w = 120.0;
+    let description_w = 112.0;
+    let delete_w = 57.0;
+    let dividers = 5.0;
+    let total_width = (ui.available_width() - 2.0).max(260.0);
+    let value_w =
+        (total_width - checkbox_w - expr_w - operator_w - description_w - delete_w - dividers)
+            .max(80.0);
+    let header_bg = table_header_bg(&t);
+    let operators = apicat_core::assertion::Operator::ALL;
+    let operator_labels: Vec<(usize, &str)> = operators
+        .iter()
+        .enumerate()
+        .map(|(index, candidate)| {
+            let label = match candidate {
+                apicat_core::assertion::Operator::Eq => "equals",
+                apicat_core::assertion::Operator::Neq => "notEquals",
+                other => other.as_str(),
+            };
+            (index, label)
+        })
+        .collect();
     let mut remove = None;
-    for (index, row) in rows.iter_mut().enumerate() {
-        let is_blank = index + 1 == last_index;
-        // Split "eq 200" into operator and operand; unknown first words and
-        // bare values mean "eq", as in the official parser.
-        let (current, operand) = {
-            let (operator, operand) = apicat_core::assertion::Operator::parse(&row.value);
-            (operator.as_str().to_string(), operand.to_string())
-        };
-        let mut operator = current;
-        let mut operand = operand;
-        let mut description = row.description.clone().unwrap_or_default();
-        // The inputs sit apart with a small gap: a border around the whole
-        // row made them read as one strip stuck together.
-        ui.row()
-            .w_fill()
-            .h(36)
-            .gap(6)
-            .items_center()
-            .children(|ui| {
-                if is_blank {
-                    // The trailing placeholder row has nothing to enable yet.
-                    ui.row().w(28).children(|_| {});
+    ui.column()
+        .w_fill()
+        .border(1, t.border)
+        .rounded(t.radius_lg)
+        .children(|ui| {
+            ui.row()
+                .w_fill()
+                .h(35.0)
+                .items_center()
+                .bg(header_bg)
+                .children(|ui| {
+                    ui.row().w(checkbox_w).h(35.0).children(|_| {});
+                    table_divider(ui, &t);
+                    table_header_cell(ui, Some(expr_w), tr("Expr"), &t);
+                    table_divider(ui, &t);
+                    table_header_cell(ui, Some(operator_w), tr("Operator"), &t);
+                    table_divider(ui, &t);
+                    table_header_cell(ui, Some(value_w), tr("Value"), &t);
+                    table_divider(ui, &t);
+                    table_header_cell(ui, Some(description_w), tr("Description"), &t);
+                    table_divider(ui, &t);
+                    ui.row().w(delete_w).h(35.0).children(|_| {});
+                });
+            for (index, row) in rows.iter_mut().enumerate() {
+                let is_blank = index + 1 == last_index;
+                // Split "eq 200" into operator and operand; unknown first words and
+                // bare values mean "eq", as in the official parser.
+                let (current, operand) = {
+                    let (operator, operand) = apicat_core::assertion::Operator::parse(&row.value);
+                    (operator.as_str().to_string(), operand.to_string())
+                };
+                let mut operator = current;
+                let mut operand = operand;
+                let mut description = row.description.clone().unwrap_or_default();
+                ui.separator();
+                let mut unary = false;
+                ui.row().w_fill().h(35.0).items_center().children(|ui| {
+                    if is_blank {
+                        // The trailing placeholder row has nothing to enable yet.
+                        ui.row().w(checkbox_w).h(35.0).children(|_| {});
+                    } else {
+                        ui.row()
+                            .w(checkbox_w)
+                            .h(35.0)
+                            .justify_center()
+                            .items_center()
+                            .children(|ui| {
+                                ui.checkbox(&mut row.enabled, "");
+                            });
+                    }
+                    table_divider(ui, &t);
+                    table_text_cell(ui, Some(expr_w), &mut row.key, tr("Expr"));
+                    table_divider(ui, &t);
+                    ui.row()
+                        .w(operator_w)
+                        .h(35.0)
+                        .items_center()
+                        .px(4.0)
+                        .children(|ui| {
+                            let mut operator_index = operators
+                                .iter()
+                                .position(|candidate| candidate.as_str() == operator)
+                                .unwrap_or(0);
+                            if ui
+                                .select(&mut operator_index, &operator_labels)
+                                .w_fill()
+                                .changed()
+                            {
+                                operator = operators[operator_index].as_str().to_string();
+                            }
+                            unary = operators[operator_index].is_unary();
+                        });
+                    table_divider(ui, &t);
+                    table_text_cell_when(ui, Some(value_w), &mut operand, tr("Value"), unary);
+                    table_divider(ui, &t);
+                    table_text_cell(
+                        ui,
+                        Some(description_w),
+                        &mut description,
+                        if is_blank { tr("Description") } else { "" },
+                    );
+                    table_divider(ui, &t);
+                    if is_blank {
+                        ui.row().w(delete_w).h(35.0).children(|_| {});
+                    } else {
+                        ui.row()
+                            .w(delete_w)
+                            .h(35.0)
+                            .justify_center()
+                            .items_center()
+                            .children(|ui| {
+                                if ui
+                                    .button("")
+                                    .icon(IconName::Trash)
+                                    .icon_only()
+                                    .ghost()
+                                    .small()
+                                    .tooltip(tr("Delete"))
+                                    .clicked()
+                                {
+                                    remove = Some(index);
+                                }
+                            });
+                    }
+                });
+                // Rejoin the operator and operand for storage; unary operators carry
+                // no operand, so anything typed there is dropped.
+                let joined = match apicat_core::assertion::Operator::ALL
+                    .iter()
+                    .find(|candidate| candidate.as_str() == operator)
+                {
+                    Some(candidate) => candidate.join(&operand),
+                    None => format!("{operator} {operand}"),
+                };
+                // A row that stays blank through the rejoin keeps its empty value:
+                // writing back `eq` would defeat the blank-row check above and add
+                // a row every frame. Picking another operator or typing a value
+                // still makes the row meaningful and gets stored.
+                if !blank_assertion_row(row) || !blank_assertion_value(&joined) {
+                    row.value = joined;
+                }
+                row.description = if description.is_empty() {
+                    None
                 } else {
-                    ui.row().w(28).justify_center().children(|ui| {
-                        ui.checkbox(&mut row.enabled, "");
-                    });
-                }
-                ui.text_input(&mut row.key).placeholder(tr("Expr")).w(162);
-                let operators = apicat_core::assertion::Operator::ALL;
-                let operator_labels: Vec<(usize, &str)> = operators
-                    .iter()
-                    .enumerate()
-                    .map(|(index, candidate)| {
-                        let label = match candidate {
-                            apicat_core::assertion::Operator::Eq => "equals",
-                            apicat_core::assertion::Operator::Neq => "notEquals",
-                            other => other.as_str(),
-                        };
-                        (index, label)
-                    })
-                    .collect();
-                let mut operator_index = operators
-                    .iter()
-                    .position(|candidate| candidate.as_str() == operator)
-                    .unwrap_or(0);
-                if ui
-                    .select(&mut operator_index, &operator_labels)
-                    .w(144)
-                    .changed()
-                {
-                    operator = operators[operator_index].as_str().to_string();
-                }
-                let unary = operators[operator_index].is_unary();
-                ui.text_input(&mut operand)
-                    .placeholder(tr("Value"))
-                    .disabled(unary)
-                    .w_fill();
-                ui.text_input(&mut description).w(142);
-                if ui
-                    .button("")
-                    .icon(IconName::Trash)
-                    .icon_only()
-                    .ghost()
-                    .small()
-                    .w(36)
-                    .tooltip(tr("Delete"))
-                    .clicked()
-                {
-                    remove = Some(index);
-                }
-            });
-        // Rejoin the operator and operand for storage; unary operators carry
-        // no operand, so anything typed there is dropped.
-        let joined = match apicat_core::assertion::Operator::ALL
-            .iter()
-            .find(|candidate| candidate.as_str() == operator)
-        {
-            Some(candidate) => candidate.join(&operand),
-            None => format!("{operator} {operand}"),
-        };
-        // A row that stays blank through the rejoin keeps its empty value:
-        // writing back `eq` would defeat the blank-row check above and add
-        // a row every frame. Picking another operator or typing a value
-        // still makes the row meaningful and gets stored.
-        if !blank_assertion_row(row) || !blank_assertion_value(&joined) {
-            row.value = joined;
-        }
-        row.description = if description.is_empty() {
-            None
-        } else {
-            Some(description)
-        };
-    }
+                    Some(description)
+                };
+            }
+        });
     if let Some(index) = remove {
         rows.remove(index);
     }
@@ -653,170 +816,387 @@ pub(crate) fn auth_field_mut<'a>(fields: &'a mut Vec<KeyValue>, key: &str) -> &'
     &mut fields[index].value
 }
 
+/// Whether pasted URL text starts a cURL command, matching the official
+/// `/^\s*curl\s/i` paste check.
+fn looks_like_curl(text: &str) -> bool {
+    let trimmed = text.trim_start();
+    trimmed
+        .get(..4)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("curl"))
+        && trimmed
+            .as_bytes()
+            .get(4)
+            .is_some_and(|byte| byte.is_ascii_whitespace())
+}
+
 /// The method badge, URL field and send controls. Sits above both the
 /// request and response panes and spans the full window width, as in the
 /// official app.
 pub(crate) fn url_bar(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
     let mut action = EditorAction::None;
     let t = ui.theme();
+    let send_label = tr("Send");
+    let small_font = cpui::Font::ui(t.font_size_sm);
+    // Official Button size="sm": 12px text with 0.75rem horizontal padding.
+    let send_w = (ui.font_system().measure(small_font, send_label).ceil() + 20.0).max(44.0);
+    let actions_w = 64.0;
     // A WebSocket request has no HTTP method: the badge is a static WS, the
     // connection opens and closes from its own button, and Send sends the
     // selected saved message (connecting first when needed), as the official
     // URL bar does.
     if editor.request.is_websocket() {
-        ui.row()
-            .w_fill()
-            .px(10)
-            .pt(6)
-            .pb(2)
-            .gap(8)
-            .items_center()
-            .children(|ui| {
-                ui.text("WS")
-                    .mono()
-                    .font_bold()
-                    .text_color(method_color(&t, "WS"));
-                let url = ui
-                    .text_input(&mut editor.request.url)
-                    .placeholder("ws://localhost:8080 or wss://example.com")
-                    .w_fill();
-                let submitted = url.submitted();
+        let ws_w = (ui.font_system().measure(small_font, "WS").ceil() + 20.0).max(40.0);
+        let open = editor.ws.session.is_some();
+        let connecting = editor.ws.connecting;
+        ui.column().w_fill().px(16).pt(12).pb(16).children(|ui| {
+            // The URL input group takes the room left by the Send button;
+            // CPUI's fill sizing shares it without measuring the pane.
+            ui.row().w_fill().gap(8).items_center().children(|ui| {
+                ui.column()
+                    .w_fill()
+                    .h(34)
+                    .bg(t.background)
+                    .border(1, t.border)
+                    .rounded(t.radius_lg)
+                    .overflow_hidden()
+                    .children(|ui| {
+                        ui.row()
+                            .w_fill()
+                            .h(if open { 30.0 } else { 32.0 })
+                            .items_center()
+                            .children(|ui| {
+                                ui.row()
+                                    .w(ws_w)
+                                    .h_fill()
+                                    .items_center()
+                                    .justify_center()
+                                    .children(|ui| {
+                                        ui.text("WS")
+                                            .text_sm()
+                                            .font_bold()
+                                            .text_color(method_color(&t, "WS"));
+                                    });
+                                let (url_resp, row_resp) = ui
+                                    .row()
+                                    .w_fill()
+                                    .h_fill()
+                                    .items_center()
+                                    .children_with_response(|ui| {
+                                        ui.text_input(&mut editor.request.url)
+                                            .placeholder("ws://localhost:8080 or wss://example.com")
+                                            .unframed()
+                                            .w_fill()
+                                            .response()
+                                    });
+                                if row_resp.clicked() {
+                                    ui.focus(&url_resp);
+                                }
+                                let submitted = url_resp.submitted();
+                                if editor.request.url.trim().len() != editor.request.url.len() {
+                                    let trimmed = editor.request.url.trim().to_string();
+                                    editor.request.url = trimmed;
+                                }
+                                ui.row()
+                                    .w(actions_w)
+                                    .h_fill()
+                                    .items_center()
+                                    .justify_end()
+                                    .pr(6)
+                                    .gap(6)
+                                    .children(|ui| {
+                                        if ui
+                                            .button("")
+                                            .icon(IconName::Save)
+                                            .icon_only()
+                                            .ghost()
+                                            .small()
+                                            .tooltip(tr("Save"))
+                                            .disabled(!editor.dirty())
+                                            .clicked()
+                                        {
+                                            action = EditorAction::Save;
+                                        }
+                                        let tooltip = if connecting {
+                                            tr("Connecting...")
+                                        } else if open {
+                                            tr("Close Connection")
+                                        } else {
+                                            tr("Connect")
+                                        };
+                                        let next = if open {
+                                            EditorAction::DisconnectWs
+                                        } else {
+                                            EditorAction::ConnectWs
+                                        };
+                                        if ui
+                                            .button("")
+                                            .icon(if open {
+                                                IconName::Unlink
+                                            } else {
+                                                IconName::Link
+                                            })
+                                            .icon_only()
+                                            .ghost()
+                                            .small()
+                                            .tooltip(tooltip)
+                                            .disabled(connecting)
+                                            .clicked()
+                                        {
+                                            action = next;
+                                        }
+                                    });
+                                if submitted && !connecting {
+                                    action = EditorAction::Send;
+                                }
+                            });
+                        if open {
+                            // Official connection-status-strip: a 2px green
+                            // line along the bottom of the URL group while
+                            // the socket is open.
+                            ui.row().w_fill().h(2.0).bg(t.success).children(|_| {});
+                        }
+                    });
                 if ui
-                    .button("")
-                    .icon(IconName::Save)
-                    .icon_only()
-                    .ghost()
-                    .small()
-                    .tooltip(tr("Save"))
-                    .disabled(!editor.dirty())
-                    .clicked()
-                {
-                    action = EditorAction::Save;
-                }
-                let open = editor.ws.session.is_some();
-                let tooltip = if editor.ws.connecting {
-                    tr("Connecting...")
-                } else if open {
-                    tr("Close Connection")
-                } else {
-                    tr("Connect")
-                };
-                let next = if open {
-                    EditorAction::DisconnectWs
-                } else {
-                    EditorAction::ConnectWs
-                };
-                if ui
-                    .button("")
-                    .icon(if open {
-                        IconName::Unlink
-                    } else {
-                        IconName::Link
-                    })
-                    .icon_only()
-                    .ghost()
-                    .small()
-                    .tooltip(tooltip)
-                    .disabled(editor.ws.connecting)
-                    .clicked()
-                    || (submitted && !open)
-                {
-                    action = next;
-                }
-                if ui
-                    .button(tr("Send"))
+                    .button(send_label)
                     .primary()
-                    .icon(IconName::Send)
-                    .disabled(editor.ws.connecting)
+                    .small()
+                    .w(send_w)
+                    .disabled(connecting)
                     .clicked()
                 {
                     action = EditorAction::Send;
                 }
             });
+        });
         return action;
     }
-    ui.row()
-        .w_fill()
-        .px(10)
-        .pt(6)
-        .pb(2)
-        .gap(8)
-        .items_center()
-        .children(|ui| {
-            // Method badge with a dropdown, as in the official URL bar.
-            let method_color = method_color(&t, &editor.request.method);
-            let (_, method_trigger) = ui
-                .row()
-                .px(8)
-                .h(28)
-                .gap(4)
+    let method_font = small_font;
+    let method_w = if editor.method_custom {
+        let previous_w = ui
+            .font_system()
+            .measure(method_font, &editor.method_previous)
+            .ceil()
+            + 16.0;
+        let shown = if editor.method_input.is_empty() {
+            "M"
+        } else {
+            &editor.method_input
+        };
+        let current_w = ui.font_system().measure(method_font, shown).ceil() + 16.0;
+        current_w.max(previous_w).clamp(44.0, 132.0)
+    } else {
+        (ui.font_system()
+            .measure(method_font, &editor.request.method)
+            .ceil()
+            + 16.0
+            + 4.0)
+            .max(48.0)
+    };
+    let method_color = method_color(&t, &editor.request.method);
+    ui.column().w_fill().px(16).pt(12).pb(16).children(|ui| {
+        // The URL input group takes the room left by the Send button;
+        // CPUI's fill sizing shares it without measuring the pane.
+        ui.row().w_fill().gap(8).items_center().children(|ui| {
+            ui.row()
+                .w_fill()
+                .h(34)
                 .items_center()
-                .rounded(t.radius_sm)
-                .hover(|style| style.bg(t.muted))
-                .children_with_response(|ui| {
-                    ui.text(editor.request.method.clone())
-                        .mono()
-                        .font_bold()
-                        .text_color(method_color);
-                    ui.icon(IconName::ChevronDown)
-                        .size(12)
-                        .text_color(t.muted_foreground);
-                });
-            ui.dropdown_menu(&method_trigger).children(|ui| {
-                for method in METHODS {
-                    let selected = method.eq_ignore_ascii_case(&editor.request.method);
-                    if ui
-                        .menu_item(method)
-                        .when(selected, |item| item.icon(IconName::Check))
-                        .clicked()
-                    {
-                        editor.request.method = method.to_string();
+                .bg(t.background)
+                .border(1, t.border)
+                .rounded(t.radius_lg)
+                .overflow_hidden()
+                .children(|ui| {
+                    if editor.method_custom {
+                        let (input_resp, _) = ui
+                            .row()
+                            .w(method_w)
+                            .h_fill()
+                            .items_center()
+                            .pl(10)
+                            .pr(8)
+                            .children_with_response(|ui| {
+                                ui.text_input(&mut editor.method_input)
+                                    .unframed()
+                                    .small()
+                                    .w_fill()
+                                    .response()
+                            });
+                        if editor.method_focus {
+                            ui.focus(&input_resp);
+                            editor.method_focus = false;
+                        }
+                        if input_resp.changed() {
+                            let upper = editor.method_input.to_uppercase();
+                            if upper != editor.method_input {
+                                editor.method_input = upper;
+                            }
+                        }
+                        let escape = ui.key_pressed_on(&input_resp, Key::Escape);
+                        if escape {
+                            editor.request.method = std::mem::take(&mut editor.method_previous);
+                            editor.method_custom = false;
+                            editor.method_input.clear();
+                        } else if input_resp.submitted() {
+                            let value = editor.method_input.trim().to_uppercase();
+                            editor.request.method = if value.is_empty() {
+                                "GET".to_string()
+                            } else {
+                                value
+                            };
+                            editor.method_custom = false;
+                            editor.method_input.clear();
+                        } else if input_resp.lost_focus() && editor.method_custom {
+                            let value = editor.method_input.trim().to_uppercase();
+                            editor.request.method = if value.is_empty() {
+                                std::mem::take(&mut editor.method_previous)
+                            } else {
+                                value
+                            };
+                            editor.method_custom = false;
+                            editor.method_input.clear();
+                        }
+                    } else {
+                        // Method selector: 12px colored label, 2px margin and
+                        // 8px side padding, hover tinted by its own color; the
+                        // main URL bar hides the caret like the official one.
+                        let method_name = editor.request.method.clone();
+                        let (((), method_trigger), _) = ui
+                            .row()
+                            .w(method_w)
+                            .h_fill()
+                            .items_center()
+                            .px(2)
+                            .children_with_response(|ui| {
+                                ui.row()
+                                    .h(30)
+                                    .px(8)
+                                    .items_center()
+                                    .rounded(t.radius)
+                                    .hover(move |style| style.bg(method_color.alpha(0.15)))
+                                    .children_with_response(|ui| {
+                                        ui.text(method_name.as_str())
+                                            .text_sm()
+                                            .font_bold()
+                                            .text_color(method_color);
+                                    })
+                            });
+                        ui.dropdown_menu(&method_trigger).children(|ui| {
+                            for method in METHODS {
+                                let selected = method.eq_ignore_ascii_case(&editor.request.method);
+                                if ui
+                                    .menu_item(method)
+                                    .when(selected, |item| item.icon(IconName::Check))
+                                    .clicked()
+                                {
+                                    editor.request.method = method.to_string();
+                                    editor.method_custom = false;
+                                }
+                            }
+                            if ui.menu_item(tr("+ Add Custom")).clicked() {
+                                editor.method_previous = editor.request.method.clone();
+                                editor.method_input.clear();
+                                editor.request.method.clear();
+                                editor.method_custom = true;
+                                editor.method_focus = true;
+                            }
+                        });
                     }
-                }
-            });
-            let url = ui
-                .text_input(&mut editor.request.url)
-                .placeholder("Enter URL or paste a cURL request")
-                .w_fill();
-            let submitted = url.submitted();
-            // The official URL bar has a </> button that opens Generate Code.
-            if ui
-                .button("")
-                .icon(IconName::Code)
-                .icon_only()
-                .ghost()
-                .small()
-                .tooltip(tr("Generate Code"))
-                .clicked()
-            {
-                action = if editor.request.url.trim().is_empty() {
-                    EditorAction::MissingUrl
-                } else {
-                    EditorAction::GenerateCode
-                };
-            }
-            if ui
-                .button("")
-                .icon(IconName::Save)
-                .icon_only()
-                .ghost()
-                .small()
-                .tooltip(tr("Save"))
-                .disabled(!editor.dirty())
-                .clicked()
-            {
-                action = EditorAction::Save;
-            }
-            if ui
-                .button(tr("Send"))
-                .primary()
-                .icon(IconName::Send)
-                .clicked()
-                || submitted
-            {
+                    let (url_resp, row_resp) = ui
+                        .row()
+                        .w_fill()
+                        .h_fill()
+                        .items_center()
+                        .children_with_response(|ui| {
+                            ui.text_input(&mut editor.request.url)
+                                .placeholder("Enter URL or paste a cURL request")
+                                .unframed()
+                                .w_fill()
+                                .response()
+                        });
+                    if row_resp.clicked() {
+                        ui.focus(&url_resp);
+                    }
+                    let submitted = url_resp.submitted();
+                    // Pasting a cURL command into the URL bar imports it
+                    // into the open request, as the official QueryUrl paste
+                    // handler does (method, URL, headers, body and auth).
+                    if url_resp.pasted() && looks_like_curl(&editor.request.url) {
+                        let command = editor.request.url.clone();
+                        match apicat_core::curl::parse_curl(&command) {
+                            Some(parsed) => {
+                                editor.request.url = parsed.url;
+                                editor.request.method = parsed.method;
+                                if !parsed.headers.is_empty() {
+                                    editor.request.headers = parsed.headers;
+                                }
+                                editor.request.body_kind = parsed.body_kind;
+                                editor.request.body_text = parsed.body_text;
+                                editor.request.body_form = parsed.body_form;
+                                if parsed.auth_mode != AuthMode::None
+                                    || !parsed.auth_fields.is_empty()
+                                {
+                                    editor.request.auth_mode = parsed.auth_mode;
+                                    editor.request.auth_fields = parsed.auth_fields;
+                                }
+                                action = EditorAction::CurlResult(true);
+                            }
+                            None => {
+                                editor.request.url = editor.url_sync.clone();
+                                action = EditorAction::CurlResult(false);
+                            }
+                        }
+                    }
+                    if editor.request.url.trim().len() != editor.request.url.len() {
+                        let trimmed = editor.request.url.trim().to_string();
+                        editor.request.url = trimmed;
+                    }
+                    ui.row()
+                        .w(actions_w)
+                        .h_fill()
+                        .items_center()
+                        .justify_end()
+                        .pr(6)
+                        .gap(6)
+                        .children(|ui| {
+                            // The official URL bar has a </> button that opens
+                            // Generate Code.
+                            if ui
+                                .button("")
+                                .icon(IconName::Code)
+                                .icon_only()
+                                .ghost()
+                                .small()
+                                .tooltip(tr("Generate Code"))
+                                .clicked()
+                            {
+                                action = if editor.request.url.trim().is_empty() {
+                                    EditorAction::MissingUrl
+                                } else {
+                                    EditorAction::GenerateCode
+                                };
+                            }
+                            if ui
+                                .button("")
+                                .icon(IconName::Save)
+                                .icon_only()
+                                .ghost()
+                                .small()
+                                .tooltip(tr("Save"))
+                                .disabled(!editor.dirty())
+                                .clicked()
+                            {
+                                action = EditorAction::Save;
+                            }
+                        });
+                    if submitted {
+                        action = EditorAction::Send;
+                    }
+                });
+            if ui.button(send_label).primary().small().w(send_w).clicked() {
                 action = EditorAction::Send;
             }
         });
+    });
     action
 }
 
@@ -1064,7 +1444,9 @@ pub(crate) fn request_panel(
     let mut ws_action = EditorAction::None;
     // The auth tab's Inherit panel reports the collection-settings link.
     let mut open_collection_settings = false;
-    ui.column().w_fill().h_fill().gap(8).p(10).children(|ui| {
+    // Official RequestTabPanel: the request pane content has px-4 horizontal
+    // padding, a 1rem gap under the tab strip and 1rem along the bottom.
+    ui.column().w_fill().h_fill().gap(16).px(16).pb(16).children(|ui| {
         let tabs = request_tabs(&editor.request, inherited_has_auth);
         // The body type dropdown sits at the right end of the tab row, as in
         // the official pane. The tab strip gets the rest of the width so the
@@ -1119,7 +1501,7 @@ pub(crate) fn request_panel(
                 0 => {
                     // The official Params tab titles the two tables "Query" and
                     // "Path" and puts "Bulk Edit" on the right of the first one.
-                    ui.text(tr("Query")).text_sm().muted();
+                    ui.text(tr("Query")).text_size(11.0).muted().mb(12);
                     if editor.bulk_edit == 1 {
                         bulk_editor(
                             ui,
@@ -1150,9 +1532,8 @@ pub(crate) fn request_panel(
                             set_var_action = Some((row, 0));
                         }
                     }
-                    ui.spacer();
-                    ui.row().gap(4).items_center().children(|ui| {
-                        ui.text(tr("Path")).text_sm().muted();
+                    ui.row().w_fill().gap(4).items_center().mt(12).mb(12).children(|ui| {
+                        ui.text(tr("Path")).text_size(11.0).muted();
                         if ui
                             .button("")
                             .icon(IconName::Help)
@@ -1318,7 +1699,7 @@ pub(crate) fn request_panel(
                         }
                     }
                     if editor.bulk_edit != 2 {
-                        ui.row().w_fill().items_center().children(|ui| {
+                        ui.row().w_fill().items_center().pt(16).pb(4).children(|ui| {
                             if !ws_request {
                                 let label = if editor.show_additional_headers {
                                     tr("Hide Additional Headers").to_string()
@@ -1344,7 +1725,7 @@ pub(crate) fn request_panel(
                                 }
                             }
                             ui.spacer();
-                            if ui.button(tr("Bulk Edit")).small().ghost().clicked() {
+                            if ui.button(tr("Bulk Edit")).link().clicked() {
                                 editor.bulk_edit = 2;
                                 editor.bulk_text =
                                     apicat_core::bulk::serialize(&editor.request.headers);
@@ -1360,11 +1741,15 @@ pub(crate) fn request_panel(
                 }
                 4 => {
                     // Two tables like the official Vars tab: values on pre request,
-                    // expressions on post response.
-                    ui.text(tr("Pre Request")).text_sm().muted().font_bold();
+                    // expressions on post response, each under its own section
+                    // title with 12px spacing (no filler pushing the second down).
+                    ui.text(tr("Pre Request")).text_size(11.0).muted().mb(12);
                     kv_table(ui, &mut editor.request.vars_pre, tr("Name"), tr("Value"));
-                    ui.spacer();
-                    ui.text(tr("Post Response")).text_sm().muted().font_bold();
+                    ui.text(tr("Post Response"))
+                        .text_size(11.0)
+                        .muted()
+                        .mt(12)
+                        .mb(12);
                     kv_table(ui, &mut editor.request.vars_post, tr("Name"), tr("Expr"));
                 }
                 5 => {
@@ -1419,7 +1804,8 @@ pub(crate) fn request_panel(
                     }
                 }
                 6 => {
-                    ui.text(tr("Assertions")).text_sm().muted().font_bold();
+                    // The official Assertions tab is just the grid table, with
+                    // no heading above it.
                     assert_table(ui, &mut editor.request.asserts);
                 }
                 7 => {
@@ -1660,16 +2046,18 @@ fn body_kind_dropdown(ui: &mut Ui<'_>, kind: &mut BodyKind) {
     let t = ui.theme();
     let (_, trigger) = ui
         .row()
-        .px(8)
+        .pl(12)
+        .pr(8)
         .h(28)
         .gap(4)
         .items_center()
-        .rounded(t.radius_sm)
-        .hover(|style| style.bg(t.muted))
+        .rounded(t.radius)
         .children_with_response(|ui| {
-            ui.text(tr(kind.label()));
+            // Official RequestBodyMode: the selected mode uses primary.text
+            // (the warm accent) and a 14px muted caret, with no button frame.
+            ui.text(tr(kind.label())).text_color(t.accent);
             ui.icon(IconName::ChevronDown)
-                .size(12)
+                .size(14)
                 .text_color(t.muted_foreground);
         });
     ui.dropdown_menu(&trigger).children(|ui| {
@@ -2921,6 +3309,31 @@ mod tests {
         let rows_h2 = additional_headers(&collection, Path::new("/tmp/demo.bru"), &request, "2");
         assert!(!rows_h2.iter().any(|row| row.name == "Connection"));
         assert!(rows_h2.iter().any(|row| row.name == ":authority"));
+    }
+
+    #[test]
+    fn curl_paste_detection_matches_the_official_prefix() {
+        assert!(looks_like_curl("curl https://example.com"));
+        assert!(looks_like_curl("  CURL -X POST https://example.com"));
+        assert!(looks_like_curl("curl\nhttps://example.com"));
+        assert!(!looks_like_curl("curl"));
+        assert!(!looks_like_curl("curly https://example.com"));
+        assert!(!looks_like_curl("https://example.com"));
+        assert!(!looks_like_curl("中文 curl https://example.com"));
+    }
+
+    #[test]
+    fn method_colors_follow_the_official_palettes() {
+        let light = Theme::light();
+        let dark = Theme::dark();
+        assert_eq!(method_color(&light, "GET"), Color::hex(0x2e8a54));
+        assert_eq!(method_color(&light, "POST"), Color::hex(0x8d43b1));
+        assert_eq!(method_color(&light, "PATCH"), Color::hex(0x8d43b1));
+        assert_eq!(method_color(&light, "DELETE"), Color::hex(0xce4f3b));
+        assert_eq!(method_color(&dark, "GET"), Color::hex(0x73e89a));
+        assert_eq!(method_color(&dark, "POST"), Color::hex(0x79c8f6));
+        assert_eq!(method_color(&dark, "PATCH"), Color::hex(0xf6ab79));
+        assert_eq!(method_color(&dark, "WS"), Color::hex(0xf6ab79));
     }
 
     #[test]

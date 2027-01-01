@@ -724,12 +724,14 @@ fn prettify_messages(messages: &mut [WsMessage]) {
 /// headers and a composer for one-off messages.
 pub(crate) fn ws_response_panel(ui: &mut Ui<'_>, editor: &mut Editor) -> ResponseAction {
     let t = ui.theme();
+    // Same pane frame as the HTTP response pane: theme base background, px-4
+    // horizontal padding, 1rem under the tab strip and 1rem along the bottom.
     ui.column()
         .w_fill()
         .h_fill()
-        .p(10)
-        .gap(6)
-        .bg(t.surface)
+        .px(16)
+        .pb(16)
+        .gap(16)
         .children(|ui| {
             let message_count = editor.ws.log.len();
             let header_count = editor.ws.handshake_headers.len();
