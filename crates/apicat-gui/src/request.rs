@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::code_editor::code_editor;
-use crate::markdown::{docs_preview, docs_toggle};
+use crate::docs_editor::docs_editor;
+use crate::markdown::docs_toggle;
 use crate::tabs::fit_tab_count;
 use crate::tabs::overflow_tabs;
 use crate::tabs::request_tabs;
@@ -1882,10 +1883,15 @@ pub(crate) fn request_panel(
                     );
                 }
                 8 => {
-                    // The official Docs tab shows the rendered Markdown first and
-                    // only swaps in the editor when the user asks to edit.
+                    // The Docs tab's visual view is directly editable; the
+                    // Markdown source mode swaps in the code editor.
                     if editor.docs_preview {
-                        docs_preview(ui, &editor.request.docs);
+                        let Editor {
+                            request,
+                            docs_editor: state,
+                            ..
+                        } = editor;
+                        docs_editor(ui, &mut request.docs, state);
                     } else {
                         code_editor(
                             ui,

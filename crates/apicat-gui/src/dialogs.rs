@@ -1,8 +1,9 @@
 //! Modal dialogs: settings, preferences, imports, search, history, prompts.
 
 use super::*;
+use crate::docs_editor::docs_editor;
 use crate::env_editor::split_secret_vars;
-use crate::markdown::{docs_preview, docs_toggle};
+use crate::markdown::docs_toggle;
 use crate::request::{
     auth_editor, kv_editor, kv_table, method_color, tags_editor, AuthEditorOptions,
     InheritedAuthInfo, COLLECTION_AUTH_MODES,
@@ -105,6 +106,7 @@ impl ApicatApp {
         self.settings_script_tab = 0;
         self.settings_tag_input.clear();
         self.settings_docs_preview = true;
+        self.settings_docs_editor.reset();
         self.settings_name = name;
         self.settings_defaults = defaults;
         self.settings_http_version = http_version;
@@ -569,8 +571,9 @@ impl ApicatApp {
                         if self.settings_docs_preview {
                             // 150px keeps the whole Overview dialog inside the
                             // window after the official 32px footer gap.
+                            let editor_state = &mut self.settings_docs_editor;
                             ui.scroll().w_fill().h(150).children(|ui| {
-                                docs_preview(ui, &defaults.docs);
+                                docs_editor(ui, &mut defaults.docs, editor_state);
                             });
                         } else {
                             ui.text_input(&mut defaults.docs).multiline(8).w_fill();
@@ -677,8 +680,9 @@ impl ApicatApp {
                         docs_toggle(ui, &mut self.settings_docs_preview);
                     });
                     if self.settings_docs_preview {
+                        let editor_state = &mut self.settings_docs_editor;
                         ui.scroll().w_fill().h(320).children(|ui| {
-                            docs_preview(ui, &defaults.docs);
+                            docs_editor(ui, &mut defaults.docs, editor_state);
                         });
                     } else {
                         ui.text_input(&mut defaults.docs).multiline(14).w_fill();

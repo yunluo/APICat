@@ -108,3 +108,16 @@ Reference: official ResponsePane's CodeMirror highlighting and Raw/Preview switc
 | image preview | ResponsePane renders images | removed by request: image/audio/video/pdf/zip/octet-stream default to the Base64 source view | ❌ by request |
 | HTML rendering | iframe preview | no webview, unsupported | ❌ |
 | response filter | `QueryResultFilter`: JSONPath over JSON via `jsonpath-plus` (`Filter with JSONPath`, `$.store.books..author`), matched values pretty-printed as a JSON array; XML/XPath copy exists (`Filter with XPath`, `/store/books//author`) but the current source gates the filter to JSON only | JSONPath over JSON via `jsonpath_lib2` (pretty-printed JSON array, fallback to the full body on invalid paths); XPath 1.0 over XML via `xpath`/`roxmltree` (formatted matched nodes, `name="value"` attributes, text and scalar values, fallback on invalid document/expression); floating bottom-right control enabled for JSON and XML | ✅ aligned for JSON; XML XPath enabled using the official copy |
+
+### Visual Docs editor (2027-01-02)
+
+Compared with official `components/Documentation/DocsEditor` (TipTap + `tiptap-markdown`) and its `editorMarkdownParse`/`editorMarkdownSerialize` helpers; implementation in `crates/apicat-gui/src/{markdown,docs_editor}.rs`.
+
+| Item | Official | Ours | Result |
+|---|---|---|---|
+| storage format | Docs string stays Markdown; rich text edits are serialized back | same: the visible model is parsed from the stored Markdown and every edit serializes back through `MarkdownDoc::to_markdown` | ✅ aligned in format |
+| block syntax | headings, paragraphs, bullet/ordered/task lists, blockquotes, fenced code, GFM tables with alignment, horizontal rules, raw HTML blocks | same common blocks; raw HTML blocks are kept verbatim and read-only | 🟡 raw HTML not editable |
+| inline syntax | bold, italic, strikethrough, inline code, links, images, escapes | same marks; images keep `![alt](url)` round-trip but render as link-styled alt text | 🟡 images not shown as pictures |
+| canonical serialization | bullet marker normalized to `-`; tasks normalized to `[ ]`/`[x]`; table pipes escaped; code fence lengthened when content contains fences; soft breaks stay spaces (`breaks: false`) | same canonical choices; ordered list numbers preserved; bold+italic written `**_text_**`; paragraph-leading block markers escaped; table cells escape `|` outside code spans; backslash escapes parsed | ✅ round-trip tested |
+| table edits | TipTap table node + toolbar table menu | editable cells; toolbar table menu adds/deletes rows and columns and deletes the table; markdown table alignment columns preserved | 🟡 no column resize/alignment UI |
+| multiline paste | Markdown parsed into blocks by TipTap | multiline paste into rich text joins lines with spaces; multiline paste into a code block keeps newlines | 🟡 simpler paste handling |

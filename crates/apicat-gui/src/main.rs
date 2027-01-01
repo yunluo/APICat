@@ -51,10 +51,12 @@ mod chrome;
 mod code_editor;
 mod collection;
 mod dialogs;
+mod docs_editor;
 mod env_editor;
 mod git_panel;
 mod keybindings;
 mod markdown;
+use docs_editor::DocsEditorState;
 mod request;
 mod response;
 mod runner;
@@ -259,8 +261,11 @@ struct Editor {
     events_total: usize,
     /// Which half the Script tab shows: 0 = pre request, 1 = post response.
     script_tab: usize,
-    /// Whether the Docs tab shows the rendered Markdown instead of the editor.
+    /// Whether the Docs tab shows the visual rich text editor instead of the
+    /// Markdown source editor.
     docs_preview: bool,
+    /// The visual Docs editor's model, focus and undo history.
+    docs_editor: DocsEditorState,
     /// Which table the bulk editor replaces: 0 = none, 1 = query params,
     /// 2 = headers.
     bulk_edit: usize,
@@ -350,6 +355,7 @@ impl Editor {
             events_total: 0,
             script_tab,
             docs_preview: true,
+            docs_editor: DocsEditorState::new(),
             bulk_edit: 0,
             bulk_text: String::new(),
             bulk_parsed: String::new(),
@@ -568,8 +574,10 @@ struct ApicatApp {
     settings_script_tab: usize,
     /// The folder settings Tags input.
     settings_tag_input: String,
-    /// Whether the settings Docs tab shows the rendered Markdown.
+    /// Whether the settings Docs tab shows the visual editor.
     settings_docs_preview: bool,
+    /// The visual Docs editor state of the settings dialog.
+    settings_docs_editor: crate::docs_editor::DocsEditorState,
     settings_defaults: RequestDefaults,
     settings_name: String,
     settings_http_version: String,
@@ -842,6 +850,7 @@ impl ApicatApp {
             settings_script_tab: 0,
             settings_tag_input: String::new(),
             settings_docs_preview: true,
+            settings_docs_editor: crate::docs_editor::DocsEditorState::new(),
             settings_defaults: RequestDefaults::default(),
             settings_name: String::new(),
             settings_http_version: String::new(),

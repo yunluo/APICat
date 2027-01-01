@@ -19,7 +19,7 @@
 |---|---|---|---|---|---|
 | 1 | 请求标签条 | 标签适配宽度，无截断 | ✅ 已修复：标签条装入横向滚动容器（`scrollable_tabs`），窄窗口可滚动查看，请求/响应/集合设置标签均适用 | 已解决 | 高 |
 | 2 | 全局搜索 | GlobalSearchModal：跨集合搜内容（URL/头/体） | ✅ 已实现：`Ctrl+K` / 侧栏搜索按钮打开弹窗，跨请求搜名称/URL/查询参数/头/体/变量/文档，点击结果打开请求 | 已解决（集合名/路径匹配未做） | 高 |
-| 3 | 集合 Overview | 集合信息（Location/Version/请求数/环境数）+ Docs 并排 | ✅ 已实现核心：设置 Overview 显示名称、位置（可复制路径）、元数据（Format/Version/Type）、请求/文件夹/环境统计与 Docs 预览/编辑块；集合标签采用官方 Overview/Headers/Vars/Auth/Script/Tests/Settings（无独立 Docs 标签） | 基本对齐（Docs 位于元数据下方，非并排） | 中 |
+| 3 | 集合 Overview | 集合信息（Location/Version/请求数/环境数）+ Docs 并排 | ✅ 已实现核心：设置 Overview 显示名称、位置（可复制路径）、元数据（Format/Version/Type）、请求/文件夹/环境统计与可视化 Docs 编辑器；集合标签采用官方 Overview/Headers/Vars/Auth/Script/Tests/Settings（无独立 Docs 标签） | 基本对齐（Docs 位于元数据下方，非并排） | 中 |
 | 4 | 环境管理 | 工作区 Environments 标签：创建/导入/.env 文件区 | ✅ 已实现核心：环境编辑器采用官方 "Environments" / "Create environment" / "No environments" / ".env Files" / "No .env files" 文案；支持新建/重命名/删除 + 变量/密钥编辑；`.env` 文件区列出并可创建集合根 `.env*` 文件 | 基本对齐（无环境导入/搜索/导出） | 中 |
 | 5 | 响应示例 | ResponseExample（2.0，examples 段） | ✅ 已实现：响应区书签保存请求/响应对（`.bru` 的 `example {}` 块 / YAML 的 `examples:` 数组）；侧栏请求行带展开箭头与示例子行（点击打开该请求的 Examples 标签），可 Try 与删除 | 基本对齐（已补侧栏子行；无独立示例编辑标签与示例行菜单） | 中 |
 | 6 | 响应体呈现 | CodeMirror 高亮 + 折行控制 + 预览 | ✅ 已实现核心：JSON/XML/HTML/JavaScript 高亮 + 官方 7 种格式切换（JSON/HTML/XML/JavaScript/Raw/Hex/Base64，移除 YAML）+ JSON/XML 折叠；按需求仅保留源码视图（渲染预览已移除） | 基本对齐（无 HTML 渲染/预览） | 中 |
@@ -122,7 +122,7 @@
 - 弹窗节奏：各对话框底栏（设置、偏好、新建请求/文件夹/集合、URL 导入、生成代码、重命名/删除、关闭标签、保存示例/临时请求、设为变量、输入提示、全局环境、运行器配置、Git 关闭/丢弃、环境重命名/删除）现在保留官方的内容到底栏 32px 间距（对话框 16px 间距 + 16px 上外边距），Cancel/Close 按钮改用官方 ghost 样式，不再带边框 outline。
 - 新建请求 / 新建文件夹：移除固定的 240px 最小高度预留（此前在 HTTP/WebSocket 模式下会于底栏上方留下大块空白），对话框随字段高度自然收缩。URL 字段改为单个 32px 带边框控件，方法选择器与无边框 URL 输入之间用 1px 分隔线连接（对齐官方 `NewRequest`），Options 改为带箭头的文字链接，底栏为右对齐的 32px Cancel/Create 按钮。
 - 偏好设置：General 改用官方 `SettingsGroup`/`SettingsField` 节奏——13px 粗体分组标题、标签下方 2px 的 11px 提示、控件距标签 6px、字段间距 8px、标题到内容 12px、下拉/数字输入最大 224px，Beta 紧跟 HTTP Version 标签，提示位于控件上方而非下方；General 内容在固定高度的内部滚动区（默认窗口高度下 600px）滚动，标签栏与 Close 底栏保持可见。Display 使用相同的 Layout/Font/Zoom 分组与字段。Keybindings 行压缩为带分组间隔的固定高度滚动列表，Reset all 与 Close 保持可见。
-- 集合设置：Overview 文档预览高度改为 150px，在底栏间距调整后整个对话框（含 Cancel/Save）仍能完整显示在窗口内。
+- 集合设置：Overview 文档编辑器高度保持 150px，在底栏间距调整后整个对话框（含 Cancel/Save）仍能完整显示在窗口内。
 - 验证：`cargo fmt --all -- --check`、`cargo build`（无警告）、`cargo test --workspace`；在运行中的应用上检查了新建请求、偏好设置 General 与集合设置。
 - 仍存差距：偏好设置仍为横向标签的对话框，而非官方带竖向图标栏的偏好设置页面；CPUI 对话框使用统一的 20px 面板内边距且标题位于面板内部，没有官方带底色的弹窗标题条；Themes/About 以及集合/文件夹设置其余标签仍保留较松的对话框间距。
 
@@ -180,6 +180,16 @@
 - 表格容器改为 1px 内边距，避免 CPUI 画在子节点下方的边框被表头底色覆盖，并把表头顶部圆角收至内半径，使浅/深色下的表头四周都保留官方 `.table-container` 的 1px 外框。
 - 请求区接近 350px 最小宽度时文本列按比例收缩（下限 40px，值列至少 56px），表格、删除列与表头外框在窄窗口不再被裁切；表头文案过长时省略显示。
 - 验证：`cargo fmt --all -- --check`、`cargo build`（无警告）、`cargo test --workspace`；运行应用在浅/深色与中/英文下检查 Params、Headers、Assert 表格：复选框在单元格内居中（280–304 内容区中像素范围 285–300），表头四边外框完整显示，鼠标点击与 Space 均可切换勾选，960×600 最小窗口下所有表格列与外框仍完整可见。
+
+## 可视化 Docs 编辑器检查（2027-01-02）
+
+对照官方 `components/Documentation/{DocsEditor,DocsAction,useDocsEditingState}`、`ui/RichTextEditor/*` 与 `components/ModeSwitch`，检查 `crates/apicat-gui/src/{markdown,docs_editor,request,dialogs}.rs`：
+
+- 渲染后的 Docs 视图可直接原地编辑（点击定位光标、拖拽与双击选词、输入法、粘贴/复制/剪切、撤销/重做），替代官方“只读预览 + Edit 按钮”的两段式；单行工具栏对齐官方 MenuBar：标题下拉（正文 / 标题 1–6）、粗体、斜体、删除线、链接、无序/有序/任务列表、插入表格与行列菜单、行内代码、语法高亮代码块、引用、撤销/重做，窄窗时溢出到 `…` 菜单。右上角单个模式切换按钮采用 ModeSwitch 文案，在富文本与 Markdown 源码之间切换；集合/文件夹设置的 Docs 共用同一编辑器。
+- 交互：Enter 拆分段落/标题/引用/列表项（空列表项退出列表）；在标题、引用、列表项开头按 Backspace 转成段落或并入上一块；Tab/Shift+Tab 缩进列表或在表格单元格间移动（最后一个单元格再按 Tab 新增一行）；编辑按键仅在编辑器聚焦时生效；点击工具栏后焦点回到文本；工具栏 Link 打开行内 Text/URL 弹层，支持 Insert/Save 与 Remove link。
+- 存储格式仍是 Markdown：`markdown.rs` 将块与内联样式解析为可编辑模型，并把每次修改按规范序列化写回；标题、粗体/斜体/删除线/行内代码/链接/图片、列表与任务、引用、围栏代码（保留语言）、带对齐的表格与分隔线均可往返；原始 HTML 块保持只读。
+- 与官方 TipTap 的差距：行内图片以链接样式的 alt 文本显示而非图片；原始 HTML 块不可编辑；Ctrl+A 仅选中当前块而非整篇文档；不支持跨块选区、表格列宽拖拽/对齐设置、代码块语言选择/复制按钮、链接悬停/复制弹层与拖放；撤销会把连续输入和相邻删除合并为一组（比 ProseMirror 粗）。
+- 验证：`cargo fmt --all -- --check`、`cargo build`（无警告）、`cargo test --workspace`；离屏 CPUI 输入测试覆盖点击定位编辑、中文输入、Enter 拆分/Backspace 合并、撤销重做、工具栏粗体/斜体/列表/引用/代码块/链接、表格单元格编辑与 Tab 增行、表格行列操作，以及所有块在窄宽度下的渲染；离屏渲染快照在浅色主题下目视检查（单行工具栏、表格列、语法高亮代码块、任务勾选框）。
 
 ## 建议排期（下一批起）
 

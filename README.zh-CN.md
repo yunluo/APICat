@@ -25,7 +25,7 @@ APICat 是一个用 Rust 编写的 API 客户端，兼容 [Bruno](https://www.us
 - **批量编辑**：Params 与 Headers 可切换为纯文本批量编辑，每行一个 `name:value`；行首 `//` 表示禁用行。
 - **脚本与测试**：使用纯 Rust 的 [Boa](https://crates.io/crates/boa_engine) 引擎运行 Bruno 预请求脚本、后置脚本和测试；提供 `bru`、`req`、`res`、`expect`、`test`、`console`。
 - **断言**：在 `.bru` 中用简洁语法做状态码、响应体字段、响应头等校验。
-- **Markdown 文档预览**：请求 Docs 标签默认渲染 Markdown（标题、列表、任务框、引用、代码高亮、表格、链接），右上角的 **编辑/预览** 按钮在原版相同的位置切换源码；集合/文件夹设置中的文档也支持预览。集合菜单可把整棵树的文档导出为 Markdown 文件。
+- **可视化文档编辑**：请求 Docs 标签直接以渲染后的 Markdown 编辑（标题、粗体/斜体/删除线、链接、列表与任务框、引用、语法高亮代码块、表格），带格式工具栏与撤销/重做；所有修改实时写回存储的 Markdown，右上角可在富文本与 Markdown 源码之间切换。集合/文件夹设置中的文档同样支持可视化编辑，集合菜单可把整棵树的文档导出为 Markdown 文件。
 - **侧栏树与搜索**：文件夹按名称再按 seq、请求按 seq 排序，对齐官方 Bruno；空集合与展开的空文件夹提供 "+ Add request" 菜单（HTTP/WebSocket），带示例的请求可展开示例子行，点击折叠的集合/文件夹行会展开，打开或激活请求会自动展开其祖先文件夹。搜索框位于标题下方，打开自动聚焦，带匹配计数与请求名称高亮，匹配请求名称/URL（文件夹仅通过命中的后代请求显示）。请求和文件夹可以拖入任意文件夹或拖回集合根节点，同层拖动可调整顺序；点击集合或文件夹行打开设置，箭头按钮负责折叠；右键菜单采用官方文案（New Request、New Folder、Run、Clone、Copy、Paste、Rename、Reveal in File Explorer、Settings、Delete），集合菜单仍保留部分 APICat 导入导出项。侧栏宽度可拖拽调整，行尾的 `⋮` 操作按钮（含集合根行）在鼠标悬浮该行时出现。
 - **偏好设置**：General 按官方分组（Requests：带 Beta 标记的 HTTP 版本与请求超时；Certificates：SSL/TLS 证书校验开关，默认关闭以兼容内网自签证书；Cookies & Authorization：自动保存/发送 Cookie 开关；Auto Save：启用开关与延迟），其后是 APICat 自有语言/启动/历史分组；另有 Themes、Display（Font Size / Interface Zoom / Code Editor Font）、Keybindings、About 标签；保存在可执行文件旁的 `settings.toml`（旧版 `%APPDATA%` 中的 JSON 设置会在首次启动时自动迁移）。
 - **集合运行器**：运行集合或文件夹前先在对话框中选择环境、迭代次数、请求间延迟和可选的 CSV/JSON 数据文件（每行注入一组变量，总轮数为迭代次数 × 数据行数）；Runner 标签页汇总通过/失败/跳过与耗时，提供官方风格 "Filter by:" All / Passed / Failed / Skipped 计数筛选，数据驱动时按迭代编号显示，运行中可随时取消（"Cancel Execution"），结束后 "Run Again" 重复原配置。

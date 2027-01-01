@@ -108,3 +108,16 @@
 | 图片预览 | ResponsePane 支持 image | 按需求取消：image/audio/video/pdf/zip/octet-stream 默认以 Base64 源码显示 | ❌ 按需求不做 |
 | HTML 渲染 | 预览用 iframe | 无 webview，不支持 | ❌ |
 | 响应过滤 | `QueryResultFilter`：JSON 用 `jsonpath-plus` 执行 JSONPath（`Filter with JSONPath`、`$.store.books..author`），匹配值格式化为 JSON 数组；XML/XPath 文案存在（`Filter with XPath`、`/store/books//author`）但当前源码仅对 JSON 启用过滤 | JSON 用 `jsonpath_lib2` 执行 JSONPath（2 空格缩进 JSON 数组，非法路径回退完整正文）；XML 用 `xpath`/`roxmltree` 执行 XPath 1.0（格式化匹配节点、`name="value"` 属性、文本与标量值，非法文档/表达式回退）；右下角悬浮控件对 JSON 与 XML 均启用 | ✅ JSON 对齐；XML XPath 按官方文案启用 |
+
+### 可视化文档编辑器（2027-01-02）
+
+对照官方 `components/Documentation/DocsEditor`（TipTap + `tiptap-markdown`）及其 `editorMarkdownParse`/`editorMarkdownSerialize`，实现位于 `crates/apicat-gui/src/{markdown,docs_editor}.rs`。
+
+| 项 | 官方 | 我们 | 结果 |
+|---|---|---|---|
+| 存储格式 | Docs 字符串始终是 Markdown，富文本编辑后序列化写回 | 相同：从存储的 Markdown 解析可见模型，每次修改经 `MarkdownDoc::to_markdown` 序列化写回 | ✅ 格式对齐 |
+| 块语法 | 标题、段落、无序/有序/任务列表、引用、围栏代码、带对齐的 GFM 表格、分隔线、原始 HTML 块 | 相同的常用块；原始 HTML 块原样保留且只读 | 🟡 原始 HTML 不可编辑 |
+| 内联语法 | 粗体、斜体、删除线、行内代码、链接、图片、转义 | 相同标记；图片保留 `![alt](url)` 往返，但视觉上按链接样式显示 alt 文本 | 🟡 图片不显示为图片 |
+| 规范化序列化 | 无序列表统一 `-`；任务统一 `[ ]`/`[x]`；表格竖线转义；代码含围栏时加长围栏；软换行保持空格（`breaks: false`） | 相同的规范化选择；有序编号保留；粗斜体写为 `**_text_**`；段首块标记转义；表格单元格外（代码 span 外）的 `|` 转义；支持反斜杠转义解析 | ✅ 往返测试覆盖 |
+| 表格编辑 | TipTap 表格节点 + 工具栏表格菜单 | 可直接编辑单元格；工具栏表格菜单支持增删行列与删除表格；保留 Markdown 表格对齐列 | 🟡 无列宽拖拽/对齐 UI |
+| 多行粘贴 | TipTap 将 Markdown 解析为块 | 富文本中多行粘贴按空格合并；代码块中保留换行 | 🟡 粘贴处理较简 |
