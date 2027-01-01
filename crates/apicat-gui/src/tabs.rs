@@ -18,18 +18,22 @@ pub(crate) fn scrollable_tabs<'u, 'a, V: PartialEq + Clone, T: Display>(
         });
 }
 
+/// Estimated width of one tab label, including the tab's horizontal padding.
+/// Labels with counts or CJK characters are wider, so callers sizing a tab
+/// strip measure each label instead of assuming a fixed tab width.
+pub(crate) fn tab_label_width(label: &str) -> f32 {
+    label
+        .chars()
+        .map(|ch| if ch.is_ascii() { 7.0 } else { 12.5 })
+        .sum::<f32>()
+        + 26.0
+}
+
 /// How many tabs of `tabs` fit inline in the current row, leaving `reserve`
 /// pixels for trailing controls and for the ">>" overflow trigger when not
-/// every tab fits. Labels with counts or CJK characters are wider, so the
-/// estimate measures each label instead of assuming a fixed tab width.
+/// every tab fits.
 pub(crate) fn fit_tab_count(ui: &mut Ui<'_>, tabs: &[(usize, String)], reserve: f32) -> usize {
-    let label_width = |label: &str| -> f32 {
-        label
-            .chars()
-            .map(|ch| if ch.is_ascii() { 7.0 } else { 12.5 })
-            .sum::<f32>()
-            + 26.0
-    };
+    let label_width = tab_label_width;
     let available = (ui.available_width() - reserve).max(0.0);
     let total: f32 = tabs.iter().map(|(_, label)| label_width(label)).sum();
     if total <= available {

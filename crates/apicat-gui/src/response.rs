@@ -3,6 +3,11 @@
 use super::*;
 use crate::tabs::{overflow_tabs, response_tabs};
 use apicat_core::highlight::HighlightSpan;
+use cpui::Font;
+
+fn text_width(ui: &Ui<'_>, font: Font, text: &str) -> f32 {
+    ui.font_system().measure(font, text).ceil()
+}
 
 /// The representation the response body is shown in, matching the official
 /// response format selector.
@@ -283,100 +288,120 @@ pub(crate) fn response_panel(
                 })
                 .unwrap_or((0, 0));
             let tabs = response_tabs(headers_count, tests_total, tests_failed);
-            ui.row().w_fill().gap(8).items_center().children(|ui| {
-                ui.column().w_fill().children(|ui| {
-                    overflow_tabs(ui, response_tab, &tabs, 5, |_ui| {});
+            let active_tab = *response_tab;
+            let events_label = if !editor.events.is_empty()
+                || response.is_some_and(|run| !run.events.is_empty())
+            {
+                // The log is capped; the counter keeps the true total.
+                Some(format!("{events_total} {}", tr("events")))
+            } else {
+                None
+            };
+            // The official ResponsiveTabs keeps the format selector, status
+            // and actions on the tab row and moves tabs that no longer fit
+            // under ">>". Measure the right-hand controls so the tab strip
+            // gets the exact remainder; CPUI paints a growing child's content
+            // even when the row leaves it no room, which would overlap them.
+            let ui_font = Font::ui(t.font_size);
+            let small_font = Font::ui(t.font_size_sm);
+            let mut groups: Vec<f32> = Vec::new();
+            if active_tab == 0 && response.is_some() {
+                groups.push(text_width(ui, small_font, format.label()) + 44.0);
+            }
+            if sending {
+                groups.push(text_width(ui, small_font, tr("Sending...")) + 2.0);
+            }
+            if let Some(label) = &events_label {
+                groups.push(text_width(ui, small_font, label) + 2.0);
+            }
+            if let Some(run) = response {
+                let mut status_width = 0.0;
+                let mut status_items = 0usize;
+                if let Some(status) = run.status {
+                    let label = format!("{status} {}", run.status_text);
+                    status_width += text_width(ui, ui_font, label.trim_end()) + 6.0;
+                    status_items += 1;
+                }
+                status_width += text_width(ui, small_font, &format_duration(run.duration_ms)) + 2.0;
+                status_width += text_width(ui, small_font, &human_size(run.response_size)) + 2.0;
+                status_items += 2;
+                status_width += 6.0 * (status_items - 1) as f32;
+                groups.push(status_width);
+                let action_count = if active_tab != 2 {
+                    if has_body {
+                        4
+                    } else {
+                        1
+                    }
+                } else {
+                    0
+                };
+                if action_count > 0 {
+                    groups.push(action_count as f32 * 24.0 + (action_count - 1) as f32 * 4.0);
+                }
+            }
+            let groups_width: f32 = groups.iter().sum();
+            let reserve = groups_width + groups.len() as f32 * 8.0;
+            let available = ui.available_width();
+            let tabs_width = (available - reserve).max(0.0);
+            let active_width = tabs
+                .iter()
+                .find(|(tab, _)| *tab == active_tab)
+                .map(|(_, label)| crate::tabs::tab_label_width(label) + 4.0 + 37.0)
+                .unwrap_or(0.0);
+            if tabs_width >= active_width {
+                let inline = crate::tabs::fit_tab_count(ui, &tabs, reserve);
+                ui.row().w_fill().gap(8).items_center().children(|ui| {
+                    ui.column().w(tabs_width).children(|ui| {
+                        overflow_tabs(ui, response_tab, &tabs, inline, |_ui| {});
+                    });
+                    response_header_controls(
+                        ui,
+                        response_tab,
+                        &mut format,
+                        response,
+                        sending,
+                        events_label.as_deref(),
+                        has_body,
+                        &mut action,
+                    );
                 });
-                if *response_tab == 0 && response.is_some() {
-                    format_selector(ui, &mut format);
+            } else {
+                let inline = crate::tabs::fit_tab_count(ui, &tabs, 0.0);
+                overflow_tabs(ui, response_tab, &tabs, inline, |_ui| {});
+                if !groups.is_empty() {
+                    ui.row()
+                        .w_fill()
+                        .gap(8)
+                        .items_center()
+                        .justify_end()
+                        .children(|ui| {
+                            response_header_controls(
+                                ui,
+                                response_tab,
+                                &mut format,
+                                response,
+                                sending,
+                                events_label.as_deref(),
+                                has_body,
+                                &mut action,
+                            );
+                        });
                 }
-                if sending {
-                    ui.text(tr("Sending...")).text_sm().muted();
-                }
-                if !editor.events.is_empty() || response.is_some_and(|run| !run.events.is_empty()) {
-                    // The log is capped; the counter keeps the true total.
-                    ui.text(format_args!("{events_total} {}", tr("events")))
-                        .text_sm()
-                        .muted();
-                }
-                if let Some(run) = response {
-                    if let Some(status) = run.status {
-                        let color = if (100..300).contains(&status) {
-                            t.success
-                        } else {
-                            t.danger
-                        };
-                        let label = format!("{status} {}", run.status_text);
-                        ui.text(label.trim_end().to_string())
-                            .mono()
-                            .font_bold()
-                            .text_color(color);
-                    }
-                    ui.text(format_duration(run.duration_ms)).text_sm().muted();
-                    ui.text(human_size(run.response_size)).text_sm().muted();
-                }
-                // The response actions live on the tab row, as in the
-                // official pane, in its order: Copy, Save, Download, Clear.
-                if response.is_some() {
-                    if *response_tab != 2 && has_body {
-                        if ui
-                            .button("")
-                            .icon(IconName::Copy)
-                            .icon_only()
-                            .ghost()
-                            .small()
-                            .tooltip(tr("Copy response to clipboard"))
-                            .clicked()
-                        {
-                            if let Some(response) = response.and_then(|run| run.response.as_ref()) {
-                                ui.copy_text(formatted_body(response, format));
-                            }
-                        }
-                        if ui
-                            .button("")
-                            .icon(IconName::Bookmark)
-                            .icon_only()
-                            .ghost()
-                            .small()
-                            .tooltip(tr("Save current response as example"))
-                            .clicked()
-                        {
-                            action = ResponseAction::SaveExample;
-                        }
-                        if ui
-                            .button("")
-                            .icon(IconName::Download)
-                            .icon_only()
-                            .ghost()
-                            .small()
-                            .tooltip(tr("Save response to file"))
-                            .clicked()
-                        {
-                            if let Some(response) = response.and_then(|run| run.response.as_ref()) {
-                                action = ResponseAction::Download(formatted_body(response, format));
-                            }
-                        }
-                    }
-                    if *response_tab != 2 {
-                        if ui
-                            .button("")
-                            .icon(IconName::Trash)
-                            .icon_only()
-                            .ghost()
-                            .small()
-                            .tooltip(tr("Clear response"))
-                            .clicked()
-                        {
-                            action = ResponseAction::Clear;
-                        }
-                    }
-                    if *response_tab == 0 {
+            }
+            if *response_tab == 0 && has_body && !has_events {
+                // The line filter follows the body rather than sharing the tab
+                // row, where it would crowd the official status and actions.
+                ui.row()
+                    .w_fill()
+                    .justify_end()
+                    .items_center()
+                    .children(|ui| {
                         ui.text_input(&mut editor.response_search)
                             .placeholder(tr("Filter lines"))
                             .w(160);
-                    }
-                }
-            });
+                    });
+            }
             if format != editor.response_format {
                 editor.response_format = format;
             }
@@ -535,6 +560,105 @@ pub(crate) fn numbered_line(
         .w_fill()
         .selectable();
     });
+}
+
+/// The right-hand side of the response tab row: format selector, sending and
+/// event notes, status/time/size and the official action order Copy, Save as
+/// example, Download, Clear. The pieces are grouped so the row keeps tight
+/// gaps like the official header instead of spacing every icon apart.
+#[allow(clippy::too_many_arguments)]
+fn response_header_controls(
+    ui: &mut Ui<'_>,
+    response_tab: &mut usize,
+    format: &mut ResponseFormat,
+    response: Option<&std::sync::Arc<RequestRun>>,
+    sending: bool,
+    events_label: Option<&str>,
+    has_body: bool,
+    action: &mut ResponseAction,
+) {
+    let t = ui.theme();
+    if *response_tab == 0 && response.is_some() {
+        format_selector(ui, format);
+    }
+    if sending {
+        ui.text(tr("Sending...")).text_sm().muted();
+    }
+    if let Some(label) = events_label {
+        ui.text(label).text_sm().muted();
+    }
+    if let Some(run) = response {
+        ui.row().gap(6).items_center().children(|ui| {
+            if let Some(status) = run.status {
+                let color = if (100..300).contains(&status) {
+                    t.success
+                } else {
+                    t.danger
+                };
+                let label = format!("{status} {}", run.status_text);
+                ui.text(label.trim_end().to_string())
+                    .mono()
+                    .font_bold()
+                    .text_color(color);
+            }
+            ui.text(format_duration(run.duration_ms)).text_sm().muted();
+            ui.text(human_size(run.response_size)).text_sm().muted();
+        });
+        if *response_tab != 2 {
+            ui.row().gap(4).items_center().children(|ui| {
+                if has_body {
+                    if ui
+                        .button("")
+                        .icon(IconName::Copy)
+                        .icon_only()
+                        .ghost()
+                        .small()
+                        .tooltip(tr("Copy response to clipboard"))
+                        .clicked()
+                    {
+                        if let Some(response) = run.response.as_ref() {
+                            ui.copy_text(formatted_body(response, *format));
+                        }
+                    }
+                    if ui
+                        .button("")
+                        .icon(IconName::Bookmark)
+                        .icon_only()
+                        .ghost()
+                        .small()
+                        .tooltip(tr("Save current response as example"))
+                        .clicked()
+                    {
+                        *action = ResponseAction::SaveExample;
+                    }
+                    if ui
+                        .button("")
+                        .icon(IconName::Download)
+                        .icon_only()
+                        .ghost()
+                        .small()
+                        .tooltip(tr("Save response to file"))
+                        .clicked()
+                    {
+                        if let Some(response) = run.response.as_ref() {
+                            *action = ResponseAction::Download(formatted_body(response, *format));
+                        }
+                    }
+                }
+                if ui
+                    .button("")
+                    .icon(IconName::Trash)
+                    .icon_only()
+                    .ghost()
+                    .small()
+                    .tooltip(tr("Clear response"))
+                    .clicked()
+                {
+                    *action = ResponseAction::Clear;
+                }
+            });
+        }
+    }
 }
 
 /// The response format dropdown, matching the official format selector.
