@@ -271,26 +271,37 @@ impl HttpResponse {
     }
 }
 
+/// Receives the response body text as it arrives, for the live preview.
+pub type BodySink = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// The sinks a send dispatches to: server-sent events of an event stream, and
+/// the body text of `response_body` for every other response.
+#[derive(Clone, Copy, Default)]
+pub struct StreamSinks<'a> {
+    pub events: Option<&'a (dyn Fn(SseEvent) + Send + Sync)>,
+    pub body: Option<&'a (dyn Fn(&str) + Send + Sync)>,
+}
+
 pub fn send(request: &PreparedRequest, options: &HttpOptions) -> Result<HttpResponse> {
-    send_with_events(request, options, None)
+    send_with_events(request, options, StreamSinks::default())
 }
 
 /// Sends the request and streams server-sent events to the sink as they arrive.
 pub fn send_with_events(
     request: &PreparedRequest,
     options: &HttpOptions,
-    sink: Option<&(dyn Fn(SseEvent) + Send + Sync)>,
+    sinks: StreamSinks<'_>,
 ) -> Result<HttpResponse> {
     if options.send_cookies && options.store_cookies {
         let client = cached_client(options, &request.url)?;
-        let result = dispatch(&client.client, request, options, sink);
+        let result = dispatch(&client.client, request, options, sinks);
         persist_cookies(client.cookie_jar.as_deref(), client.cookie_path.as_deref());
         return result;
     }
     // With either cookie preference off the cookie jar must not leak between
     // sends through the pooled client, so this send uses its own client.
     let built = build_client(options, &request.url)?;
-    let result = dispatch(&built.client, request, options, sink);
+    let result = dispatch(&built.client, request, options, sinks);
     if options.store_cookies && !options.send_cookies {
         merge_cookies(
             built.cookie_jar.as_deref(),
@@ -510,7 +521,7 @@ fn dispatch(
     client: &reqwest::blocking::Client,
     request: &PreparedRequest,
     options: &HttpOptions,
-    sink: Option<&(dyn Fn(SseEvent) + Send + Sync)>,
+    sinks: StreamSinks<'_>,
 ) -> Result<HttpResponse> {
     if is_cancelled(options) {
         return Err(anyhow!("request was cancelled"));
@@ -519,7 +530,7 @@ fn dispatch(
     // repeat the request several times, so the probe runs once for the send.
     let timeline = probe_timeline(&request.url, options);
     match &request.auth {
-        AuthExecution::None => execute_once(client, request, options, sink, &timeline),
+        AuthExecution::None => execute_once(client, request, options, sinks, &timeline),
         AuthExecution::Digest { username, password } => {
             let present = |value: &str| {
                 let trimmed = value.trim();
@@ -528,9 +539,9 @@ fn dispatch(
             // The official digest interceptor is skipped without credentials
             // and never retries a request that already carries Authorization.
             if !present(username) || !present(password) || request.has_header("authorization") {
-                return execute_once(client, request, options, sink, &timeline);
+                return execute_once(client, request, options, sinks, &timeline);
             }
-            let first = execute_once(client, request, options, sink, &timeline)?;
+            let first = execute_once(client, request, options, sinks, &timeline)?;
             if first.status != 401 {
                 return Ok(first);
             }
@@ -573,7 +584,7 @@ fn dispatch(
             )?;
             let mut retry = request.clone();
             retry.header("Authorization", value);
-            execute_once(client, &retry, options, sink, &timeline)
+            execute_once(client, &retry, options, sinks, &timeline)
         }
         AuthExecution::OAuth2 {
             grant_type,
@@ -759,7 +770,7 @@ fn dispatch(
             }
             let Some(token) = token.filter(|token| !token.is_empty()) else {
                 // No token to attach: the request proceeds as configured.
-                return execute_once(client, request, options, sink, &timeline);
+                return execute_once(client, request, options, sinks, &timeline);
             };
             let mut authorized = request.clone();
             if token_placement == "header" {
@@ -783,14 +794,14 @@ fn dispatch(
                     authorized.url = updated.to_string();
                 }
             }
-            execute_once(client, &authorized, options, sink, &timeline)
+            execute_once(client, &authorized, options, sinks, &timeline)
         }
         AuthExecution::Ntlm {
             username,
             password,
             domain,
         } => {
-            let first = execute_once(client, request, options, sink, &timeline)?;
+            let first = execute_once(client, request, options, sinks, &timeline)?;
             if first.status != 401 {
                 return Ok(first);
             }
@@ -805,7 +816,7 @@ fn dispatch(
                 "Authorization",
                 format!("NTLM {}", crate::auth::ntlm_type1_message()),
             );
-            let second = execute_once(client, &negotiate, options, sink, &timeline)?;
+            let second = execute_once(client, &negotiate, options, sinks, &timeline)?;
             if second.status != 401 {
                 return Ok(second);
             }
@@ -818,7 +829,7 @@ fn dispatch(
             let authenticate = crate::auth::ntlm_type3_message(&token, username, password, domain)?;
             let mut authorized = request.clone();
             authorized.header("Authorization", format!("NTLM {authenticate}"));
-            execute_once(client, &authorized, options, sink, &timeline)
+            execute_once(client, &authorized, options, sinks, &timeline)
         }
     }
 }
@@ -1249,7 +1260,7 @@ fn execute_once(
     client: &reqwest::blocking::Client,
     request: &PreparedRequest,
     options: &HttpOptions,
-    sink: Option<&(dyn Fn(SseEvent) + Send + Sync)>,
+    sinks: StreamSinks<'_>,
     timeline: &ResponseTimeline,
 ) -> Result<HttpResponse> {
     if is_cancelled(options) {
@@ -1340,13 +1351,9 @@ fn execute_once(
         .unwrap_or("")
         .to_ascii_lowercase();
     let (body, events, truncated) = if content_type.contains("text/event-stream") {
-        read_event_stream(response, sink, options)?
+        read_event_stream(response, sinks.events, options)?
     } else {
-        (
-            response.bytes().context("reading response body")?.to_vec(),
-            Vec::new(),
-            false,
-        )
+        read_response_body(response, sinks.body, options)?
     };
     let duration_ms = started.elapsed().as_millis();
     let text = String::from_utf8_lossy(&body).to_string();
@@ -1418,6 +1425,86 @@ fn probe_timeline(url: &str, options: &HttpOptions) -> ResponseTimeline {
     timeline
 }
 
+/// How many bytes accumulate before a streaming body is dispatched, and how
+/// long the reader lets a smaller growth wait before dispatching it.
+const STREAM_BYTES: usize = 8 * 1024;
+const STREAM_INTERVAL: Duration = Duration::from_millis(100);
+
+/// Reads a response body, dispatching its text to `sink` as it arrives so the
+/// UI can draw the download while it is still running. The complete body is
+/// returned as before; a timed-out read keeps what arrived, marked truncated.
+fn read_response_body(
+    mut response: reqwest::blocking::Response,
+    sink: Option<&(dyn Fn(&str) + Send + Sync)>,
+    options: &HttpOptions,
+) -> Result<(Vec<u8>, Vec<SseEvent>, bool)> {
+    use std::io::Read;
+
+    let mut body: Vec<u8> = Vec::new();
+    let mut buffer = [0u8; STREAM_BYTES];
+    let mut emitted = 0usize;
+    let mut last_emit = Instant::now();
+    let mut truncated = false;
+    loop {
+        if is_cancelled(options) {
+            return Err(anyhow!("request was cancelled"));
+        }
+        match response.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(count) => {
+                body.extend_from_slice(&buffer[..count]);
+                if let Some(sink) = sink {
+                    let grown = body.len() - emitted;
+                    if grown >= STREAM_BYTES || last_emit.elapsed() >= STREAM_INTERVAL {
+                        emit_growth(&body, &mut emitted, sink);
+                        last_emit = Instant::now();
+                    }
+                }
+            }
+            Err(error) => {
+                let timed_out = error.kind() == std::io::ErrorKind::TimedOut
+                    || error.to_string().to_ascii_lowercase().contains("timed out");
+                if timed_out {
+                    truncated = true;
+                    break;
+                }
+                return Err(error).context("reading response body");
+            }
+        }
+    }
+    if let Some(sink) = sink {
+        emit_growth(&body, &mut emitted, sink);
+    }
+    Ok((body, Vec::new(), truncated))
+}
+
+/// Dispatches the bytes received since the last dispatch as text. A multibyte
+/// character split across reads stays pending until its last byte arrives, so
+/// the live preview never flashes a replacement character; bytes that are not
+/// UTF-8 at all are replaced once their sequence is complete.
+fn emit_growth(body: &[u8], emitted: &mut usize, sink: &(dyn Fn(&str) + Send + Sync)) {
+    if *emitted >= body.len() {
+        return;
+    }
+    let pending = &body[*emitted..];
+    let (text, used) = match std::str::from_utf8(pending) {
+        Ok(text) => (text, pending.len()),
+        Err(error) => {
+            let valid = error.valid_up_to();
+            let invalid = error.error_len().unwrap_or(0);
+            // The prefix before `valid` was validated by the error itself.
+            (
+                std::str::from_utf8(&pending[..valid]).unwrap_or(""),
+                valid + invalid,
+            )
+        }
+    };
+    if !text.is_empty() {
+        sink(text);
+    }
+    *emitted += used;
+}
+
 /// Reads a `text/event-stream` response, dispatching events as they arrive.
 fn read_event_stream(
     mut response: reqwest::blocking::Response,
@@ -1476,6 +1563,54 @@ pub fn status_label(status: u16) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn streamed_growth_waits_for_complete_characters() {
+        use std::sync::Mutex;
+
+        let seen = Arc::new(Mutex::new(String::new()));
+        let sink_text = Arc::clone(&seen);
+        let sink = move |chunk: &str| {
+            if let Ok(mut text) = sink_text.lock() {
+                text.push_str(chunk);
+            }
+        };
+        let body = "héllo".as_bytes();
+        let mut emitted = 0usize;
+        // The first read cuts the two-byte `é` after its first byte: only
+        // the `h` is complete enough to draw.
+        emit_growth(&body[..2], &mut emitted, &sink);
+        assert_eq!(seen.lock().unwrap().as_str(), "h");
+        assert_eq!(emitted, 1);
+        emit_growth(body, &mut emitted, &sink);
+        assert_eq!(seen.lock().unwrap().as_str(), "héllo");
+        assert_eq!(emitted, body.len());
+        // Nothing new to dispatch.
+        emit_growth(body, &mut emitted, &sink);
+        assert_eq!(seen.lock().unwrap().as_str(), "héllo");
+    }
+
+    #[test]
+    fn streamed_growth_skips_bytes_that_are_not_utf8() {
+        use std::sync::Mutex;
+
+        let seen = Arc::new(Mutex::new(String::new()));
+        let sink_text = Arc::clone(&seen);
+        let sink = move |chunk: &str| {
+            if let Ok(mut text) = sink_text.lock() {
+                text.push_str(chunk);
+            }
+        };
+        let mut emitted = 0usize;
+        // The invalid byte is skipped, and the text after it follows on the
+        // next dispatch.
+        emit_growth(b"ab\xffcd", &mut emitted, &sink);
+        assert_eq!(seen.lock().unwrap().as_str(), "ab");
+        assert_eq!(emitted, 3);
+        emit_growth(b"ab\xffcd", &mut emitted, &sink);
+        assert_eq!(seen.lock().unwrap().as_str(), "abcd");
+        assert_eq!(emitted, 5);
+    }
 
     #[test]
     fn client_certificate_domains_match_hosts() {

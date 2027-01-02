@@ -55,8 +55,8 @@
 | URL 构建 | WHATWG 显式协议判断、无协议走 http、encodeUrl 路径解码再编码 / 查询内容无关、整段与 OData 路径参数原始值替换、API Key query `URLSearchParams.set` | 一致；查询表不再重复追加，仅在 URL 无查询时回退使用 | ✅ |
 | 认证 | Digest MD5 字段顺序、WSSE 十六进制 nonce + base64(十六进制 SHA1)、EdgeGrid EG1 规范签名、AWS V4 profile ini 回退、OAuth1 HMAC/PLAINTEXT/RSA + `@file` 私钥 + body hash、OAuth2 客户端/密码令牌、附加参数、刷新、credentialsId 缓存、id_token 来源、autoFetch/autoRefresh 回退 | 一致；OAuth2 授权码/隐式交互流程与 PKCE 仅解析/保留/界面具备，未执行；OAuth2 令牌仅进程内缓存 | 🟡 |
 | 插值 / 脚本 | 前置脚本看到未插值原始占位符、环境/全局/运行时优先级、后置脚本前先跑 `$res.*` 变量、断言先于 tests、`res` 可调用 + Buffer/Uint8Array 数据、JSON 模拟值转义、执行模式、runner 控制（含 `setNextRequest(null)`）、`bru.cookies`（官方 CookieList/jar 接口、host-only/Secure/expires 匹配、`{ name }` 别名、回调形式） | 上述已对齐；缺 `bru.sendRequest`、`bru.runRequest`、`getTestResults`/`getAssertionResults`、OAuth2 凭据变量、`req.onFail`、`Buffer`、`require`；`bru.cookies` 为同步实现（不排空 Promise/job） | 🟡 |
-| WebSocket / SSE | 子协议合并、握手超时继承、保活 ping、官方认证菜单；SSE 支持 BOM/孤立 CR/跨块 CRLF | 已对齐；WebSocket OAuth2 不获取令牌（与官方界面提示一致） | 🟡 |
-| 代码生成 | 查询表为主、URL 查询回退，URL 查询替换而非追加 | 已对齐 | ✅ |
+| WebSocket / SSE | 子协议合并、握手超时继承、保活 ping、官方认证菜单；SSE 支持 BOM/孤立 CR/跨块 CRLF | 已对齐；WebSocket OAuth2 不获取令牌（与官方界面提示一致）；非事件流响应正文在下载过程中增量派发到界面（每 8KB 或 100ms 一批，多字节安全），SSE 保持事件派发 | 🟡 |
+| 代码生成 | 查询表为主、URL 查询回退，URL 查询替换而非追加 | 已对齐；按官方 httpsnippet 39 个目标/客户端渲染已解析请求（认证、查询、文本/表单/多文件/二进制正文与 multipart boundary） | ✅ |
 | YAML 认证往返 | OAuth2 嵌套 credentials/resourceOwner/tokenConfig/settings/additionalParameters、OAuth1 privateKey 映射 | 双向已对齐并有测试 | ✅ |
 
 ### GraphQL Schema 内省（2026-12-09，0.1.31 已移除）

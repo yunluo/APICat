@@ -249,6 +249,13 @@ enum TabAction {
     CloseRunner,
 }
 
+/// How many lines of a downloading body one tab previews; older lines are
+/// dropped so a long stream cannot grow the tab without bound.
+const MAX_STREAM_LINES: usize = 2_000;
+/// The longest single streaming line kept, so one endless line cannot grow
+/// the tab either; its tail is what the preview shows.
+const MAX_STREAM_LINE_CHARS: usize = 16 * 1024;
+
 struct Editor {
     path: PathBuf,
     request: Request,
@@ -264,6 +271,15 @@ struct Editor {
     /// The formatted body, highlight spans, folds and filter cache of the
     /// current response, rebuilt only when the response or format changes.
     body_cache: crate::response::ResponseBodyCache,
+    /// The newest lines of a response body that is still downloading. The
+    /// list is capped; `stream_lines_total` keeps the true count so the line
+    /// numbers stay right after older lines are dropped.
+    stream_lines: Vec<String>,
+    stream_lines_total: usize,
+    /// The text of the streaming body after its last newline.
+    stream_partial: String,
+    /// True when the streamed preview dropped older lines or was cut short.
+    stream_truncated: bool,
     /// Server-sent events received while the request is streaming. The list
     /// is capped; the counter keeps the true total for the status line.
     events: Vec<SseEvent>,
@@ -365,6 +381,10 @@ impl Editor {
             response: None,
             response_format: ResponseFormat::Json,
             body_cache: crate::response::ResponseBodyCache::default(),
+            stream_lines: Vec::new(),
+            stream_lines_total: 0,
+            stream_partial: String::new(),
+            stream_truncated: false,
             events: Vec::new(),
             events_total: 0,
             script_tab,
@@ -402,11 +422,58 @@ impl Editor {
     fn dirty(&self) -> bool {
         self.dirty
     }
+
+    /// Drops the live preview of a download, for the start and the end of a
+    /// send: the finished response replaces it.
+    fn clear_stream(&mut self) {
+        self.stream_lines.clear();
+        self.stream_lines_total = 0;
+        self.stream_partial.clear();
+        self.stream_truncated = false;
+    }
+
+    /// Appends response text that arrived while the request runs, keeping the
+    /// newest complete lines only. The text is appended per frame, so the
+    /// preview never re-parses the whole body.
+    fn push_stream_text(&mut self, text: &str) {
+        let mut rest = text;
+        while let Some(index) = rest.find('\n') {
+            self.stream_partial.push_str(&rest[..index]);
+            let line = std::mem::take(&mut self.stream_partial);
+            self.push_stream_line(line);
+            rest = &rest[index + 1..];
+        }
+        self.stream_partial.push_str(rest);
+        if self.stream_partial.len() > MAX_STREAM_LINE_CHARS {
+            let mut cut = self.stream_partial.len() - MAX_STREAM_LINE_CHARS;
+            while !self.stream_partial.is_char_boundary(cut) {
+                cut += 1;
+            }
+            self.stream_partial.drain(..cut);
+            self.stream_truncated = true;
+        }
+    }
+
+    fn push_stream_line(&mut self, mut line: String) {
+        // A CRLF stream leaves the carriage return on the line.
+        if line.ends_with('\r') {
+            line.pop();
+        }
+        self.stream_lines.push(line);
+        self.stream_lines_total += 1;
+        if self.stream_lines.len() > MAX_STREAM_LINES {
+            let excess = self.stream_lines.len() - MAX_STREAM_LINES;
+            self.stream_lines.drain(..excess);
+            self.stream_truncated = true;
+        }
+    }
 }
 
 enum SendMessage {
     /// A streamed server-sent event.
     Event { path: PathBuf, event: SseEvent },
+    /// Response body text that arrived while the request runs.
+    Chunk { path: PathBuf, text: String },
     /// The request finished.
     Done {
         path: PathBuf,
@@ -2346,5 +2413,38 @@ mod editor_tests {
             Editor::new(PathBuf::from("pre.bru"), with_script).script_tab,
             0
         );
+    }
+
+    #[test]
+    fn streamed_text_keeps_the_newest_complete_lines() {
+        let mut editor = Editor::new(PathBuf::from("stream.bru"), Request::default());
+        editor.push_stream_text("one\ntw");
+        assert_eq!(editor.stream_lines, vec!["one".to_string()]);
+        assert_eq!(editor.stream_partial, "tw");
+        // The rest of the line arrives CRLF-terminated.
+        editor.push_stream_text("o\r\n");
+        assert_eq!(
+            editor.stream_lines,
+            vec!["one".to_string(), "two".to_string()]
+        );
+        assert_eq!(editor.stream_lines_total, 2);
+        // One endless line keeps only its tail and marks the preview truncated.
+        let long = "x".repeat(MAX_STREAM_LINE_CHARS + 5);
+        editor.push_stream_text(&long);
+        assert_eq!(editor.stream_partial.len(), MAX_STREAM_LINE_CHARS);
+        assert!(editor.stream_truncated);
+        // More lines than the cap drop the oldest, and the counter keeps the
+        // true total for the numbering.
+        for index in 0..MAX_STREAM_LINES + 3 {
+            editor.push_stream_text(&format!("line{index}\n"));
+        }
+        assert_eq!(editor.stream_lines.len(), MAX_STREAM_LINES);
+        assert!(editor.stream_truncated);
+        assert_eq!(editor.stream_lines_total, MAX_STREAM_LINES + 5);
+        editor.clear_stream();
+        assert!(editor.stream_lines.is_empty());
+        assert!(editor.stream_partial.is_empty());
+        assert_eq!(editor.stream_lines_total, 0);
+        assert!(!editor.stream_truncated);
     }
 }

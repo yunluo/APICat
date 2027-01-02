@@ -734,6 +734,72 @@ fn streams_server_sent_events() {
 }
 
 #[test]
+fn streams_the_response_body_while_it_downloads() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let dir = temp_collection();
+    std::fs::write(
+        dir.join("bruno.json"),
+        r#"{ "version": "1", "name": "Body", "type": "collection" }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Download.bru"),
+        format!(
+            "meta {{\n  name: Download\n  type: http\n  seq: 1\n}}\n\nget {{\n  url: http://127.0.0.1:{port}/large\n  body: none\n  auth: none\n}}\n"
+        ),
+    )
+    .unwrap();
+
+    let first = "a".repeat(9_000);
+    let second = "tail".to_string();
+    let sent_first = first.clone();
+    let sent_second = second.clone();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buffer = [0u8; 8192];
+        let _ = stream.read(&mut buffer).unwrap();
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            sent_first.len() + sent_second.len()
+        )
+        .unwrap();
+        // The first chunk alone fills the dispatch threshold, so it reaches
+        // the sink before the rest of the body exists.
+        write!(stream, "{sent_first}").unwrap();
+        stream.flush().unwrap();
+        thread::sleep(std::time::Duration::from_millis(200));
+        write!(stream, "{sent_second}").unwrap();
+        stream.flush().unwrap();
+    });
+
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink_target = Arc::clone(&seen);
+    let options = RunOptions {
+        on_body: Some(Arc::new(move |text| {
+            sink_target.lock().unwrap().push(text.to_string());
+        })),
+        ..RunOptions::default()
+    };
+    let summary = run_path(&dir, &options).unwrap();
+    server.join().unwrap();
+
+    assert_eq!(summary.runs.len(), 1);
+    let run = &summary.runs[0];
+    assert!(run.success, "run failed: {:?}", run.error);
+    let streamed = seen.lock().unwrap();
+    assert!(
+        streamed.len() >= 2,
+        "the body should arrive in pieces, got {}",
+        streamed.len()
+    );
+    assert_eq!(streamed[0].len(), 8_192);
+    assert_eq!(streamed.join(""), format!("{first}{second}"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn cancels_a_streaming_request() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();

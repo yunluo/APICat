@@ -221,6 +221,16 @@
 - 空态：该请求没有留存记录时显示居中的 12px 弱化提示（附每请求上限），两次正文相同时显示官方 "No differences" 文案，正文被历史容量截断时显示提示；不引入卡片或额外装饰边框。
 - 验证：`cargo fmt --all`、`cargo build`（无警告）、`cargo test --workspace` 全部通过；单元测试覆盖 diff（相同正文、修改/新增/删除行、行号、分块、CRLF）与选择顺序，渲染测试在浅色/深色主题、420px 与 1200px 宽度下绘制列表与对比。实跑的桌面应用把 `Overview/Home` 的三次发送写入 `examples/demo-collection/.bruno/response-history.json`（三条 200 记录，正文完整），History 标签显示 `历史 3` 与本地时间/状态/耗时，选中一条显示该次正文，再选一条切换到对比（`@@ -1,194 +1,3 @@` 与红色删除行），两条相同正文显示 "无差异"。
 
+## 流式响应正文与生成代码检查（2027-01-02）
+
+对照官方 `ResponsePane`、`GenerateCode` 与 `utils/codegenerator/targets.js`，检查 `crates/apicat-gui/src/{send,response,main,dialogs}.rs` 与 `apicat-core/src/{http,runner,codegen}.rs`：
+
+- 流式预览：`apicat-core/src/http.rs` 在读取非事件流响应时增量派发正文文本（每 8KB 或 100ms 一批，多字节字符等完整后再派发）；`RunOptions.on_body` 把它传到工作线程，由每个标签的 `Editor` 追加最新完整行（最多 2000 行、单行 16KB，另记总数以便丢弃旧行后行号仍正确）。Response 标签按行号等宽、可选中显示已到达内容，不高亮、不折叠；首批文本到达前保持安静加载图标。SSE 响应仍显示事件列表，完成后由高亮后的最终响应替换预览。
+- 取消会在两次读取之间中断；读超时保留已收正文并标记截断。状态栏安静提示“正在接收响应…”，不会每批弹一次 toast。
+- 生成代码：下拉列出与官方 httpsnippet 一致的目标/客户端，Shell-curl 置顶（共 39 项），数据来自 `Target::ALL`；名称采用官方 `title-client` 规则；每个目标按同一套变量/查询/认证/正文语义渲染已解析请求，multipart 正文自行生成 boundary，并按语言族选择最接近的高亮（C 系/JavaScript、Python/Ruby/R/PowerShell、Shell/PHP、原始 HTTP 为纯文本）。
+- 验证：`cargo fmt --all`、`cargo build`（无警告）、`cargo test --workspace` 全部通过；实跑应用时 Drip 流式响应在下载完成前就显示状态“正在接收响应…”、带行号的正文与截断提示，生成代码对话框列出新的目标名称并渲染出高亮代码。
+- 仍存差距：实时预览为纯文本，不高亮、不折叠，也没有格式选择器；各语言代码为手写生成而非调用 httpsnippet，可能落后于对应库的最新 API。
+
 ## 建议排期（下一批起）
 
 1. 编辑器补全（CodeMirror 级别）

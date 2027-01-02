@@ -89,6 +89,7 @@ impl ApicatApp {
             // so the pane keeps its layout instead of jumping around.
             editor.events.clear();
             editor.events_total = 0;
+            editor.clear_stream();
         }
         self.set_status(tr("Sending request..."), false);
         let verify_tls = self.settings.verify_tls;
@@ -99,6 +100,8 @@ impl ApicatApp {
         std::thread::spawn(move || {
             let event_sender = sender.clone();
             let event_path = path.clone();
+            let body_sender = sender.clone();
+            let body_path = path.clone();
             let options = RunOptions {
                 environment: environment.clone(),
                 runtime_vars,
@@ -113,6 +116,12 @@ impl ApicatApp {
                     let _ = event_sender.send(SendMessage::Event {
                         path: event_path.clone(),
                         event,
+                    });
+                })),
+                on_body: Some(Arc::new(move |text| {
+                    let _ = body_sender.send(SendMessage::Chunk {
+                        path: body_path.clone(),
+                        text: text.to_string(),
                     });
                 })),
                 ..RunOptions::default()
@@ -167,6 +176,14 @@ impl ApicatApp {
                     );
                 }
             }
+            Ok(SendMessage::Chunk { path, text }) => {
+                if let Some(editor) = self.editors.iter_mut().find(|editor| editor.path == path) {
+                    editor.push_stream_text(&text);
+                    // The status line reports progress without a toast per
+                    // chunk, matching the event stream's quiet counter.
+                    self.set_status_quiet(tr("Receiving response..."), false);
+                }
+            }
             Ok(SendMessage::Done {
                 path,
                 collection_root,
@@ -197,6 +214,8 @@ impl ApicatApp {
                     // Folds are kept by line number, which says nothing about
                     // the response that just replaced the old one.
                     editor.folded.clear();
+                    // The finished response replaces its live preview.
+                    editor.clear_stream();
                     // The sidebar shows the run's runtime variables until the
                     // next send; scripts may also have written the global
                     // environment store.

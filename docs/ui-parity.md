@@ -221,6 +221,16 @@ Official `packages/bruno-app/src/components` has no response history and no diff
 - Empty states: a quiet centered 12px muted note for a request with no kept responses (plus the per-request cap), the official "No differences" wording when both bodies match, and a truncation note when a body was cut at the history limit. No cards or decorative borders are introduced.
 - Verification: `cargo fmt --all`, `cargo build` (no warnings) and `cargo test --workspace` all pass; unit tests cover the diff (identical bodies, changed/added/deleted lines, line numbers, hunk splitting, CRLF) and the pick order, and a render test draws the list and the diff in light and dark themes at 420px and 1200px widths. The running app recorded three sends of `Overview/Home` into `examples/demo-collection/.bruno/response-history.json` (three 200 records with full bodies), the History tab showed `History 3` with local times/status/durations, picking a row showed that body, picking a second row switched to the diff (`@@ -1,194 +1,3 @@` with the red deletion rows) and two identical bodies showed "No differences".
 
+## Streaming response body and Generate Code review (2027-01-02)
+
+Compared `crates/apicat-gui/src/{send,response,main,dialogs}.rs` and `apicat-core/src/{http,runner,codegen}.rs` with official `ResponsePane`, `GenerateCode` and `utils/codegenerator/targets.js`:
+
+- Streaming preview: `apicat-core/src/http.rs` dispatches non-event-stream body text while reading (8 KB or 100 ms per batch, multibyte characters held until complete); `RunOptions.on_body` carries it to the worker, which appends the newest complete lines to the per-tab `Editor` (2000 lines and 16 KB per line, with a total counter so numbering survives dropped lines). The Response tab draws the arriving lines monospaced with the standard gutter, selectable, without highlighting or folding; the quiet loader stays until the first text arrives. SSE responses keep the existing event list, and the finished run replaces the preview with the normal highlighted body.
+- Cancelling stops the read between chunks; a timed-out read keeps the partial body and marks it truncated. The status line updates quietly ("Receiving response..."), so no toast is stacked per chunk.
+- Generate Code: the dropdown lists the official httpsnippet target/client pairs with Shell-curl first (39 entries), drawn from `Target::ALL`; labels follow the official `title-client` naming; every target renders the resolved request with the same variable/query/auth/body semantics, multipart bodies build their own boundary, and each target picks the closest highlighter (C family/JavaScript, Python/Ruby/R/PowerShell, shell/PHP, plain for raw HTTP).
+- Verification: `cargo fmt --all`, `cargo build` (no warnings) and `cargo test --workspace` are green; the running app drew a live drip body (status "Receiving response...", numbered lines, the truncation notice) before the download finished, and the Generate Code dialog listed the new target names with rendered, highlighted code.
+- Remaining gaps: the live preview is plain text without highlighting, folding or the format selector; the generated snippets are written per language rather than produced by httpsnippet, so they may lag a library's newest API.
+
 ## Suggested schedule (next batches)
 
 1. Editor completion (CodeMirror-level)

@@ -12,77 +12,167 @@ use base64::Engine;
 use std::path::Path;
 use url::form_urlencoded;
 
-/// A language the Generate Code dialog can render.
+/// A language the Generate Code dialog can render. The variants and their
+/// labels mirror the official dialog: it lists httpsnippet's targets and
+/// clients, with Shell-curl moved to the top.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Target {
     ShellCurl,
-    HttpRaw,
-    JavaScriptFetch,
-    JavaScriptAxios,
-    NodeAxios,
-    PythonRequests,
-    GoNative,
-    RustReqwest,
-    JavaOkHttp,
+    CLibcurl,
+    ClojureCljHttp,
+    CrystalNative,
     CSharpHttpClient,
+    CSharpRestSharp,
+    GoNative,
+    HttpRaw,
+    JavaAsyncHttp,
+    JavaNetHttp,
+    JavaOkHttp,
+    JavaUnirest,
+    JavaScriptAxios,
+    JavaScriptFetch,
+    JavaScriptJquery,
+    JavaScriptXhr,
+    KotlinOkHttp,
+    NodeAxios,
+    NodeFetch,
+    NodeNative,
+    NodeRequest,
+    NodeUnirest,
+    ObjcNsUrlSession,
+    OcamlCohttp,
     PhpCurl,
+    PhpGuzzle,
+    PhpHttp1,
+    PhpHttp2,
+    PowerShellRestMethod,
+    PowerShellWebRequest,
+    PythonPython3,
+    PythonRequests,
+    RHttr,
+    RubyFaraday,
     RubyNetHttp,
+    RustReqwest,
+    ShellHttpie,
+    ShellWget,
+    SwiftNsUrlSession,
 }
 
 impl Target {
     /// Every target, in the order the dialog lists them.
-    pub const ALL: [Target; 12] = [
+    pub const ALL: [Target; 39] = [
         Target::ShellCurl,
-        Target::JavaScriptFetch,
-        Target::JavaScriptAxios,
-        Target::NodeAxios,
-        Target::PythonRequests,
-        Target::GoNative,
-        Target::RustReqwest,
-        Target::JavaOkHttp,
+        Target::CLibcurl,
+        Target::ClojureCljHttp,
+        Target::CrystalNative,
         Target::CSharpHttpClient,
-        Target::PhpCurl,
-        Target::RubyNetHttp,
+        Target::CSharpRestSharp,
+        Target::GoNative,
         Target::HttpRaw,
+        Target::JavaAsyncHttp,
+        Target::JavaNetHttp,
+        Target::JavaOkHttp,
+        Target::JavaUnirest,
+        Target::JavaScriptAxios,
+        Target::JavaScriptFetch,
+        Target::JavaScriptJquery,
+        Target::JavaScriptXhr,
+        Target::KotlinOkHttp,
+        Target::NodeAxios,
+        Target::NodeFetch,
+        Target::NodeNative,
+        Target::NodeRequest,
+        Target::NodeUnirest,
+        Target::ObjcNsUrlSession,
+        Target::OcamlCohttp,
+        Target::PhpCurl,
+        Target::PhpGuzzle,
+        Target::PhpHttp1,
+        Target::PhpHttp2,
+        Target::PowerShellRestMethod,
+        Target::PowerShellWebRequest,
+        Target::PythonPython3,
+        Target::PythonRequests,
+        Target::RHttr,
+        Target::RubyFaraday,
+        Target::RubyNetHttp,
+        Target::RustReqwest,
+        Target::ShellHttpie,
+        Target::ShellWget,
+        Target::SwiftNsUrlSession,
     ];
 
+    /// The label the dialog shows, built the way the official `getLanguages`
+    /// names a target: the title alone when it has one client, `title-client`
+    /// otherwise.
     pub fn label(self) -> &'static str {
         match self {
-            Target::ShellCurl => "Shell - cURL",
+            Target::ShellCurl => "Shell-curl",
+            Target::CLibcurl => "C",
+            Target::ClojureCljHttp => "Clojure",
+            Target::CrystalNative => "Crystal",
+            Target::CSharpHttpClient => "C#-httpclient",
+            Target::CSharpRestSharp => "C#-restsharp",
+            Target::GoNative => "Go",
             Target::HttpRaw => "HTTP",
-            Target::JavaScriptFetch => "JavaScript - fetch",
-            Target::JavaScriptAxios => "JavaScript - axios",
-            Target::NodeAxios => "Node.js - axios",
-            Target::PythonRequests => "Python - requests",
-            Target::GoNative => "Go - net/http",
-            Target::RustReqwest => "Rust - reqwest",
-            Target::JavaOkHttp => "Java - OkHttp",
-            Target::CSharpHttpClient => "C# - HttpClient",
-            Target::PhpCurl => "PHP - cURL",
-            Target::RubyNetHttp => "Ruby - net/http",
+            Target::JavaAsyncHttp => "Java-asynchttp",
+            Target::JavaNetHttp => "Java-nethttp",
+            Target::JavaOkHttp => "Java-okhttp",
+            Target::JavaUnirest => "Java-unirest",
+            Target::JavaScriptAxios => "JavaScript-axios",
+            Target::JavaScriptFetch => "JavaScript-fetch",
+            Target::JavaScriptJquery => "JavaScript-jquery",
+            Target::JavaScriptXhr => "JavaScript-xhr",
+            Target::KotlinOkHttp => "Kotlin",
+            Target::NodeAxios => "Node-axios",
+            Target::NodeFetch => "Node-fetch",
+            Target::NodeNative => "Node-native",
+            Target::NodeRequest => "Node-request",
+            Target::NodeUnirest => "Node-unirest",
+            Target::ObjcNsUrlSession => "Objective-C",
+            Target::OcamlCohttp => "OCaml",
+            Target::PhpCurl => "PHP-curl",
+            Target::PhpGuzzle => "PHP-guzzle",
+            Target::PhpHttp1 => "PHP-http1",
+            Target::PhpHttp2 => "PHP-http2",
+            Target::PowerShellRestMethod => "PowerShell-restmethod",
+            Target::PowerShellWebRequest => "PowerShell-webrequest",
+            Target::PythonPython3 => "Python-python3",
+            Target::PythonRequests => "Python-requests",
+            Target::RHttr => "R",
+            Target::RubyFaraday => "Ruby-faraday",
+            Target::RubyNetHttp => "Ruby-native",
+            Target::RustReqwest => "Rust",
+            Target::ShellHttpie => "Shell-httpie",
+            Target::ShellWget => "Shell-wget",
+            Target::SwiftNsUrlSession => "Swift",
         }
     }
 
-    /// The highlighting the dialog draws the snippet with: the C-family
-    /// targets share the JavaScript tokenizer, whose comments, strings,
-    /// numbers and calls match them too.
+    /// The highlighting the dialog draws the snippet with. The C family shares
+    /// the JavaScript tokenizer, whose comments, strings, numbers and calls
+    /// match them too; the `#`-comment languages share the Python one.
     pub fn highlight_kind(self) -> crate::highlight::HighlightKind {
+        use crate::highlight::HighlightKind;
         match self {
-            // The C-family targets share the JavaScript tokenizer: its
-            // comments, strings, numbers and calls match them too.
-            Target::JavaScriptFetch
-            | Target::JavaScriptAxios
-            | Target::NodeAxios
-            | Target::GoNative
-            | Target::RustReqwest
-            | Target::JavaOkHttp
-            | Target::CSharpHttpClient => crate::highlight::HighlightKind::JavaScript,
-            Target::PythonRequests | Target::RubyNetHttp => crate::highlight::HighlightKind::Python,
-            // The shell snippets and PHP read best with the `#`-comment
-            // tokenizer.
-            Target::ShellCurl | Target::PhpCurl => crate::highlight::HighlightKind::Shell,
+            Target::ShellCurl
+            | Target::ShellHttpie
+            | Target::ShellWget
+            | Target::PhpCurl
+            | Target::PhpGuzzle
+            | Target::PhpHttp1
+            | Target::PhpHttp2 => HighlightKind::Shell,
+            Target::PythonRequests
+            | Target::PythonPython3
+            | Target::RubyNetHttp
+            | Target::RubyFaraday
+            | Target::RHttr
+            | Target::PowerShellRestMethod
+            | Target::PowerShellWebRequest => HighlightKind::Python,
             // HTTP raw: headers and a body stay readable as plain text.
-            Target::HttpRaw => crate::highlight::HighlightKind::Plain,
+            Target::HttpRaw => HighlightKind::Plain,
+            // Everything else is C-family enough for the JavaScript tokenizer.
+            _ => HighlightKind::JavaScript,
         }
     }
 }
@@ -100,17 +190,44 @@ pub fn generate(
     let snippet = Snippet::build(collection, path, request, environment, interpolate);
     match target {
         Target::ShellCurl => shell_curl(&snippet),
-        Target::HttpRaw => http_raw(&snippet),
-        Target::JavaScriptFetch => javascript_fetch(&snippet),
-        Target::JavaScriptAxios => javascript_axios(&snippet, false),
-        Target::NodeAxios => javascript_axios(&snippet, true),
-        Target::PythonRequests => python_requests(&snippet),
-        Target::GoNative => go_native(&snippet),
-        Target::RustReqwest => rust_reqwest(&snippet),
-        Target::JavaOkHttp => java_okhttp(&snippet),
+        Target::CLibcurl => c_libcurl(&snippet),
+        Target::ClojureCljHttp => clojure_clj_http(&snippet),
+        Target::CrystalNative => crystal_native(&snippet),
         Target::CSharpHttpClient => csharp_http_client(&snippet),
+        Target::CSharpRestSharp => csharp_restsharp(&snippet),
+        Target::GoNative => go_native(&snippet),
+        Target::HttpRaw => http_raw(&snippet),
+        Target::JavaAsyncHttp => java_asynchttp(&snippet),
+        Target::JavaNetHttp => java_nethttp(&snippet),
+        Target::JavaOkHttp => java_okhttp(&snippet),
+        Target::JavaUnirest => java_unirest(&snippet),
+        Target::JavaScriptAxios => javascript_axios(&snippet, false),
+        Target::JavaScriptFetch => javascript_fetch(&snippet, false),
+        Target::JavaScriptJquery => javascript_jquery(&snippet),
+        Target::JavaScriptXhr => javascript_xhr(&snippet),
+        Target::KotlinOkHttp => kotlin_okhttp(&snippet),
+        Target::NodeAxios => javascript_axios(&snippet, true),
+        Target::NodeFetch => javascript_fetch(&snippet, true),
+        Target::NodeNative => node_native(&snippet),
+        Target::NodeRequest => node_request(&snippet),
+        Target::NodeUnirest => node_unirest(&snippet),
+        Target::ObjcNsUrlSession => objc_nsurlsession(&snippet),
+        Target::OcamlCohttp => ocaml_cohttp(&snippet),
         Target::PhpCurl => php_curl(&snippet),
+        Target::PhpGuzzle => php_guzzle(&snippet),
+        Target::PhpHttp1 => php_http1(&snippet),
+        Target::PhpHttp2 => php_http2(&snippet),
+        Target::PowerShellRestMethod => powershell_restmethod(&snippet),
+        Target::PowerShellWebRequest => powershell_webrequest(&snippet),
+        Target::PythonPython3 => python_python3(&snippet),
+        Target::PythonRequests => python_requests(&snippet),
+        Target::RHttr => r_httr(&snippet),
+        Target::RubyFaraday => ruby_faraday(&snippet),
         Target::RubyNetHttp => ruby_net_http(&snippet),
+        Target::RustReqwest => rust_reqwest(&snippet),
+        Target::ShellHttpie => shell_httpie(&snippet),
+        Target::ShellWget => shell_wget(&snippet),
+        Target::SwiftNsUrlSession => swift_nsurlsession(&snippet),
     }
 }
 
@@ -518,7 +635,12 @@ fn shell_curl(s: &Snippet) -> String {
         format!("curl --request {}", s.method),
         format!("  --url {}", shell_quote(&s.url)),
     ];
+    let multipart = matches!(s.body, Body::Multipart(_));
     for (name, value) in &s.headers {
+        // `--form` builds the type with its own boundary.
+        if multipart && name.eq_ignore_ascii_case("content-type") {
+            continue;
+        }
         parts.push(format!(
             "  --header {}",
             shell_quote(&format!("{name}: {value}"))
@@ -568,7 +690,7 @@ fn http_raw(s: &Snippet) -> String {
     if !host.is_empty() {
         out.push_str(&format!("Host: {host}\n"));
     }
-    for (name, value) in s.headers_with_auth() {
+    for (name, value) in s.snippet_headers() {
         out.push_str(&format!("{name}: {value}\n"));
     }
     out.push('\n');
@@ -611,8 +733,19 @@ fn http_raw(s: &Snippet) -> String {
     out
 }
 
-fn javascript_fetch(s: &Snippet) -> String {
+fn javascript_fetch(s: &Snippet, node: bool) -> String {
     let mut out = String::new();
+    let uses_files = s.body.has_files();
+    if node {
+        out.push_str("const fetch = require('node-fetch');\n");
+        if uses_files {
+            out.push_str("const fs = require('fs');\n");
+        }
+        if s.body.requires_multipart() {
+            out.push_str("const FormData = require('form-data');\n");
+        }
+        out.push('\n');
+    }
     let mut form_prelude = String::new();
     let mut body_line = String::new();
     match &s.body {
@@ -635,18 +768,34 @@ fn javascript_fetch(s: &Snippet) -> String {
                         js_string(&field.name),
                         js_string(text)
                     )),
-                    FieldValue::File(path) => form_prelude.push_str(&format!(
-                        "form.append({}, fileInput.files[0]); // {path}\n",
-                        js_string(&field.name)
-                    )),
+                    FieldValue::File(path) => {
+                        if node {
+                            form_prelude.push_str(&format!(
+                                "form.append({}, fs.createReadStream({}));\n",
+                                js_string(&field.name),
+                                js_string(path)
+                            ));
+                        } else {
+                            form_prelude.push_str(&format!(
+                                "form.append({}, fileInput.files[0]); // {path}\n",
+                                js_string(&field.name)
+                            ));
+                        }
+                    }
                 }
             }
             form_prelude.push('\n');
             body_line = "  body: form,\n".to_string();
         }
-        Body::Binary { path, .. } => body_line = format!("  body: fileInput.files[0], // {path}\n"),
+        Body::Binary { path, .. } => {
+            body_line = if node {
+                format!("  body: fs.createReadStream({}),\n", js_string(path))
+            } else {
+                format!("  body: fileInput.files[0], // {path}\n")
+            }
+        }
     }
-    let headers = s.headers_with_auth();
+    let headers = s.snippet_headers();
     let mut options = String::from("const options = {\n");
     options.push_str(&format!("  method: {},\n", js_string(&s.method)));
     if !headers.is_empty() {
@@ -675,9 +824,16 @@ fn javascript_fetch(s: &Snippet) -> String {
 fn javascript_axios(s: &Snippet, node: bool) -> String {
     let mut out = String::new();
     if node {
-        out.push_str("const axios = require('axios');\n\n");
+        out.push_str("const axios = require('axios');\n");
+        if s.body.has_files() {
+            out.push_str("const fs = require('fs');\n");
+        }
+        if s.body.requires_multipart() {
+            out.push_str("const FormData = require('form-data');\n");
+        }
+        out.push('\n');
     }
-    let headers = s.headers_with_auth();
+    let headers = s.snippet_headers();
     if s.body.requires_multipart() {
         out.push_str("const form = new FormData();\n");
         if let Body::Multipart(fields) = &s.body {
@@ -688,10 +844,20 @@ fn javascript_axios(s: &Snippet, node: bool) -> String {
                         js_string(&field.name),
                         js_string(text)
                     )),
-                    FieldValue::File(path) => out.push_str(&format!(
-                        "form.append({}, fileInput.files[0]); // {path}\n",
-                        js_string(&field.name)
-                    )),
+                    FieldValue::File(path) => {
+                        if node {
+                            out.push_str(&format!(
+                                "form.append({}, fs.createReadStream({}));\n",
+                                js_string(&field.name),
+                                js_string(path)
+                            ));
+                        } else {
+                            out.push_str(&format!(
+                                "form.append({}, fileInput.files[0]); // {path}\n",
+                                js_string(&field.name)
+                            ));
+                        }
+                    }
                 }
             }
         }
@@ -729,7 +895,14 @@ fn javascript_axios(s: &Snippet, node: bool) -> String {
         }
         Body::Multipart(_) => out.push_str("  data: form,\n"),
         Body::Binary { path, .. } => {
-            out.push_str(&format!("  data: fileInput.files[0], // {path}\n"))
+            if node {
+                out.push_str(&format!(
+                    "  data: fs.createReadStream({}),\n",
+                    js_string(path)
+                ));
+            } else {
+                out.push_str(&format!("  data: fileInput.files[0], // {path}\n"));
+            }
         }
     }
     out.push_str("};\n\n");
@@ -741,12 +914,24 @@ impl Body {
     fn requires_multipart(&self) -> bool {
         matches!(self, Body::Multipart(_))
     }
+
+    /// True when the body reads a file, so a snippet needs the file helpers
+    /// of its language.
+    fn has_files(&self) -> bool {
+        match self {
+            Body::Binary { .. } => true,
+            Body::Multipart(fields) => fields
+                .iter()
+                .any(|field| matches!(field.value, FieldValue::File(_))),
+            _ => false,
+        }
+    }
 }
 
 fn python_requests(s: &Snippet) -> String {
     let mut out = String::from("import requests\n\n");
     out.push_str(&format!("url = {}\n\n", py_string(&s.url)));
-    let headers = s.headers_with_auth();
+    let headers = s.snippet_headers();
     if !headers.is_empty() {
         out.push_str("headers = {\n");
         for (index, (name, value)) in headers.iter().enumerate() {
@@ -904,7 +1089,11 @@ fn go_native(s: &Snippet) -> String {
         "\treq, _ := http.NewRequest({}, url, {payload})\n\n",
         go_string(&s.method)
     ));
-    for (name, value) in s.headers_with_auth() {
+    if matches!(s.body, Body::Multipart(_)) {
+        // The writer chose the boundary, so the type comes from it.
+        out.push_str("\treq.Header.Set(\"Content-Type\", writer.FormDataContentType())\n");
+    }
+    for (name, value) in s.snippet_headers() {
         out.push_str(&format!(
             "\treq.Header.Add({}, {})\n",
             go_string(&name),
@@ -922,7 +1111,7 @@ fn rust_reqwest(s: &Snippet) -> String {
         dq_string(&s.method),
         rust_string(&s.url)
     );
-    for (name, value) in s.headers_with_auth() {
+    for (name, value) in s.snippet_headers() {
         call.push_str(&format!(
             "        .header({}, {})\n",
             dq_string(&name),
@@ -980,7 +1169,7 @@ fn java_okhttp(s: &Snippet) -> String {
     let mut builder = String::from("Request request = new Request.Builder()\n");
     builder.push_str(&format!("  .url({})\n", dq_string(&s.url)));
     let has_body = !matches!(s.body, Body::None);
-    for (name, value) in s.headers_with_auth() {
+    for (name, value) in s.snippet_headers() {
         // The body builder below sets the content type itself.
         if has_body && name.eq_ignore_ascii_case("content-type") {
             continue;
@@ -1110,7 +1299,7 @@ fn csharp_http_client(s: &Snippet) -> String {
     }
     out.push_str("};\n\n");
     let has_body = !matches!(s.body, Body::None);
-    for (name, value) in s.headers_with_auth() {
+    for (name, value) in s.snippet_headers() {
         // Content headers belong to Content, which the body above already set.
         if has_body && name.eq_ignore_ascii_case("content-type") {
             continue;
@@ -1137,7 +1326,7 @@ fn php_curl(s: &Snippet) -> String {
     out.push_str(&format!("  CURLOPT_URL => {},\n", q(&s.url)));
     out.push_str("  CURLOPT_RETURNTRANSFER => true,\n");
     out.push_str(&format!("  CURLOPT_CUSTOMREQUEST => {},\n", q(&s.method)));
-    let headers = s.headers_with_auth();
+    let headers = s.snippet_headers();
     let headers: Vec<_> = headers
         .iter()
         .filter(|(name, _)| {
@@ -1246,7 +1435,7 @@ fn ruby_net_http(s: &Snippet) -> String {
         format!("request = {class}.new(uri)\n")
     };
     let sets_own_type = matches!(s.body, Body::Form(_) | Body::Multipart(_));
-    for (name, value) in s.headers_with_auth() {
+    for (name, value) in s.snippet_headers() {
         if sets_own_type && name.eq_ignore_ascii_case("content-type") {
             continue;
         }
@@ -1272,6 +1461,1602 @@ fn ruby_net_http(s: &Snippet) -> String {
     }
     out.push_str(&request);
     out.push_str("\nresponse = http.request(request)\nputs response.read_body\n");
+    out
+}
+
+/// The multipart body as it goes on the wire, for the targets that take the
+/// encoded body instead of building the parts themselves.
+fn multipart_text(fields: &[Field], boundary: &str) -> String {
+    let mut out = String::new();
+    for field in fields {
+        out.push_str(&format!("--{boundary}\r\n"));
+        match &field.value {
+            FieldValue::Text(text) => out.push_str(&format!(
+                "Content-Disposition: form-data; name=\"{}\"\r\n\r\n{text}\r\n",
+                field.name
+            )),
+            FieldValue::File(path) => {
+                let content_type = field
+                    .content_type
+                    .clone()
+                    .unwrap_or_else(|| "application/octet-stream".to_string());
+                out.push_str(&format!(
+                    "Content-Disposition: form-data; name=\"{}\"; filename=\"{}\"\r\nContent-Type: {content_type}\r\n\r\n<{}>\r\n",
+                    field.name,
+                    file_name(path),
+                    path
+                ));
+            }
+        }
+    }
+    out.push_str(&format!("--{boundary}--\r\n"));
+    out
+}
+
+/// The host, the explicit port and the path with its query, for the targets
+/// whose HTTP client takes them separately.
+fn url_parts(url: &str) -> (String, Option<u16>, String) {
+    match url::Url::parse(url) {
+        Ok(parsed) => (
+            parsed.host_str().unwrap_or_default().to_string(),
+            parsed.port(),
+            match parsed.query() {
+                Some(query) => format!("{}?{}", parsed.path(), query),
+                None => parsed.path().to_string(),
+            },
+        ),
+        Err(_) => (String::new(), None, url.to_string()),
+    }
+}
+
+impl Snippet {
+    /// The headers with a multipart type carrying `boundary`, for the targets
+    /// that take an encoded multipart body.
+    fn headers_with_multipart_boundary(&self, boundary: &str) -> Vec<(String, String)> {
+        let mut headers = self.headers_with_auth();
+        for (name, value) in headers.iter_mut() {
+            if name.eq_ignore_ascii_case("content-type") {
+                *value = format!("multipart/form-data; boundary={boundary}");
+            }
+        }
+        headers
+    }
+
+    /// The headers a snippet sends. A multipart body builder sets its own
+    /// Content-Type with the boundary it chose, so the declared type would
+    /// override the boundary and break the body.
+    fn snippet_headers(&self) -> Vec<(String, String)> {
+        let headers = self.headers_with_auth();
+        if self.body.requires_multipart() {
+            headers
+                .into_iter()
+                .filter(|(name, _)| !name.eq_ignore_ascii_case("content-type"))
+                .collect()
+        } else {
+            headers
+        }
+    }
+}
+
+fn shell_httpie(s: &Snippet) -> String {
+    let mut parts = vec![format!("http {} {}", s.method, shell_quote(&s.url))];
+    for (name, value) in s.snippet_headers() {
+        parts.push(format!("  {}:{}", shell_quote(&name), shell_quote(&value)));
+    }
+    match &s.body {
+        Body::None => {}
+        Body::Text { text, .. } => parts.push(format!("  <<< {}", shell_quote(text))),
+        Body::Form(fields) => parts.push(format!("  --form {}", shell_quote(&encode_form(fields)))),
+        Body::Multipart(fields) => {
+            for field in fields {
+                let value = match &field.value {
+                    FieldValue::Text(text) => format!("{}={text}", field.name),
+                    FieldValue::File(path) => format!("{}=@{path}", field.name),
+                };
+                parts.push(format!("  --form {}", shell_quote(&value)));
+            }
+        }
+        Body::Binary { path, .. } => parts.push(format!("  < {}", shell_quote(path))),
+    }
+    parts.join(" \\\n")
+}
+
+fn shell_wget(s: &Snippet) -> String {
+    let mut parts = vec![
+        "wget --quiet".to_string(),
+        format!("  --method {}", s.method),
+    ];
+    for (name, value) in s.snippet_headers() {
+        parts.push(format!(
+            "  --header {}",
+            shell_quote(&format!("{name}: {value}"))
+        ));
+    }
+    match &s.body {
+        Body::None => {}
+        Body::Text { text, .. } => parts.push(format!("  --body-data {}", shell_quote(text))),
+        Body::Form(fields) => parts.push(format!(
+            "  --body-data {}",
+            shell_quote(&encode_form(fields))
+        )),
+        Body::Multipart(fields) => {
+            // wget builds no multipart body itself, so the assembled markup
+            // goes out as the body with the matching type.
+            parts.push(format!(
+                "  --header {}",
+                shell_quote("Content-Type: multipart/form-data; boundary=----ApicatBoundary")
+            ));
+            parts.push(format!(
+                "  --body-data {}",
+                shell_quote(&multipart_text(fields, "----ApicatBoundary"))
+            ));
+        }
+        Body::Binary { path, .. } => parts.push(format!("  --body-file {}", shell_quote(path))),
+    }
+    parts.push("  --output-document -".to_string());
+    parts.push(format!("  {}", shell_quote(&s.url)));
+    parts.join(" \\\n")
+}
+
+fn c_libcurl(s: &Snippet) -> String {
+    let mut out = String::from("#include <curl/curl.h>\n");
+    if matches!(s.body, Body::Binary { .. }) {
+        out.push_str("#include <stdio.h>\n");
+    }
+    out.push_str("\nCURL *hnd = curl_easy_init();\n\n");
+    out.push_str(&format!(
+        "curl_easy_setopt(hnd, CURLOPT_CUSTOMREQUEST, {});\n",
+        dq_string(&s.method)
+    ));
+    out.push_str(&format!(
+        "curl_easy_setopt(hnd, CURLOPT_URL, {});\n",
+        dq_string(&s.url)
+    ));
+    match &s.body {
+        Body::None => {}
+        Body::Text { text, .. } => out.push_str(&format!(
+            "curl_easy_setopt(hnd, CURLOPT_POSTFIELDS, {});\n",
+            dq_string(text)
+        )),
+        Body::Form(fields) => out.push_str(&format!(
+            "curl_easy_setopt(hnd, CURLOPT_POSTFIELDS, {});\n",
+            dq_string(&encode_form(fields))
+        )),
+        Body::Multipart(fields) => {
+            out.push_str("\ncurl_mime *mime = curl_mime_init(hnd);\ncurl_mimepart *part;\n\n");
+            for field in fields {
+                match &field.value {
+                    FieldValue::Text(text) => out.push_str(&format!(
+                        "part = curl_mime_addpart(mime);\ncurl_mime_name(part, {});\ncurl_mime_data(part, {}, CURL_ZERO_TERMINATED);\n\n",
+                        dq_string(&field.name),
+                        dq_string(text)
+                    )),
+                    FieldValue::File(path) => out.push_str(&format!(
+                        "part = curl_mime_addpart(mime);\ncurl_mime_name(part, {});\ncurl_mime_filedata(part, {});\n\n",
+                        dq_string(&field.name),
+                        dq_string(path)
+                    )),
+                }
+            }
+            out.push_str("curl_easy_setopt(hnd, CURLOPT_MIMEPOST, mime);\n");
+        }
+        Body::Binary { path, .. } => out.push_str(&format!(
+            "FILE *body = fopen({}, \"rb\");\ncurl_easy_setopt(hnd, CURLOPT_READDATA, body);\ncurl_easy_setopt(hnd, CURLOPT_UPLOAD, 1L);\n",
+            dq_string(path)
+        )),
+    }
+    let headers = s.snippet_headers();
+    if !headers.is_empty() {
+        out.push_str("\nstruct curl_slist *headers = NULL;\n");
+        for (name, value) in &headers {
+            out.push_str(&format!(
+                "headers = curl_slist_append(headers, {});\n",
+                dq_string(&format!("{name}: {value}"))
+            ));
+        }
+        out.push_str("curl_easy_setopt(hnd, CURLOPT_HTTPHEADER, headers);\n");
+    }
+    out.push_str("\nCURLcode ret = curl_easy_perform(hnd);\n");
+    out
+}
+
+fn clojure_clj_http(s: &Snippet) -> String {
+    let mut out = String::from("(require '[clj-http.client :as client])\n\n");
+    out.push_str("(client/request\n");
+    out.push_str(&format!("  {{:method :{}\n", s.method.to_lowercase()));
+    out.push_str(&format!("   :url {}\n", dq_string(&s.url)));
+    let headers = s.snippet_headers();
+    if !headers.is_empty() {
+        out.push_str("   :headers {");
+        for (index, (name, value)) in headers.iter().enumerate() {
+            if index > 0 {
+                out.push_str("\n             ");
+            }
+            out.push_str(&format!("{} {}", dq_string(name), dq_string(value)));
+        }
+        out.push_str("}\n");
+    }
+    match &s.body {
+        Body::None => {}
+        Body::Text { text, .. } => out.push_str(&format!("   :body {}\n", dq_string(text))),
+        Body::Form(fields) => {
+            out.push_str("   :form-params {");
+            for (index, (key, value)) in fields.iter().enumerate() {
+                if index > 0 {
+                    out.push_str("\n                  ");
+                }
+                out.push_str(&format!("{} {}", dq_string(key), dq_string(value)));
+            }
+            out.push_str("}\n");
+        }
+        Body::Multipart(fields) => {
+            out.push_str("   :multipart [");
+            for (index, field) in fields.iter().enumerate() {
+                if index > 0 {
+                    out.push_str("\n               ");
+                }
+                match &field.value {
+                    FieldValue::Text(text) => out.push_str(&format!(
+                        "{{:name {} :content {}}}",
+                        dq_string(&field.name),
+                        dq_string(text)
+                    )),
+                    FieldValue::File(path) => out.push_str(&format!(
+                        "{{:name {} :content (clojure.java.io/file {})}}",
+                        dq_string(&field.name),
+                        dq_string(path)
+                    )),
+                }
+            }
+            out.push_str("]\n");
+        }
+        Body::Binary { path, .. } => out.push_str(&format!(
+            "   :body (clojure.java.io/file {})\n",
+            dq_string(path)
+        )),
+    }
+    out.push_str("  })\n");
+    out
+}
+
+fn crystal_native(s: &Snippet) -> String {
+    let mut out = String::from("require \"http/client\"\n");
+    if s.body.requires_multipart() {
+        out.push_str("require \"http/formdata\"\n");
+    }
+    out.push('\n');
+    let headers = s.snippet_headers();
+    if headers.is_empty() {
+        out.push_str("headers = HTTP::Headers.new\n\n");
+    } else {
+        out.push_str("headers = HTTP::Headers{\n");
+        for (name, value) in &headers {
+            out.push_str(&format!("  {} => {},\n", dq_string(name), dq_string(value)));
+        }
+        out.push_str("}\n\n");
+    }
+    let body = match &s.body {
+        Body::None => "nil".to_string(),
+        Body::Text { text, .. } => dq_string(text),
+        Body::Form(fields) => dq_string(&encode_form(fields)),
+        Body::Multipart(fields) => {
+            out.push_str("io = IO::Memory.new\nbuilder = HTTP::FormData::Builder.new(io)\n");
+            for field in fields {
+                match &field.value {
+                    FieldValue::Text(text) => out.push_str(&format!(
+                        "builder.field({}, {})\n",
+                        dq_string(&field.name),
+                        dq_string(text)
+                    )),
+                    FieldValue::File(path) => out.push_str(&format!(
+                        "builder.file({}, File.open({}))\n",
+                        dq_string(&field.name),
+                        dq_string(path)
+                    )),
+                }
+            }
+            out.push_str("builder.finish\n\n");
+            "io.to_s".to_string()
+        }
+        Body::Binary { path, .. } => format!("File.read({})", dq_string(path)),
+    };
+    out.push_str(&format!(
+        "response = HTTP::Client.exec({}, {}, headers, {body})\nputs response.body\n",
+        dq_string(&s.method),
+        dq_string(&s.url)
+    ));
+    out
+}
+
+fn csharp_restsharp(s: &Snippet) -> String {
+    let mut out = String::from("using RestSharp;\n\n");
+    out.push_str(&format!(
+        "var client = new RestClient({});\n",
+        dq_string(&s.url)
+    ));
+    out.push_str(&format!(
+        "var request = new RestRequest(Method.{});\n",
+        s.method
+    ));
+    let multipart = matches!(s.body, Body::Multipart(_));
+    if multipart {
+        out.push_str("request.AlwaysMultipartFormData = true;\n");
+    }
+    for (name, value) in s.snippet_headers() {
+        // The body below sets its own content type.
+        if !matches!(s.body, Body::None) && name.eq_ignore_ascii_case("content-type") {
+            continue;
+        }
+        out.push_str(&format!(
+            "request.AddHeader({}, {});\n",
+            dq_string(&name),
+            dq_string(&value)
+        ));
+    }
+    match &s.body {
+        Body::None => {}
+        Body::Text { text, .. } => out.push_str(&format!(
+            "request.AddParameter({}, {}, ParameterType.RequestBody);\n",
+            dq_string(&content_type_of(s)),
+            dq_string(text)
+        )),
+        Body::Form(fields) => {
+            for (key, value) in fields {
+                out.push_str(&format!(
+                    "request.AddParameter({}, {}, ParameterType.GetOrPost);\n",
+                    dq_string(key),
+                    dq_string(value)
+                ));
+            }
+        }
+        Body::Multipart(fields) => {
+            for field in fields {
+                match &field.value {
+                    FieldValue::Text(text) => out.push_str(&format!(
+                        "request.AddParameter({}, {});\n",
+                        dq_string(&field.name),
+                        dq_string(text)
+                    )),
+                    FieldValue::File(path) => out.push_str(&format!(
+                        "request.AddFile({}, {});\n",
+                        dq_string(&field.name),
+                        dq_string(path)
+                    )),
+                }
+            }
+        }
+        Body::Binary { path, .. } => out.push_str(&format!(
+            "request.AddParameter(\"application/octet-stream\", File.ReadAllBytes({}), ParameterType.RequestBody);\n",
+            dq_string(path)
+        )),
+    }
+    out.push_str(
+        "\nvar response = client.Execute(request);\nConsole.WriteLine(response.Content);\n",
+    );
+    out
+}
+
+fn java_asynchttp(s: &Snippet) -> String {
+    let builder = match s.method.as_str() {
+        "GET" => Some("prepareGet"),
+        "POST" => Some("preparePost"),
+        "PUT" => Some("preparePut"),
+        "DELETE" => Some("prepareDelete"),
+        "PATCH" => Some("preparePatch"),
+        "HEAD" => Some("prepareHead"),
+        "OPTIONS" => Some("prepareOptions"),
+        _ => None,
+    };
+    let call = match builder {
+        Some(builder) => format!("client.{builder}({})", dq_string(&s.url)),
+        None => format!(
+            "client.prepareRequest({}, {})",
+            dq_string(&s.method),
+            dq_string(&s.url)
+        ),
+    };
+    let mut out = format!(
+        "AsyncHttpClient client = Dsl.asyncHttpClient();\n\nBoundRequestBuilder request = {call};\n"
+    );
+    for (name, value) in s.snippet_headers() {
+        out.push_str(&format!(
+            "request.addHeader({}, {});\n",
+            dq_string(&name),
+            dq_string(&value)
+        ));
+    }
+    match &s.body {
+        Body::None => {}
+        Body::Text { text, .. } => {
+            out.push_str(&format!("request.setBody({});\n", dq_string(text)))
+        }
+        Body::Form(fields) => {
+            for (key, value) in fields {
+                out.push_str(&format!(
+                    "request.addFormParam({}, {});\n",
+                    dq_string(key),
+                    dq_string(value)
+                ));
+            }
+        }
+        Body::Multipart(fields) => {
+            for field in fields {
+                match &field.value {
+                    FieldValue::Text(text) => out.push_str(&format!(
+                        "request.addBodyPart(new StringPart({}, {}));\n",
+                        dq_string(&field.name),
+                        dq_string(text)
+                    )),
+                    FieldValue::File(path) => out.push_str(&format!(
+                        "request.addBodyPart(new FilePart({}, new File({})));\n",
+                        dq_string(&field.name),
+                        dq_string(path)
+                    )),
+                }
+            }
+        }
+        Body::Binary { path, .. } => out.push_str(&format!(
+            "request.setBody(Files.readAllBytes(Paths.get({})));\n",
+            dq_string(path)
+        )),
+    }
+    out.push_str(
+        "\nrequest.execute(new AsyncCompletionHandler<Response>() {\n  @Override\n  public Response onCompleted(Response response) throws Exception {\n    System.out.println(response.getResponseBody());\n    return response;\n  }\n});\n",
+    );
+    out
+}
+
+fn java_nethttp(s: &Snippet) -> String {
+    let boundary = "----ApicatBoundary";
+    let headers = if matches!(s.body, Body::Multipart(_)) {
+        s.headers_with_multipart_boundary(boundary)
+    } else {
+        s.snippet_headers()
+    };
+    let mut out = String::from("HttpClient client = HttpClient.newHttpClient();\n\n");
+    out.push_str("HttpRequest request = HttpRequest.newBuilder()\n");
+    out.push_str(&format!("  .uri(URI.create({}))\n", dq_string(&s.url)));
+    for (name, value) in &headers {
+        out.push_str(&format!(
+            "  .header({}, {})\n",
+            dq_string(name),
+            dq_string(value)
+        ));
+    }
+    let body = match &s.body {
+        Body::None => "HttpRequest.BodyPublishers.noBody()".to_string(),
+        Body::Text { text, .. } => {
+            format!("HttpRequest.BodyPublishers.ofString({})", dq_string(text))
+        }
+        Body::Form(fields) => format!(
+            "HttpRequest.BodyPublishers.ofString({})",
+            dq_string(&encode_form(fields))
+        ),
+        Body::Multipart(fields) => format!(
+            "HttpRequest.BodyPublishers.ofString({})",
+            dq_string(&multipart_text(fields, boundary))
+        ),
+        Body::Binary { path, .. } => format!(
+            "HttpRequest.BodyPublishers.ofFile(Path.of({}))",
+            dq_string(path)
+        ),
+    };
+    out.push_str(&format!("  .method({}, {body})\n", dq_string(&s.method)));
+    out.push_str("  .build();\n\n");
+    out.push_str("HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());\nSystem.out.println(response.body());\n");
+    out
+}
+
+fn java_unirest(s: &Snippet) -> String {
+    let call = match s.method.as_str() {
+        "GET" | "POST" | "PUT" | "DELETE" | "PATCH" | "HEAD" | "OPTIONS" => {
+            format!("Unirest.{}({})", s.method.to_lowercase(), dq_string(&s.url))
+        }
+        _ => format!(
+            "Unirest.request({}, {})",
+            dq_string(&s.method),
+            dq_string(&s.url)
+        ),
+    };
+    let mut out = format!("HttpResponse<String> response = {call}\n");
+    for (name, value) in s.snippet_headers() {
+        out.push_str(&format!(
+            "  .header({}, {})\n",
+            dq_string(&name),
+            dq_string(&value)
+        ));
+    }
+    match &s.body {
+        Body::None => {}
+        Body::Text { text, .. } => out.push_str(&format!("  .body({})\n", dq_string(text))),
+        Body::Form(fields) => {
+            out.push_str(&format!("  .body({})\n", dq_string(&encode_form(fields))))
+        }
+        Body::Multipart(fields) => {
+            for field in fields {
+                match &field.value {
+                    FieldValue::Text(text) => out.push_str(&format!(
+                        "  .field({}, {})\n",
+                        dq_string(&field.name),
+                        dq_string(text)
+                    )),
+                    FieldValue::File(path) => out.push_str(&format!(
+                        "  .field({}, new File({}))\n",
+                        dq_string(&field.name),
+                        dq_string(path)
+                    )),
+                }
+            }
+        }
+        Body::Binary { path, .. } => out.push_str(&format!(
+            "  .body(Files.readAllBytes(Paths.get({})))\n",
+            dq_string(path)
+        )),
+    }
+    out.push_str("  .asString();\n\nSystem.out.println(response.getBody());\n");
+    out
+}
+
+fn javascript_jquery(s: &Snippet) -> String {
+    let mut out = String::new();
+    let headers = s.snippet_headers();
+    let mut settings = String::from("const settings = {\n");
+    settings.push_str("  \"async\": true,\n  \"crossDomain\": true,\n");
+    settings.push_str(&format!("  \"url\": {},\n", js_string(&s.url)));
+    settings.push_str(&format!("  \"method\": {},\n", js_string(&s.method)));
+    if !headers.is_empty() {
+        settings.push_str("  \"headers\": {\n");
+        for (index, (name, value)) in headers.iter().enumerate() {
+            let comma = if index + 1 == headers.len() { "" } else { "," };
+            settings.push_str(&format!(
+                "    {}: {}{comma}\n",
+                js_string(name),
+                js_string(value)
+            ));
+        }
+        settings.push_str("  },\n");
+    }
+    match &s.body {
+        Body::None => {}
+        Body::Text { text, .. } => {
+            settings.push_str(&format!("  \"data\": {},\n", js_string(text)))
+        }
+        Body::Form(fields) => {
+            settings.push_str("  \"data\": {\n");
+            for (index, (key, value)) in fields.iter().enumerate() {
+                let comma = if index + 1 == fields.len() { "" } else { "," };
+                settings.push_str(&format!(
+                    "    {}: {}{comma}\n",
+                    js_string(key),
+                    js_string(value)
+                ));
+            }
+            settings.push_str("  },\n");
+        }
+        Body::Multipart(fields) => {
+            out.push_str("const form = new FormData();\n");
+            for field in fields {
+                match &field.value {
+                    FieldValue::Text(text) => out.push_str(&format!(
+                        "form.append({}, {});\n",
+                        js_string(&field.name),
+                        js_string(text)
+                    )),
+                    FieldValue::File(path) => out.push_str(&format!(
+                        "form.append({}, fileInput.files[0]); // {path}\n",
+                        js_string(&field.name)
+                    )),
+                }
+            }
+            out.push('\n');
+            settings.push_str(
+                "  \"data\": form,\n  \"processData\": false,\n  \"contentType\": false,\n",
+            );
+        }
+        Body::Binary { path, .. } => {
+            settings.push_str(&format!(
+                "  \"data\": fileInput.files[0], // {path}\n  \"processData\": false,\n  \"contentType\": false,\n"
+            ));
+        }
+    }
+    settings.push_str("};\n");
+    out.push_str(&settings);
+    out.push_str("\n$.ajax(settings).done(function (response) {\n  console.log(response);\n});\n");
+    out
+}
+
+fn javascript_xhr(s: &Snippet) -> String {
+    let mut out =
+        String::from("const xhr = new XMLHttpRequest();\nxhr.withCredentials = true;\n\n");
+    out.push_str("xhr.addEventListener(\"readystatechange\", function () {\n  if (this.readyState === this.DONE) {\n    console.log(this.responseText);\n  }\n});\n\n");
+    out.push_str(&format!(
+        "xhr.open({}, {});\n",
+        js_string(&s.method),
+        js_string(&s.url)
+    ));
+    for (name, value) in s.snippet_headers() {
+        out.push_str(&format!(
+            "xhr.setRequestHeader({}, {});\n",
+            js_string(&name),
+            js_string(&value)
+        ));
+    }
+    out.push('\n');
+    match &s.body {
+        Body::None => out.push_str("xhr.send();\n"),
+        Body::Text { text, .. } => out.push_str(&format!("xhr.send({});\n", js_string(text))),
+        Body::Form(fields) => {
+            out.push_str("const data = new URLSearchParams();\n");
+            for (key, value) in fields {
+                out.push_str(&format!(
+                    "data.append({}, {});\n",
+                    js_string(key),
+                    js_string(value)
+                ));
+            }
+            out.push_str("\nxhr.send(data);\n");
+        }
+        Body::Multipart(fields) => {
+            out.push_str("const data = new FormData();\n");
+            for field in fields {
+                match &field.value {
+                    FieldValue::Text(text) => out.push_str(&format!(
+                        "data.append({}, {});\n",
+                        js_string(&field.name),
+                        js_string(text)
+                    )),
+                    FieldValue::File(path) => out.push_str(&format!(
+                        "data.append({}, fileInput.files[0]); // {path}\n",
+                        js_string(&field.name)
+                    )),
+                }
+            }
+            out.push_str("\nxhr.send(data);\n");
+        }
+        Body::Binary { path, .. } => {
+            out.push_str(&format!("xhr.send(fileInput.files[0]); // {path}\n"))
+        }
+    }
+    out
+}
+
+fn kotlin_okhttp(s: &Snippet) -> String {
+    let mut out = String::from("val client = OkHttpClient()\n\n");
+    let has_body = !matches!(s.body, Body::None);
+    match &s.body {
+        Body::None => {}
+        Body::Text { text, .. } => out.push_str(&format!(
+            "val mediaType = {}.toMediaType()\nval body = {}.toRequestBody(mediaType)\n\n",
+            dq_string(&content_type_of(s)),
+            dq_string(text)
+        )),
+        Body::Form(fields) => {
+            out.push_str("val body = FormBody.Builder()\n");
+            for (key, value) in fields {
+                out.push_str(&format!(
+                    "  .add({}, {})\n",
+                    dq_string(key),
+                    dq_string(value)
+                ));
+            }
+            out.push_str("  .build()\n\n");
+        }
+        Body::Multipart(fields) => {
+            out.push_str("val body = MultipartBody.Builder()\n  .setType(MultipartBody.FORM)\n");
+            for field in fields {
+                match &field.value {
+                    FieldValue::Text(text) => out.push_str(&format!(
+                        "  .addFormDataPart({}, {})\n",
+                        dq_string(&field.name),
+                        dq_string(text)
+                    )),
+                    FieldValue::File(path) => out.push_str(&format!(
+                        "  .addFormDataPart({}, {}, File({}).asRequestBody(null))\n",
+                        dq_string(&field.name),
+                        dq_string(&file_name(path)),
+                        dq_string(path)
+                    )),
+                }
+            }
+            out.push_str("  .build()\n\n");
+        }
+        Body::Binary { path, .. } => out.push_str(&format!(
+            "val body = File({}).asRequestBody(null)\n\n",
+            dq_string(path)
+        )),
+    }
+    out.push_str("val request = Request.Builder()\n");
+    out.push_str(&format!("  .url({})\n", dq_string(&s.url)));
+    for (name, value) in s.snippet_headers() {
+        if has_body && name.eq_ignore_ascii_case("content-type") {
+            continue;
+        }
+        out.push_str(&format!(
+            "  .addHeader({}, {})\n",
+            dq_string(&name),
+            dq_string(&value)
+        ));
+    }
+    if has_body {
+        out.push_str(&format!("  .method({}, body)\n", dq_string(&s.method)));
+    } else {
+        out.push_str(&format!("  .method({}, null)\n", dq_string(&s.method)));
+    }
+    out.push_str("  .build()\n\nval response = client.newCall(request).execute()\nprintln(response.body?.string())\n");
+    out
+}
+
+fn node_native(s: &Snippet) -> String {
+    let module = if s.url.starts_with("https://") {
+        "https"
+    } else {
+        "http"
+    };
+    let (host, port, path) = url_parts(&s.url);
+    let mut out = format!("const {module} = require('{module}');\n");
+    if s.body.has_files() {
+        out.push_str("const fs = require('fs');\n");
+    }
+    out.push('\n');
+    out.push_str("const options = {\n");
+    out.push_str(&format!("  method: {},\n", js_string(&s.method)));
+    out.push_str(&format!("  hostname: {},\n", js_string(&host)));
+    if let Some(port) = port {
+        out.push_str(&format!("  port: {port},\n"));
+    }
+    out.push_str(&format!("  path: {},\n", js_string(&path)));
+    let headers = if s.body.requires_multipart() {
+        s.headers_with_multipart_boundary("----ApicatBoundary")
+    } else {
+        s.snippet_headers()
+    };
+    if !headers.is_empty() {
+        out.push_str("  headers: {\n");
+        for (index, (name, value)) in headers.iter().enumerate() {
+            let comma = if index + 1 == headers.len() { "" } else { "," };
+            out.push_str(&format!(
+                "    {}: {}{comma}\n",
+                js_string(name),
+                js_string(value)
+            ));
+        }
+        out.push_str("  },\n");
+    }
+    out.push_str("};\n\n");
+    out.push_str(&format!(
+        "const req = {module}.request(options, function (res) {{\n  const chunks = [];\n\n  res.on('data', function (chunk) {{\n    chunks.push(chunk);\n  }});\n\n  res.on('end', function () {{\n    const body = Buffer.concat(chunks);\n    console.log(body.toString());\n  }});\n}});\n\n"
+    ));
+    match &s.body {
+        Body::None => {}
+        Body::Text { text, .. } => out.push_str(&format!("req.write({});\n", js_string(text))),
+        Body::Form(fields) => out.push_str(&format!(
+            "req.write({});\n",
+            js_string(&encode_form(fields))
+        )),
+        Body::Multipart(fields) => {
+            out.push_str(&format!(
+                "req.write({});\n",
+                js_string(&multipart_text(fields, "----ApicatBoundary"))
+            ));
+        }
+        Body::Binary { path, .. } => out.push_str(&format!(
+            "req.write(fs.readFileSync({}));\n",
+            js_string(path)
+        )),
+    }
+    out.push_str("\nreq.end();\n");
+    out
+}
+
+fn node_request(s: &Snippet) -> String {
+    let mut out = String::from("const request = require('request');\n");
+    if s.body.has_files() && s.body.requires_multipart() {
+        out.push_str("const fs = require('fs');\n");
+    }
+    out.push('\n');
+    out.push_str("const options = {\n");
+    out.push_str(&format!("  method: {},\n", js_string(&s.method)));
+    out.push_str(&format!("  url: {},\n", js_string(&s.url)));
+    let headers = s.snippet_headers();
+    if !headers.is_empty() {
+        out.push_str("  headers: {\n");
+        for (index, (name, value)) in headers.iter().enumerate() {
+            let comma = if index + 1 == headers.len() { "" } else { "," };
+            out.push_str(&format!(
+                "    {}: {}{comma}\n",
+                js_string(name),
+                js_string(value)
+            ));
+        }
+        out.push_str("  },\n");
+    }
+    match &s.body {
+        Body::None => {}
+        Body::Text { text, .. } => out.push_str(&format!("  body: {},\n", js_string(text))),
+        Body::Form(fields) => {
+            out.push_str("  form: {\n");
+            for (index, (key, value)) in fields.iter().enumerate() {
+                let comma = if index + 1 == fields.len() { "" } else { "," };
+                out.push_str(&format!(
+                    "    {}: {}{comma}\n",
+                    js_string(key),
+                    js_string(value)
+                ));
+            }
+            out.push_str("  },\n");
+        }
+        Body::Multipart(fields) => {
+            out.push_str("  formData: {\n");
+            for (index, field) in fields.iter().enumerate() {
+                let comma = if index + 1 == fields.len() { "" } else { "," };
+                match &field.value {
+                    FieldValue::Text(text) => out.push_str(&format!(
+                        "    {}: {}{comma}\n",
+                        js_string(&field.name),
+                        js_string(text)
+                    )),
+                    FieldValue::File(path) => out.push_str(&format!(
+                        "    {}: fs.createReadStream({}){comma}\n",
+                        js_string(&field.name),
+                        js_string(path)
+                    )),
+                }
+            }
+            out.push_str("  },\n");
+        }
+        Body::Binary { path, .. } => out.push_str(&format!(
+            "  body: require('fs').readFileSync({}),\n",
+            js_string(path)
+        )),
+    }
+    out.push_str("};\n\nrequest(options, function (error, response, body) {\n  if (error) throw new Error(error);\n  console.log(body);\n});\n");
+    out
+}
+
+fn node_unirest(s: &Snippet) -> String {
+    let mut out = String::from("const unirest = require('unirest');\n\n");
+    out.push_str(&format!(
+        "const req = unirest({}, {});\n\n",
+        js_string(&s.method),
+        js_string(&s.url)
+    ));
+    let headers = s.snippet_headers();
+    if !headers.is_empty() {
+        out.push_str("req.headers({\n");
+        for (index, (name, value)) in headers.iter().enumerate() {
+            let comma = if index + 1 == headers.len() { "" } else { "," };
+            out.push_str(&format!(
+                "  {}: {}{comma}\n",
+                js_string(name),
+                js_string(value)
+            ));
+        }
+        out.push_str("});\n");
+    }
+    match &s.body {
+        Body::None => {}
+        Body::Text { text, .. } => {
+            out.push_str(&format!("req.send({});\n", js_string(text)));
+        }
+        Body::Form(fields) => {
+            out.push_str("req.send({\n");
+            for (index, (key, value)) in fields.iter().enumerate() {
+                let comma = if index + 1 == fields.len() { "" } else { "," };
+                out.push_str(&format!(
+                    "  {}: {}{comma}\n",
+                    js_string(key),
+                    js_string(value)
+                ));
+            }
+            out.push_str("});\n");
+        }
+        Body::Multipart(fields) => {
+            for field in fields {
+                match &field.value {
+                    FieldValue::Text(text) => out.push_str(&format!(
+                        "req.field({}, {});\n",
+                        js_string(&field.name),
+                        js_string(text)
+                    )),
+                    FieldValue::File(path) => out.push_str(&format!(
+                        "req.attach({}, {});\n",
+                        js_string(&field.name),
+                        js_string(path)
+                    )),
+                }
+            }
+        }
+        Body::Binary { path, .. } => out.push_str(&format!(
+            "req.send(require('fs').readFileSync({}));\n",
+            js_string(path)
+        )),
+    }
+    out.push_str("\nreq.end(function (res) {\n  if (res.error) throw new Error(res.error);\n  console.log(res.body);\n});\n");
+    out
+}
+
+fn objc_nsurlsession(s: &Snippet) -> String {
+    let boundary = "----ApicatBoundary";
+    let headers = if matches!(s.body, Body::Multipart(_)) {
+        s.headers_with_multipart_boundary(boundary)
+    } else {
+        s.snippet_headers()
+    };
+    // Objective-C literals carry the `@` sigil.
+    let o = |text: &str| format!("@{}", dq_string(text));
+    let mut out = String::from("#import <Foundation/Foundation.h>\n\n");
+    out.push_str(&format!(
+        "NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:{}]\n                                                       cachePolicy:NSURLRequestUseProtocolCachePolicy\n                                                   timeoutInterval:10.0];\n",
+        o(&s.url)
+    ));
+    out.push_str(&format!("[request setHTTPMethod:{}];\n", o(&s.method)));
+    if !headers.is_empty() {
+        let entries = headers
+            .iter()
+            .map(|(name, value)| format!("{}: {}", o(name), o(value)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push_str(&format!(
+            "[request setAllHTTPHeaderFields:@{{{entries}}}];\n"
+        ));
+    }
+    match &s.body {
+        Body::None => {}
+        Body::Text { text, .. } => out.push_str(&format!(
+            "[request setHTTPBody:[{} dataUsingEncoding:NSUTF8StringEncoding]];\n",
+            o(text)
+        )),
+        Body::Form(fields) => out.push_str(&format!(
+            "[request setHTTPBody:[{} dataUsingEncoding:NSUTF8StringEncoding]];\n",
+            o(&encode_form(fields))
+        )),
+        Body::Multipart(fields) => {
+            out.push_str(&format!(
+                "\nNSString *boundary = {};\nNSMutableData *body = [NSMutableData data];\n",
+                o(boundary)
+            ));
+            for field in fields {
+                match &field.value {
+                    FieldValue::Text(text) => out.push_str(&format!(
+                        "[body appendData:[[NSString stringWithFormat:@\"--%@\\r\\nContent-Disposition: form-data; name=\\\"{}\\\"\\r\\n\\r\\n{}\\r\\n\", boundary] dataUsingEncoding:NSUTF8StringEncoding]];\n",
+                        field.name, text
+                    )),
+                    FieldValue::File(path) => {
+                        let content_type = field
+                            .content_type
+                            .clone()
+                            .unwrap_or_else(|| "application/octet-stream".to_string());
+                        out.push_str(&format!(
+                            "[body appendData:[[NSString stringWithFormat:@\"--%@\\r\\nContent-Disposition: form-data; name=\\\"{}\\\"; filename=\\\"{}\\\"\\r\\nContent-Type: {content_type}\\r\\n\\r\\n\", boundary] dataUsingEncoding:NSUTF8StringEncoding]];\n[body appendData:[NSData dataWithContentsOfFile:{}]];\n[body appendData:[@\"\\r\\n\" dataUsingEncoding:NSUTF8StringEncoding]];\n",
+                            field.name,
+                            file_name(path),
+                            o(path)
+                        ));
+                    }
+                }
+            }
+            out.push_str("[body appendData:[[NSString stringWithFormat:@\"--%@--\\r\\n\", boundary] dataUsingEncoding:NSUTF8StringEncoding]];\n[request setHTTPBody:body];\n");
+        }
+        Body::Binary { path, .. } => out.push_str(&format!(
+            "[request setHTTPBody:[NSData dataWithContentsOfFile:{}]];\n",
+            o(path)
+        )),
+    }
+    out.push_str("\nNSURLSession *session = [NSURLSession sharedSession];\nNSURLSessionDataTask *dataTask = [session dataTaskWithRequest:request\n                                            completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {\n                                                if (error) {\n                                                    NSLog(@\"%@\", error);\n                                                } else {\n                                                    NSHTTPURLResponse *httpResponse = (NSHTTPURLResponse *) response;\n                                                    NSLog(@\"%@\", httpResponse);\n                                                }\n                                            }];\n[dataTask resume];\n");
+    out
+}
+
+fn ocaml_cohttp(s: &Snippet) -> String {
+    let method = match s.method.as_str() {
+        "GET" => "`GET".to_string(),
+        "POST" => "`POST".to_string(),
+        "PUT" => "`PUT".to_string(),
+        "DELETE" => "`DELETE".to_string(),
+        "PATCH" => "`PATCH".to_string(),
+        "HEAD" => "`HEAD".to_string(),
+        "OPTIONS" => "`OPTIONS".to_string(),
+        other => format!("`Other {}", dq_string(other)),
+    };
+    let mut out = String::from("open Lwt\nopen Cohttp\nopen Cohttp_lwt_unix\n\nlet () =\n");
+    out.push_str(&format!(
+        "  let uri = Uri.of_string {} in\n",
+        dq_string(&s.url)
+    ));
+    let headers = if s.body.requires_multipart() {
+        s.headers_with_multipart_boundary("----ApicatBoundary")
+    } else {
+        s.snippet_headers()
+    };
+    let header_list = if headers.is_empty() {
+        "[]".to_string()
+    } else {
+        let entries = headers
+            .iter()
+            .map(|(name, value)| format!("({}, {})", dq_string(name), dq_string(value)))
+            .collect::<Vec<_>>()
+            .join("; ");
+        format!("[{entries}]")
+    };
+    out.push_str(&format!(
+        "  let headers = Header.add_list (Header.init ()) {header_list} in\n"
+    ));
+    let body = match &s.body {
+        Body::None => "Cohttp_lwt.Body.empty".to_string(),
+        Body::Text { text, .. } => format!("Cohttp_lwt.Body.of_string {}", dq_string(text)),
+        Body::Form(fields) => format!(
+            "Cohttp_lwt.Body.of_string {}",
+            dq_string(&encode_form(fields))
+        ),
+        Body::Multipart(fields) => format!(
+            "Cohttp_lwt.Body.of_string {}",
+            dq_string(&multipart_text(fields, "----ApicatBoundary"))
+        ),
+        Body::Binary { path, .. } => format!(
+            "Cohttp_lwt.Body.of_string (In_channel.with_open_bin {} In_channel.input_all)",
+            dq_string(path)
+        ),
+    };
+    out.push_str(&format!(
+        "  let body = {body} in\n  let response =\n    Client.call ~headers ~body {method} uri >>= fun (res, body) ->\n    Cohttp_lwt.Body.to_string body\n  in\n  Lwt_main.run response |> print_endline\n"
+    ));
+    out
+}
+
+fn php_guzzle(s: &Snippet) -> String {
+    let q = php_string;
+    let mut out = String::from("<?php\n$client = new \\GuzzleHttp\\Client();\n\n");
+    out.push_str(&format!(
+        "$response = $client->request({}, {}, [\n",
+        q(&s.method),
+        q(&s.url)
+    ));
+    let headers = s.snippet_headers();
+    let skip_type = matches!(s.body, Body::Form(_) | Body::Multipart(_));
+    let headers: Vec<_> = headers
+        .iter()
+        .filter(|(name, _)| !(skip_type && name.eq_ignore_ascii_case("content-type")))
+        .collect();
+    if !headers.is_empty() {
+        out.push_str("  'headers' => [\n");
+        for (name, value) in &headers {
+            out.push_str(&format!("    {} => {},\n", q(name), q(value)));
+        }
+        out.push_str("  ],\n");
+    }
+    match &s.body {
+        Body::None => {}
+        Body::Text { text, .. } => out.push_str(&format!("  'body' => {},\n", q(text))),
+        Body::Form(fields) => {
+            out.push_str("  'form_params' => [\n");
+            for (key, value) in fields {
+                out.push_str(&format!("    {} => {},\n", q(key), q(value)));
+            }
+            out.push_str("  ],\n");
+        }
+        Body::Multipart(fields) => {
+            out.push_str("  'multipart' => [\n");
+            for field in fields {
+                match &field.value {
+                    FieldValue::Text(text) => out.push_str(&format!(
+                        "    ['name' => {}, 'contents' => {}],\n",
+                        q(&field.name),
+                        q(text)
+                    )),
+                    FieldValue::File(path) => out.push_str(&format!(
+                        "    ['name' => {}, 'contents' => fopen({}, 'r')],\n",
+                        q(&field.name),
+                        q(path)
+                    )),
+                }
+            }
+            out.push_str("  ],\n");
+        }
+        Body::Binary { path, .. } => {
+            out.push_str(&format!("  'body' => fopen({}, 'r'),\n", q(path)))
+        }
+    }
+    out.push_str("]);\n\necho $response->getBody();\n");
+    out
+}
+
+fn php_http1(s: &Snippet) -> String {
+    let q = php_string;
+    let mut out = String::from(
+        "<?php\n$client = new http\\Client;\n$request = new http\\Client\\Request;\n\n",
+    );
+    out.push_str(&format!("$request->setRequestUrl({});\n", q(&s.url)));
+    out.push_str(&format!("$request->setRequestMethod({});\n", q(&s.method)));
+    let headers = s.snippet_headers();
+    let skip_type = matches!(s.body, Body::Multipart(_));
+    let headers: Vec<_> = headers
+        .iter()
+        .filter(|(name, _)| !(skip_type && name.eq_ignore_ascii_case("content-type")))
+        .collect();
+    if !headers.is_empty() {
+        out.push_str("$request->setHeaders([\n");
+        for (name, value) in &headers {
+            out.push_str(&format!("  {} => {},\n", q(name), q(value)));
+        }
+        out.push_str("]);\n");
+    }
+    match &s.body {
+        Body::None => {}
+        Body::Text { text, .. } => out.push_str(&format!("\n$request->setBody({});\n", q(text))),
+        Body::Form(fields) => out.push_str(&format!(
+            "\n$request->setBody({});\n",
+            q(&encode_form(fields))
+        )),
+        Body::Multipart(fields) => {
+            out.push_str("\n$body = new http\\Message\\Body;\n");
+            let texts = fields
+                .iter()
+                .filter_map(|field| match &field.value {
+                    FieldValue::Text(text) => Some(format!("{} => {}", q(&field.name), q(text))),
+                    FieldValue::File(_) => None,
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let files = fields
+                .iter()
+                .filter_map(|field| match &field.value {
+                    FieldValue::File(path) => Some(format!("{} => {}", q(&field.name), q(path))),
+                    FieldValue::Text(_) => None,
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            out.push_str(&format!(
+                "$body->addForm([{texts}], [{files}]);\n$request->setBody($body);\n"
+            ));
+        }
+        Body::Binary { path, .. } => out.push_str(&format!(
+            "\n$request->setBody(new http\\Message\\Body(fopen({}, 'r')));\n",
+            q(path)
+        )),
+    }
+    out.push_str("\n$client->enqueue($request)->send();\n$response = $client->getResponse();\necho $response->getBody();\n");
+    out
+}
+
+fn php_http2(s: &Snippet) -> String {
+    let q = php_string;
+    let mut out = String::from(
+        "<?php\n$client = new http\\Client;\n$client->setOptions([\n  'timeout' => 0,\n]);\n\n",
+    );
+    out.push_str(&format!(
+        "$request = new http\\Client\\Request({}, {});\n",
+        q(&s.method),
+        q(&s.url)
+    ));
+    let headers = s.snippet_headers();
+    let skip_type = matches!(s.body, Body::Multipart(_));
+    let headers: Vec<_> = headers
+        .iter()
+        .filter(|(name, _)| !(skip_type && name.eq_ignore_ascii_case("content-type")))
+        .collect();
+    if !headers.is_empty() {
+        out.push_str("$request->setHeaders([\n");
+        for (name, value) in &headers {
+            out.push_str(&format!("  {} => {},\n", q(name), q(value)));
+        }
+        out.push_str("]);\n");
+    }
+    match &s.body {
+        Body::None => {}
+        Body::Text { text, .. } => out.push_str(&format!("$request->setBody({});\n", q(text))),
+        Body::Form(fields) => out.push_str(&format!(
+            "$request->setBody({});\n",
+            q(&encode_form(fields))
+        )),
+        Body::Multipart(fields) => {
+            out.push_str("$body = new http\\Message\\Body;\n");
+            let texts = fields
+                .iter()
+                .filter_map(|field| match &field.value {
+                    FieldValue::Text(text) => Some(format!("{} => {}", q(&field.name), q(text))),
+                    FieldValue::File(_) => None,
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let files = fields
+                .iter()
+                .filter_map(|field| match &field.value {
+                    FieldValue::File(path) => Some(format!("{} => {}", q(&field.name), q(path))),
+                    FieldValue::Text(_) => None,
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            out.push_str(&format!(
+                "$body->addForm([{texts}], [{files}]);\n$request->setBody($body);\n"
+            ));
+        }
+        Body::Binary { path, .. } => out.push_str(&format!(
+            "$request->setBody(new http\\Message\\Body(fopen({}, 'r')));\n",
+            q(path)
+        )),
+    }
+    out.push_str("\n$client->enqueue($request)->send();\n$response = $client->getResponse();\necho $response->getBody();\n");
+    out
+}
+
+fn powershell_restmethod(s: &Snippet) -> String {
+    let mut out = String::new();
+    let headers = s.snippet_headers();
+    if !headers.is_empty() {
+        out.push_str("$headers = @{\n");
+        for (name, value) in &headers {
+            out.push_str(&format!("  {} = {}\n", dq_string(name), dq_string(value)));
+        }
+        out.push_str("}\n\n");
+    }
+    let mut call = format!(
+        "Invoke-RestMethod -Uri {} -Method {}",
+        php_string(&s.url),
+        s.method
+    );
+    if !headers.is_empty() {
+        call.push_str(" -Headers $headers");
+    }
+    match &s.body {
+        Body::None => {}
+        Body::Text { text, .. } => call.push_str(&format!(" -Body {}", php_string(text))),
+        Body::Form(fields) => {
+            call.push_str(&format!(" -Body {}", php_string(&encode_form(fields))))
+        }
+        Body::Multipart(fields) => {
+            out.push_str("$MultipartContent = [System.Net.Http.MultipartFormDataContent]::new()\n");
+            for field in fields {
+                match &field.value {
+                    FieldValue::Text(text) => out.push_str(&format!(
+                        "$StringContent = [System.Net.Http.StringContent]::new({})\n$MultipartContent.Add($StringContent, {})\n",
+                        php_string(text),
+                        php_string(&field.name)
+                    )),
+                    FieldValue::File(path) => out.push_str(&format!(
+                        "$FileStream = [System.IO.File]::OpenRead({})\n$FileContent = [System.Net.Http.StreamContent]::new($FileStream)\n$MultipartContent.Add($FileContent, {}, {})\n",
+                        php_string(path),
+                        php_string(&field.name),
+                        php_string(&file_name(path))
+                    )),
+                }
+            }
+            out.push('\n');
+            call.push_str(" -Body $MultipartContent");
+        }
+        Body::Binary { path, .. } => {
+            out.push_str(&format!(
+                "$body = [System.IO.File]::ReadAllBytes({})\n\n",
+                php_string(path)
+            ));
+            call.push_str(" -Body $body");
+        }
+    }
+    out.push_str(&format!("$response = {call}\n\n$response\n"));
+    out
+}
+
+fn powershell_webrequest(s: &Snippet) -> String {
+    let mut out = String::new();
+    let headers = s.snippet_headers();
+    if !headers.is_empty() {
+        out.push_str("$headers = @{\n");
+        for (name, value) in &headers {
+            out.push_str(&format!("  {} = {}\n", dq_string(name), dq_string(value)));
+        }
+        out.push_str("}\n\n");
+    }
+    let mut call = format!(
+        "Invoke-WebRequest -Uri {} -Method {}",
+        php_string(&s.url),
+        s.method
+    );
+    if !headers.is_empty() {
+        call.push_str(" -Headers $headers");
+    }
+    match &s.body {
+        Body::None => {}
+        Body::Text { text, .. } => call.push_str(&format!(" -Body {}", php_string(text))),
+        Body::Form(fields) => {
+            call.push_str(&format!(" -Body {}", php_string(&encode_form(fields))))
+        }
+        Body::Multipart(fields) => {
+            out.push_str("$MultipartContent = [System.Net.Http.MultipartFormDataContent]::new()\n");
+            for field in fields {
+                match &field.value {
+                    FieldValue::Text(text) => out.push_str(&format!(
+                        "$StringContent = [System.Net.Http.StringContent]::new({})\n$MultipartContent.Add($StringContent, {})\n",
+                        php_string(text),
+                        php_string(&field.name)
+                    )),
+                    FieldValue::File(path) => out.push_str(&format!(
+                        "$FileStream = [System.IO.File]::OpenRead({})\n$FileContent = [System.Net.Http.StreamContent]::new($FileStream)\n$MultipartContent.Add($FileContent, {}, {})\n",
+                        php_string(path),
+                        php_string(&field.name),
+                        php_string(&file_name(path))
+                    )),
+                }
+            }
+            out.push('\n');
+            call.push_str(" -Body $MultipartContent");
+        }
+        Body::Binary { path, .. } => {
+            call.push_str(&format!(" -InFile {}", php_string(path)));
+        }
+    }
+    out.push_str(&format!("$response = {call}\n\n$response.Content\n"));
+    out
+}
+
+fn python_python3(s: &Snippet) -> String {
+    // The Python snippet uses the standard library's `urllib.request` rather
+    // than httpsnippet's `http.client`, as asked for the product.
+    let mut out = String::from("import urllib.error\nimport urllib.request\n\n");
+    out.push_str(&format!("url = {}\n\n", py_string(&s.url)));
+    let headers = if s.body.requires_multipart() {
+        s.headers_with_multipart_boundary("----ApicatBoundary")
+    } else {
+        s.snippet_headers()
+    };
+    if !headers.is_empty() {
+        out.push_str("headers = {\n");
+        for (index, (name, value)) in headers.iter().enumerate() {
+            let comma = if index + 1 == headers.len() { "" } else { "," };
+            out.push_str(&format!(
+                "    {}: {}{comma}\n",
+                py_string(name),
+                py_string(value)
+            ));
+        }
+        out.push_str("}\n\n");
+    }
+    let data = match &s.body {
+        Body::None => None,
+        Body::Text { text, .. } => Some(format!("{}.encode(\"utf-8\")", py_string(text))),
+        Body::Form(fields) => Some(format!(
+            "{}.encode(\"utf-8\")",
+            py_string(&encode_form(fields))
+        )),
+        Body::Multipart(fields) => Some(format!(
+            "{}.encode(\"utf-8\")",
+            py_string(&multipart_text(fields, "----ApicatBoundary"))
+        )),
+        Body::Binary { path, .. } => Some(format!("open({}, \"rb\").read()", py_string(path))),
+    };
+    let mut args = vec!["url".to_string()];
+    if let Some(data) = data {
+        args.push(format!("data={data}"));
+    }
+    if !headers.is_empty() {
+        args.push("headers=headers".to_string());
+    }
+    args.push(format!("method={}", py_string(&s.method)));
+    out.push_str(&format!(
+        "request = urllib.request.Request({})\n\n",
+        args.join(", ")
+    ));
+    out.push_str("try:\n    with urllib.request.urlopen(request) as response:\n        print(response.read().decode(\"utf-8\"))\nexcept urllib.error.URLError as error:\n    print(error)\n");
+    out
+}
+
+fn r_httr(s: &Snippet) -> String {
+    let q = php_string;
+    let mut out = String::from("library(httr)\n\n");
+    out.push_str(&format!("url <- {}\n\n", q(&s.url)));
+    let headers = s.snippet_headers();
+    let mut args: Vec<String> = Vec::new();
+    if !headers.is_empty() {
+        let entries = headers
+            .iter()
+            .map(|(name, value)| format!("{} = {}", q(name), q(value)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        args.push(format!("add_headers({entries})"));
+    }
+    match &s.body {
+        Body::None => {}
+        Body::Text { text, .. } => {
+            args.push(format!("body = {}", q(text)));
+            args.push("encode = 'json'".to_string());
+        }
+        Body::Form(fields) => {
+            let entries = fields
+                .iter()
+                .map(|(key, value)| format!("{} = {}", q(key), q(value)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            args.push(format!("body = list({entries})"));
+            args.push("encode = 'form'".to_string());
+        }
+        Body::Multipart(fields) => {
+            let entries = fields
+                .iter()
+                .map(|field| match &field.value {
+                    FieldValue::Text(text) => format!("{} = {}", q(&field.name), q(text)),
+                    FieldValue::File(path) => {
+                        format!("{} = upload_file({})", q(&field.name), q(path))
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            args.push(format!("body = list({entries})"));
+            args.push("encode = 'multipart'".to_string());
+        }
+        Body::Binary { path, .. } => args.push(format!("body = upload_file({})", q(path))),
+    }
+    let extra = if args.is_empty() {
+        String::new()
+    } else {
+        format!(", {}", args.join(", "))
+    };
+    out.push_str(&format!(
+        "response <- VERB({}, url{extra})\n\ncontent(response, \"text\")\n",
+        q(&s.method)
+    ));
+    out
+}
+
+fn ruby_faraday(s: &Snippet) -> String {
+    let q = ruby_string;
+    let mut out = String::from("require 'faraday'\n\n");
+    out.push_str("conn = Faraday.new(\n");
+    out.push_str(&format!("  url: {},\n", q(&s.url)));
+    let headers = s.snippet_headers();
+    if !headers.is_empty() {
+        out.push_str("  headers: {\n");
+        for (index, (name, value)) in headers.iter().enumerate() {
+            let comma = if index + 1 == headers.len() { "" } else { "," };
+            out.push_str(&format!("    {} => {}{comma}\n", q(name), q(value)));
+        }
+        out.push_str("  }\n");
+    }
+    out.push_str(")\n\n");
+    if s.body.requires_multipart() {
+        out.push_str("conn.request :multipart\n\n");
+    }
+    let method = match s.method.as_str() {
+        "GET" => "get".to_string(),
+        "POST" => "post".to_string(),
+        "PUT" => "put".to_string(),
+        "DELETE" => "delete".to_string(),
+        "PATCH" => "patch".to_string(),
+        "HEAD" => "head".to_string(),
+        "OPTIONS" => "options".to_string(),
+        other => format!(
+            "run_request(:{}, '', nil, nil) # {other}",
+            other.to_lowercase()
+        ),
+    };
+    let literal = matches!(
+        s.method.as_str(),
+        "GET" | "POST" | "PUT" | "DELETE" | "PATCH" | "HEAD" | "OPTIONS"
+    );
+    if literal {
+        out.push_str(&format!("response = conn.{method} do |req|\n"));
+    } else {
+        out.push_str(&format!("response = conn.{method}\n"));
+    }
+    let body_line = match &s.body {
+        Body::None => None,
+        Body::Text { text, .. } => Some(format!("req.body = {}\n", q(text))),
+        Body::Form(fields) => {
+            let entries = fields
+                .iter()
+                .map(|(key, value)| format!("{} => {}", q(key), q(value)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            Some(format!("req.body = {{ {entries} }}\n"))
+        }
+        Body::Multipart(fields) => {
+            let entries = fields
+                .iter()
+                .map(|field| match &field.value {
+                    FieldValue::Text(text) => format!("{} => {}", q(&field.name), q(text)),
+                    FieldValue::File(path) => format!(
+                        "{} => Faraday::UploadIO.new({}, {})",
+                        q(&field.name),
+                        q(path),
+                        q(field
+                            .content_type
+                            .as_deref()
+                            .unwrap_or("application/octet-stream"))
+                    ),
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            Some(format!("req.body = {{ {entries} }}\n"))
+        }
+        Body::Binary { path, .. } => Some(format!("req.body = File.binread({})\n", q(path))),
+    };
+    if literal {
+        if let Some(body_line) = body_line {
+            out.push_str("  ");
+            out.push_str(&body_line);
+        }
+        out.push_str("end\n");
+    } else if let Some(body_line) = body_line {
+        // `run_request` takes the body directly; list it for reference.
+        out.push_str(&format!("# {}", body_line.trim_end().replace('\n', " ")));
+        out.push('\n');
+    }
+    out.push_str("\nputs response.body\n");
+    out
+}
+
+fn swift_nsurlsession(s: &Snippet) -> String {
+    let boundary = "----ApicatBoundary";
+    let headers = if matches!(s.body, Body::Multipart(_)) {
+        s.headers_with_multipart_boundary(boundary)
+    } else {
+        s.snippet_headers()
+    };
+    let mut out = String::from("import Foundation\n\n");
+    if !headers.is_empty() {
+        out.push_str("let headers = [\n");
+        for (name, value) in &headers {
+            out.push_str(&format!("  {}: {},\n", dq_string(name), dq_string(value)));
+        }
+        out.push_str("]\n\n");
+    }
+    out.push_str(&format!(
+        "let request = NSMutableURLRequest(url: NSURL(string: {})! as URL,\n                                        cachePolicy: .useProtocolCachePolicy,\n                                    timeoutInterval: 10.0)\n",
+        dq_string(&s.url)
+    ));
+    out.push_str(&format!("request.httpMethod = {}\n", dq_string(&s.method)));
+    if !headers.is_empty() {
+        out.push_str("request.allHTTPHeaderFields = headers\n");
+    }
+    match &s.body {
+        Body::None => {}
+        Body::Text { text, .. } => out.push_str(&format!(
+            "request.httpBody = {}.data(using: .utf8)\n",
+            dq_string(text)
+        )),
+        Body::Form(fields) => out.push_str(&format!(
+            "request.httpBody = {}.data(using: .utf8)\n",
+            dq_string(&encode_form(fields))
+        )),
+        Body::Multipart(fields) => {
+            out.push_str("\nvar body = Data()\n");
+            for field in fields {
+                match &field.value {
+                    FieldValue::Text(text) => {
+                        let part = format!(
+                            "--{boundary}\r\nContent-Disposition: form-data; name=\"{}\"\r\n\r\n{text}\r\n",
+                            field.name
+                        );
+                        out.push_str(&format!(
+                            "body.append({}.data(using: .utf8)!)\n",
+                            dq_string(&part)
+                        ));
+                    }
+                    FieldValue::File(path) => {
+                        let content_type = field
+                            .content_type
+                            .clone()
+                            .unwrap_or_else(|| "application/octet-stream".to_string());
+                        let part = format!(
+                            "--{boundary}\r\nContent-Disposition: form-data; name=\"{}\"; filename=\"{}\"\r\nContent-Type: {content_type}\r\n\r\n",
+                            field.name,
+                            file_name(path)
+                        );
+                        out.push_str(&format!(
+                            "body.append({}.data(using: .utf8)!)\nbody.append((try? Data(contentsOf: URL(fileURLWithPath: {}))) ?? Data())\nbody.append(\"\\r\\n\".data(using: .utf8)!)\n",
+                            dq_string(&part),
+                            dq_string(path)
+                        ));
+                    }
+                }
+            }
+            out.push_str(&format!(
+                "body.append({}.data(using: .utf8)!)\nrequest.httpBody = body\n",
+                dq_string(&format!("--{boundary}--\r\n"))
+            ));
+        }
+        Body::Binary { path, .. } => out.push_str(&format!(
+            "request.httpBody = try? Data(contentsOf: URL(fileURLWithPath: {}))\n",
+            dq_string(path)
+        )),
+    }
+    out.push_str("\nlet session = URLSession.shared\nlet dataTask = session.dataTask(with: request as URLRequest, completionHandler: { (data, response, error) -> Void in\n  if (error != nil) {\n    print(error as Any)\n  } else {\n    let httpResponse = response as? HTTPURLResponse\n    print(httpResponse)\n  }\n})\n\ndataTask.resume()\n");
     out
 }
 
@@ -1521,5 +3306,61 @@ mod tests {
                 target.label()
             );
         }
+    }
+
+    #[test]
+    fn every_target_renders_a_form_request() {
+        let mut request = request();
+        request.method = "POST".to_string();
+        request.body_kind = BodyKind::FormUrlEncoded;
+        request.body_form = vec![KeyValue::new("name", "apicat")];
+        for target in Target::ALL {
+            let code = generate(
+                target,
+                &collection(),
+                Path::new("/tmp/demo.bru"),
+                &request,
+                None,
+                true,
+            );
+            assert!(
+                code.contains("name") && code.contains("apicat"),
+                "{} lost the form body:\n{code}",
+                target.label()
+            );
+        }
+    }
+
+    #[test]
+    fn every_target_renders_a_binary_body() {
+        let mut request = request();
+        request.method = "POST".to_string();
+        request.body_kind = BodyKind::File;
+        request.body_form = vec![KeyValue::new("file", "@/tmp/payload.bin")];
+        for target in Target::ALL {
+            let code = generate(
+                target,
+                &collection(),
+                Path::new("/tmp/demo.bru"),
+                &request,
+                None,
+                true,
+            );
+            assert!(
+                code.contains("/tmp/payload.bin"),
+                "{} lost the file body:\n{code}",
+                target.label()
+            );
+        }
+    }
+
+    #[test]
+    fn the_dialog_lists_httpsnippet_targets() {
+        assert_eq!(Target::ALL.len(), 39);
+        let mut labels: Vec<&str> = Target::ALL.iter().map(|target| target.label()).collect();
+        assert_eq!(labels[0], "Shell-curl");
+        labels.sort_unstable();
+        labels.dedup();
+        assert_eq!(labels.len(), Target::ALL.len(), "labels must be unique");
     }
 }

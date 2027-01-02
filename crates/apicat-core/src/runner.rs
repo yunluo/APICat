@@ -70,6 +70,9 @@ pub struct RunOptions {
     pub exclude_tags: Vec<String>,
     /// Receives server-sent events while a streaming response is consumed.
     pub on_event: Option<crate::sse::EventSink>,
+    /// Receives the response body text while it downloads, so the UI can draw
+    /// the response as it arrives.
+    pub on_body: Option<crate::http::BodySink>,
     /// Set to true to ask the running request to abort itself.
     pub cancel: Option<Arc<AtomicBool>>,
     /// Save response cookies into the collection jar, matching the official
@@ -111,6 +114,7 @@ impl Default for RunOptions {
             include_tags: Vec::new(),
             exclude_tags: Vec::new(),
             on_event: None,
+            on_body: None,
             cancel: None,
             store_cookies: true,
             send_cookies: true,
@@ -1199,14 +1203,17 @@ fn execute_request(
             http_options.max_redirects = max_redirects;
         }
     }
-    let mut response =
-        match http::send_with_events(&prepared, &http_options, options.on_event.as_deref()) {
-            Ok(response) => response,
-            Err(error) => {
-                run.error = Some(format!("request failed: {error:#}"));
-                return run;
-            }
-        };
+    let sinks = crate::http::StreamSinks {
+        events: options.on_event.as_deref(),
+        body: options.on_body.as_deref(),
+    };
+    let mut response = match http::send_with_events(&prepared, &http_options, sinks) {
+        Ok(response) => response,
+        Err(error) => {
+            run.error = Some(format!("request failed: {error:#}"));
+            return run;
+        }
+    };
     run.status = Some(response.status);
     run.status_text = response.status_text.clone();
     run.duration_ms = response.duration_ms;

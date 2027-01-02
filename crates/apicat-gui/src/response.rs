@@ -467,18 +467,31 @@ pub(crate) fn response_panel(
             } else if has_events {
                 response_events(ui, &editor.events, events_total);
             } else if sending {
-                // While the first request runs, keep only the quiet loader
-                // icon in place of the empty state; no sending caption is drawn.
-                ui.column()
-                    .w_fill()
-                    .h_fill()
-                    .items_center()
-                    .justify_center()
-                    .children(|ui| {
-                        ui.icon(IconName::Loader)
-                            .size(36)
-                            .text_color(t.border_strong);
-                    });
+                if editor.stream_lines.is_empty() && editor.stream_partial.is_empty() {
+                    // While the first request runs and no body has arrived,
+                    // keep only the quiet loader icon in place of the empty
+                    // state; no sending caption is drawn.
+                    ui.column()
+                        .w_fill()
+                        .h_fill()
+                        .items_center()
+                        .justify_center()
+                        .children(|ui| {
+                            ui.icon(IconName::Loader)
+                                .size(36)
+                                .text_color(t.border_strong);
+                        });
+                } else {
+                    // The body is still downloading: draw what has arrived,
+                    // like the official ResponsePane's streaming preview.
+                    response_stream_body(
+                        ui,
+                        &editor.stream_lines,
+                        editor.stream_lines_total,
+                        &editor.stream_partial,
+                        editor.stream_truncated,
+                    );
+                }
             } else {
                 // Official Placeholder: 150px send icon in the surface2 tone
                 // starting 20% down the pane, then the shortcut rows split into
@@ -557,6 +570,61 @@ pub(crate) fn response_events(ui: &mut Ui<'_>, events: &[SseEvent], total: usize
             ui.separator();
         }
     });
+}
+
+/// The response body of a request that is still downloading: the lines that
+/// have arrived, numbered and monospaced, without highlighting or folding —
+/// the finished response replaces them and is highlighted once. `total` keeps
+/// the true line count so the numbering stays right when older lines were
+/// dropped from the preview.
+fn response_stream_body(
+    ui: &mut Ui<'_>,
+    lines: &[String],
+    total: usize,
+    partial: &str,
+    truncated: bool,
+) {
+    let t = ui.theme();
+    let line_height = (t.font_size * 1.4).round();
+    let numbers = total + usize::from(!partial.is_empty());
+    let gutter = gutter_width(t.font_size, numbers);
+    let dropped = total.saturating_sub(lines.len());
+    ui.column()
+        .w_fill()
+        .h_fill()
+        .overflow_hidden()
+        .children(|ui| {
+            ui.scroll().w_fill().h_fill().children(|ui| {
+                let row = |ui: &mut Ui<'_>, number: usize, text: &str| {
+                    ui.row().w_fill().items_start().gap(8).children(|ui| {
+                        ui.text(format_args!("{number}"))
+                            .mono()
+                            .text_color(t.muted_foreground)
+                            .line_height(line_height)
+                            .w(gutter);
+                        ui.text(text)
+                            .mono()
+                            .line_height(line_height)
+                            .text_size(t.font_size)
+                            .w_fill()
+                            .selectable();
+                    });
+                };
+                for (index, line) in lines.iter().enumerate() {
+                    row(ui, dropped + index + 1, line);
+                }
+                if !partial.is_empty() {
+                    row(ui, dropped + lines.len() + 1, partial);
+                }
+                if truncated {
+                    ui.text(tr(
+                        "The preview keeps only the newest part of the response.",
+                    ))
+                    .text_sm()
+                    .muted();
+                }
+            });
+        });
 }
 
 /// The gutter width for a body with `lines` lines, close to CodeMirror's
@@ -1128,5 +1196,49 @@ pub(crate) fn format_duration(duration_ms: u128) -> String {
         format!("{duration_ms}ms")
     } else {
         format!("{:.2}s", duration_ms as f64 / 1000.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cpui::{App, Context, Offscreen, Theme};
+
+    struct Stream {
+        lines: Vec<String>,
+        total: usize,
+        partial: String,
+        truncated: bool,
+    }
+
+    impl App for Stream {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            response_stream_body(ui, &self.lines, self.total, &self.partial, self.truncated);
+        }
+    }
+
+    #[test]
+    fn the_streaming_body_draws_in_both_themes_at_narrow_and_wide_widths() {
+        for dark in [false, true] {
+            for width in [380.0f32, 1200.0] {
+                let mut app = Stream {
+                    lines: vec![
+                        "{\"a\": 1}".to_string(),
+                        String::new(),
+                        "partial".to_string(),
+                    ],
+                    // Older lines were dropped, so the numbering starts after
+                    // them; the arriving line follows the complete ones.
+                    total: 5,
+                    partial: "still arriving".to_string(),
+                    truncated: true,
+                };
+                let mut ctx = Context::new(if dark { Theme::dark() } else { Theme::light() });
+                let mut target = Offscreen::new(width, 480.0, 1.0).expect("target");
+                for _ in 0..3 {
+                    ctx.frame(&mut target, &mut app);
+                }
+            }
+        }
     }
 }

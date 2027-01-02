@@ -661,6 +661,10 @@ fn hans(key: &str) -> Option<&'static str> {
         // Status and misc
         "Ready" => "就绪",
         "Sending request..." => "正在发送请求…",
+        "Receiving response..." => "正在接收响应…",
+        "The preview keeps only the newest part of the response." => {
+            "预览仅保留响应中最新的部分。"
+        }
         "Order saved" => "顺序已保存",
         "Deleted" => "已删除",
         "Settings saved" => "设置已保存",
@@ -1748,6 +1752,10 @@ fn hant(key: &str) -> Option<&'static str> {
         "Language" => "語言",
         "Ready" => "就緒",
         "Sending request..." => "正在傳送請求…",
+        "Receiving response..." => "正在接收回應…",
+        "The preview keeps only the newest part of the response." => {
+            "預覽僅保留回應中最新的部分。"
+        }
         "Order saved" => "順序已儲存",
         "Deleted" => "已刪除",
         "Settings saved" => "設定已儲存",
