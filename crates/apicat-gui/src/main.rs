@@ -65,6 +65,7 @@ use docs_editor::DocsEditorState;
 mod request;
 mod response;
 mod response_fields;
+mod response_history;
 mod runner;
 mod send;
 mod sidebar;
@@ -331,6 +332,11 @@ struct Editor {
     method_previous: String,
     /// The custom method input takes the focus on the frame after it opens.
     method_focus: bool,
+    /// The kept responses picked in the History tab (at most two), newest
+    /// pick last.
+    history_selection: Vec<String>,
+    /// The cached line diff of the two picked responses.
+    history_diff: crate::response_history::HistoryDiffCache,
 }
 
 impl Editor {
@@ -388,6 +394,8 @@ impl Editor {
             method_input: String::new(),
             method_previous: String::new(),
             method_focus: false,
+            history_selection: Vec::new(),
+            history_diff: crate::response_history::HistoryDiffCache::default(),
         }
     }
 
@@ -507,6 +515,8 @@ struct ToastEntry {
 struct ApicatApp {
     logo: cpui::Bitmap,
     history: History,
+    /// The kept responses of the open collection, loaded with it.
+    response_history: apicat_core::response_history::ResponseHistory,
     collection: Option<Collection>,
     selected: Option<PathBuf>,
     collapsed: HashSet<PathBuf>,
@@ -817,6 +827,7 @@ impl ApicatApp {
         let mut app = Self {
             logo,
             history,
+            response_history: apicat_core::response_history::ResponseHistory::default(),
             collection: None,
             selected: None,
             collapsed: HashSet::new(),
@@ -1566,6 +1577,8 @@ impl ApicatApp {
                 split_vertical,
                 editors,
                 active_tab,
+                collection,
+                response_history,
                 ..
             } = self;
             let response_width = if layout_horizontal {
@@ -1580,6 +1593,15 @@ impl ApicatApp {
                 return;
             };
             let sending_here = sending && sending_path.as_ref() == Some(&editor.path);
+            // Kept responses are stored per request file relative to the
+            // collection root, so the History tab can find them after a
+            // restart.
+            let request_key = collection
+                .as_ref()
+                .map(|collection| {
+                    apicat_core::response_history::request_key(&collection.root, &editor.path)
+                })
+                .unwrap_or_default();
             // The official script and body editors fill the request pane. A
             // CPUI text area is sized in rows, so estimate the pane height
             // from the window and the layout.
@@ -1612,8 +1634,15 @@ impl ApicatApp {
                         );
                     })
                     .second(|ui| {
-                        response_action =
-                            response_panel(ui, editor, sending_here, &empty_hints, response_width);
+                        response_action = response_panel(
+                            ui,
+                            editor,
+                            &*response_history,
+                            &request_key,
+                            sending_here,
+                            &empty_hints,
+                            response_width,
+                        );
                     });
             } else {
                 // Official vertical split: 150px top and bottom panes.
@@ -1634,8 +1663,15 @@ impl ApicatApp {
                         );
                     })
                     .second(|ui| {
-                        response_action =
-                            response_panel(ui, editor, sending_here, &empty_hints, response_width);
+                        response_action = response_panel(
+                            ui,
+                            editor,
+                            &*response_history,
+                            &request_key,
+                            sending_here,
+                            &empty_hints,
+                            response_width,
+                        );
                     });
             }
             (url_action, tab_action)

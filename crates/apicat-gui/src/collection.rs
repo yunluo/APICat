@@ -110,6 +110,8 @@ impl ApicatApp {
         let root = collection.root.clone();
         let name = collection.name().to_string();
         apicat_core::vars::set_dotenv(apicat_core::dotenv::load_dotenv_files(&root));
+        // Kept responses live with the collection, like its cookie jar.
+        self.response_history = apicat_core::response_history::ResponseHistory::load(&root);
         let first = all_requests(&collection)
             .first()
             .map(|item| item.path.clone());

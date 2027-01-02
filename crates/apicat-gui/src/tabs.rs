@@ -215,11 +215,14 @@ enum Indicator {
     None,
 }
 /// Response tabs mirror the official pane: Response, Headers (with its
-/// enabled header count), Timeline, Tests (with its result count).
+/// enabled header count), Timeline, Tests (with its result count). The
+/// History tab that follows them is an APICat extension (official Bruno keeps
+/// no response history) and carries the number of kept responses.
 pub(crate) fn response_tabs(
     headers_count: usize,
     tests_total: usize,
     tests_failed: usize,
+    history_count: usize,
 ) -> Vec<(usize, String)> {
     let headers = if headers_count > 0 {
         format!("{} {headers_count}", tr("Headers"))
@@ -233,11 +236,17 @@ pub(crate) fn response_tabs(
     } else {
         format!("{} {tests_total}", tr("Tests"))
     };
+    let history = if history_count > 0 {
+        format!("{} {history_count}", tr("History"))
+    } else {
+        tr("History").to_string()
+    };
     vec![
         (0, tr("Response").to_string()),
         (1, headers),
         (2, tr("Timeline").to_string()),
         (3, tests),
+        (4, history),
     ]
 }
 
@@ -733,17 +742,19 @@ mod tests {
 
     #[test]
     fn response_tabs_use_the_official_set_and_counts() {
-        let bare = response_tabs(0, 0, 0);
+        let bare = response_tabs(0, 0, 0, 0);
         assert_eq!(
             bare.iter().map(|(index, _)| *index).collect::<Vec<_>>(),
-            vec![0, 1, 2, 3]
+            vec![0, 1, 2, 3, 4]
         );
         assert_eq!(bare[1].1, tr("Headers"));
         assert_eq!(bare[3].1, tr("Tests"));
-        let counted = response_tabs(3, 4, 0);
+        assert_eq!(bare[4].1, tr("History"));
+        let counted = response_tabs(3, 4, 0, 2);
         assert_eq!(counted[1].1, format!("{} 3", tr("Headers")));
         assert_eq!(counted[3].1, format!("{} 4", tr("Tests")));
-        let failed = response_tabs(0, 4, 2);
+        assert_eq!(counted[4].1, format!("{} 2", tr("History")));
+        let failed = response_tabs(0, 4, 2, 0);
         assert_eq!(failed[3].1, format!("{} 2", tr("Tests")));
     }
 }

@@ -32,6 +32,7 @@ pub mod paths;
 pub mod postman;
 pub mod report;
 pub mod response_fields;
+pub mod response_history;
 pub mod runner;
 pub mod runner_configs;
 pub mod script;

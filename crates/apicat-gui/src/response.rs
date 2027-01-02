@@ -260,6 +260,8 @@ fn hex_dump(bytes: &[u8]) -> String {
 pub(crate) fn response_panel(
     ui: &mut Ui<'_>,
     editor: &mut Editor,
+    history: &apicat_core::response_history::ResponseHistory,
+    request_key: &str,
     sending: bool,
     empty_hints: &[(String, String)],
     pane_width: f32,
@@ -313,6 +315,10 @@ pub(crate) fn response_panel(
             let response_tab = &mut editor.response_tab;
             let response = editor.response.as_ref();
             let mut format = editor.response_format;
+            // The History tab shows kept responses only: the current
+            // response's format selector, status and actions do not apply.
+            let on_history = *response_tab == 4;
+            let header_response = if on_history { None } else { response };
             let has_body = response
                 .and_then(|run| run.response.as_ref())
                 .is_some_and(|response| !response.body.is_empty() || !response.text.is_empty());
@@ -328,10 +334,15 @@ pub(crate) fn response_panel(
                     )
                 })
                 .unwrap_or((0, 0));
-            let tabs = response_tabs(headers_count, tests_total, tests_failed);
+            let tabs = response_tabs(
+                headers_count,
+                tests_total,
+                tests_failed,
+                history.request_count(request_key),
+            );
             let active_tab = *response_tab;
-            let events_label = if !editor.events.is_empty()
-                || response.is_some_and(|run| !run.events.is_empty())
+            let events_label = if !on_history
+                && (!editor.events.is_empty() || response.is_some_and(|run| !run.events.is_empty()))
             {
                 // The log is capped; the counter keeps the true total.
                 Some(format!("{events_total} {}", tr("events")))
@@ -351,7 +362,7 @@ pub(crate) fn response_panel(
             if let Some(label) = &events_label {
                 groups.push(text_width(ui, small_font, label) + 2.0);
             }
-            if let Some(run) = response {
+            if let Some(run) = header_response {
                 let mut status_width = 0.0;
                 let mut status_items = 0usize;
                 if let Some(status) = run.status {
@@ -366,7 +377,7 @@ pub(crate) fn response_panel(
                 groups.push(status_width);
                 let fields_button =
                     has_body && matches!(format, ResponseFormat::Json | ResponseFormat::Xml);
-                let action_count = if active_tab != 2 {
+                let action_count = if active_tab != 2 && active_tab != 4 {
                     if has_body {
                         4 + usize::from(fields_button)
                     } else {
@@ -398,7 +409,7 @@ pub(crate) fn response_panel(
                         ui,
                         response_tab,
                         &mut format,
-                        response,
+                        header_response,
                         events_label.as_deref(),
                         has_body,
                         &mut action,
@@ -418,7 +429,7 @@ pub(crate) fn response_panel(
                                 ui,
                                 response_tab,
                                 &mut format,
-                                response,
+                                header_response,
                                 events_label.as_deref(),
                                 has_body,
                                 &mut action,
@@ -429,7 +440,9 @@ pub(crate) fn response_panel(
             if format != editor.response_format {
                 editor.response_format = format;
             }
-            if let Some(run) = response {
+            if on_history {
+                crate::response_history::history_panel(ui, editor, history, request_key);
+            } else if let Some(run) = response {
                 match *response_tab {
                     0 => {
                         if !run.events.is_empty() {

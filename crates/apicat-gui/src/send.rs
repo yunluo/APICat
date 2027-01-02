@@ -188,7 +188,11 @@ impl ApicatApp {
                 // Share the finished run through an Arc instead of deep-copying
                 // it: the response pane only reads it.
                 let run = Arc::new(run);
+                // A transient request has no stable identity inside the
+                // collection, so its responses are not kept.
+                let mut keeps_response = false;
                 if let Some(editor) = self.editors.iter_mut().find(|editor| editor.path == path) {
+                    keeps_response = !editor.transient;
                     editor.response = Some(Arc::clone(&run));
                     // Folds are kept by line number, which says nothing about
                     // the response that just replaced the old one.
@@ -213,7 +217,7 @@ impl ApicatApp {
                 }
                 let mut entry = HistoryEntry::new(
                     &collection_name,
-                    collection_root,
+                    collection_root.clone(),
                     &run.name,
                     path.clone(),
                     &run.method,
@@ -225,9 +229,30 @@ impl ApicatApp {
                 entry.response_size = run.response_size;
                 entry.success = run.success;
                 entry.error = run.error.clone();
+                let environment_name = environment.clone();
                 entry.environment = environment;
                 self.history.push(entry);
                 let _ = self.history.save();
+                // Keep this response for the request's History tab. The key
+                // is the request file inside the collection, so the record
+                // still matches after a restart.
+                let mut history_error: Option<String> = None;
+                if keeps_response {
+                    let key = apicat_core::response_history::request_key(&collection_root, &path);
+                    if let Some(record) = apicat_core::response_history::ResponseRecord::from_run(
+                        &key,
+                        environment_name.as_deref(),
+                        &run,
+                    ) {
+                        self.response_history.append(record);
+                        if let Err(error) = self.response_history.save(&collection_root) {
+                            history_error = Some(trf(
+                                "Could not save response history: {error}",
+                                &[("error", &error.to_string())],
+                            ));
+                        }
+                    }
+                }
                 if run.success {
                     self.set_status(
                         format!(
@@ -243,6 +268,12 @@ impl ApicatApp {
                             .unwrap_or_else(|| tr("Request failed").to_string()),
                         true,
                     );
+                }
+                // A failed history write takes over the status: the response
+                // itself is already on screen, so the write error is the only
+                // thing the user cannot see.
+                if let Some(message) = history_error {
+                    self.set_status(message, true);
                 }
             }
             Err(TryRecvError::Empty) => {}

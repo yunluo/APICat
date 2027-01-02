@@ -438,6 +438,19 @@ fn hans(key: &str) -> Option<&'static str> {
         "Interpolate variables" => "插值变量",
         "Copied to clipboard" => "已复制到剪贴板",
         "No response yet. Press Send to make a request." => "还没有响应。点击发送以发起请求。",
+        // Response history (APICat extension)
+        "Pick two to compare" => "选两条对比",
+        "No responses kept for this request yet." => "此请求还没有留存响应。",
+        "History keeps the last {count} responses of a request." => {
+            "历史会为每个请求保留最近 {count} 次响应。"
+        }
+        "Select two responses to compare them." => "选择两条响应进行对比。",
+        "Select a second response to compare them." => "再选择一条响应进行对比。",
+        "No differences" => "无差异",
+        "Added {added}, removed {removed} lines" => "新增 {added} 行，删除 {removed} 行",
+        "A response body was truncated for history." => "有响应体因超出历史容量被截断。",
+        "The body was truncated for history." => "响应体因超出历史容量被截断。",
+        "Could not save response history: {error}" => "无法保存响应历史：{error}",
         "Copy" => "复制",
         "Download" => "下载",
         "Preview" => "预览",
@@ -1521,6 +1534,19 @@ fn hant(key: &str) -> Option<&'static str> {
         "Interpolate variables" => "插值變數",
         "Copied to clipboard" => "已複製到剪貼簿",
         "No response yet. Press Send to make a request." => "還沒有回應。點擊傳送以發出請求。",
+        // Response history (APICat extension)
+        "Pick two to compare" => "選兩條對比",
+        "No responses kept for this request yet." => "此請求還沒有留存回應。",
+        "History keeps the last {count} responses of a request." => {
+            "歷史會為每個請求保留最近 {count} 次回應。"
+        }
+        "Select two responses to compare them." => "選擇兩條回應進行對比。",
+        "Select a second response to compare them." => "再選擇一條回應進行對比。",
+        "No differences" => "無差異",
+        "Added {added}, removed {removed} lines" => "新增 {added} 行，刪除 {removed} 行",
+        "A response body was truncated for history." => "有回應內容因超出歷史容量被截斷。",
+        "The body was truncated for history." => "回應內容因超出歷史容量被截斷。",
+        "Could not save response history: {error}" => "無法儲存回應歷史：{error}",
         "Copy" => "複製",
         "Download" => "下載",
         "Preview" => "預覽",
