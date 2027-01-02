@@ -42,7 +42,9 @@ use apicat_core::model::{
 use apicat_core::openapi::{export_openapi, import_openapi};
 use apicat_core::postman::{export_postman, import_postman, import_postman_environment};
 use apicat_core::runner::{run_path, run_single, RequestRun, RunOptions, RunSummary};
-use apicat_core::runner_configs::{RunnerConfigRecord, RunnerConfigs};
+use apicat_core::runner_configs::{
+    CollectionPresets, RunnerConfigRecord, RunnerConfigs, RunnerPreset,
+};
 use apicat_core::search::search;
 use apicat_core::settings::{AppearanceMode, Settings, UiLanguage, ZOOM_MAX, ZOOM_MIN};
 use apicat_core::sse::SseEvent;
@@ -488,7 +490,7 @@ struct RunConfigState {
     data_file: Option<PathBuf>,
     tags: TagFilterDraft,
     /// Saved presets for this collection target, loaded when the dialog opens.
-    presets: Vec<RunnerConfigRecord>,
+    presets: Vec<RunnerPreset>,
     preset_name: String,
     selected_preset: Option<String>,
 }

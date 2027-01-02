@@ -36,6 +36,34 @@ fn make_runner_record(
     }
 }
 
+/// Builds the collection-local preset for a target, keeping a data file that
+/// lives inside the collection as a relative path.
+#[allow(clippy::too_many_arguments)]
+fn make_preset(
+    root: &Path,
+    target: &Path,
+    name: &str,
+    environment: Option<String>,
+    iterations: u32,
+    delay_ms: u64,
+    data_file: Option<PathBuf>,
+    include_tags: Vec<String>,
+    exclude_tags: Vec<String>,
+) -> RunnerPreset {
+    let record = make_runner_record(
+        root,
+        target,
+        name,
+        environment,
+        iterations,
+        delay_ms,
+        data_file,
+        include_tags,
+        exclude_tags,
+    );
+    CollectionPresets::from_record(root, &record)
+}
+
 /// The run dialog's environment selection: a saved record restores its
 /// environment (`0` when it saved "No environment" or the name is gone); only
 /// a target with no saved record falls back to the toolbar's current choice.
@@ -60,6 +88,57 @@ fn restored_env_index(
 }
 
 impl ApicatApp {
+    /// Loads the target's presets from the collection. The first time a
+    /// collection is opened, presets an older version kept in the app data
+    /// directory are moved into the collection so they stop depending on the
+    /// absolute collection path.
+    fn load_collection_presets(&mut self, root: &Path, target: &str) -> Vec<RunnerPreset> {
+        if !CollectionPresets::exists(root) {
+            self.migrate_legacy_presets(root);
+        }
+        let (presets, error) = CollectionPresets::load(root);
+        if let Some(error) = error {
+            self.set_status(
+                trf(
+                    "Could not load runner presets: {error}",
+                    &[("error", &error)],
+                ),
+                true,
+            );
+        }
+        presets.presets_for(target).into_iter().cloned().collect()
+    }
+
+    fn migrate_legacy_presets(&mut self, root: &Path) {
+        let legacy = self.runner_configs.take_presets_for(root);
+        if legacy.is_empty() {
+            return;
+        }
+        let mut presets = CollectionPresets::default();
+        for record in &legacy {
+            presets.save_preset(CollectionPresets::from_record(root, record));
+        }
+        if let Err(error) = presets.save(root) {
+            self.set_status(
+                trf(
+                    "Could not save runner presets: {error}",
+                    &[("error", &error.to_string())],
+                ),
+                true,
+            );
+            return;
+        }
+        if let Err(error) = self.runner_configs.save() {
+            self.set_status(
+                trf(
+                    "Could not save runner presets: {error}",
+                    &[("error", &error.to_string())],
+                ),
+                true,
+            );
+        }
+    }
+
     /// Opens the run dialog for a target, as the official runner does before
     /// it starts.
     pub(crate) fn open_run_config(&mut self, ui: &mut Ui<'_>, target: PathBuf, label: String) {
@@ -74,13 +153,10 @@ impl ApicatApp {
         let (last, presets) = match root.as_ref() {
             Some(root) => {
                 let (_, relative) = RunnerConfigs::target_key(root, &target);
+                let presets = self.load_collection_presets(root, &relative);
                 (
                     self.runner_configs.last_for(root, &relative).cloned(),
-                    self.runner_configs
-                        .presets_for(root, &relative)
-                        .into_iter()
-                        .cloned()
-                        .collect(),
+                    presets,
                 )
             }
             None => (None, Vec::new()),
@@ -506,6 +582,10 @@ impl ApicatApp {
                 state.data_file = paths.first().cloned();
             }
         }
+        let root = self
+            .collection
+            .as_ref()
+            .map(|collection| collection.root.clone());
         if let Some(name) = load_preset {
             if let Some(state) = self.run_config.as_mut() {
                 if name.is_empty() {
@@ -529,7 +609,9 @@ impl ApicatApp {
                         .unwrap_or(0);
                     state.iterations = preset.iterations.max(1).to_string();
                     state.delay_ms = preset.delay_ms.to_string();
-                    state.data_file = preset.data_file.clone();
+                    state.data_file = root.as_ref().and_then(|root| {
+                        CollectionPresets::resolve_data_file(root, preset.data_file.as_deref())
+                    });
                     state.tags.include = preset.include_tags.join(", ");
                     state.tags.exclude = preset.exclude_tags.join(", ");
                     state.preset_name = preset.name.clone();
@@ -537,10 +619,6 @@ impl ApicatApp {
                 }
             }
         }
-        let root = self
-            .collection
-            .as_ref()
-            .map(|collection| collection.root.clone());
         if save_preset {
             let draft = self.run_config.as_ref().map(|state| {
                 let name = state.preset_name.trim().to_string();
@@ -585,7 +663,7 @@ impl ApicatApp {
                 if name.is_empty() {
                     self.set_status(tr("Enter a preset name"), true);
                 } else {
-                    let record = make_runner_record(
+                    let preset = make_preset(
                         root,
                         &target,
                         &name,
@@ -596,18 +674,27 @@ impl ApicatApp {
                         include_tags,
                         exclude_tags,
                     );
-                    self.runner_configs.save_preset(record);
-                    match self.runner_configs.save() {
+                    let (mut presets, load_error) = CollectionPresets::load(root);
+                    if let Some(error) = load_error {
+                        self.set_status(
+                            trf(
+                                "Could not load runner presets: {error}",
+                                &[("error", &error)],
+                            ),
+                            true,
+                        );
+                    }
+                    presets.save_preset(preset);
+                    match presets.save(root) {
                         Ok(()) => {
-                            let (collection, relative) = RunnerConfigs::target_key(root, &target);
-                            let presets = self
-                                .runner_configs
-                                .presets_for(&collection, &relative)
+                            let (_, relative) = RunnerConfigs::target_key(root, &target);
+                            let target_presets = presets
+                                .presets_for(&relative)
                                 .into_iter()
                                 .cloned()
                                 .collect();
                             if let Some(state) = self.run_config.as_mut() {
-                                state.presets = presets;
+                                state.presets = target_presets;
                                 state.selected_preset = Some(name.clone());
                                 state.preset_name = name.clone();
                             }
@@ -637,19 +724,27 @@ impl ApicatApp {
                 }
             });
             if let (Some(root), Some((target, name))) = (root.as_ref(), draft) {
-                let (collection, relative) = RunnerConfigs::target_key(root, &target);
-                self.runner_configs
-                    .delete_preset(&collection, &relative, &name);
-                match self.runner_configs.save() {
+                let (_, relative) = RunnerConfigs::target_key(root, &target);
+                let (mut presets, load_error) = CollectionPresets::load(root);
+                if let Some(error) = load_error {
+                    self.set_status(
+                        trf(
+                            "Could not load runner presets: {error}",
+                            &[("error", &error)],
+                        ),
+                        true,
+                    );
+                }
+                presets.delete(&relative, &name);
+                match presets.save(root) {
                     Ok(()) => {
-                        let presets = self
-                            .runner_configs
-                            .presets_for(&collection, &relative)
+                        let target_presets = presets
+                            .presets_for(&relative)
                             .into_iter()
                             .cloned()
                             .collect();
                         if let Some(state) = self.run_config.as_mut() {
-                            state.presets = presets;
+                            state.presets = target_presets;
                             state.selected_preset = None;
                         }
                         self.set_status(trf("Preset deleted: {name}", &[("name", &name)]), false);

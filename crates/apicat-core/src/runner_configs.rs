@@ -1,15 +1,20 @@
 //! Saved collection-runner configurations and presets.
 //!
-//! Stored in the user data directory like the sidebar UI state, keyed by the
-//! absolute collection root and the target's path relative to it. Moving or
-//! renaming a collection folder therefore starts with fresh last-used entries
-//! and presets.
+//! Named presets live inside the collection (`.bruno/runner-presets.toml`) so
+//! they travel with the folder and can be committed to Git. Only the
+//! machine-local last-used configuration stays in the user data directory,
+//! keyed by the absolute collection root and the target's path relative to it.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+
+/// The runner presets file of a collection.
+pub fn collection_path(root: &Path) -> PathBuf {
+    root.join(".bruno").join("runner-presets.toml")
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -28,10 +33,38 @@ pub struct RunnerConfigRecord {
     pub exclude_tags: Vec<String>,
 }
 
+/// One saved run configuration inside a collection. The collection root is
+/// implied by the file location, so a record only carries the target.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct RunnerPreset {
+    pub name: String,
+    /// Target path relative to the collection root with `/` separators; empty
+    /// for the collection itself.
+    pub target: String,
+    pub environment: Option<String>,
+    pub iterations: u32,
+    pub delay_ms: u64,
+    /// Kept relative to the collection root when it lives inside it, so a
+    /// moved or renamed checkout still finds the data file.
+    pub data_file: Option<PathBuf>,
+    pub include_tags: Vec<String>,
+    pub exclude_tags: Vec<String>,
+}
+
+/// The presets stored in one collection's `.bruno/runner-presets.toml`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct CollectionPresets {
+    pub presets: Vec<RunnerPreset>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct RunnerConfigs {
     pub last_used: Vec<RunnerConfigRecord>,
+    /// Presets written by older versions. Read once to migrate them into the
+    /// collection file, then left empty.
     pub presets: Vec<RunnerConfigRecord>,
 }
 
@@ -115,37 +148,121 @@ impl RunnerConfigs {
         }
     }
 
-    pub fn presets_for(&self, collection: &Path, target: &str) -> Vec<&RunnerConfigRecord> {
+    /// Removes and returns the presets an older version saved for one
+    /// collection, so the caller can move them into the collection file.
+    pub fn take_presets_for(&mut self, collection: &Path) -> Vec<RunnerConfigRecord> {
+        let mut taken = Vec::new();
+        self.presets.retain(|record| {
+            if record.collection == collection {
+                taken.push(record.clone());
+                false
+            } else {
+                true
+            }
+        });
+        taken
+    }
+}
+
+impl CollectionPresets {
+    /// Loads the collection's presets and reports a read/parse failure
+    /// separately, so the app can tell the user instead of silently starting
+    /// with no presets.
+    pub fn load(root: &Path) -> (Self, Option<String>) {
+        match Self::load_from(&collection_path(root)) {
+            Ok(presets) => (presets, None),
+            Err(error) => (Self::default(), Some(error.to_string())),
+        }
+    }
+
+    pub fn load_from(path: &Path) -> Result<Self> {
+        if !path.is_file() {
+            return Ok(Self::default());
+        }
+        let text =
+            fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))
+    }
+
+    /// Whether the collection already has a presets file, used to decide when
+    /// legacy app-data presets still need migrating.
+    pub fn exists(root: &Path) -> bool {
+        collection_path(root).is_file()
+    }
+
+    pub fn save(&self, root: &Path) -> Result<()> {
+        let path = collection_path(root);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
+        }
+        let text = toml::to_string_pretty(self).context("serializing runner presets")?;
+        crate::fsutil::write_atomic(&path, text)
+            .with_context(|| format!("writing {}", path.display()))
+    }
+
+    pub fn presets_for(&self, target: &str) -> Vec<&RunnerPreset> {
         self.presets
             .iter()
-            .filter(|record| Self::matches_key(record, collection, target))
+            .filter(|preset| preset.target == target)
             .collect()
     }
 
     /// Saves a named preset, replacing one with the same name for the same
     /// target so saving again updates it.
-    pub fn save_preset(&mut self, mut record: RunnerConfigRecord) {
-        record.name = record.name.trim().to_string();
-        if record.name.is_empty() {
+    pub fn save_preset(&mut self, mut preset: RunnerPreset) {
+        preset.name = preset.name.trim().to_string();
+        if preset.name.is_empty() {
             return;
         }
-        if let Some(existing) = self.presets.iter_mut().find(|existing| {
-            Self::matches_key(existing, &record.collection, &record.target)
-                && existing.name == record.name
-        }) {
-            *existing = record;
+        if let Some(existing) = self
+            .presets
+            .iter_mut()
+            .find(|existing| existing.target == preset.target && existing.name == preset.name)
+        {
+            *existing = preset;
             return;
         }
-        self.presets.push(record);
+        self.presets.push(preset);
         if self.presets.len() > MAX_PRESETS {
             self.presets.remove(0);
         }
     }
 
-    pub fn delete_preset(&mut self, collection: &Path, target: &str, name: &str) {
-        self.presets.retain(|record| {
-            !(Self::matches_key(record, collection, target) && record.name == name)
-        });
+    pub fn delete(&mut self, target: &str, name: &str) {
+        self.presets
+            .retain(|preset| !(preset.target == target && preset.name == name));
+    }
+
+    /// Converts a machine-local record into a collection preset, keeping a
+    /// data file that lives inside the collection as a relative path.
+    pub fn from_record(root: &Path, record: &RunnerConfigRecord) -> RunnerPreset {
+        RunnerPreset {
+            name: record.name.clone(),
+            target: record.target.clone(),
+            environment: record.environment.clone(),
+            iterations: record.iterations,
+            delay_ms: record.delay_ms,
+            data_file: record.data_file.as_ref().map(|path| {
+                match crate::ui_state::rel_path(root, path) {
+                    Some(relative) => PathBuf::from(relative),
+                    None => path.clone(),
+                }
+            }),
+            include_tags: record.include_tags.clone(),
+            exclude_tags: record.exclude_tags.clone(),
+        }
+    }
+
+    /// Resolves a preset's data file against the collection root, so relative
+    /// entries keep working after the collection moves.
+    pub fn resolve_data_file(root: &Path, data_file: Option<&Path>) -> Option<PathBuf> {
+        data_file.map(|path| {
+            if path.is_absolute() {
+                path.to_path_buf()
+            } else {
+                crate::ui_state::abs_path(root, &path.to_string_lossy())
+            }
+        })
     }
 }
 
@@ -171,13 +288,25 @@ mod tests {
         }
     }
 
+    fn preset(target: &str, name: &str, iterations: u32) -> RunnerPreset {
+        RunnerPreset {
+            name: name.to_string(),
+            target: target.to_string(),
+            environment: Some("Dev".to_string()),
+            iterations,
+            delay_ms: 50,
+            data_file: Some(PathBuf::from("data.csv")),
+            include_tags: vec!["smoke".to_string()],
+            exclude_tags: Vec::new(),
+        }
+    }
+
     #[test]
-    fn round_trips_last_used_and_presets() {
+    fn round_trips_last_used() {
         let path = temp_file("apicat-runner-configs-test");
         let _ = fs::remove_file(&path);
         let mut configs = RunnerConfigs::default();
         configs.remember_last(record("D:\\demo", "", "ignored", 2));
-        configs.save_preset(record("D:\\demo", "users", "Users smoke", 3));
         configs.save_to(&path).expect("save");
         let loaded = RunnerConfigs::load_from(&path).expect("load");
         assert_eq!(loaded, configs);
@@ -187,22 +316,72 @@ mod tests {
                 .map(|r| r.iterations),
             Some(2)
         );
-        let presets = loaded.presets_for(Path::new("D:\\demo"), "users");
-        assert_eq!(presets.len(), 1);
-        assert_eq!(presets[0].name, "Users smoke");
-        assert!(loaded.presets_for(Path::new("D:\\demo"), "").is_empty());
         let _ = fs::remove_file(&path);
     }
 
     #[test]
-    fn saving_same_name_replaces_and_delete_removes() {
+    fn presets_live_in_the_collection_and_replace_by_name() {
+        let root =
+            std::env::temp_dir().join(format!("apicat-runner-presets-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("root");
+        let mut presets = CollectionPresets::default();
+        presets.save_preset(preset("", "Smoke", 1));
+        presets.save_preset(preset("", "Smoke", 5));
+        presets.save_preset(preset("users", "Users", 2));
+        assert_eq!(presets.presets.len(), 2);
+        presets.save(&root).expect("save");
+        let (loaded, error) = CollectionPresets::load(&root);
+        assert!(error.is_none());
+        assert_eq!(loaded, presets);
+        assert_eq!(loaded.presets_for("").len(), 1);
+        assert_eq!(
+            loaded.presets_for("").first().map(|p| p.iterations),
+            Some(5)
+        );
+        assert!(CollectionPresets::exists(&root));
+        let mut loaded = loaded;
+        loaded.delete("", "Smoke");
+        assert!(loaded.presets_for("").is_empty());
+        assert_eq!(loaded.presets_for("users").len(), 1);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn moving_legacy_presets_keeps_only_the_collection_root() {
         let mut configs = RunnerConfigs::default();
-        configs.save_preset(record("D:\\demo", "", "Smoke", 1));
-        configs.save_preset(record("D:\\demo", "", "Smoke", 5));
+        configs.presets.push(record("D:\\demo", "", "A", 1));
+        configs.presets.push(record("D:\\demo", "users", "B", 2));
+        configs.presets.push(record("D:\\other", "", "C", 3));
+        let taken = configs.take_presets_for(Path::new("D:\\demo"));
+        assert_eq!(taken.len(), 2);
         assert_eq!(configs.presets.len(), 1);
-        assert_eq!(configs.presets[0].iterations, 5);
-        configs.delete_preset(Path::new("D:\\demo"), "", "Smoke");
-        assert!(configs.presets.is_empty());
+        assert_eq!(configs.presets[0].collection, PathBuf::from("D:\\other"));
+    }
+
+    #[test]
+    fn data_files_inside_the_collection_are_stored_relative() {
+        let root = PathBuf::from("D:\\demo");
+        let mut inside = record("D:\\demo", "", "A", 1);
+        inside.data_file = Some(root.join("data").join("users.csv"));
+        let stored = CollectionPresets::from_record(&root, &inside);
+        assert_eq!(stored.data_file, Some(PathBuf::from("data/users.csv")));
+        assert_eq!(
+            CollectionPresets::resolve_data_file(&root, stored.data_file.as_deref()),
+            Some(root.join("data").join("users.csv"))
+        );
+
+        let mut outside = record("D:\\demo", "", "A", 1);
+        outside.data_file = Some(PathBuf::from("D:\\shared\\users.csv"));
+        let stored = CollectionPresets::from_record(&root, &outside);
+        assert_eq!(
+            stored.data_file,
+            Some(PathBuf::from("D:\\shared\\users.csv"))
+        );
+        assert_eq!(
+            CollectionPresets::resolve_data_file(&root, stored.data_file.as_deref()),
+            Some(PathBuf::from("D:\\shared\\users.csv"))
+        );
     }
 
     #[test]
