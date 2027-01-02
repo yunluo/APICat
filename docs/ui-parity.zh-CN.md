@@ -227,7 +227,7 @@
 
 - 流式预览：`apicat-core/src/http.rs` 在读取非事件流响应时增量派发正文文本（每 8KB 或 100ms 一批，多字节字符等完整后再派发）；`RunOptions.on_body` 把它传到工作线程，由每个标签的 `Editor` 追加最新完整行（最多 2000 行、单行 16KB，另记总数以便丢弃旧行后行号仍正确）。Response 标签按行号等宽、可选中显示已到达内容，不高亮、不折叠；首批文本到达前保持安静加载图标。SSE 响应仍显示事件列表，完成后由高亮后的最终响应替换预览。
 - 取消会在两次读取之间中断；读超时保留已收正文并标记截断。状态栏安静提示“正在接收响应…”，不会每批弹一次 toast。
-- 生成代码：下拉列出与官方 httpsnippet 一致的目标/客户端，Shell-curl 置顶（共 39 项），数据来自 `Target::ALL`；名称采用官方 `title-client` 规则；每个目标按同一套变量/查询/认证/正文语义渲染已解析请求，multipart 正文自行生成 boundary，并按语言族选择最接近的高亮（C 系/JavaScript、Python/Ruby/R/PowerShell、Shell/PHP、原始 HTTP 为纯文本）。
+- 生成代码：下拉列出 20 个与官方 httpsnippet 一致的目标/客户端，Shell-curl 置顶，数据来自 `Target::ALL`；名称采用官方 `title-client` 规则；每个目标按同一套变量/查询/认证/正文语义渲染已解析请求，multipart 正文自行生成 boundary，并按语言族选择最接近的高亮（C 系/JavaScript、Python/Ruby/PowerShell、Shell/PHP、原始 HTTP 为纯文本）。保留目标为 Shell-curl、C、C#-httpclient、Go、HTTP、Java-okhttp、JavaScript-axios/fetch/jquery/xhr、Kotlin、Node-axios/fetch/native、PHP-curl、PowerShell-restmethod、Python-python3/requests、Ruby-native、Rust；官方列表中的冷门语言/库目标已移除。
 - 地址栏宽度：方法/URL 组合框按主栏宽度（窗口减去侧边栏）定宽，而不是取内容宽度，因此非最大化窗口里填入超长 URL 时，“生成代码”“保存”和“发送”仍完整可见；WebSocket 请求共用同一套宽度。
 - 验证：`cargo fmt --all`、`cargo build`（无警告）、`cargo test --workspace` 全部通过；实跑应用时 Drip 流式响应在下载完成前就显示状态“正在接收响应…”、带行号的正文与截断提示，生成代码对话框列出新的目标名称并渲染出高亮代码。
 - 仍存差距：实时预览为纯文本，不高亮、不折叠，也没有格式选择器；各语言代码为手写生成而非调用 httpsnippet，可能落后于对应库的最新 API。

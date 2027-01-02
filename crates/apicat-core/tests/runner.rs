@@ -794,7 +794,15 @@ fn streams_the_response_body_while_it_downloads() {
         "the body should arrive in pieces, got {}",
         streamed.len()
     );
-    assert_eq!(streamed[0].len(), 8_192);
+    // The first piece only has to precede the whole body: the dispatch is
+    // time-batched, so a slow machine may hand over more than one read at a
+    // time. Asserting the exact first-read length made the test flaky.
+    assert!(
+        streamed[0].len() < first.len() + second.len(),
+        "the first piece should be smaller than the whole body, got {} of {}",
+        streamed[0].len(),
+        first.len() + second.len()
+    );
     assert_eq!(streamed.join(""), format!("{first}{second}"));
     let _ = std::fs::remove_dir_all(&dir);
 }
