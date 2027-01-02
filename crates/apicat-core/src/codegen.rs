@@ -685,12 +685,19 @@ fn shell_curl(s: &Snippet) -> String {
 
 fn http_raw(s: &Snippet) -> String {
     let (host, target) = host_and_path(&s.url);
+    // The multipart type names the boundary the parts below use, so it is a
+    // header; writing it after the blank line would make it body content.
+    let boundary = "----ApicatBoundary";
+    let headers = match &s.body {
+        Body::Multipart(_) => s.headers_with_multipart_boundary(boundary),
+        _ => s.snippet_headers(),
+    };
     let mut out = String::new();
     out.push_str(&format!("{} {} HTTP/1.1\n", s.method, target));
     if !host.is_empty() {
         out.push_str(&format!("Host: {host}\n"));
     }
-    for (name, value) in s.snippet_headers() {
+    for (name, value) in headers {
         out.push_str(&format!("{name}: {value}\n"));
     }
     out.push('\n');
@@ -699,10 +706,6 @@ fn http_raw(s: &Snippet) -> String {
         Body::Text { text, .. } => out.push_str(text),
         Body::Form(fields) => out.push_str(&encode_form(fields)),
         Body::Multipart(fields) => {
-            let boundary = "----ApicatBoundary";
-            out.push_str(&format!(
-                "Content-Type: multipart/form-data; boundary={boundary}\n\n"
-            ));
             for field in fields {
                 out.push_str(&format!("--{boundary}\n"));
                 match &field.value {
@@ -1513,12 +1516,15 @@ impl Snippet {
     /// The headers with a multipart type carrying `boundary`, for the targets
     /// that take an encoded multipart body.
     fn headers_with_multipart_boundary(&self, boundary: &str) -> Vec<(String, String)> {
+        // The declared type is replaced, and added when the request carries
+        // none: a multipart body without the type and boundary is not a
+        // multipart request at all.
         let mut headers = self.headers_with_auth();
-        for (name, value) in headers.iter_mut() {
-            if name.eq_ignore_ascii_case("content-type") {
-                *value = format!("multipart/form-data; boundary={boundary}");
-            }
-        }
+        headers.retain(|(name, _)| !name.eq_ignore_ascii_case("content-type"));
+        headers.push((
+            "Content-Type".to_string(),
+            format!("multipart/form-data; boundary={boundary}"),
+        ));
         headers
     }
 
@@ -3306,6 +3312,37 @@ mod tests {
                 target.label()
             );
         }
+    }
+
+    #[test]
+    fn http_raw_puts_the_multipart_type_in_the_header_block() {
+        let mut request = request();
+        request.method = "POST".to_string();
+        request.body_kind = BodyKind::MultipartForm;
+        request.body_form = vec![KeyValue::new("name", "apicat")];
+        let code = generate(
+            Target::HttpRaw,
+            &collection(),
+            Path::new("/tmp/demo.bru"),
+            &request,
+            None,
+            true,
+        );
+        let (head, body) = code
+            .split_once("\n\n")
+            .unwrap_or_else(|| panic!("no header/body separator:\n{code}"));
+        assert!(
+            head.contains("Content-Type: multipart/form-data; boundary=----ApicatBoundary"),
+            "the multipart type is missing from the headers:\n{code}"
+        );
+        assert!(
+            !body.contains("Content-Type"),
+            "the multipart type leaked into the body:\n{code}"
+        );
+        assert!(
+            body.starts_with("------ApicatBoundary\n"),
+            "the body does not start with the first part:\n{code}"
+        );
     }
 
     #[test]
