@@ -518,6 +518,51 @@ struct RunnerState {
     config: RunConfig,
     /// The results filter: a request name, or passed / failed / skipped.
     filter: String,
+    /// The right half: the picked result and its response view.
+    response: RunnerResponseState,
+}
+
+/// The runner's right half: which result is picked, the tab and body format
+/// it is shown in and the caches that keep the body rendering off the frame.
+struct RunnerResponseState {
+    selected: Option<usize>,
+    tab: usize,
+    format: crate::response::ResponseFormat,
+    cache: crate::response::ResponseBodyCache,
+    /// Bumped whenever the picked result's response may have changed, so the
+    /// body cache rebuilds without comparing whole responses.
+    epoch: u64,
+    search: String,
+    filter_expanded: bool,
+    folded: crate::code_editor::FoldedBlocks,
+}
+
+impl Default for RunnerResponseState {
+    fn default() -> Self {
+        Self {
+            selected: None,
+            tab: 0,
+            format: crate::response::ResponseFormat::Raw,
+            cache: crate::response::ResponseBodyCache::default(),
+            epoch: 0,
+            search: String::new(),
+            filter_expanded: false,
+            folded: crate::code_editor::FoldedBlocks::default(),
+        }
+    }
+}
+
+/// One request of the runner dialog's selection list: ticked requests run, in
+/// the order the list shows them.
+struct RunnerChoice {
+    path: PathBuf,
+    name: String,
+    method: String,
+    /// The folder under the collection root; empty at the root.
+    folder: String,
+    selected: bool,
+    /// The position the target listed it at, so Reset can restore the order.
+    order: usize,
 }
 
 /// What the runner dialog gathers before a run: the environment, how many
@@ -531,6 +576,10 @@ struct RunConfig {
     data_file: Option<PathBuf>,
     include_tags: Vec<String>,
     exclude_tags: Vec<String>,
+    /// The requests the panel ticked, in its order; empty runs them all.
+    selected_paths: Vec<PathBuf>,
+    /// How many requests run at once (APICat extension).
+    concurrency: u32,
 }
 
 /// The runner dialog's tag filters, typed as comma-separated lists.
@@ -565,6 +614,10 @@ struct RunConfigState {
     delay_ms: String,
     data_file: Option<PathBuf>,
     tags: TagFilterDraft,
+    /// The requests of the target, in the order the run takes them.
+    requests: Vec<RunnerChoice>,
+    /// How many requests may be in flight at once, as typed.
+    concurrency: String,
     /// Saved presets for this collection target, loaded when the dialog opens.
     presets: Vec<RunnerPreset>,
     preset_name: String,

@@ -68,6 +68,18 @@ pub struct RunOptions {
     /// drops the request.
     pub include_tags: Vec<String>,
     pub exclude_tags: Vec<String>,
+    /// The requests the runner's selection panel ticked, in the order it lists
+    /// them. Empty runs every request of the target. A path the target does
+    /// not cover is ignored, so a stale selection never runs a request outside
+    /// the folder that was opened.
+    pub selected_paths: Vec<PathBuf>,
+    /// How many requests may be in flight at once (APICat extension; the
+    /// official runner is always sequential). `1` keeps the official order and
+    /// semantics; above that each batch of requests runs in parallel threads,
+    /// which starts every request of a batch from the variables the pass
+    /// began with and drops the delay, `setNextRequest` and `stopExecution`
+    /// behaviour between them.
+    pub concurrency: u32,
     /// Receives server-sent events while a streaming response is consumed.
     pub on_event: Option<crate::sse::EventSink>,
     /// Receives the response body text while it downloads, so the UI can draw
@@ -113,6 +125,8 @@ impl Default for RunOptions {
             prompt_vars: Vec::new(),
             include_tags: Vec::new(),
             exclude_tags: Vec::new(),
+            selected_paths: Vec::new(),
+            concurrency: 1,
             on_event: None,
             on_body: None,
             cancel: None,
@@ -477,21 +491,15 @@ fn parse_csv_rows(text: &str) -> Result<Vec<Vec<(String, String)>>, String> {
         .collect())
 }
 
-pub fn run_path(path: &Path, options: &RunOptions) -> Result<RunSummary, RunError> {
-    if !path.exists() {
-        return Err(RunError::PathNotFound(path.display().to_string()));
-    }
-    let collection = load_collection(path).map_err(RunError::Other)?;
-    if let Some(env) = &options.environment {
-        if collection.environment(env).is_none() {
-            return Err(RunError::EnvironmentNotFound(env.clone()));
-        }
-    }
+/// The requests a target covers, in the order the runner lists them: the whole
+/// collection, one folder (recursively or one level only) or a single request
+/// file.
+fn resolve_targets<'a>(collection: &'a Collection, path: &Path, recursive: bool) -> Vec<&'a Item> {
     let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let root = std::fs::canonicalize(&collection.root).unwrap_or_else(|_| collection.root.clone());
-    let targets: Vec<&Item> = if target == root {
-        if options.recursive {
-            all_requests(&collection)
+    if target == root {
+        if recursive {
+            all_requests(collection)
         } else {
             collection
                 .items
@@ -504,7 +512,7 @@ pub fn run_path(path: &Path, options: &RunOptions) -> Result<RunSummary, RunErro
         for item in &collection.items {
             let item_path = std::fs::canonicalize(&item.path).unwrap_or_else(|_| item.path.clone());
             if item_path == target {
-                if options.recursive {
+                if recursive {
                     found.extend(requests_in(item));
                 } else if item.is_folder() {
                     found.extend(item.children.iter().filter(|child| !child.is_folder()));
@@ -514,12 +522,12 @@ pub fn run_path(path: &Path, options: &RunOptions) -> Result<RunSummary, RunErro
             }
         }
         if found.is_empty() {
-            found = all_requests(&collection)
+            found = all_requests(collection)
                 .into_iter()
                 .filter(|item| {
                     let item_path =
                         std::fs::canonicalize(&item.path).unwrap_or_else(|_| item.path.clone());
-                    if options.recursive {
+                    if recursive {
                         item_path.starts_with(&target)
                     } else {
                         item_path.parent() == Some(target.as_path())
@@ -529,7 +537,7 @@ pub fn run_path(path: &Path, options: &RunOptions) -> Result<RunSummary, RunErro
         }
         found
     } else {
-        all_requests(&collection)
+        all_requests(collection)
             .into_iter()
             .filter(|item| {
                 let item_path =
@@ -537,7 +545,248 @@ pub fn run_path(path: &Path, options: &RunOptions) -> Result<RunSummary, RunErro
                 item_path == target
             })
             .collect()
-    };
+    }
+}
+
+/// A request the runner's selection panel lists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunnerTarget {
+    pub name: String,
+    pub method: String,
+    pub path: PathBuf,
+    /// The folder under the collection root, `/`-separated; empty at the root.
+    pub folder: String,
+}
+
+/// The folder path shown beside a request name in the selection panel.
+fn folder_of(root: &Path, path: &Path) -> String {
+    let parent = path.parent().unwrap_or(path);
+    let relative = parent.strip_prefix(root).unwrap_or(Path::new(""));
+    relative
+        .to_string_lossy()
+        .replace('\\', "/")
+        .trim_matches('/')
+        .to_string()
+}
+
+/// The requests a target offers to the runner's selection panel, in the order
+/// a run without a selection would take them.
+pub fn list_targets(path: &Path, recursive: bool) -> Result<Vec<RunnerTarget>, RunError> {
+    if !path.exists() {
+        return Err(RunError::PathNotFound(path.display().to_string()));
+    }
+    let collection = load_collection(path).map_err(RunError::Other)?;
+    let items = resolve_targets(&collection, path, recursive);
+    if items.is_empty() && path.is_file() {
+        // A single .bru outside a collection is its own one-request run.
+        let text = std::fs::read_to_string(path).map_err(|error| RunError::Other(error.into()))?;
+        let request = crate::bru::parse_request(&text);
+        return Ok(vec![RunnerTarget {
+            name: request.name.clone(),
+            method: request.method.clone(),
+            path: path.to_path_buf(),
+            folder: String::new(),
+        }]);
+    }
+    Ok(items
+        .iter()
+        .filter_map(|item| {
+            let request = item.request.as_ref()?;
+            Some(RunnerTarget {
+                name: item.name.clone(),
+                method: request.method.clone(),
+                path: item.path.clone(),
+                folder: folder_of(&collection.root, &item.path),
+            })
+        })
+        .collect())
+}
+
+/// The panel's selection applied to a target's requests: the chosen ones in
+/// the panel's order. A path the target does not cover is ignored.
+fn selected_targets<'a>(targets: Vec<&'a Item>, selected: &[PathBuf]) -> Vec<&'a Item> {
+    if selected.is_empty() {
+        return targets;
+    }
+    let canonical: Vec<PathBuf> = targets
+        .iter()
+        .map(|item| std::fs::canonicalize(&item.path).unwrap_or_else(|_| item.path.clone()))
+        .collect();
+    let mut ordered: Vec<&Item> = Vec::with_capacity(selected.len());
+    for path in selected {
+        let wanted = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+        let Some(index) = canonical.iter().position(|candidate| *candidate == wanted) else {
+            continue;
+        };
+        let item = targets[index];
+        if !ordered.iter().any(|kept| kept.path == item.path) {
+            ordered.push(item);
+        }
+    }
+    ordered
+}
+
+/// One slot of a parallel pass: a request already decided (skipped with a
+/// note) or one still to run.
+enum Planned<'a> {
+    Done(RequestRun),
+    Todo(&'a Item, &'a Request),
+}
+
+/// A placeholder for a request whose thread died before producing a result.
+fn errored_run(item: &Item, request: &Request, message: &str, iteration: u32) -> RequestRun {
+    let mut run = cancelled_run(item, request, iteration);
+    run.skipped = false;
+    run.error = Some(message.to_string());
+    run
+}
+
+/// Runs one pass over the targets with several requests in flight: an APICat
+/// extension, as the official runner is always sequential. Every request of a
+/// batch starts from the variables the pass began with, so a `bru.setVar` of
+/// one request is not visible to the ones running beside it; the delay,
+/// `setNextRequest` and `stopExecution` only apply to a sequential run. The
+/// results stay in target order and the batch stops after the first failing
+/// batch when `bail` is set.
+fn run_concurrent_pass(
+    collection: &Collection,
+    targets: &[&Item],
+    options: &RunOptions,
+    runtime: &Vars,
+    data: &[(String, String)],
+    iteration: u32,
+    concurrency: usize,
+) -> (Vec<RequestRun>, bool) {
+    let mut plan: Vec<Planned> = Vec::with_capacity(targets.len());
+    for item in targets {
+        let Some(request) = item.request.as_ref() else {
+            continue;
+        };
+        if !tags_allowed(
+            &effective_tags(collection, item, request),
+            &options.include_tags,
+            &options.exclude_tags,
+        ) {
+            continue;
+        }
+        if !vars::prompt_variables_of_request(request).is_empty() {
+            plan.push(Planned::Done(prompt_skipped_run(
+                request, &item.path, iteration,
+            )));
+            continue;
+        }
+        if request.is_websocket() {
+            plan.push(Planned::Done(websocket_skipped_run(
+                request, &item.path, iteration,
+            )));
+            continue;
+        }
+        if options.tests_only && !has_executable_tests(collection, item, request) {
+            continue;
+        }
+        plan.push(Planned::Todo(item, request));
+    }
+    let todo: Vec<usize> = plan
+        .iter()
+        .enumerate()
+        .filter_map(|(index, planned)| matches!(planned, Planned::Todo(..)).then_some(index))
+        .collect();
+    let mut at = 0usize;
+    let mut stop = false;
+    while at < todo.len() {
+        // A cancel ends the batch: the requests that never started are listed
+        // as skipped, as a sequential run lists them.
+        if batch_cancelled(options) {
+            for &slot in &todo[at..] {
+                let (item, request) = match &plan[slot] {
+                    Planned::Todo(item, request) => (*item, *request),
+                    Planned::Done(_) => continue,
+                };
+                plan[slot] = Planned::Done(cancelled_run(item, request, iteration));
+            }
+            break;
+        }
+        let end = (at + concurrency).min(todo.len());
+        let chunk = &todo[at..end];
+        let mut produced: Vec<(usize, RequestRun)> = Vec::with_capacity(chunk.len());
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(chunk.len());
+            for &slot in chunk {
+                let (item, request) = match &plan[slot] {
+                    Planned::Todo(item, request) => (*item, *request),
+                    Planned::Done(_) => continue,
+                };
+                let seed = runtime.clone();
+                let handle = scope.spawn(move || {
+                    let mut runtime = seed;
+                    execute_request(
+                        collection,
+                        &item.path,
+                        request,
+                        options.environment.as_deref(),
+                        &options.env_overrides,
+                        options,
+                        &mut runtime,
+                        data,
+                        iteration,
+                        "runner",
+                    )
+                });
+                handles.push((slot, item, request, handle));
+            }
+            for (slot, item, request, handle) in handles {
+                let run = match handle.join() {
+                    Ok(run) => run,
+                    Err(_) => errored_run(
+                        item,
+                        request,
+                        "the request thread stopped unexpectedly",
+                        iteration,
+                    ),
+                };
+                produced.push((slot, run));
+            }
+        });
+        for (slot, run) in produced {
+            plan[slot] = Planned::Done(run);
+        }
+        // `bail` and stopExecution end the batch, decided in target order.
+        for &slot in chunk {
+            if let Planned::Done(run) = &plan[slot] {
+                if (options.bail && !run.success) || run.stop_run {
+                    stop = true;
+                }
+            }
+        }
+        at = end;
+        if stop {
+            break;
+        }
+    }
+    let runs = plan
+        .into_iter()
+        .filter_map(|planned| match planned {
+            Planned::Done(run) => Some(run),
+            Planned::Todo(..) => None,
+        })
+        .collect();
+    (runs, stop)
+}
+
+pub fn run_path(path: &Path, options: &RunOptions) -> Result<RunSummary, RunError> {
+    if !path.exists() {
+        return Err(RunError::PathNotFound(path.display().to_string()));
+    }
+    let collection = load_collection(path).map_err(RunError::Other)?;
+    if let Some(env) = &options.environment {
+        if collection.environment(env).is_none() {
+            return Err(RunError::EnvironmentNotFound(env.clone()));
+        }
+    }
+    let targets = selected_targets(
+        resolve_targets(&collection, path, options.recursive),
+        &options.selected_paths,
+    );
     if targets.is_empty() && path.is_file() {
         // A single .bru outside a collection still runs.
         let text = std::fs::read_to_string(path).map_err(|error| RunError::Other(error.into()))?;
@@ -599,10 +848,29 @@ pub fn run_path(path: &Path, options: &RunOptions) -> Result<RunSummary, RunErro
     let mut runs = Vec::new();
     let mut first = true;
     let mut passed_runs = 0u32;
+    let concurrency = options.concurrency.max(1) as usize;
     'passes: for _pass in 0..iterations {
         for row_index in 0..row_count {
             let data = data_rows.get(row_index).cloned().unwrap_or_default();
             passed_runs += 1;
+            // Above one request at a time the pass runs in parallel batches,
+            // which has no room for request-to-request jumps or the delay.
+            if concurrency > 1 {
+                let (mut batch, stop) = run_concurrent_pass(
+                    &collection,
+                    &targets,
+                    options,
+                    &runtime,
+                    &data,
+                    passed_runs,
+                    concurrency,
+                );
+                runs.append(&mut batch);
+                if stop {
+                    break 'passes;
+                }
+                continue;
+            }
             let mut index = 0usize;
             let mut jumps = 0usize;
             while index < targets.len() {

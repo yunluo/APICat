@@ -175,7 +175,12 @@ pub(crate) struct ResponseBodyCache {
 }
 
 impl ResponseBodyCache {
-    fn ensure(&mut self, generation: u64, format: ResponseFormat, response: &HttpResponse) {
+    pub(crate) fn ensure(
+        &mut self,
+        generation: u64,
+        format: ResponseFormat,
+        response: &HttpResponse,
+    ) {
         if self.generation == generation && self.format == Some(format) {
             return;
         }
@@ -189,7 +194,19 @@ impl ResponseBodyCache {
         self.filter_query.clear();
     }
 
-    fn ensure_filter(&mut self, format: ResponseFormat, search: &str) {
+    /// Drops the rendered body so the next frame builds it again, for a result
+    /// whose response is gone.
+    pub(crate) fn clear(&mut self) {
+        self.generation = 0;
+        self.format = None;
+        self.base = BodyView::default();
+        self.base_json = None;
+        self.base_json_parsed = false;
+        self.filtered = None;
+        self.filter_query.clear();
+    }
+
+    pub(crate) fn ensure_filter(&mut self, format: ResponseFormat, search: &str) {
         let query = if format.accepts_filter() {
             search.trim()
         } else {

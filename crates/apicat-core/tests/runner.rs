@@ -1317,3 +1317,225 @@ fn filters_requests_by_tags() {
     assert!(names.is_empty(), "an unknown include tag matches nothing");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Writes `name` as a request hitting `path` on the test server, with `seq`
+/// deciding the order a target lists it in.
+fn write_request(dir: &std::path::Path, name: &str, seq: u32, port: u16, path: &str) {
+    std::fs::write(
+        dir.join(format!("{name}.bru")),
+        format!(
+            "meta {{\n  name: {name}\n  type: http\n  seq: {seq}\n}}\n\nget {{\n  url: http://127.0.0.1:{port}{path}\n  body: none\n}}\n"
+        ),
+    )
+    .unwrap();
+}
+
+/// The selection panel's list: the same requests a run covers, in run order,
+/// with the folder each request sits in.
+#[test]
+fn lists_the_requests_the_selection_panel_offers() {
+    let dir = temp_collection();
+    std::fs::write(
+        dir.join("bruno.json"),
+        r#"{ "version": "1", "name": "Panel", "type": "collection" }"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.join("api").join("v1")).unwrap();
+    write_request(&dir, "Root", 1, 9, "/root");
+    write_request(&dir.join("api").join("v1"), "Nested", 1, 9, "/nested");
+
+    let targets = apicat_core::runner::list_targets(&dir, true).unwrap();
+    let listed: Vec<(&str, &str)> = targets
+        .iter()
+        .map(|target| (target.name.as_str(), target.folder.as_str()))
+        .collect();
+    assert_eq!(
+        listed,
+        vec![("Nested", "api/v1"), ("Root", "")],
+        "folders come first, as the official flatten lists them, each request with its folder path"
+    );
+    assert!(targets.iter().all(|target| target.path.is_file()));
+    assert!(targets.iter().all(|target| target.method == "GET"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A selection runs the ticked requests only, in the panel's order rather than
+/// the collection's.
+#[test]
+fn runs_only_the_selected_requests_in_panel_order() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let dir = temp_collection();
+    std::fs::write(
+        dir.join("bruno.json"),
+        r#"{ "version": "1", "name": "Selection", "type": "collection" }"#,
+    )
+    .unwrap();
+    write_request(&dir, "Alpha", 1, port, "/alpha");
+    write_request(&dir, "Beta", 2, port, "/beta");
+    write_request(&dir, "Gamma", 3, port, "/gamma");
+
+    let server = thread::spawn(move || {
+        let mut seen = Vec::new();
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buffer = [0u8; 4096];
+            let read = stream.read(&mut buffer).unwrap();
+            seen.push(String::from_utf8_lossy(&buffer[..read]).to_string());
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+            )
+            .unwrap();
+        }
+        seen
+    });
+
+    let summary = run_path(
+        &dir,
+        &RunOptions {
+            selected_paths: vec![dir.join("Gamma.bru"), dir.join("Alpha.bru")],
+            ..RunOptions::default()
+        },
+    )
+    .unwrap();
+    let seen = server.join().unwrap();
+
+    assert_eq!(
+        summary
+            .runs
+            .iter()
+            .map(|run| run.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Gamma", "Alpha"],
+        "only the ticked requests run, in the panel's order"
+    );
+    assert!(seen[0].starts_with("GET /gamma "), "{}", seen[0]);
+    assert!(seen[1].starts_with("GET /alpha "), "{}", seen[1]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A path the opened target does not cover never runs, so a selection left
+/// over from another folder cannot send anything unexpected.
+#[test]
+fn ignores_selected_paths_outside_the_target() {
+    let dir = temp_collection();
+    std::fs::write(
+        dir.join("bruno.json"),
+        r#"{ "version": "1", "name": "Selection", "type": "collection" }"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.join("api")).unwrap();
+    write_request(&dir, "Outside", 1, 9, "/outside");
+    write_request(&dir.join("api"), "Inside", 1, 9, "/inside");
+
+    let summary = run_path(
+        &dir.join("api"),
+        &RunOptions {
+            selected_paths: vec![dir.join("Outside.bru")],
+            ..RunOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        summary.runs.is_empty(),
+        "a request outside the opened folder is not run: {:?}",
+        summary
+            .runs
+            .iter()
+            .map(|run| run.name.clone())
+            .collect::<Vec<_>>()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// With a concurrency above one the requests run in parallel but arrive in
+/// target order, and the counts follow.
+#[test]
+fn runs_several_requests_at_once_in_target_order() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let dir = temp_collection();
+    std::fs::write(
+        dir.join("bruno.json"),
+        r#"{ "version": "1", "name": "Concurrent", "type": "collection" }"#,
+    )
+    .unwrap();
+    for (seq, name) in [(1, "One"), (2, "Two"), (3, "Three")] {
+        write_request(&dir, name, seq, port, &format!("/{}", name.to_lowercase()));
+    }
+
+    // Holding every connection before answering keeps the requests in flight
+    // together: a sequential run would stall here until each one is served.
+    let server = thread::spawn(move || {
+        let mut streams = Vec::new();
+        for _ in 0..3 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buffer = [0u8; 4096];
+            let _ = stream.read(&mut buffer).unwrap();
+            streams.push(stream);
+        }
+        for mut stream in streams {
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+            )
+            .unwrap();
+        }
+    });
+
+    let summary = run_path(
+        &dir,
+        &RunOptions {
+            concurrency: 3,
+            ..RunOptions::default()
+        },
+    )
+    .unwrap();
+    server.join().unwrap();
+
+    assert_eq!(
+        summary
+            .runs
+            .iter()
+            .map(|run| run.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["One", "Two", "Three"],
+        "results stay in target order"
+    );
+    assert!(summary.runs.iter().all(|run| run.success), "{:?}", summary);
+    assert_eq!(summary.passed(), 3);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Cancelling a concurrent run lists the requests that never started as
+/// skipped, as a sequential run does.
+#[test]
+fn cancels_a_concurrent_run_before_it_starts() {
+    let dir = temp_collection();
+    std::fs::write(
+        dir.join("bruno.json"),
+        r#"{ "version": "1", "name": "Concurrent", "type": "collection" }"#,
+    )
+    .unwrap();
+    for seq in 1..=3 {
+        write_request(&dir, &format!("Request {seq}"), seq, 9, "/x");
+    }
+
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let summary = run_path(
+        &dir,
+        &RunOptions {
+            concurrency: 2,
+            cancel: Some(cancel),
+            ..RunOptions::default()
+        },
+    )
+    .unwrap();
+
+    assert!(summary.cancelled, "the summary reports the cancel");
+    assert_eq!(summary.runs.len(), 3);
+    assert_eq!(summary.skipped(), 3);
+    assert!(summary.runs.iter().all(|run| run.skipped));
+    let _ = std::fs::remove_dir_all(&dir);
+}

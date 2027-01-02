@@ -183,6 +183,33 @@ impl ApicatApp {
                 exclude: record.exclude_tags.join(", "),
             })
             .unwrap_or_default();
+        // The selection list mirrors the official panel: every request of the
+        // target, all ticked, in the order a run without a selection takes
+        // them.
+        let requests = match apicat_core::runner::list_targets(&target, true) {
+            Ok(targets) => targets
+                .into_iter()
+                .enumerate()
+                .map(|(order, target)| RunnerChoice {
+                    path: target.path,
+                    name: target.name,
+                    method: target.method,
+                    folder: target.folder,
+                    selected: true,
+                    order,
+                })
+                .collect(),
+            Err(error) => {
+                self.set_status(
+                    trf(
+                        "Could not list the requests: {error}",
+                        &[("error", &error.to_string())],
+                    ),
+                    true,
+                );
+                Vec::new()
+            }
+        };
         self.run_config = Some(RunConfigState {
             target,
             label,
@@ -191,6 +218,8 @@ impl ApicatApp {
             delay_ms,
             data_file,
             tags,
+            requests,
+            concurrency: "1".to_string(),
             presets,
             preset_name: String::new(),
             selected_preset: None,
@@ -219,6 +248,8 @@ impl ApicatApp {
         let data_file = config.data_file.clone();
         let include_tags = config.include_tags.clone();
         let exclude_tags = config.exclude_tags.clone();
+        let selected_paths = config.selected_paths.clone();
+        let concurrency = config.concurrency;
         let runtime_vars = self.runtime_vars.clone();
         let cancel_flag = Arc::new(AtomicBool::new(false));
         self.runner = Some(RunnerState {
@@ -231,6 +262,7 @@ impl ApicatApp {
             error: None,
             config,
             filter: String::new(),
+            response: RunnerResponseState::default(),
         });
         self.runner_active = true;
         self.env_editor_active = false;
@@ -257,6 +289,8 @@ impl ApicatApp {
                 data_file,
                 include_tags,
                 exclude_tags,
+                selected_paths,
+                concurrency,
                 ..RunOptions::default()
             };
             let result = run_path(&target, &options).map_err(|error| error.to_string());
@@ -359,6 +393,17 @@ impl ApicatApp {
                     })
                     .is_some();
                 if replaced {
+                    // A re-run may answer with a different content type, so the
+                    // right half re-reads the result it shows.
+                    if let Some(runner) = self.runner.as_mut() {
+                        if let Some(run) = runner
+                            .summary
+                            .as_ref()
+                            .and_then(|summary| summary.runs.get(index))
+                        {
+                            runner.response.refresh(index, run);
+                        }
+                    }
                     self.set_status(trf("Re-ran {name}", &[("name", &name)]), false);
                 } else {
                     self.set_status(
@@ -399,6 +444,9 @@ impl ApicatApp {
                     runner.running = false;
                     runner.cancel_flag = None;
                     runner.summary = Some(summary);
+                    // A new run brings its own results, so the right half
+                    // starts empty again.
+                    runner.response = RunnerResponseState::default();
                 }
                 self.set_status(tr("Run finished"), false);
             }
@@ -519,7 +567,18 @@ impl ApicatApp {
                         ui.text(tr("Delay between requests (ms)")).text_sm().muted();
                         ui.text_input(&mut state.delay_ms).w(160.0);
                     });
+                    // APICat extension: the official runner sends one request at
+                    // a time, so the field is labelled as an addition.
+                    ui.column().gap(4).children(|ui| {
+                        ui.text(tr("Concurrency")).text_sm().muted();
+                        ui.text_input(&mut state.concurrency).w(80.0);
+                    });
                 });
+                ui.text(tr(
+                    "Concurrency above 1 sends requests in parallel; the delay, setNextRequest and stopExecution only apply to a sequential run.",
+                ))
+                .text_sm()
+                .muted();
                 ui.row().gap(8).children(|ui| {
                     ui.column().gap(4).children(|ui| {
                         ui.text(tr("Include Tags")).text_sm().muted();
@@ -563,14 +622,133 @@ impl ApicatApp {
                         }
                     }
                 });
+                ui.separator();
+                // The request selection, as the official panel lists it: a tick
+                // per request, the count of ticked ones and the ordering
+                // actions. CPUI has no drag and drop, so the arrows move a row
+                // instead of a drag handle, which the official panel has.
+                let mut toggle_all = false;
+                let mut reset_selection = false;
+                let mut move_row: Option<(usize, isize)> = None;
+                let total = state.requests.len();
+                let selected = state.requests.iter().filter(|row| row.selected).count();
+                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                    ui.text(tr("Requests")).text_sm().muted();
+                    ui.text(trf(
+                        "{selected} of {total} selected",
+                        &[
+                            ("selected", &selected.to_string()),
+                            ("total", &total.to_string()),
+                        ],
+                    ))
+                    .text_sm();
+                    ui.spacer();
+                    let label = if selected == total {
+                        tr("Deselect All")
+                    } else {
+                        tr("Select All")
+                    };
+                    if ui.button(label).ghost().small().clicked() {
+                        toggle_all = true;
+                    }
+                    if ui
+                        .button(tr("Reset"))
+                        .ghost()
+                        .small()
+                        .tooltip(tr("Reset selection and order"))
+                        .clicked()
+                    {
+                        reset_selection = true;
+                    }
+                });
+                let list_height = (ui.window_size().1 - 600.0).clamp(120.0, 260.0);
+                ui.scroll().w_fill().h(list_height).children(|ui| {
+                    let t = ui.theme();
+                    if state.requests.is_empty() {
+                        ui.text(tr("No requests found in this collection."))
+                            .muted()
+                            .text_sm();
+                    }
+                    for (index, row) in state.requests.iter_mut().enumerate() {
+                        ui.row()
+                            .w_fill()
+                            .p(2)
+                            .gap(6)
+                            .items_center()
+                            .hover(|style| style.bg(t.muted))
+                            .children(|ui| {
+                                crate::request::bare_checkbox(ui, &mut row.selected, false);
+                                ui.text(row.method.clone())
+                                    .text_sm()
+                                    .mono()
+                                    .font_bold()
+                                    .text_color(method_color(&t, &row.method))
+                                    .w(46.0);
+                                ui.text(row.name.clone()).truncate();
+                                if !row.folder.is_empty() {
+                                    ui.text(row.folder.clone()).text_sm().muted().truncate();
+                                }
+                                ui.spacer();
+                                if ui
+                                    .button("")
+                                    .icon(IconName::ArrowUp)
+                                    .icon_only()
+                                    .ghost()
+                                    .small()
+                                    .tooltip(tr("Move up"))
+                                    .disabled(index == 0)
+                                    .clicked()
+                                {
+                                    move_row = Some((index, -1));
+                                }
+                                if ui
+                                    .button("")
+                                    .icon(IconName::ArrowDown)
+                                    .icon_only()
+                                    .ghost()
+                                    .small()
+                                    .tooltip(tr("Move down"))
+                                    .disabled(index + 1 == total)
+                                    .clicked()
+                                {
+                                    move_row = Some((index, 1));
+                                }
+                            });
+                    }
+                });
+                if toggle_all {
+                    let tick = selected != total;
+                    for row in &mut state.requests {
+                        row.selected = tick;
+                    }
+                }
+                if reset_selection {
+                    state.requests.sort_by_key(|row| row.order);
+                    for row in &mut state.requests {
+                        row.selected = true;
+                    }
+                }
+                if let Some((index, delta)) = move_row {
+                    let target = index as isize + delta;
+                    if target >= 0 && (target as usize) < state.requests.len() {
+                        state.requests.swap(index, target as usize);
+                    }
+                }
+                let selected = state.requests.iter().filter(|row| row.selected).count();
+                let run_label = if selected == 1 {
+                    trf("Run {count} Request", &[("count", "1")])
+                } else {
+                    trf("Run {count} Requests", &[("count", &selected.to_string())])
+                };
                 ui.row().justify_end().gap(8).mt(16).children(|ui| {
                     if ui.button(tr("Cancel")).ghost().clicked() {
                         cancel = true;
                     }
                     if ui
-                        .button(tr("Run"))
+                        .button(run_label)
                         .primary()
                         .icon(IconName::Play)
+                        .disabled(selected == 0)
                         .clicked()
                     {
                         start = true;
@@ -799,6 +977,18 @@ impl ApicatApp {
                 .get(index)
                 .map(|env| env.name.clone())
         });
+        let concurrency = match state.concurrency.trim().parse::<u32>() {
+            Ok(count) if count > 0 => count,
+            _ => {
+                if !state.concurrency.trim().is_empty() {
+                    self.set_status(
+                        tr("Invalid concurrency; running one request at a time"),
+                        true,
+                    );
+                }
+                1
+            }
+        };
         // Comma-separated tag filters, as typed in the dialog.
         let config = RunConfig {
             environment,
@@ -807,6 +997,13 @@ impl ApicatApp {
             data_file: state.data_file.clone(),
             include_tags: split_runner_tags(&state.tags.include),
             exclude_tags: split_runner_tags(&state.tags.exclude),
+            selected_paths: state
+                .requests
+                .iter()
+                .filter(|row| row.selected)
+                .map(|row| row.path.clone())
+                .collect(),
+            concurrency,
         };
         if let Some(root) = self
             .collection
@@ -845,6 +1042,7 @@ impl ApicatApp {
         let running = self.runner.as_ref().is_some_and(|runner| runner.running);
         let mut cancel_requested = false;
         let mut rerun_index: Option<usize> = None;
+        let mut focus: Option<usize> = None;
         let mut export_report: Option<ReportFormat> = None;
         let rerun = ui.column().w_fill().h_fill().bg(t.surface).children(|ui| {
             let Some(runner) = self.runner.as_mut() else {
@@ -971,90 +1169,103 @@ impl ApicatApp {
                     }
                 };
                 ui.separator();
-                ui.scroll().h_fill().px(10).children(|ui| {
-                    for (index, run) in summary.runs.iter().enumerate() {
-                        if !matches_filter(run) {
-                            continue;
+                // The official results page: the list on the left half and the
+                // picked request's response on the right.
+                ui.row().w_fill().h_fill().gap(12).children(|ui| {
+                    ui.column().w_fill().h_fill().px(10).children(|ui| {
+                        ui.scroll().h_fill().children(|ui| {
+                            for (index, run) in summary.runs.iter().enumerate() {
+                                if !matches_filter(run) {
+                                    continue;
+                                }
+                                let status_label = if run.skipped {
+                                    "SKIP".to_string()
+                                } else if let Some(status) = run.status {
+                                    format!("{status} {}", run.status_text)
+                                } else {
+                                    "ERR".to_string()
+                                };
+                                let failures = run.assertion_failures() + run.test_failures();
+                                ui.row()
+                                    .w_fill()
+                                    .p(4)
+                                    .gap(8)
+                                    .items_center()
+                                    .rounded(t.radius_sm)
+                                    .hover(|style| style.bg(t.muted))
+                                    .children(|ui| {
+                                        if iterated {
+                                            ui.text(format_args!("#{}", run.iteration))
+                                                .text_sm()
+                                                .mono()
+                                                .text_color(t.muted_foreground)
+                                                .w(34.0);
+                                        }
+                                        ui.text(run.method.clone())
+                                            .text_sm()
+                                            .mono()
+                                            .font_bold()
+                                            .text_color(method_color(&t, &run.method));
+                                        ui.text(run.name.clone()).truncate();
+                                        ui.spacer();
+                                        if failures > 0 {
+                                            ui.text(trf(
+                                                "{count} failed",
+                                                &[("count", &failures.to_string())],
+                                            ))
+                                            .text_sm()
+                                            .text_color(t.danger);
+                                        }
+                                        // The status code opens the response,
+                                        // as the official link does.
+                                        if ui.button(status_label).link().small().clicked() {
+                                            focus = Some(index);
+                                        }
+                                        ui.text(crate::response::format_duration(run.duration_ms))
+                                            .text_sm()
+                                            .muted();
+                                        if !running
+                                            && self.rerun_rx.is_none()
+                                            && ui
+                                                .button("")
+                                                .icon(IconName::Refresh)
+                                                .icon_only()
+                                                .ghost()
+                                                .small()
+                                                .tooltip(tr("Run this request again"))
+                                                .clicked()
+                                        {
+                                            rerun_index = Some(index);
+                                        }
+                                    });
+                                if let Some(error) = &run.error {
+                                    ui.row().w_fill().pl(40).children(|ui| {
+                                        ui.text(error.clone())
+                                            .text_sm()
+                                            .text_color(t.danger)
+                                            .truncate();
+                                    });
+                                }
+                            }
+                            if summary.runs.is_empty() {
+                                ui.text(tr("No requests were run.")).muted().text_sm();
+                            }
+                        });
+                    });
+                    ui.column().w_fill().h_fill().children(|ui| {
+                        match runner
+                            .response
+                            .selected
+                            .and_then(|index| summary.runs.get(index))
+                        {
+                            Some(run) => runner_response_pane(ui, run, &mut runner.response),
+                            None => runner_response_empty(ui),
                         }
-                        let status_label = if run.skipped {
-                            "SKIP".to_string()
-                        } else if let Some(status) = run.status {
-                            format!("{status} {}", run.status_text)
-                        } else {
-                            "ERR".to_string()
-                        };
-                        let status_color = if run.skipped {
-                            t.muted_foreground
-                        } else if run.success {
-                            t.success
-                        } else {
-                            t.danger
-                        };
-                        let failures = run.assertion_failures() + run.test_failures();
-                        ui.row()
-                            .w_fill()
-                            .p(4)
-                            .gap(8)
-                            .items_center()
-                            .rounded(t.radius_sm)
-                            .hover(|style| style.bg(t.muted))
-                            .children(|ui| {
-                                if iterated {
-                                    ui.text(format_args!("#{}", run.iteration))
-                                        .text_sm()
-                                        .mono()
-                                        .text_color(t.muted_foreground)
-                                        .w(34.0);
-                                }
-                                ui.text(run.method.clone())
-                                    .text_sm()
-                                    .mono()
-                                    .font_bold()
-                                    .text_color(method_color(&t, &run.method));
-                                ui.text(run.name.clone()).truncate();
-                                ui.spacer();
-                                if failures > 0 {
-                                    ui.text(trf(
-                                        "{count} failed",
-                                        &[("count", &failures.to_string())],
-                                    ))
-                                    .text_sm()
-                                    .text_color(t.danger);
-                                }
-                                ui.text(status_label)
-                                    .text_sm()
-                                    .mono()
-                                    .text_color(status_color);
-                                ui.text(crate::response::format_duration(run.duration_ms))
-                                    .text_sm()
-                                    .muted();
-                                if !running
-                                    && self.rerun_rx.is_none()
-                                    && ui
-                                        .button("")
-                                        .icon(IconName::Refresh)
-                                        .icon_only()
-                                        .ghost()
-                                        .small()
-                                        .tooltip(tr("Run this request again"))
-                                        .clicked()
-                                {
-                                    rerun_index = Some(index);
-                                }
-                            });
-                        if let Some(error) = &run.error {
-                            ui.row().w_fill().pl(40).children(|ui| {
-                                ui.text(error.clone())
-                                    .text_sm()
-                                    .text_color(t.danger)
-                                    .truncate();
-                            });
-                        }
-                    }
-                    if summary.runs.is_empty() {
-                        ui.text(tr("No requests were run.")).muted().text_sm();
-                    }
+                    });
                 });
+                if let Some(index) = focus {
+                    runner.response.focus(index, summary);
+                }
             } else if running {
                 ui.spacer();
                 ui.text(tr(
@@ -1172,6 +1383,165 @@ impl ApicatApp {
             ),
         }
     }
+}
+
+impl RunnerResponseState {
+    /// Points the right half at result `index`: the format follows its content
+    /// type, as the request pane's does on send, and the body cache rebuilds.
+    fn focus(&mut self, index: usize, summary: &RunSummary) {
+        self.selected = Some(index);
+        self.tab = 0;
+        self.epoch = self.epoch.wrapping_add(1);
+        self.search.clear();
+        self.filter_expanded = false;
+        self.format = summary
+            .runs
+            .get(index)
+            .and_then(|run| run.response.as_ref())
+            .map(|response| {
+                crate::response::ResponseFormat::for_content_type(
+                    response.header("content-type").unwrap_or(""),
+                )
+            })
+            .unwrap_or(crate::response::ResponseFormat::Raw);
+    }
+
+    /// Re-reads the picked response after it changed, keeping the tab.
+    fn refresh(&mut self, index: usize, run: &RequestRun) {
+        if self.selected != Some(index) {
+            return;
+        }
+        self.epoch = self.epoch.wrapping_add(1);
+        self.format = run
+            .response
+            .as_ref()
+            .map(|response| {
+                crate::response::ResponseFormat::for_content_type(
+                    response.header("content-type").unwrap_or(""),
+                )
+            })
+            .unwrap_or(crate::response::ResponseFormat::Raw);
+    }
+}
+
+/// The official empty state of the right half, shown until a status code is
+/// clicked.
+fn runner_response_empty(ui: &mut Ui<'_>) {
+    let t = ui.theme();
+    ui.column()
+        .w_fill()
+        .h_fill()
+        .items_center()
+        .justify_center()
+        .gap(16)
+        .children(|ui| {
+            ui.icon(IconName::ExternalLink)
+                .size(64)
+                .text_color(if t.is_dark() {
+                    t.border_strong
+                } else {
+                    t.border
+                });
+            ui.text(tr("Click on the status code to view the response"))
+                .muted();
+        });
+}
+
+/// One result's response: the official four tabs with the status, time and size
+/// on the right of the tab row, and the request pane's own body, headers,
+/// timeline and test views underneath.
+fn runner_response_pane(ui: &mut Ui<'_>, run: &RequestRun, state: &mut RunnerResponseState) {
+    let t = ui.theme();
+    let RunnerResponseState {
+        selected,
+        tab,
+        format,
+        cache,
+        epoch,
+        search,
+        filter_expanded,
+        folded,
+    } = state;
+    ui.row().w_fill().items_center().gap(8).children(|ui| {
+        ui.text(run.name.clone()).font_bold().truncate();
+        if run.skipped {
+            ui.icon(IconName::Ban)
+                .size(18)
+                .text_color(t.muted_foreground);
+        } else if run.success {
+            ui.icon(IconName::Success).size(18).text_color(t.success);
+        } else {
+            ui.icon(IconName::Error).size(18).text_color(t.danger);
+        }
+        ui.spacer();
+        if ui
+            .button("")
+            .icon(IconName::Close)
+            .icon_only()
+            .ghost()
+            .small()
+            .tooltip(tr("Close"))
+            .clicked()
+        {
+            *selected = None;
+        }
+    });
+    if run.skipped {
+        ui.text(tr("This request was skipped.")).muted().text_sm();
+        return;
+    }
+    let headers_count = run.response.as_ref().map(|r| r.headers.len()).unwrap_or(0);
+    let tests_total = run.assertions.len() + run.tests.len();
+    let tests_failed = run.assertion_failures() + run.test_failures();
+    let tabs = crate::tabs::runner_response_tabs(headers_count, tests_total, tests_failed);
+    ui.row().w_fill().items_center().gap(8).children(|ui| {
+        let visible = crate::tabs::fit_tab_count(ui, &tabs, 0.0);
+        crate::tabs::overflow_tabs(ui, tab, &tabs, visible, |_ui| {});
+        ui.spacer();
+        ui.row().gap(8).items_center().children(|ui| {
+            if let Some(status) = run.status {
+                let center = format!("{status} {}", run.status_text);
+                ui.text(center.trim_end().to_string())
+                    .text_sm()
+                    .font_bold()
+                    .text_color(if (100..300).contains(&status) {
+                        t.success
+                    } else {
+                        t.danger
+                    });
+            }
+            ui.text(crate::response::format_duration(run.duration_ms))
+                .text_sm()
+                .muted();
+            ui.text(crate::response::human_size(run.response_size))
+                .text_sm()
+                .muted();
+        });
+    });
+    ui.separator();
+    match *tab {
+        0 => {
+            match &run.response {
+                Some(response) => {
+                    cache.ensure(*epoch, *format, response);
+                    cache.ensure_filter(*format, search);
+                }
+                None => cache.clear(),
+            }
+            crate::response::response_body(
+                ui,
+                run,
+                cache,
+                *format,
+                search,
+                filter_expanded,
+                folded,
+            );
+        }
+        1 => crate::response::response_headers(ui, run),
+        2 => crate::response::response_timeline(ui, run),
+        _ => crate::response::response_tests(ui, run),
+    };
 }
 
 #[cfg(test)]

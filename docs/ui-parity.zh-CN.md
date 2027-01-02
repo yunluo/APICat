@@ -60,7 +60,7 @@
 | 认证编辑 | 模式菜单官方顺序与文案（AWS Sig v4、NTLM Auth、WSSE Auth；触发器 AWS Sig V4 / WSSE Auth / NTLM）；无说明句的紧凑强调色模式选择器；最宽 400px 输入框与紧凑下拉；API Key Add To + Header/Query Params/Query Param；No Auth 为纯文案；OAuth2 官方图标分区、140px 标签/16px 间距行、字段大小写、auto fetch/refresh 默认值与禁用规则、附加参数网格表；OAuth1 分区/顺序/文案、可折叠 Advanced、Upload File 文件 chip；EdgeGrid 顺序/文案/Advanced Settings/提示与 Base URL 请求回退；Inherit 来源行 + 只读字段与设置/复制链接；集合/文件夹认证说明与集合菜单不含 Inherit | OAuth2 令牌查看、Get Access Token/Refresh Token/Clear Cache、系统浏览器设置；OAuth2 交互式授权/PKCE 执行；OAuth1 掩码 PEM 输入；敏感字段警告 |
 | 响应区 | 标签 Response / Headers(+计数) / Timeline / Tests(+计数)，移除 Cookies/Events 标签（SSE 事件显示在 Response）；响应式标签栏包含格式选择、状态配色（1xx/2xx 绿，其余红）、12px 粗体非等宽状态文案、`Nms`/`N.NNs` 耗时与 `512B`/`1.00KB`+ 大小（官方 8px 间距）、官方顺序 Copy/Save/Download/Clear 操作及提示（窗格变窄时右侧控件折到第二行，对齐官方 ResponsiveTabs）；响应区采用主题底色、`px-4` 左右内边距、1rem 标签内容间距与 1rem 底部内边距；响应体铺满且无独立边框卡片；请求发送期间保留上一响应与标签行且不显示 "发送中…" 文案，首个请求仅显示安静加载图标；响应头采用官方圆角带边框网格表（表头行、网格线、奇数行斑马纹）；空态采用 150px 纸飞机图标、距顶部 20% 位置与左右两列快捷键；响应体右下角悬浮过滤控件（默认折叠为漏斗图标，点击悬浮展开且不挤压正文，关闭清空过滤；JSON 响应使用 JSONPath，XML 响应使用 XPath）；保存示例对话框标题 Save Response as Example；Tests "No tests found" 与 Tests/Assertions 汇总和图标；格式列表移除 YAML；移除空响应占位文案；空 body/headers 不再显示自造占位；WebSocket 响应区沿用相同底色/内边距/间距外框 | Timeline 仍为简化摘要（无筛选 chips/事件卡片/子标签/Clear Timeline）；无响应布局切换/更多操作菜单；格式选择器缺官方格式图标/勾选标记与预览开关；预览渲染按需求省略；大响应警告未做；发送中 Cancel 按需求省略 |
 | WebSocket | 请求页官方标签顺序/指示、空态 "No WebSocket messages available"、Add Message/Delete/Prettify All 提示、Raw 分组下 JSON/XML/TEXT、图标式 Connect/Close Connection；官方 WsQueryUrl 外框（带边框 URL 输入组、WS 颜色标签、Save/Connect 图标、2px 连接状态条、纯文本 Send）以及和 HTTP 响应区一致的响应外框（底色、`px-4`、1rem 间距）；响应 Messages/Headers(+计数)/Timeline 标签、握手状态/耗时在标签行、Headers Name/Value + "No headers received"、"No messages yet."、移除一次性发送框 | 手风琴消息行/双击改名/行内悬停发送布局未对齐；响应日志展开/格式/复制未对齐；WS 状态文案简化为状态码；WS 响应 Headers/Timeline 表未改为网格样式 |
-| 设置 / 框架 | 集合标签官方顺序 Overview/Headers/Vars/Auth/Script/Tests/Settings（Docs 移入 Overview；文件夹标签 Headers/Script/Test/Vars/Auth/Docs/Settings 默认 Headers，文件夹 Settings = Tags）；Headers/Vars 使用 Name/Value/Description 表格 + Bulk Edit；Script 子标签；请求标签右键官方文案/动作（New Request/Clone Request/Revert Changes/Close/Close Others/Close to the Left/Close to the Right/Close Saved/Close All）并移除 pin；侧栏头部官方 Search/Create collection/Open or Import/More 按钮且搜索框位于标题下方（自动聚焦、匹配计数、清空按钮），树排序与空态 "+ Add request" 菜单对齐官方，点击集合/文件夹行展开并打开设置、箭头折叠、请求示例子行、菜单官方文案；变量侧栏默认 Used in request、计数、官方分组标题、隐藏空分组；环境编辑器官方大小写/文案；运行器 Filter by 按钮与 Cancel Execution/Run Again | 官方 CollectionHeader、状态栏按钮（Search/Cookies/Dev Tools/Notifications/GitHub）、工作区模型、API Specs/Mock Servers 分区未做；标签预览斜体/双击固定/中键关闭、拖拽排序、滚动箭头未做；集合/文件夹设置仍为对话框全局保存；偏好设置仍为对话框横向标签并缺官方标签/字段；环境导入/搜索/导出/行操作、变量行内定义/复制/对象展开/跳转未对齐；运行器请求选择面板/响应预览未对齐；侧栏 More 菜单排序/全部关闭/终端/全部保存未对齐；树拖拽悬停指示、多选批量操作与示例行菜单/编辑器未对齐 |
+| 设置 / 框架 | 集合标签官方顺序 Overview/Headers/Vars/Auth/Script/Tests/Settings（Docs 移入 Overview；文件夹标签 Headers/Script/Test/Vars/Auth/Docs/Settings 默认 Headers，文件夹 Settings = Tags）；Headers/Vars 使用 Name/Value/Description 表格 + Bulk Edit；Script 子标签；请求标签右键官方文案/动作（New Request/Clone Request/Revert Changes/Close/Close Others/Close to the Left/Close to the Right/Close Saved/Close All）并移除 pin；侧栏头部官方 Search/Create collection/Open or Import/More 按钮且搜索框位于标题下方（自动聚焦、匹配计数、清空按钮），树排序与空态 "+ Add request" 菜单对齐官方，点击集合/文件夹行展开并打开设置、箭头折叠、请求示例子行、菜单官方文案；变量侧栏默认 Used in request、计数、官方分组标题、隐藏空分组；环境编辑器官方大小写/文案；运行器 Filter by 按钮与 Cancel Execution/Run Again | 官方 CollectionHeader、状态栏按钮（Search/Cookies/Dev Tools/Notifications/GitHub）、工作区模型、API Specs/Mock Servers 分区未做；标签预览斜体/双击固定/中键关闭、拖拽排序、滚动箭头未做；集合/文件夹设置仍为对话框全局保存；偏好设置仍为对话框横向标签并缺官方标签/字段；环境导入/搜索/导出/行操作、变量行内定义/复制/对象展开/跳转未对齐；运行器选择面板用上下移按钮代替官方拖拽手柄、选中项不持久化；侧栏 More 菜单排序/全部关闭/终端/全部保存未对齐；树拖拽悬停指示、多选批量操作与示例行菜单/编辑器未对齐 |
 
 ## 界面实测修复（2027-01-01）
 
@@ -231,6 +231,17 @@
 - 地址栏宽度：方法/URL 组合框按主栏宽度（窗口减去侧边栏）定宽，而不是取内容宽度，因此非最大化窗口里填入超长 URL 时，“生成代码”“保存”和“发送”仍完整可见；WebSocket 请求共用同一套宽度。
 - 验证：`cargo fmt --all`、`cargo build`（无警告）、`cargo test --workspace` 全部通过；实跑应用时 Drip 流式响应在下载完成前就显示状态“正在接收响应…”、带行号的正文与截断提示，生成代码对话框列出新的目标名称并渲染出高亮代码。
 - 仍存差距：实时预览为纯文本，不高亮、不折叠，也没有格式选择器；各语言代码为手写生成而非调用 httpsnippet，可能落后于对应库的最新 API。
+
+## 运行器请求选择面板与响应预览（2027-01-02）
+
+对照官方 `RunnerResults/RunConfigurationPanel`、`RunnerResults/index.jsx` 与 `RunnerResults/ResponsePane`，检查 `crates/apicat-gui/src/{runner,response,tabs,main}.rs` 与 `apicat-core/src/runner.rs`：
+
+- 选择面板：运行对话框下半部分列出目标下全部请求，顺序与官方 `flattenRequests` 一致（先递归文件夹、再按 seq 列请求），每行勾选框 + 方法徽标 + 名称 + 相对集合根的文件夹路径；头部为 "{已选} of {总数} selected" 计数，右侧 Select All / Deselect All 与 Reset（title "Reset selection and order"，恢复选择与原始顺序）；只运行勾选项并按其顺序发送，Run 按钮显示 "Run N Requests"，未勾选任何请求时禁用。
+- 排序：CPUI 没有拖拽实现，改为每行末尾的上移/下移图标按钮（官方为左侧拖拽手柄 + 拖放指示线），属已知差异；勾选状态也不随集合持久化（官方写入 `runnerConfiguration`）。
+- 结果页：左半为结果列表（保持原有状态/失败数/耗时/单请求重跑），状态码改为链接样式按钮，点击即在右半打开该请求的响应；右半头部显示请求名与成功/失败/跳过图标和 Close，标签行 Response / Headers / Timeline / Tests（无官方请求页的 History 标签）沿用 `>>` 溢出，右端为状态码、耗时、大小；未选中时显示官方 "Click on the status code to view the response" 空态。
+- 响应正文复用请求页渲染：按内容类型选格式，正文高亮、折叠、JSONPath/XPath 过滤一致，并按响应缓存（`ResponseBodyCache` 以 epoch 作为失效键），不在每帧重算；跳过或失败的请求显示对应提示与错误行。
+- 并发数（APICat 扩展）：对话框在迭代/延迟旁新增「并发数」输入，并在下方说明 > 1 时并行发送、延迟与 setNextRequest/stopExecution 只在顺序模式生效。
+- 验证：`cargo fmt --all`、`cargo build`（无警告）、`cargo test --workspace` 全部通过；新增核心测试覆盖选择顺序、目标外路径忽略、并发结果顺序与并发取消；实跑应用检查选择面板勾选/全选/上下移、运行后点击状态码查看四个标签。
 
 ## 建议排期（下一批起）
 

@@ -250,6 +250,18 @@ pub(crate) fn response_tabs(
     ]
 }
 
+/// The runner's response pane keeps the request pane's four tabs without the
+/// History tab, which belongs to a request the editor holds.
+pub(crate) fn runner_response_tabs(
+    headers_count: usize,
+    tests_total: usize,
+    tests_failed: usize,
+) -> Vec<(usize, String)> {
+    let mut tabs = response_tabs(headers_count, tests_total, tests_failed, 0);
+    tabs.pop();
+    tabs
+}
+
 pub(crate) fn prefs_tabs() -> Vec<(usize, String)> {
     [
         (0, tr("General")),
