@@ -1024,8 +1024,9 @@ fn looks_like_curl(text: &str) -> bool {
 
 /// The method badge, URL field and send controls. Sits above both the
 /// request and response panes and spans the full window width, as in the
-/// official app.
-pub(crate) fn url_bar(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
+/// official app. `pane_width` is the main column's width (window minus the
+/// sidebars), which the URL group is sized from.
+pub(crate) fn url_bar(ui: &mut Ui<'_>, editor: &mut Editor, pane_width: f32) -> EditorAction {
     let mut action = EditorAction::None;
     let t = ui.theme();
     let send_label = tr("Send");
@@ -1036,6 +1037,11 @@ pub(crate) fn url_bar(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
     // 32px URL group below) with 1.75 * spacing horizontal padding.
     let send_w = (ui.font_system().measure(medium_font, send_label).ceil() + 28.0).max(66.0);
     let actions_w = 64.0;
+    // The URL group gets an explicit width: as a fill row it would take its
+    // max-content width from the typed URL and, in a narrow window, push the
+    // Generate Code/Save buttons and Send out of view. The group keeps the
+    // room the pane leaves after the 16px side padding, the gap and Send.
+    let url_w = (pane_width - 32.0 - send_w - 8.0).max(160.0);
     // A WebSocket request has no HTTP method: the badge is a static WS, the
     // connection opens and closes from its own button, and Send sends the
     // selected saved message (connecting first when needed), as the official
@@ -1045,11 +1051,9 @@ pub(crate) fn url_bar(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
         let open = editor.ws.session.is_some();
         let connecting = editor.ws.connecting;
         ui.column().w_fill().px(16).pt(12).pb(16).children(|ui| {
-            // The URL input group takes the room left by the Send button;
-            // CPUI's fill sizing shares it without measuring the pane.
             ui.row().w_fill().gap(8).items_center().children(|ui| {
                 ui.column()
-                    .w_fill()
+                    .w(url_w)
                     .h(32)
                     .bg(t.background)
                     .border(1, t.border)
@@ -1189,11 +1193,9 @@ pub(crate) fn url_bar(ui: &mut Ui<'_>, editor: &mut Editor) -> EditorAction {
     };
     let method_color = method_color(&t, &editor.request.method);
     ui.column().w_fill().px(16).pt(12).pb(16).children(|ui| {
-        // The URL input group takes the room left by the Send button;
-        // CPUI's fill sizing shares it without measuring the pane.
         ui.row().w_fill().gap(8).items_center().children(|ui| {
             ui.row()
-                .w_fill()
+                .w(url_w)
                 .h(32)
                 .items_center()
                 .bg(t.background)

@@ -1680,7 +1680,7 @@ impl ApicatApp {
             } as u32;
             // The method/URL/send row spans the full width above both panes,
             // as in the official layout.
-            let url_action = url_bar(ui, editor);
+            let url_action = url_bar(ui, editor, main_width);
             let find_want = self.find_want;
             let mut tab_action = EditorAction::None;
             if layout_horizontal {
