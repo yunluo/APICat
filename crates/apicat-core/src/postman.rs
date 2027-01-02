@@ -1077,6 +1077,11 @@ mod tests {
             .vars
             .iter()
             .any(|row| row.key == "token" && row.value == "s3cret"));
+        // The value is kept in the app-level secret store; drop the entry so
+        // running the tests leaves the store clean.
+        crate::secrets::SecretsStore::app_default()
+            .delete_environment(&root, "Production")
+            .expect("drop the stored secret");
         fs::remove_dir_all(&root).ok();
     }
 

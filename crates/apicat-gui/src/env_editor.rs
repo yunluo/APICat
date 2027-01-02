@@ -2,6 +2,8 @@
 
 use super::*;
 use crate::request::{bare_checkbox, kv_table};
+use apicat_core::model::Environment;
+use apicat_core::secrets::SecretsStore;
 
 impl ApicatApp {
     pub(crate) fn apply_environment_selection(&mut self) {
@@ -69,12 +71,13 @@ impl ApicatApp {
         let Some(collection) = self.collection.as_mut() else {
             return false;
         };
+        let root = collection.root.clone();
         let Some(env) = collection.environments.get_mut(index) else {
             return false;
         };
         env.vars = vars;
         env.secrets = secrets;
-        match save_environment(env) {
+        match save_env_secrets(env, &root) {
             Ok(()) => {
                 let name = env.name.clone();
                 self.reload_collection();
@@ -93,6 +96,13 @@ impl ApicatApp {
             }
         }
     }
+}
+
+/// Writes an environment the way the official app does: secret values go
+/// into the app-level encrypted store and the file keeps only their names.
+pub(crate) fn save_env_secrets(env: &mut Environment, root: &Path) -> anyhow::Result<()> {
+    apicat_core::secrets::move_values_out(env, &SecretsStore::app_default(), root)?;
+    save_environment(env)
 }
 
 /// Splits an environment's rows into ordinary variables and the rows whose
@@ -456,7 +466,7 @@ impl ApicatApp {
                     kv_table(ui, &mut self.env_edit_vars, tr("Name"), tr("Value"));
                 } else {
                     ui.text(tr(
-                        "Secret values stay in the environment file; the official app masks them here too.",
+                        "Secret values are stored outside the collection, encrypted for this Windows account.",
                     ))
                     .muted()
                     .text_sm();
@@ -664,8 +674,30 @@ impl ApicatApp {
             self.set_status(tr("Enter the new environment name"), true);
             return false;
         }
+        let root = self.collection.as_ref().map(|c| c.root.clone());
+        let old_name = self
+            .collection
+            .as_ref()
+            .and_then(|collection| collection.environments.get(self.env_edit_index))
+            .map(|env| env.name.clone());
         match rename_environment(&path, &name) {
             Ok(_) => {
+                // The stored secret values follow the environment name.
+                if let (Some(root), Some(old_name)) = (&root, &old_name) {
+                    if old_name != &name {
+                        if let Err(error) =
+                            SecretsStore::app_default().rename_environment(root, old_name, &name)
+                        {
+                            self.set_status(
+                                trf(
+                                    "Could not move the stored secret values: {error}",
+                                    &[("error", &error.to_string())],
+                                ),
+                                true,
+                            );
+                        }
+                    }
+                }
                 self.env_rename_name.clear();
                 self.reload_collection();
                 if let Some(collection) = self.collection.as_ref() {
@@ -701,8 +733,19 @@ impl ApicatApp {
         let Some(path) = self.selected_env_path() else {
             return false;
         };
+        let root = self.collection.as_ref().map(|c| c.root.clone());
+        let name = self
+            .collection
+            .as_ref()
+            .and_then(|collection| collection.environments.get(self.env_edit_index))
+            .map(|env| env.name.clone());
         match delete_environment(&path) {
             Ok(()) => {
+                // Stored secret values of a deleted environment are dropped
+                // too; a failure here only leaves an unused entry behind.
+                if let (Some(root), Some(name)) = (&root, &name) {
+                    let _ = SecretsStore::app_default().delete_environment(root, name);
+                }
                 self.reload_collection();
                 self.env_edit_index = 0;
                 self.load_env_edit_vars();

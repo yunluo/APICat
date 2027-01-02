@@ -31,6 +31,7 @@ use apicat_core::docs::{
     with_environment, ExportContext,
 };
 use apicat_core::git;
+use apicat_core::har::import_har;
 use apicat_core::highlight;
 use apicat_core::history::{History, HistoryEntry};
 use apicat_core::http::HttpResponse;
@@ -1943,6 +1944,11 @@ impl App for ApicatApp {
         if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("import-insomnia") {
             if let Some(source) = paths.first() {
                 self.run_import(source, import_insomnia, tr("Insomnia collection"));
+            }
+        }
+        if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("import-har") {
+            if let Some(source) = paths.first() {
+                self.run_import(source, import_har, tr("HAR file"));
             }
         }
         if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("import-postman-env")

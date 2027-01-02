@@ -40,8 +40,8 @@ APICat is a Rust API client compatible with [Bruno](https://www.usebruno.com/)'s
 - **Cookie manager**: the status-bar Cookies button opens a manager to search by domain, add/edit/delete cookies and clear a domain or all cookies with confirmation, showing Secure/HttpOnly flags; scripts get the official `bru.cookies` API (including `jar()`) backed by the same collection jar.
 - **Response body folding**: JSON and JavaScript fold by brackets (a link shows how many members an object or array holds), and XML/HTML by matching tags (quotes, comments and CDATA are stepped over, and void elements open nothing); a folded block keeps its line (`"headers": {↤6↦},`, `<div>↔</div>`). The marker and the link both unfold it.
 - **Body formatting and validation**: Prettify formats JSON (multi-line pretty) and XML (same-name elements grouped per line); live validation reports JSON errors with line and column and XML tag-nesting errors in red below the editor.
-- **Environment management**: create, rename and delete environments and edit variables; the Secrets page adds secret variables masked as dots with an eye toggle; the environment editor also lists and creates `.env` files.
-- **Import and export**: Postman v2.1 collections, Postman environments, Insomnia v4/v5 and OpenAPI 3 / Swagger 2 (local file or URL) import as YAML collections; a collection exports to Postman v2.1, OpenAPI 3 YAML or a single-file Swagger UI page (swagger-ui-dist embedded, works offline).
+- **Environment management**: create, rename and delete environments and edit variables; the Secrets page adds secret variables masked as dots with an eye toggle; secret values are kept outside the collection in the app's own store, encrypted with Windows DPAPI, so the environment file only lists their names; the environment editor also lists and creates `.env` files.
+- **Import and export**: Postman v2.1 collections, Postman environments, Insomnia v4/v5, HAR 1.2 captures and OpenAPI 3 / Swagger 2 (local file or URL) import as YAML collections; a collection exports to Postman v2.1, OpenAPI 3 YAML or a single-file Swagger UI page (swagger-ui-dist embedded, works offline).
 - **Git**: changed files with per-file stage / unstage / discard (discard asks first), a diff of the clicked file with added and removed lines in colour, fetch / pull / push, a warning listing files with unresolved conflicts, and a busy note while a job runs. Branches are not managed here; the panel only shows the current one.
 - **Three languages**: 简体中文 / 繁體中文 / English (follows the system by default; switch in Preferences).
 - **Local-first**: no account or cloud; history and recent collections live only on this machine.
@@ -254,9 +254,11 @@ Scripts run in Boa on a dedicated 32 MB-stack thread (the Windows main thread's 
 
 - `req`: `method`, `url`, `headers`, `body`, plus `getUrl/setUrl`, `getMethod/setMethod`, `getHeader/setHeader/removeHeader`, `getHeaders`, `getBody/setBody`.
 - `res`: `status`, `statusText`, `body`, `headers`, `responseTime`, `size`, plus `getStatus`, `getStatusText`, `getBody`, `getHeader`, `getHeaders`, `getResponseTime`, `getSize`.
-- `bru`: `setVar`, `getVar`, `deleteVar`, `setEnvVar`, `getEnvVar`, `deleteEnvVar`, `getGlobalEnvVar`, `setGlobalEnvVar`, `deleteGlobalEnvVar`, `getAllGlobalEnvVars`, `hasGlobalEnvVar`, `getGlobalEnvName`, `cwd`, `setNextRequest`, and `runner.stopExecution` / `runner.skipRequest`.
+- `bru`: `setVar`, `getVar`, `deleteVar`, `setEnvVar`, `getEnvVar`, `deleteEnvVar`, `getGlobalEnvVar`, `setGlobalEnvVar`, `deleteGlobalEnvVar`, `getAllGlobalEnvVars`, `hasGlobalEnvVar`, `getGlobalEnvName`, `cwd`, `setNextRequest`, `runner.stopExecution` / `runner.skipRequest`, and `bru.sendRequest` (`await bru.sendRequest({ url, method, headers, data, params, timeout, validateStatus })`, axios-style response, callback form).
 - `expect`: `to.equal/equals/eql`, `include/contain`, `match`, `property`, `lengthOf`, `above/below/atLeast/atMost`, `a/an`, `true/false/null/undefined/ok/empty`, and `.not`.
 - `test(name, fn)` / `it(name, fn)` and `console.log/info/warn/error`.
+
+Scripts run inside an async function, so `await` works at the top level of a pre-request, post-response or test script.
 
 Example:
 
@@ -268,6 +270,17 @@ test("returns a todo", function () {
 });
 
 bru.setVar("todoId", res.getBody().id);
+```
+
+`bru.sendRequest` sends a request of its own with the collection's proxy and client certificates and the app's TLS policy; it does not use the collection cookie jar, `{{variables}}` are not interpolated (call `bru.interpolate` first), and a status outside 2xx rejects unless `validateStatus` accepts it:
+
+```js
+const login = await bru.sendRequest({
+  method: "POST",
+  url: bru.interpolate("{{base}}/login"),
+  data: { user: bru.getEnvVar("user") }
+});
+bru.setVar("token", login.data.token);
 ```
 
 Note: this is a lightweight embedded runtime. It does not support `require()`, Node.js built-ins or the full Chai ecosystem; use the `expect` subset listed above.

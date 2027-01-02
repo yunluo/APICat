@@ -379,6 +379,14 @@ impl ApicatApp {
                                 .filter("Insomnia collection", &["json", "yaml", "yml"]),
                         );
                     }
+                    if ui.menu_item(tr("Import HAR file...")).clicked() {
+                        ui.show_file_dialog(
+                            "import-har",
+                            FileDialog::open_file()
+                                .title(tr("Import HAR file"))
+                                .filter("HAR file", &["har", "json"]),
+                        );
+                    }
                     if ui.menu_item(tr("Import Postman environment...")).clicked() {
                         ui.show_file_dialog(
                             "import-postman-env",

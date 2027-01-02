@@ -618,6 +618,67 @@ fn post_response_scripts_see_cookies_stored_by_the_response() {
 }
 
 #[test]
+fn a_pre_request_script_can_await_a_request_of_its_own() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let dir = temp_collection();
+    std::fs::write(
+        dir.join("bruno.json"),
+        r#"{ "version": "1", "name": "Scripted", "type": "collection" }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Main.bru"),
+        format!(
+            "meta {{\n  name: Main\n  type: http\n  seq: 1\n}}\n\nget {{\n  url: http://127.0.0.1:{port}/main\n  body: none\n  auth: none\n}}\n\nheaders {{\n  x-token: {{{{token}}}}\n}}\n\nscript:pre-request {{\n  const login = await bru.sendRequest({{ method: \"POST\", url: \"http://127.0.0.1:{port}/login\", data: {{ user: \"me\" }} }});\n  bru.setEnvVar(\"token\", login.data.token);\n}}\n"
+        ),
+    )
+    .unwrap();
+
+    let server = thread::spawn(move || {
+        let mut seen = Vec::new();
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buffer = [0u8; 8192];
+            let read = stream.read(&mut buffer).unwrap();
+            let text = String::from_utf8_lossy(&buffer[..read]).to_string();
+            let body = if text.starts_with("POST /login") {
+                r#"{"token":"t-123"}"#
+            } else {
+                r#"{"ok":true}"#
+            };
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            )
+            .unwrap();
+            seen.push(text);
+        }
+        seen
+    });
+
+    let summary = run_path(&dir, &RunOptions::default()).unwrap();
+    let seen = server.join().unwrap();
+    assert_eq!(summary.runs.len(), 1);
+    assert!(
+        summary.runs[0].success,
+        "run failed: {:?}",
+        summary.runs[0].error
+    );
+    assert!(seen[0].starts_with("POST /login "), "{}", seen[0]);
+    assert!(seen[0].contains(r#"{"user":"me"}"#), "{}", seen[0]);
+    assert!(seen[1].starts_with("GET /main "), "{}", seen[1]);
+    assert!(
+        seen[1].to_ascii_lowercase().contains("x-token: t-123"),
+        "the variable the scripted request set is interpolated: {}",
+        seen[1]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn streams_server_sent_events() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();

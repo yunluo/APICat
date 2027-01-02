@@ -4,6 +4,8 @@
 //! sections used by the desktop app for HTTP requests, folders, collections and environments,
 //! and keeps unknown sections out of the way instead of failing on them.
 
+use std::collections::HashSet;
+
 use crate::body::{content_type_annotation, file_annotation, FormContent, FormValue};
 use crate::model::{
     AuthMode, BodyContent, BodyKind, CollectionConfig, Environment, KeyValue, Request,
@@ -1211,7 +1213,13 @@ pub fn write_defaults(defaults: &RequestDefaults, is_collection: bool) -> String
 pub fn write_environment(env: &Environment) -> String {
     let mut out = String::new();
     out.push_str("vars {\n");
+    // Secret values live in the app-level secret store; the file keeps only
+    // their names, as the official format does.
+    let secret_names: HashSet<&str> = env.secrets.iter().map(|s| s.name.as_str()).collect();
     for var in &env.vars {
+        if !var.key.is_empty() && secret_names.contains(var.key.as_str()) {
+            continue;
+        }
         if let Some(kind) = &var.kind {
             if !kind.is_empty() && kind != "text" {
                 out.push_str(&format!("  @{}\n", kind));
@@ -2258,7 +2266,7 @@ auth:oauth2 {
     }
 
     #[test]
-    fn keeps_disabled_secrets_and_their_values() {
+    fn keeps_disabled_secrets_and_drops_their_values() {
         let env = parse_environment(
             "Local",
             "vars {\n  token: abc\n  ~old: xyz\n}\nvars:secret [\n  token,\n  ~old\n]\n",
@@ -2276,11 +2284,15 @@ auth:oauth2 {
                 },
             ]
         );
+        // A value read from a file written by an older APICat is kept in
+        // memory, so it can be migrated into the secret store on save.
         assert!(env.vars.iter().any(|row| row.key == "token" && row.enabled));
         assert!(!env.vars.iter().any(|row| row.key == "old" && row.enabled));
         let written = write_environment(&env);
+        // The file keeps the names only, as in the official format.
         assert!(written.contains("vars:secret [\n  token,\n  ~old\n]"));
-        assert!(written.contains("~old: xyz"));
+        assert!(!written.contains("abc"), "{written}");
+        assert!(!written.contains("xyz"), "{written}");
     }
 
     /// The example block layout of the official

@@ -748,18 +748,7 @@ pub fn http_options_for(
     let http_version = if auth_mode == AuthMode::Ntlm {
         "1.1".to_string()
     } else {
-        collection
-            .config
-            .http_version()
-            .map(str::to_string)
-            .or_else(|| {
-                options
-                    .http_version
-                    .as_deref()
-                    .and_then(crate::model::normalize_http_version)
-                    .map(str::to_string)
-            })
-            .unwrap_or_else(|| "1.1".to_string())
+        collection_http_version(collection, options)
     };
     HttpOptions {
         timeout_ms,
@@ -781,6 +770,24 @@ pub fn http_options_for(
         send_cookies: options.send_cookies,
         ..HttpOptions::default()
     }
+}
+
+/// The HTTP version a collection's requests use when the request inherits it:
+/// the collection setting wins over the application preference, which defaults
+/// to HTTP/1.1 like the official app.
+fn collection_http_version(collection: &Collection, options: &RunOptions) -> String {
+    collection
+        .config
+        .http_version()
+        .map(str::to_string)
+        .or_else(|| {
+            options
+                .http_version
+                .as_deref()
+                .and_then(crate::model::normalize_http_version)
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| "1.1".to_string())
 }
 
 /// The variables a WebSocket request resolves against: collection, folder,
@@ -910,6 +917,7 @@ fn build_script_globals(
     environment: Option<&crate::model::Environment>,
     globals: Option<&crate::model::Environment>,
     runtime: &Vars,
+    options: &RunOptions,
 ) -> script::ScriptGlobals {
     let mut folder_vars = std::collections::HashMap::new();
     for defaults in chain {
@@ -933,6 +941,17 @@ fn build_script_globals(
         request_vars: enabled_var_map(&request.vars_pre),
         collection_name: collection.name().to_string(),
         cookies: crate::cookies::list(&collection.root),
+        // `bru.sendRequest` sends with the collection's proxy and client
+        // certificates and the app's TLS policy, never with the settings of
+        // the request being run — the official `certsAndProxyConfig`.
+        http: script::ScriptHttp {
+            proxy: collection.config.proxy.clone(),
+            client_certificates: collection.config.client_certificates.clone(),
+            verify_tls: options.verify_tls,
+            insecure: options.insecure,
+            http_version: Some(collection_http_version(collection, options)),
+            collection_root: Some(collection.root.clone()),
+        },
     }
 }
 
@@ -1108,8 +1127,15 @@ fn execute_request(
     );
     // Scripts read and write the active global environment and the variable
     // scopes through the `bru.*Var` family; writes land back in the stores.
-    let mut script_globals =
-        build_script_globals(collection, &chain, request, env, globals.as_ref(), runtime);
+    let mut script_globals = build_script_globals(
+        collection,
+        &chain,
+        request,
+        env,
+        globals.as_ref(),
+        runtime,
+        options,
+    );
 
     // Pre-request scripts run against an interpolated view of the request, and can change it.
     let mut script_req = initial_script_request(collection, &chain, request, &vars, execution_mode);

@@ -5,11 +5,14 @@
 //! leave as JSON.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use anyhow::{anyhow, Result};
+use boa_engine::{Context as JsContext, JsString, JsValue, NativeFunction};
 use serde::{Deserialize, Serialize};
 
 use crate::cookies::{CookieChange, CookieSummary};
+use crate::model::{ClientCertificateSettings, ProxyConfig};
 use crate::vars::Vars;
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -178,6 +181,22 @@ pub struct TestResult {
     pub error: Option<String>,
 }
 
+/// The HTTP settings `bru.sendRequest` sends with: the collection's proxy and
+/// client certificates plus the application's TLS and HTTP-version policy.
+/// The official app builds the same `certsAndProxyConfig` for scripted
+/// requests, so they ignore the settings of the request being run.
+#[derive(Debug, Clone, Default)]
+pub struct ScriptHttp {
+    pub proxy: Option<ProxyConfig>,
+    pub client_certificates: Option<ClientCertificateSettings>,
+    pub verify_tls: bool,
+    pub insecure: bool,
+    pub http_version: Option<String>,
+    /// Client certificate paths resolve against the collection, as a request's
+    /// do. Scripted requests neither send nor store collection cookies.
+    pub collection_root: Option<PathBuf>,
+}
+
 /// The variable scopes and global environment a script sees through the
 /// `bru.*Var` family.
 #[derive(Debug, Clone, Default)]
@@ -193,6 +212,8 @@ pub struct ScriptGlobals {
     pub collection_name: String,
     /// The collection cookie jar as seen by `bru.cookies`.
     pub cookies: Vec<CookieSummary>,
+    /// What `bru.sendRequest` sends with.
+    pub http: ScriptHttp,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -338,20 +359,24 @@ pub fn run(
         cookies: &globals.cookies,
     };
     let input_json = serde_json::to_string(&input)?;
-    // The script runs between the prelude and the epilogue, so the epilogue
-    // snapshots the request after the script could change it.
+    // The script runs inside an async function between the prelude and the
+    // epilogue, so `await bru.sendRequest(...)` works and the epilogue
+    // snapshots the request after the script could change it. The result is
+    // left on a global: reading the promise's settled value would need a
+    // second trip through the engine either way.
     let source = format!(
-        "const __apicat_input = {input_json};\n{}\n{}\n{}\nJSON.stringify(__apicat_out)",
+        "const __apicat_input = {input_json};\n{}\n(async () => {{\n  try {{\n{}\n  }} catch (error) {{\n    __apicat_out.errors.push(String(error && error.message || error));\n  }} finally {{\n{}\n  }}\n  if (typeof onResponse === \"function\") {{\n    try {{ onResponse(globalThis.req, globalThis.res); }}\n    catch (error) {{ __apicat_out.errors.push(String(error && error.message || error)); }}\n  }}\n  globalThis.__apicat_result = JSON.stringify(__apicat_out);\n}})();",
         prelude(),
         script,
         epilogue()
     );
     // Boa's parser and VM are recursive. The Windows main thread has a 1 MB stack by
     // default, so evaluate scripts on a thread with headroom instead of risking a crash.
+    let http = globals.http.clone();
     let handle = std::thread::Builder::new()
         .name("apicat-script".to_string())
         .stack_size(32 * 1024 * 1024)
-        .spawn(move || evaluate(&source))?;
+        .spawn(move || evaluate(&source, http))?;
     match handle.join() {
         Ok(result) => result,
         Err(_) => Ok(ScriptOutcome {
@@ -361,22 +386,38 @@ pub fn run(
     }
 }
 
-fn evaluate(source: &str) -> Result<ScriptOutcome> {
-    let mut context = boa_engine::Context::default();
-    let result = context.eval(boa_engine::Source::from_bytes(&source));
-    let value = match result {
-        Ok(value) => value,
-        Err(error) => {
-            return Ok(ScriptOutcome {
-                errors: vec![format!("{error}")],
-                ..ScriptOutcome::default()
-            })
-        }
+fn evaluate(source: &str, http: ScriptHttp) -> Result<ScriptOutcome> {
+    SCRIPT_HTTP.with(|cell| *cell.borrow_mut() = Some(http));
+    let failed = |error: String| ScriptOutcome {
+        errors: vec![error],
+        ..ScriptOutcome::default()
     };
-    let text = value
-        .to_string(&mut context)
-        .map_err(|error| anyhow!("script result: {error}"))?
-        .to_std_string_escaped();
+    let mut context = boa_engine::Context::default();
+    // A Boa error is not `Send`, so it is reported as text rather than
+    // converted into the anyhow error of this function.
+    if let Err(error) = context.register_global_callable(
+        JsString::from("__apicat_sendRequest"),
+        1,
+        NativeFunction::from_copy_closure(js_send_request),
+    ) {
+        return Ok(failed(format!("{error}")));
+    }
+    if let Err(error) = context.eval(boa_engine::Source::from_bytes(source)) {
+        return Ok(failed(format!("{error}")));
+    }
+    // The script's `await`s settle through the job queue; every promise here
+    // resolves without timers, so one drain finishes the script.
+    if let Err(error) = context.run_jobs() {
+        return Ok(failed(format!("{error}")));
+    }
+    let text = match context.eval(boa_engine::Source::from_bytes("globalThis.__apicat_result")) {
+        Ok(value) if !value.is_undefined() => value
+            .to_string(&mut context)
+            .map_err(|error| anyhow!("script result: {error}"))?
+            .to_std_string_escaped(),
+        _ => return Ok(failed("the script did not finish".to_string())),
+    };
+    SCRIPT_HTTP.with(|cell| *cell.borrow_mut() = None);
     let out: Output = serde_json::from_str(&text)
         .map_err(|error| anyhow!("script output was not JSON: {error}"))?;
     Ok(ScriptOutcome {
@@ -402,6 +443,147 @@ fn evaluate(source: &str) -> Result<ScriptOutcome> {
             None
         },
         cookie_changes: out.cookie_changes,
+    })
+}
+
+thread_local! {
+    /// The settings of the script running on this thread. A Boa native
+    /// function carries no captures here, and scripts run on a thread of
+    /// their own, so `bru.sendRequest` reads them from a thread local.
+    static SCRIPT_HTTP: std::cell::RefCell<Option<ScriptHttp>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// One `bru.sendRequest` call, as the JavaScript side passes it over.
+#[derive(Debug, Deserialize)]
+struct SendRequestInput {
+    url: String,
+    #[serde(default)]
+    method: String,
+    #[serde(default)]
+    headers: Vec<(String, String)>,
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    timeout_ms: Option<u64>,
+}
+
+#[derive(Debug, Serialize)]
+struct SendRequestOutput {
+    ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    response: Option<SendRequestOutputResponse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct SendRequestOutputResponse {
+    status: u16,
+    status_text: String,
+    headers: Vec<(String, String)>,
+    /// The body as text; the JavaScript side parses it when it is JSON, as
+    /// axios does for any string body it can parse.
+    body: String,
+    body_is_json: bool,
+    data_buffer: String,
+    size: usize,
+    duration_ms: u128,
+    url: String,
+}
+
+/// The native half of `bru.sendRequest`: takes the request as JSON and answers
+/// with the response or the failure, also as JSON.
+fn js_send_request(
+    _this: &JsValue,
+    args: &[JsValue],
+    _context: &mut JsContext,
+) -> boa_engine::JsResult<JsValue> {
+    let config = args
+        .first()
+        .and_then(|value| value.as_string())
+        .map(|value| value.to_std_string_escaped())
+        .unwrap_or_default();
+    Ok(JsValue::from(JsString::from(send_request_json(&config))))
+}
+
+fn send_request_json(config: &str) -> String {
+    let output = match serde_json::from_str::<SendRequestInput>(config) {
+        Ok(input) => match perform_send_request(&input) {
+            Ok(response) => SendRequestOutput {
+                ok: true,
+                response: Some(response),
+                error: None,
+            },
+            Err(error) => SendRequestOutput {
+                ok: false,
+                response: None,
+                error: Some(format!("{error:#}")),
+            },
+        },
+        Err(error) => SendRequestOutput {
+            ok: false,
+            response: None,
+            error: Some(format!("invalid request: {error}")),
+        },
+    };
+    serde_json::to_string(&output)
+        .unwrap_or_else(|_| r#"{"ok":false,"error":"could not report the response"}"#.to_string())
+}
+
+/// Sends one scripted request. The settings come from the collection and the
+/// application preferences, not from the request being run, and no cookie jar
+/// is involved — the same as the official `certsAndProxyConfig` send.
+fn perform_send_request(input: &SendRequestInput) -> Result<SendRequestOutputResponse> {
+    let url = input.url.trim();
+    if url.is_empty() {
+        return Err(anyhow!("the request has no URL"));
+    }
+    let settings = SCRIPT_HTTP
+        .with(|cell| cell.borrow().clone())
+        .unwrap_or_default();
+    let method = if input.method.trim().is_empty() {
+        "GET".to_string()
+    } else {
+        input.method.trim().to_ascii_uppercase()
+    };
+    let mut request = crate::http::PreparedRequest::new(method, url);
+    for (name, value) in &input.headers {
+        request.header(name.clone(), value.clone());
+    }
+    if let Some(body) = input.body.as_ref() {
+        request.body = crate::http::PreparedBody::Text(body.clone().into_bytes());
+    }
+    let options = crate::http::HttpOptions {
+        timeout_ms: input.timeout_ms.unwrap_or(0),
+        follow_redirects: true,
+        max_redirects: 5,
+        verify_tls: settings.verify_tls,
+        insecure: settings.insecure,
+        proxy: settings.proxy.clone(),
+        client_certificates: settings.client_certificates.clone(),
+        collection_root: settings.collection_root.clone(),
+        http_version: settings.http_version.clone(),
+        store_cookies: false,
+        send_cookies: false,
+        ..crate::http::HttpOptions::default()
+    };
+    let response = crate::http::send(&request, &options)?;
+    let body_is_json = !response.text.is_empty()
+        && serde_json::from_str::<serde_json::Value>(&response.text).is_ok();
+    Ok(SendRequestOutputResponse {
+        status: response.status,
+        status_text: response.status_text.clone(),
+        headers: response.headers.clone(),
+        body: response.text.clone(),
+        body_is_json,
+        data_buffer: base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            &response.body,
+        ),
+        size: response.body.len(),
+        duration_ms: response.duration_ms,
+        url: response.final_url.clone(),
     })
 }
 
@@ -1449,8 +1631,118 @@ globalThis.__apicat_body_set = false;
     jar() { return makeCookieJar(); }
   };
 
+  // ---- bru.sendRequest ---------------------------------------------------
+  // The official call hands its config to axios and settles with the axios
+  // response; the transport itself runs in Rust behind __apicat_sendRequest.
+  // `{{variables}}` are not interpolated here, as in the official API.
+  const sendRequestHeaders = (given) => {
+    const headers = [];
+    if (!given || typeof given !== "object") return headers;
+    for (const name of Object.keys(given)) {
+      const value = given[name];
+      if (value === undefined || value === null) continue;
+      headers.push([String(name), Array.isArray(value) ? value.map((item) => String(item)).join(", ") : String(value)]);
+    }
+    return headers;
+  };
+  const sendRequestConfig = (options) => {
+    const config = typeof options === "string" ? { url: options } : (options || {});
+    const headers = sendRequestHeaders(config.headers);
+    let url = config.url === undefined || config.url === null ? "" : String(config.url);
+    let body = null;
+    const data = config.data;
+    if (data !== undefined && data !== null) {
+      if (typeof data === "string") body = data;
+      else if (typeof data === "object") {
+        try { body = JSON.stringify(data); } catch (_) { body = String(data); }
+        if (!headers.some((pair) => pair[0].toLowerCase() === "content-type")) headers.push(["Content-Type", "application/json"]);
+      } else body = String(data);
+    }
+    const params = config.params;
+    if (params && typeof params === "object") {
+      const pairs = [];
+      for (const name of Object.keys(params)) {
+        const value = params[name];
+        if (value === undefined || value === null) continue;
+        const values = Array.isArray(value) ? value : [value];
+        for (const item of values) pairs.push(encodeURIComponent(name) + "=" + encodeURIComponent(String(item)));
+      }
+      if (pairs.length) url += (url.indexOf("?") >= 0 ? "&" : "?") + pairs.join("&");
+    }
+    const timeout = Number(config.timeout);
+    return {
+      method: config.method === undefined || config.method === null ? "GET" : String(config.method),
+      url: url,
+      headers: headers,
+      body: body,
+      timeout_ms: isFinite(timeout) && timeout > 0 ? timeout : null
+    };
+  };
+  const sendRequestResponse = (payload) => {
+    // Axios hands response headers back with lower-cased names and parses a
+    // JSON body whatever its content type.
+    const headers = {};
+    for (const pair of payload.headers || []) {
+      if (!Array.isArray(pair) || pair.length < 2) continue;
+      headers[String(pair[0]).toLowerCase()] = pair[1];
+    }
+    let data = payload.body === undefined || payload.body === null ? "" : payload.body;
+    if (payload.body_is_json) {
+      try { data = JSON.parse(payload.body); } catch (_) { data = payload.body; }
+    }
+    return {
+      status: payload.status,
+      statusText: payload.status_text,
+      headers: headers,
+      data: data,
+      dataBuffer: payload.data_buffer,
+      size: payload.size,
+      duration: payload.duration_ms,
+      responseTime: payload.duration_ms,
+      url: payload.url
+    };
+  };
+  // Axios rejects out-of-range statuses unless `validateStatus` accepts them.
+  const sendRequestFailure = (message, status, response) => {
+    const error = new Error(message);
+    if (typeof status === "number") {
+      error.status = status;
+      error.code = status >= 400 && status < 500 ? "ERR_BAD_REQUEST" : "ERR_BAD_RESPONSE";
+    }
+    if (response) error.response = response;
+    return error;
+  };
+  const sendRequestApi = (options, callback) => {
+    return new Promise((resolve, reject) => {
+      const config = typeof options === "object" && options !== null ? options : {};
+      let response = null;
+      let failure = null;
+      try {
+        const payload = JSON.parse(__apicat_sendRequest(JSON.stringify(sendRequestConfig(options))));
+        if (payload.ok) response = sendRequestResponse(payload.response);
+        else failure = sendRequestFailure(String(payload.error), null, null);
+      } catch (error) {
+        failure = error instanceof Error ? error : sendRequestFailure(String(error && error.message || error), null, null);
+      }
+      const accepts = typeof config.validateStatus === "function" ? config.validateStatus : (status) => status >= 200 && status < 300;
+      if (response && !accepts(response.status)) {
+        failure = sendRequestFailure("Request failed with status code " + response.status, response.status, response);
+      }
+      // With a callback the official call resolves with the response, or with
+      // nothing when the request failed, and calls back first.
+      if (typeof callback === "function") {
+        try { callback(failure, failure ? null : response); } catch (error) { reject(error); return; }
+        resolve(failure ? undefined : response);
+        return;
+      }
+      if (failure) { reject(failure); return; }
+      resolve(response);
+    });
+  };
+
   globalThis.bru = {
     cookies: cookieListApi,
+    sendRequest: sendRequestApi,
     setVar: setVar,
     getVar(name) {
       assertVariableName(name);
@@ -1741,14 +2033,6 @@ globalThis.__apicat_body_set = false;
     error(...args) { out.logs.push(args.map(formatArg).join(" ")); }
   };
   globalThis.require = (name) => { throw new Error("require is not supported by this build: " + name); };
-})();
-(function () {
-  const out = __apicat_out;
-  try {
-    if (typeof onResponse === "function") onResponse(globalThis.req, globalThis.res);
-  } catch (error) {
-    out.errors.push(String(error && error.message || error));
-  }
 })();
 "###
 }
@@ -2513,6 +2797,207 @@ req.setHeader("X-Number", 42);
         assert_eq!(
             updated.headers,
             vec![("X-Number".to_string(), "42".to_string())]
+        );
+    }
+
+    /// A loopback server answering `requests` calls with one fixed response;
+    /// the requests it saw come back once it has answered them all.
+    fn loopback(
+        status: &'static str,
+        headers: Vec<(&'static str, &'static str)>,
+        body: &'static str,
+        requests: usize,
+    ) -> (u16, std::thread::JoinHandle<Vec<String>>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for _ in 0..requests {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut data: Vec<u8> = Vec::new();
+                let mut buffer = [0u8; 4096];
+                loop {
+                    let count = match stream.read(&mut buffer) {
+                        Ok(0) | Err(_) => break,
+                        Ok(count) => count,
+                    };
+                    data.extend_from_slice(&buffer[..count]);
+                    if let Some(position) = data.windows(4).position(|window| window == b"\r\n\r\n")
+                    {
+                        let head = String::from_utf8_lossy(&data[..position]).to_ascii_lowercase();
+                        let length = head
+                            .lines()
+                            .find_map(|line| {
+                                line.strip_prefix("content-length:")
+                                    .and_then(|value| value.trim().parse::<usize>().ok())
+                            })
+                            .unwrap_or(0);
+                        if data.len() >= position + 4 + length {
+                            break;
+                        }
+                    }
+                }
+                let mut response = format!("HTTP/1.1 {status}\r\n");
+                for (name, value) in &headers {
+                    response.push_str(&format!("{name}: {value}\r\n"));
+                }
+                response.push_str(&format!(
+                    "Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                ));
+                let _ = stream.write_all(response.as_bytes());
+                let _ = stream.flush();
+                seen.push(String::from_utf8_lossy(&data).to_string());
+            }
+            seen
+        });
+        (port, handle)
+    }
+
+    #[test]
+    fn send_request_sends_the_config_and_parses_the_response() {
+        let (port, server) = loopback(
+            "200 OK",
+            vec![("Content-Type", "application/json")],
+            r#"{"token":"abc"}"#,
+            1,
+        );
+        let script = format!(
+            r#"
+const res = await bru.sendRequest({{
+  method: "post",
+  url: "http://127.0.0.1:{port}/login",
+  headers: {{ "X-Test": "yes" }},
+  params: {{ q: "a b" }},
+  data: {{ name: "apicat" }}
+}});
+bru.setVar("status", String(res.status));
+bru.setVar("token", res.data.token);
+bru.setVar("type", res.headers["content-type"]);
+"#
+        );
+        let out = run(
+            &script,
+            &request(),
+            None,
+            &Vars::new(),
+            &ScriptGlobals::default(),
+            ".",
+        )
+        .unwrap();
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        assert_eq!(out.vars.get("status").map(String::as_str), Some("200"));
+        assert_eq!(out.vars.get("token").map(String::as_str), Some("abc"));
+        assert_eq!(
+            out.vars.get("type").map(String::as_str),
+            Some("application/json")
+        );
+        let seen = server.join().unwrap();
+        assert!(seen[0].starts_with("POST /login?q=a%20b "), "{}", seen[0]);
+        let lower = seen[0].to_ascii_lowercase();
+        assert!(lower.contains("x-test: yes"), "{}", seen[0]);
+        assert!(
+            lower.contains("content-type: application/json"),
+            "{}",
+            seen[0]
+        );
+        assert!(seen[0].contains(r#"{"name":"apicat"}"#), "{}", seen[0]);
+    }
+
+    #[test]
+    fn send_request_rejects_a_status_outside_the_success_range() {
+        let (port, server) = loopback("404 Not Found", Vec::new(), "missing", 1);
+        let script = format!(
+            r#"
+let message = "";
+let status = 0;
+try {{ await bru.sendRequest("http://127.0.0.1:{port}/missing"); }}
+catch (error) {{ message = error.message; status = error.response.status; }}
+bru.setVar("message", message);
+bru.setVar("status", String(status));
+"#
+        );
+        let out = run(
+            &script,
+            &request(),
+            None,
+            &Vars::new(),
+            &ScriptGlobals::default(),
+            ".",
+        )
+        .unwrap();
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        assert_eq!(
+            out.vars.get("message").map(String::as_str),
+            Some("Request failed with status code 404")
+        );
+        assert_eq!(out.vars.get("status").map(String::as_str), Some("404"));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn send_request_accepts_validate_status_and_the_callback_form() {
+        let (port, server) = loopback("500 Internal Server Error", Vec::new(), "boom", 2);
+        let script = format!(
+            r#"
+const accepted = await bru.sendRequest({{ url: "http://127.0.0.1:{port}/one", validateStatus: function () {{ return true; }} }});
+bru.setVar("accepted", String(accepted.status));
+let reported = "";
+await bru.sendRequest("http://127.0.0.1:{port}/two", function (error, response) {{ reported = error && !response ? "error " + error.status : "response"; }});
+bru.setVar("reported", reported);
+"#
+        );
+        let out = run(
+            &script,
+            &request(),
+            None,
+            &Vars::new(),
+            &ScriptGlobals::default(),
+            ".",
+        )
+        .unwrap();
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        assert_eq!(out.vars.get("accepted").map(String::as_str), Some("500"));
+        assert_eq!(
+            out.vars.get("reported").map(String::as_str),
+            Some("error 500")
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn send_request_reports_a_connection_failure() {
+        // A bound then dropped listener leaves a port nothing answers on.
+        let port = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.local_addr().unwrap().port()
+        };
+        let script = format!(
+            r#"
+let message = "";
+try {{ await bru.sendRequest("http://127.0.0.1:{port}/"); }}
+catch (error) {{ message = error.message; }}
+bru.setVar("message", message);
+"#
+        );
+        let out = run(
+            &script,
+            &request(),
+            None,
+            &Vars::new(),
+            &ScriptGlobals::default(),
+            ".",
+        )
+        .unwrap();
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        assert!(
+            !out.vars
+                .get("message")
+                .map(String::as_str)
+                .unwrap_or("")
+                .is_empty(),
+            "the failure is reported"
         );
     }
 }

@@ -516,6 +516,7 @@ impl ApicatApp {
                     return;
                 };
                 let mut env = env.clone();
+                let root = collection.root.clone();
                 if let Some(row) = env.vars.iter_mut().find(|row| row.key == key) {
                     row.value = value;
                 }
@@ -528,7 +529,7 @@ impl ApicatApp {
                 {
                     slot.vars = env.vars.clone();
                 }
-                if let Err(error) = save_environment(&env) {
+                if let Err(error) = crate::env_editor::save_env_secrets(&mut env, &root) {
                     self.set_status(
                         trf(
                             "Could not save environment: {error}",

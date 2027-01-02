@@ -40,8 +40,8 @@ APICat 是一个用 Rust 编写的 API 客户端，兼容 [Bruno](https://www.us
 - **Cookie 管理器**：状态栏 Cookies 按钮打开管理器，可按域名搜索、添加/编辑/删除 Cookie、按域名或全部清空（均有确认），显示 Secure/HttpOnly 标记；脚本提供官方 `bru.cookies`（含 `jar()`）读写集合同一个 Cookie 罐。
 - **响应体折叠**：JSON 与 JavaScript 按括号折叠（链接显示对象或数组的成员数），XML/HTML 按匹配标签折叠（跳过引号、注释和 CDATA，空元素不展开）；折叠行保留源码（`"headers": {↤6↦},`、`<div>↔</div>`），点标记或链接都能展开。
 - **请求体格式化与校验**：Prettify 格式化 JSON（多行美化）与 XML（同名元素合到一行）；实时校验以红字在编辑区下方提示 JSON 行列错误与 XML 标签嵌套错误。
-- **环境管理**：新建、重命名、删除环境并编辑其变量；Secrets 页可增删改密钥变量（值默认圆点掩码，眼睛按钮切换明文）；环境编辑器还列出并可创建 `.env` 文件。
-- **导入与导出**：Postman v2.1 集合、Postman 环境、Insomnia v4/v5 与 OpenAPI 3 / Swagger 2（本地文件或 URL）导入为 YAML 集合；集合可导出为 Postman v2.1、OpenAPI 3 YAML 或单文件 Swagger UI 文档（内嵌 swagger-ui-dist，离线可用）。
+- **环境管理**：新建、重命名、删除环境并编辑其变量；Secrets 页可增删改密钥变量（值默认圆点掩码，眼睛按钮切换明文），密钥值用 Windows DPAPI 加密保存在应用自己的存储中、环境文件里只留名字；环境编辑器还列出并可创建 `.env` 文件。
+- **导入与导出**：Postman v2.1 集合、Postman 环境、Insomnia v4/v5、HAR 1.2 抓包与 OpenAPI 3 / Swagger 2（本地文件或 URL）导入为 YAML 集合；集合可导出为 Postman v2.1、OpenAPI 3 YAML 或单文件 Swagger UI 文档（内嵌 swagger-ui-dist，离线可用）。
 - **Git**：查看变更文件并逐文件暂存/撤销暂存/丢弃（丢弃需确认）、点击文件查看带增删行着色的 diff、获取/拉取/推送、顶部提示未解决的冲突文件、后台任务运行时在 Close 旁显示处理中提示；不管理分支，面板只显示当前分支。
 - **三语界面**：简体中文 / 繁體中文 / English（默认跟随系统，偏好设置可切换）。
 - **本地优先**：无需账号、无需云端；历史和最近集合仅保存在本机用户目录。
@@ -254,9 +254,11 @@ assert {
 
 - `req`：`method`、`url`、`headers`、`body`，以及 `getUrl/setUrl`、`getMethod/setMethod`、`getHeader/setHeader/removeHeader`、`getHeaders`、`getBody/setBody`。
 - `res`：`status`、`statusText`、`body`、`headers`、`responseTime`、`size`，以及 `getStatus`、`getStatusText`、`getBody`、`getHeader`、`getHeaders`、`getResponseTime`、`getSize`。
-- `bru`：`setVar`、`getVar`、`deleteVar`、`setEnvVar`、`getEnvVar`、`deleteEnvVar`、`getGlobalEnvVar`、`setGlobalEnvVar`、`deleteGlobalEnvVar`、`getAllGlobalEnvVars`、`hasGlobalEnvVar`、`getGlobalEnvName`、`cwd`、`setNextRequest`，以及 `runner.stopExecution` / `runner.skipRequest`。
+- `bru`：`setVar`、`getVar`、`deleteVar`、`setEnvVar`、`getEnvVar`、`deleteEnvVar`、`getGlobalEnvVar`、`setGlobalEnvVar`、`deleteGlobalEnvVar`、`getAllGlobalEnvVars`、`hasGlobalEnvVar`、`getGlobalEnvName`、`cwd`、`setNextRequest`、`runner.stopExecution` / `runner.skipRequest`，以及 `bru.sendRequest`（`await bru.sendRequest({ url, method, headers, data, params, timeout, validateStatus })`，返回 axios 风格响应，支持回调形式）。
 - `expect`：`to.equal/equals/eql`、`include/contain`、`match`、`property`、`lengthOf`、`above/below/atLeast/atMost`、`a/an`、`true/false/null/undefined/ok/empty`，以及 `.not` 取反。
 - `test(name, fn)` / `it(name, fn)` 与 `console.log/info/warn/error`。
+
+脚本在 async 函数内执行，因此前置脚本、post-response 脚本与测试脚本的顶层都可以使用 `await`。
 
 示例：
 
@@ -268,6 +270,17 @@ test("returns a todo", function () {
 });
 
 bru.setVar("todoId", res.getBody().id);
+```
+
+`bru.sendRequest` 发出独立请求，沿用集合代理、客户端证书与应用 TLS 策略；不使用集合 Cookie 罐，不插值 `{{变量}}`（需先调用 `bru.interpolate`），非 2xx 状态会 reject，除非 `validateStatus` 接受：
+
+```js
+const login = await bru.sendRequest({
+  method: "POST",
+  url: bru.interpolate("{{base}}/login"),
+  data: { user: bru.getEnvVar("user") }
+});
+bru.setVar("token", login.data.token);
 ```
 
 注意：这是内嵌的轻量运行时，不支持 `require()`、Node.js 内置模块或完整的 Chai 生态。请使用上面列出的 `expect` 子集。

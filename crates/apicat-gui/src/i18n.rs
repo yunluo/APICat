@@ -99,6 +99,7 @@ fn hans(key: &str) -> Option<&'static str> {
         "Import OpenAPI document..." => "导入 OpenAPI 文档…",
         "Import Postman environment..." => "导入 Postman 环境…",
         "Import Insomnia collection..." => "导入 Insomnia 集合…",
+        "Import HAR file..." => "导入 HAR 文件…",
         "Import OpenAPI from URL..." => "从 URL 导入 OpenAPI…",
         "Export Postman collection..." => "导出 Postman 集合…",
         "Export OpenAPI spec..." => "导出 OpenAPI 规范…",
@@ -894,6 +895,8 @@ fn hans(key: &str) -> Option<&'static str> {
         "Import Postman collection" => "导入 Postman 集合",
         "Import OpenAPI document" => "导入 OpenAPI 文档",
         "Import Insomnia collection" => "导入 Insomnia 集合",
+        "Import HAR file" => "导入 HAR 文件",
+        "HAR file" => "HAR 文件",
         "Import Postman environment" => "导入 Postman 环境",
         "Export documentation" => "导出文档",
         "Export HTML documentation" => "导出 HTML 文档",
@@ -954,8 +957,8 @@ fn hans(key: &str) -> Option<&'static str> {
         "Will create {path}" => "将创建 {path}",
         "Will create a collection in {path}" => "将在 {path} 创建集合",
         "Version {version}" => "版本 {version}",
-        "Secret values stay in the environment file; the official app masks them here too." => {
-            "密钥值保存在环境文件中；此处与官方应用一样以掩码显示。"
+        "Secret values are stored outside the collection, encrypted for this Windows account." => {
+            "密钥值保存在集合之外，并使用当前 Windows 账号加密。"
         }
         // Request settings summary and response pane
         "File: {path}" => "文件：{path}",
@@ -1182,6 +1185,7 @@ fn hant(key: &str) -> Option<&'static str> {
         "Import OpenAPI document..." => "匯入 OpenAPI 文件…",
         "Import Postman environment..." => "匯入 Postman 環境…",
         "Import Insomnia collection..." => "匯入 Insomnia 集合…",
+        "Import HAR file..." => "匯入 HAR 檔案…",
         "Import OpenAPI from URL..." => "從 URL 匯入 OpenAPI…",
         "Export Postman collection..." => "匯出 Postman 集合…",
         "Export OpenAPI spec..." => "匯出 OpenAPI 規範…",
@@ -1965,6 +1969,8 @@ fn hant(key: &str) -> Option<&'static str> {
         "Import Postman collection" => "匯入 Postman 集合",
         "Import OpenAPI document" => "匯入 OpenAPI 文件",
         "Import Insomnia collection" => "匯入 Insomnia 集合",
+        "Import HAR file" => "匯入 HAR 檔案",
+        "HAR file" => "HAR 檔案",
         "Import Postman environment" => "匯入 Postman 環境",
         "Export documentation" => "匯出文件",
         "Export HTML documentation" => "匯出 HTML 文件",
@@ -2025,8 +2031,8 @@ fn hant(key: &str) -> Option<&'static str> {
         "Will create {path}" => "將建立 {path}",
         "Will create a collection in {path}" => "將在 {path} 建立集合",
         "Version {version}" => "版本 {version}",
-        "Secret values stay in the environment file; the official app masks them here too." => {
-            "密鑰值儲存在環境檔案中；此處與官方應用一樣以遮罩顯示。"
+        "Secret values are stored outside the collection, encrypted for this Windows account." => {
+            "密鑰值儲存在集合之外，並使用目前 Windows 帳號加密。"
         }
         // Request settings summary and response pane
         "File: {path}" => "檔案：{path}",

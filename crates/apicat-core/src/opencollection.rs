@@ -2472,25 +2472,27 @@ pub fn write_environment(environment: &Environment) -> String {
         used.insert(variable.key.clone());
         set_str(&mut entry, "name", &variable.key);
         // A variable listed in `secrets` keeps its `secret: true` marker, so
-        // the value stays masked after a round trip.
+        // the value stays masked after a round trip. Its value lives in the
+        // app-level secret store, never in the file.
         let secret = environment
             .secrets
             .iter()
             .find(|secret| secret.name == variable.key);
         if secret.is_some() {
             entry.insert("secret".into(), Value::Bool(true));
+            entry.remove("value");
         } else {
             entry.remove("secret");
-        }
-        match &variable.kind {
-            Some(kind) if kind != "string" && !kind.is_empty() => {
-                let mut typed = Mapping::new();
-                set_str(&mut typed, "type", kind);
-                set_str(&mut typed, "data", &variable.value);
-                entry.insert("value".into(), Value::Mapping(typed));
-            }
-            _ => {
-                set_str(&mut entry, "value", &variable.value);
+            match &variable.kind {
+                Some(kind) if kind != "string" && !kind.is_empty() => {
+                    let mut typed = Mapping::new();
+                    set_str(&mut typed, "type", kind);
+                    set_str(&mut typed, "data", &variable.value);
+                    entry.insert("value".into(), Value::Mapping(typed));
+                }
+                _ => {
+                    set_str(&mut entry, "value", &variable.value);
+                }
             }
         }
         match &variable.description {

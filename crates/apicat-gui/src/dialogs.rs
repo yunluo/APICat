@@ -2558,6 +2558,7 @@ impl ApicatApp {
                     return;
                 };
                 let mut env = env.clone();
+                let root = collection.root.clone();
                 match env.vars.iter_mut().find(|existing| existing.key == name) {
                     Some(existing) => existing.value = value,
                     None => env.vars.push(row),
@@ -2568,7 +2569,7 @@ impl ApicatApp {
                         enabled: true,
                     });
                 }
-                match save_environment(&env) {
+                match crate::env_editor::save_env_secrets(&mut env, &root) {
                     Ok(()) => {
                         self.reload_collection();
                         self.set_status(format!("{}: {}", tr("Saved"), label), false);

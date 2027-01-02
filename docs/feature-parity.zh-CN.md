@@ -110,13 +110,13 @@
 | 功能 | 官方 | 当前 | 状态 | 复杂度 |
 |---|---|---|---|---|
 | 环境变量 | ✅ | ✅ 编辑器（Variables 表格） | ✅ | — |
-| 密钥变量（secret） | ✅ | ✅ Secrets 页可增删改（值掩码 + 眼睛切换），内核解析/写出 `vars:secret`（`~` 为禁用，兼容官方格式）；全局环境同样支持 | ✅ | S |
+| 密钥变量（secret） | ✅ | ✅ Secrets 页可增删改（值掩码 + 眼睛切换），内核解析/写出 `vars:secret`（`~` 为禁用，兼容官方格式）；值本身保存在加密的应用级存储中，不写进环境文件（见下文「环境密钥/加密存储」）；全局环境同样支持 | ✅ | S |
 | 集合/文件夹变量 | ✅ | ✅ 设置对话框 Vars 页（pre/post）；变量侧栏可直接编辑 | ✅ | — |
 | 变量侧栏（跨 scope 查看/编辑） | ✅ 2.x VariablesSidebar | ✅ 工具栏按钮右侧停靠面板：默认打开「请求中使用的变量」；两个标签均显示数量；分组标题对齐官方（Runtime Variable / Request Variable / Folder Variable / Collection Environment / Collection Variable / Global Environment / Process Env (.env) / Not defined），隐藏空分组，值就地编辑写回；「请求中使用的变量」按实际解析分组 + 未定义引用一键定义（官方可拖宽与跳转定义处，此处宽度可拖、无跳转；未对齐行内定义编辑器） | 🟡 | — |
 | 单元格"设为变量"（Set as Variable） | ✅ 2.x | ✅ Params/Headers 行内 `{{}}` 按钮：目标范围下拉（请求/文件夹/集合/环境/全局）、密钥可选、自动替换为 `{{name}}`；官方支持编辑器内选区右键与脚本内 API 替换，此处为整行值 | 🟡 | — |
 | 运行时变量 `bru.setVar/getVar` | ✅ | ✅ 会话内跨请求保留（侧栏可查看/编辑/删除） | ✅ | — |
 | 前置/后置脚本、Tests、断言 | ✅ | ✅ | ✅ | — |
-| `req` / `res` / `bru` 脚本 API | ✅ | 🟡 官方请求对象与 headerList 接口；可调用的 `res(...)` 查询取值、`getDataBuffer`、`setBody`、大小/头/耗时读取；`bru` 各作用域变量（对象保留点/方括号路径读取）、插值、`minifyJson`/`minifyXml`、`sleep`、`runner.stopExecution/skipRequest/setNextRequest(null 结束运行)`、`req.getExecutionMode()`（standalone/runner）、`bru.cookies`（get/one/all/count/has/find/filter/map/reduce/toObject、upsert/add/append/remove/delete/clear 与 `jar()` 的 getCookie/getCookies/setCookie/setCookies/hasCookie/deleteCookie/deleteCookies/clear，支持 host-only/Secure/expires 匹配、`{ name }` 别名与回调形式）；缺失：`bru.sendRequest`、`bru.runRequest`、`getTestResults`/`getAssertionResults`、OAuth2 凭据变量、`req.onFail` 回调、`Buffer` 全局对象 | 🟡 | L |
+| `req` / `res` / `bru` 脚本 API | ✅ | 🟡 官方请求对象与 headerList 接口；可调用的 `res(...)` 查询取值、`getDataBuffer`、`setBody`、大小/头/耗时读取；`bru` 各作用域变量（对象保留点/方括号路径读取）、插值、`minifyJson`/`minifyXml`、`sleep`、`runner.stopExecution/skipRequest/setNextRequest(null 结束运行)`、`req.getExecutionMode()`（standalone/runner）、`bru.cookies`（get/one/all/count/has/find/filter/map/reduce/toObject、upsert/add/append/remove/delete/clear 与 `jar()` 的 getCookie/getCookies/setCookie/setCookies/hasCookie/deleteCookie/deleteCookies/clear，支持 host-only/Secure/expires 匹配、`{ name }` 别名与回调形式）、`bru.sendRequest`（URL 或 `{ url, method, headers, data, params, timeout, validateStatus }`；返回 axios 风格响应 status/statusText/headers/data/dataBuffer/size/responseTime；非 2xx 会 reject，除非 `validateStatus` 接受；支持回调形式；沿用集合代理、客户端证书与应用 TLS 策略，不使用集合 Cookie 罐；脚本在 async 函数内执行，脚本顶层可用 `await`）；缺失：`bru.runRequest`、`getTestResults`/`getAssertionResults`、OAuth2 凭据变量、`req.onFail` 回调、`Buffer` 全局对象 | 🟡 | L |
 | 动态变量 / 插值 | ✅ | ✅ 官方 `{{$...}}` 模拟变量集合（timestamp/isoTimestamp/guid/randomUUID/人物/地址/公司/金融/日期/网络/系统/文件/lorem 等）、带循环保护的递归插值、对象点/方括号嵌套路径、JSON 请求体与 WebSocket JSON 动态变量值转义；另保留非官方 `$localTimestamp` 与 `$randomString` 别名 | ✅ | — |
 | `expect` 断言 API | ✅ Chai 子集 | 🟡 基础子集 | 🟡 | S |
 | `console` 日志 | ✅ | ✅ | ✅ | — |
@@ -144,7 +144,7 @@
 | 环境选择/编辑 | ✅ | ✅ 保存省略末尾空白占位行，删除环境前弹出确认 | ✅ | — |
 | 在终端中打开 | ✅ | 无（内置终端已按需求移除） | ❌ | — |
 | 全局环境 | ✅ | ✅ 见「变量、脚本与测试」的全局环境条目（应用级多环境、环境选择器与管理对话框） | ✅ | — |
-| 环境密钥/加密存储 | ✅ | 无 | ❌ | M |
+| 环境密钥/加密存储 | ✅ | ✅ 值存放在集合之外的 `%APPDATA%\APICat\secrets.json`（集合路径 → 环境 → `{name, value}`，沿用官方存储结构），用 Windows DPAPI 加密并带官方 `$00:` 前缀；环境文件只保留密钥名（`vars:secret` / `secret: true`），打开集合时回填值，旧版 APICat 写入的明文值在下次保存时迁入存储，重命名/删除环境会跟随更新；其他 Windows 账号加密的值会被跳过而不是让集合加载失败 | ✅ | M |
 | 多集合/本地工作区（ManageWorkspace 重命名/删除） | ✅ 2.x | 🟡 单集合激活；集合菜单可打开/新建并切换最近集合；切换时未保存请求可保存、放弃或取消；无工作区分组管理 | 🟡 | M |
 | OpenCollection YAML 格式 | ✅ | ✅ 读写保留未建模字段 | ✅ | — |
 | 集合格式迁移（.bru ↔ YAML） | ✅ | 按需求不做 | ❌ | — |
@@ -176,6 +176,7 @@
 | 导入 Postman 环境 | ✅ | ✅ 文件导入到当前集合的 `environments/`，`type: secret` 转为密钥变量 | ✅ | S |
 | 导入 OpenAPI / Swagger | ✅ | ✅ 本地文件或 HTTP/HTTPS URL（后台下载，HTTPS 忽略证书校验），OpenAPI 3 与 Swagger 2（`host`/`basePath`/`schemes`、`in: body`/`formData`）；本地 `#/components` `$ref` 自动解析；URL 导入在当前集合旁新建集合 | ✅ | S |
 | 导入 Insomnia | ✅ | ✅ v4 资源树与 v5 集合树，文件夹/请求/查询与路径参数/头/体/Basic/Bearer 认证；环境数据按点号扁平化并合并子环境；`+json`/`+xml` 与 multipart 文件字段同样导入（脚本不转换） | 🟡 | M |
+| 导入 HAR | —（APICat 扩展） | ✅ HAR 1.2 文件：方法、URL、查询行、头、体（JSON、form-urlencoded、含文件字段的 multipart、XML、文本；base64 体在确为文本时解码）以及从 `Authorization` 头解析出的 Basic/Bearer 认证；丢弃 HTTP/2 伪头与 `Content-Length`，按 HAR 页分文件夹，跳过非 http(s) 条目，二进制体不导入并在请求文档中注明，录制的响应不导入 | ✅ | S |
 | 导入 WSDL | ✅ | 无 | ❌ | L |
 | 导入 Bruno 集合 ZIP / 工作区 | ✅ | 无 | ❌ | M |
 | 导出集合（Postman/OpenAPI 格式） | ✅ | ✅ Postman v2.1（请求/文件夹/变量/Basic、Bearer、API Key/体/多部分文件/示例含示例请求体）与 OpenAPI 3 YAML（服务器、参数、各体类型、认证、示例响应；禁用行用 `x-apicat-disabled`、多主机用 operation `servers`、重复方法/路径用 `x-apicat-variants` 保留） | 🟡 | M |

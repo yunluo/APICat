@@ -12,6 +12,7 @@ use crate::model::{
     SecretVar, WsMessage,
 };
 use crate::opencollection;
+use crate::secrets::SecretsStore as SecretStore;
 
 const SKIP_DIRS: &[&str] = &[".git", ".hg", ".svn", "node_modules", "target"];
 const YAML_COLLECTION_FILES: &[&str] = &["opencollection.yml", "opencollection.yaml"];
@@ -351,6 +352,9 @@ fn load_environments(root: &Path, yaml: bool) -> Result<Vec<Environment>> {
         environments.push(env);
     }
     environments.sort_by_cached_key(|a| a.name.to_lowercase());
+    // Secret values are kept in the app-level store, not in the file; fill
+    // them in so interpolation sees a secret like any other variable.
+    crate::secrets::inject_values(&mut environments, &SecretStore::app_default(), root);
     Ok(environments)
 }
 
@@ -445,13 +449,16 @@ pub fn save_imported_environment(
         index += 1;
     }
     let path = dir.join(format!("{unique_stem}.{extension}"));
-    let env = Environment {
+    let mut env = Environment {
         name: unique_display,
         path: path.clone(),
         vars,
         secrets,
         extra_yml: None,
     };
+    // Imported secret values go into the app-level store, so the file keeps
+    // only their names, as in the official format.
+    crate::secrets::move_values_out(&mut env, &SecretStore::app_default(), root)?;
     save_environment(&env)?;
     Ok(path)
 }
@@ -483,6 +490,11 @@ pub fn rename_environment(path: &Path, new_name: &str) -> Result<PathBuf> {
     );
     env.path = new_path.clone();
     env.name = new_name.to_string();
+    // A value an older APICat wrote into the file moves into the store under
+    // the new name before the file is rewritten without it.
+    if let Some(root) = path.parent().and_then(Path::parent) {
+        crate::secrets::move_values_out(&mut env, &SecretStore::app_default(), root)?;
+    }
     save_environment(&env)?;
     if new_path != path {
         fs::remove_file(path).with_context(|| format!("removing {}", path.display()))?;
