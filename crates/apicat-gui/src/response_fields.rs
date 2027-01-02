@@ -44,6 +44,13 @@ fn push_assertion_row(rows: &mut Vec<KeyValue>, row: KeyValue) {
     }
 }
 
+/// Whether a field is visible for the given lowercase search query.
+fn field_matches(field: &ResponseField, query: &str) -> bool {
+    query.is_empty()
+        || field.path.to_lowercase().contains(query)
+        || field.value.to_lowercase().contains(query)
+}
+
 /// Whether a variable name is usable without braces or whitespace.
 pub(crate) fn valid_variable_name(name: &str) -> bool {
     let name = name.trim();
@@ -176,10 +183,7 @@ impl ApicatApp {
                     let mut first_match: Option<usize> = None;
                     ui.scroll().w_fill().h(380.0).children(|ui| {
                         for (index, field) in fields.iter().enumerate() {
-                            if !query.is_empty()
-                                && !field.path.to_lowercase().contains(&query)
-                                && !field.value.to_lowercase().contains(&query)
-                            {
+                            if !field_matches(field, &query) {
                                 continue;
                             }
                             if first_match.is_none() {
@@ -206,15 +210,18 @@ impl ApicatApp {
                                 select_field = Some(index);
                             }
                         }
+                        // A query that matches nothing renders an empty list, so
+                        // say so instead of leaving a blank panel.
+                        if first_match.is_none() {
+                            ui.text(tr("No matching fields")).text_sm().muted();
+                        }
                     });
                     // A hidden selection from a previous query must not keep
                     // acting on a field the user can no longer see.
                     if selected.is_none_or(|index| {
-                        !fields.get(index).is_some_and(|field| {
-                            query.is_empty()
-                                || field.path.to_lowercase().contains(&query)
-                                || field.value.to_lowercase().contains(&query)
-                        })
+                        !fields
+                            .get(index)
+                            .is_some_and(|field| field_matches(field, &query))
                     }) {
                         *selected = first_match;
                     }
@@ -350,6 +357,22 @@ mod tests {
         assert!(!valid_variable_name(""));
         assert!(!valid_variable_name("bad name"));
         assert!(!valid_variable_name("{{token}}"));
+    }
+
+    #[test]
+    fn search_matches_paths_and_values_case_insensitively() {
+        let field = ResponseField {
+            path: "slideshow.title".to_string(),
+            expression: "res.body.slideshow.title".to_string(),
+            variable: "$res.body.slideshow.title".to_string(),
+            value: "Sample Slide Show".to_string(),
+            assertion: "Sample Slide Show".to_string(),
+            kind: "string",
+        };
+        assert!(field_matches(&field, ""));
+        assert!(field_matches(&field, "title"));
+        assert!(field_matches(&field, "slide show"));
+        assert!(!field_matches(&field, "zzzz"));
     }
 
     #[test]
