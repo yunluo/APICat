@@ -22,7 +22,35 @@ struct CookieDraft {
     value: String,
     secure: bool,
     http_only: bool,
+    /// Fields carried over unchanged when editing an existing cookie, so a
+    /// value change never turns a persistent or host-only cookie into
+    /// something else.
+    host_only: bool,
+    expires: Option<i64>,
+    same_site: Option<String>,
     error: Option<String>,
+}
+
+/// Builds the edit draft from a stored cookie, keeping its host-only flag,
+/// expiry and SameSite policy untouched.
+fn draft_from_cookie(cookie: &CookieSummary) -> CookieDraft {
+    CookieDraft {
+        original: Some((
+            cookie.domain.clone(),
+            cookie.path.clone(),
+            cookie.name.clone(),
+        )),
+        domain: cookie.domain.clone(),
+        path: cookie.path.clone(),
+        name: cookie.name.clone(),
+        value: cookie.value.clone(),
+        secure: cookie.secure,
+        http_only: cookie.http_only,
+        host_only: cookie.host_only,
+        expires: cookie.expires,
+        same_site: cookie.same_site.clone(),
+        error: None,
+    }
 }
 
 impl ApicatApp {
@@ -272,21 +300,8 @@ impl ApicatApp {
             });
         }
         if let Some(index) = start_edit {
-            if let Some(cookie) = self.cookie_manager.cookies.get(index).cloned() {
-                self.cookie_manager.draft = Some(CookieDraft {
-                    original: Some((
-                        cookie.domain.clone(),
-                        cookie.path.clone(),
-                        cookie.name.clone(),
-                    )),
-                    domain: cookie.domain,
-                    path: cookie.path,
-                    name: cookie.name,
-                    value: cookie.value,
-                    secure: cookie.secure,
-                    http_only: cookie.http_only,
-                    error: None,
-                });
+            if let Some(cookie) = self.cookie_manager.cookies.get(index) {
+                self.cookie_manager.draft = Some(draft_from_cookie(cookie));
             }
         }
         if cancel_draft {
@@ -347,6 +362,9 @@ impl ApicatApp {
             path: Some(path),
             secure: Some(draft.secure),
             http_only: Some(draft.http_only),
+            expires: draft.expires,
+            same_site: draft.same_site.clone(),
+            host_only: Some(draft.host_only),
             ..CookieInput::default()
         };
         match cookies::upsert(&root, &url, &input) {
@@ -527,5 +545,33 @@ impl ApicatApp {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edit_draft_keeps_attributes_that_are_not_editable() {
+        let cookie = CookieSummary {
+            name: "sid".to_string(),
+            value: "abc".to_string(),
+            domain: "example.test".to_string(),
+            path: "/app".to_string(),
+            secure: true,
+            http_only: true,
+            expires: Some(1_900_000_000),
+            host_only: true,
+            same_site: Some("Lax".to_string()),
+        };
+        let draft = draft_from_cookie(&cookie);
+        assert_eq!(draft.original.as_ref().map(|o| o.2.as_str()), Some("sid"));
+        assert_eq!(draft.domain, "example.test");
+        assert_eq!(draft.path, "/app");
+        assert!(draft.secure && draft.http_only);
+        assert!(draft.host_only);
+        assert_eq!(draft.expires, Some(1_900_000_000));
+        assert_eq!(draft.same_site.as_deref(), Some("Lax"));
     }
 }

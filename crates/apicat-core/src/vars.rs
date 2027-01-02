@@ -740,16 +740,48 @@ pub fn split_json_path(path: &str) -> Vec<String> {
                 if !current.is_empty() {
                     segments.push(std::mem::take(&mut current));
                 }
-                let mut bracket = String::new();
-                for inner in chars.by_ref() {
-                    if inner == ']' {
-                        break;
-                    }
-                    bracket.push(inner);
+                // Skip leading spaces so `[ "key" ]` is read as a quoted key.
+                let mut inner = chars.peek().copied();
+                while inner.is_some_and(char::is_whitespace) {
+                    chars.next();
+                    inner = chars.peek().copied();
                 }
-                let key = bracket.trim().trim_matches('"').trim_matches('\'');
+                let quote = inner.filter(|ch| *ch == '"' || *ch == '\'');
+                let key = if let Some(quote) = quote {
+                    chars.next();
+                    let mut quoted = String::new();
+                    let mut escaped = false;
+                    for ch in chars.by_ref() {
+                        if escaped {
+                            quoted.push(ch);
+                            escaped = false;
+                        } else if ch == '\\' {
+                            escaped = true;
+                        } else if ch == quote {
+                            break;
+                        } else {
+                            quoted.push(ch);
+                        }
+                    }
+                    // Consume the closing bracket.
+                    for ch in chars.by_ref() {
+                        if ch == ']' {
+                            break;
+                        }
+                    }
+                    quoted
+                } else {
+                    let mut bracket = String::new();
+                    for inner in chars.by_ref() {
+                        if inner == ']' {
+                            break;
+                        }
+                        bracket.push(inner);
+                    }
+                    bracket.trim().to_string()
+                };
                 if !key.is_empty() {
-                    segments.push(key.to_string());
+                    segments.push(key);
                 }
             }
             _ => current.push(ch),
@@ -772,6 +804,20 @@ pub fn value_to_string(value: &serde_json::Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn splits_quoted_and_escaped_bracket_keys() {
+        assert_eq!(
+            split_json_path(r#"items[0]["a.b"]"#),
+            vec!["items", "0", "a.b"]
+        );
+        assert_eq!(split_json_path(r#"root["a]b"]"#), vec!["root", "a]b"]);
+        assert_eq!(
+            split_json_path(r#"root["a\"b\\c"]"#),
+            vec!["root", "a\"b\\c"]
+        );
+        assert_eq!(split_json_path("items[-1].id"), vec!["items", "-1", "id"]);
+    }
 
     #[test]
     fn interpolates_recursively() {

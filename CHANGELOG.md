@@ -1,3 +1,11 @@
+# v0.1.85
+
+- Add a Response fields sheet for JSON/XML responses to copy a field path, add an assertion row or extract a post-response variable.
+- Remember the last Runner setup per target, save/load/delete named presets and export finished runs as JUnit XML, JSON or HTML reports.
+- Add file pickers, file chips and file drops for multipart and File/Binary request bodies.
+- Add a cookie manager and the official `bru.cookies` script API backed by the collection cookie jar, including `jar()` helpers and `Set-Cookie` visibility in post-response scripts.
+- Fix cookie host/port matching, Secure/expires/host-only rules, XML namespace-aware XPath paths, response-field placeholder rows and runner environment/preset error handling.
+
 # v0.1.84
 
 - Edit request, collection and folder Docs directly in the rendered Markdown preview; changes are saved back as Markdown.

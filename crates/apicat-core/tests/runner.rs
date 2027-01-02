@@ -579,6 +579,45 @@ fn keeps_cookies_between_requests() {
 }
 
 #[test]
+fn post_response_scripts_see_cookies_stored_by_the_response() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let dir = temp_collection();
+    std::fs::write(
+        dir.join("bruno.json"),
+        r#"{ "version": "1", "name": "Cookies", "type": "collection" }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Login.bru"),
+        format!(
+            "meta {{\n  name: Login\n  type: http\n  seq: 1\n}}\n\nget {{\n  url: http://127.0.0.1:{port}/login\n  body: none\n  auth: none\n}}\n\nscript:post-response {{\n  test(\"sees stored cookie\", function() {{\n    expect(bru.cookies.get(\"sid\")).to.equal(\"abc123\");\n  }});\n}}\n"
+        ),
+    )
+    .unwrap();
+
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buffer = [0u8; 8192];
+        let _ = stream.read(&mut buffer).unwrap();
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nSet-Cookie: sid=abc123; Path=/\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+        )
+        .unwrap();
+    });
+
+    let summary = run_path(&dir, &RunOptions::default()).unwrap();
+    server.join().unwrap();
+    assert_eq!(summary.runs.len(), 1);
+    let run = &summary.runs[0];
+    assert!(run.success, "run failed: {:?} {:?}", run.error, run.logs);
+    assert_eq!(run.tests.len(), 1);
+    assert!(run.tests[0].passed, "{:?}", run.tests[0].error);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn streams_server_sent_events() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();

@@ -810,6 +810,7 @@ impl ApicatApp {
             .cloned();
         let settings = Settings::load();
         let layout_horizontal = settings.horizontal_layout;
+        let (runner_configs, runner_configs_error) = RunnerConfigs::load_checked();
         let mut app = Self {
             logo,
             history,
@@ -859,7 +860,7 @@ impl ApicatApp {
             pending_delete: None,
             runner: None,
             run_config: None,
-            runner_configs: RunnerConfigs::load(),
+            runner_configs,
             pending_report: None,
             runner_active: false,
             runner_rx: None,
@@ -972,6 +973,15 @@ impl ApicatApp {
         };
         if let Some(path) = initial.or(reopen) {
             app.open_collection_path(&path);
+        }
+        if let Some(error) = runner_configs_error {
+            app.set_status(
+                trf(
+                    "Could not load runner presets: {error}",
+                    &[("error", &error)],
+                ),
+                true,
+            );
         }
         app
     }

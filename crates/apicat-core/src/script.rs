@@ -1063,32 +1063,68 @@ globalThis.__apicat_body_set = false;
     path: cookie.path || "/",
     secure: !!cookie.secure,
     httpOnly: !!cookie.httpOnly,
-    expires: cookie.expires === undefined ? null : cookie.expires
+    expires: cookie.expires === undefined ? null : cookie.expires,
+    hostOnly: !!cookie.hostOnly,
+    sameSite: cookie.sameSite === undefined ? null : cookie.sameSite
   }));
+  const cookieHostName = (host) => {
+    const text = String(host || "").toLowerCase();
+    // IPv6 literals arrive as `[::1]` (or `[::1]:8080` from a raw authority).
+    if (text.charAt(0) === "[") {
+      const end = text.indexOf("]");
+      return end > 0 ? text.slice(0, end + 1) : text;
+    }
+    const colon = text.indexOf(":");
+    return colon >= 0 ? text.slice(0, colon) : text;
+  };
+  const cookieIsLoopback = (host) => {
+    const name = host.replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+    if (name === "::1") return true;
+    if (name === "localhost" || name.endsWith(".localhost")) return true;
+    const octets = name.split(".");
+    if (octets.length !== 4) return false;
+    return octets[0] === "127" && octets.every((part) => {
+      const value = Number(part);
+      return part !== "" && Number.isInteger(value) && value >= 0 && value <= 255;
+    });
+  };
   const cookieUrlParts = (raw) => {
     const text = String(raw === undefined || raw === null ? "" : raw).trim();
     const parts = parseUrlParts(text);
-    return {
-      host: String(parts.host || "").toLowerCase(),
-      pathname: parts.pathname || "/",
-      secure: text.toLowerCase().indexOf("https://") === 0
-    };
+    const scheme = text.indexOf("://") >= 0 ? text.slice(0, text.indexOf("://")).toLowerCase() : "http";
+    const host = cookieHostName(parts.host);
+    const pathname = parts.pathname || "/";
+    // Matches Bruno's `isPotentiallyTrustworthyOrigin`: https/wss/file, or a
+    // loopback host (localhost, *.localhost, 127.0.0.0/8, ::1).
+    const trustworthy = scheme === "https" || scheme === "wss" || scheme === "file" || cookieIsLoopback(host);
+    return { host: host, pathname: pathname, secure: trustworthy };
   };
   const cookieMatchesUrl = (cookie, parts) => {
-    const domain = String(cookie.domain || "").toLowerCase();
+    const domain = cookieHostName(cookie.domain || "");
     const host = parts.host;
     if (!domain) return false;
     let domainOk = false;
-    if (domain.charAt(0) === ".") {
+    if (cookie.hostOnly) {
+      domainOk = host === domain;
+    } else if (domain.charAt(0) === ".") {
       domainOk = host === domain.slice(1) || host.endsWith(domain);
     } else {
       domainOk = host === domain || host.endsWith("." + domain);
     }
     if (!domainOk) return false;
+    if (cookie.secure && !parts.secure) return false;
+    if (cookie.expires !== null && cookie.expires !== undefined && cookie.expires * 1000 <= Date.now()) return false;
     const path = String(cookie.path || "/");
     if (path === "/") return true;
-    return parts.pathname === path || parts.pathname.indexOf(path.endsWith("/") ? path : path + "/") === 0;
+    if (parts.pathname === path) return true;
+    const prefix = path.endsWith("/") ? path : path + "/";
+    return parts.pathname.indexOf(prefix) === 0;
   };
+  const cookieExpiresValue = (cookie) => {
+    if (cookie.expires === null || cookie.expires === undefined) return "Infinity";
+    return new Date(cookie.expires * 1000);
+  };
+  // The official CookieList normalizes items to these seven fields.
   const cookieClone = (cookie) => ({
     key: cookie.key,
     value: cookie.value,
@@ -1096,15 +1132,28 @@ globalThis.__apicat_body_set = false;
     path: cookie.path,
     secure: !!cookie.secure,
     httpOnly: !!cookie.httpOnly,
-    expires: cookie.expires === undefined ? null : cookie.expires
+    expires: cookieExpiresValue(cookie)
+  });
+  const cookieJarClone = (cookie) => Object.assign(cookieClone(cookie), {
+    hostOnly: !!cookie.hostOnly,
+    sameSite: cookie.sameSite === undefined ? null : cookie.sameSite
   });
   const cookieCurrentUrl = () => interpolate(globalThis.req.url || "");
   const cookiesFor = (url) => {
     const parts = cookieUrlParts(url);
     return cookieState.filter((cookie) => cookieMatchesUrl(cookie, parts));
   };
+  // Official success callbacks: reads get `(null, value)`, writes get
+  // `(undefined)`; failures get the error alone.
   const callCookieCallback = (callback, error, value) => {
-    if (typeof callback === "function") callback(error || null, value);
+    if (typeof callback !== "function") return;
+    if (error) {
+      callback(error);
+    } else if (value !== undefined) {
+      callback(null, value);
+    } else {
+      callback(undefined);
+    }
   };
   const cookieDefaultPath = (rawUrl) => {
     const parts = cookieUrlParts(rawUrl);
@@ -1128,12 +1177,16 @@ globalThis.__apicat_body_set = false;
   };
   const cookieInputFrom = (obj, url) => {
     if (!obj || typeof obj !== "object") return null;
-    const key = obj.key === undefined || obj.key === null ? "" : String(obj.key);
+    // The official jar accepts `{ name }` as an alias for `{ key }`.
+    const rawKey = obj.key === undefined || obj.key === null || String(obj.key) === ""
+      ? obj.name
+      : obj.key;
+    const key = rawKey === undefined || rawKey === null ? "" : String(rawKey);
     if (!key) return null;
     const parts = cookieUrlParts(url);
-    const domain = obj.domain === undefined || obj.domain === null || String(obj.domain) === ""
-      ? parts.host
-      : String(obj.domain);
+    const explicitDomain = obj.domain !== undefined && obj.domain !== null && String(obj.domain) !== "";
+    const hostOnly = !!obj.hostOnly || (key.indexOf("__Host-") === 0 && !explicitDomain);
+    const domain = hostOnly || !explicitDomain ? parts.host : String(obj.domain);
     const path = obj.path === undefined || obj.path === null || String(obj.path) === ""
       ? cookieDefaultPath(url)
       : String(obj.path);
@@ -1147,7 +1200,8 @@ globalThis.__apicat_body_set = false;
       httpOnly: !!obj.httpOnly,
       expires: normalizeCookieExpires(obj.expires),
       maxAge: maxAgeValue !== null && isFinite(maxAgeValue) ? Math.floor(maxAgeValue) : null,
-      sameSite: obj.sameSite === undefined || obj.sameSite === null ? null : String(obj.sameSite)
+      sameSite: obj.sameSite === undefined || obj.sameSite === null ? null : String(obj.sameSite),
+      hostOnly: hostOnly
     };
   };
   const cookieChangeRemove = (cookie) => {
@@ -1163,29 +1217,66 @@ globalThis.__apicat_body_set = false;
   };
   const jarSetCookie = (rawUrl, nameOrCookie, valueOrCallback, maybeCallback) => {
     let obj = nameOrCookie;
-    let callback = maybeCallback;
+    let callback = typeof maybeCallback === "function" ? maybeCallback : undefined;
     if (typeof nameOrCookie === "string") {
-      obj = { key: nameOrCookie, value: valueOrCallback === undefined || valueOrCallback === null ? "" : valueOrCallback };
-      callback = maybeCallback;
-    } else if (typeof valueOrCallback === "function") {
+      obj = { key: nameOrCookie, value: typeof valueOrCallback === "string" ? valueOrCallback : "" };
+      if (typeof valueOrCallback === "function") callback = valueOrCallback;
+    } else if (callback === undefined && typeof valueOrCallback === "function") {
       callback = valueOrCallback;
     }
     const url = interpolate(String(rawUrl === undefined || rawUrl === null ? "" : rawUrl));
-    const input = cookieInputFrom(obj, url);
-    if (!input) {
-      const error = new Error("cookieObj must have a key");
+    if (!url) {
+      const error = new Error("URL is required");
       if (typeof callback === "function") return callCookieCallback(callback, error);
       throw error;
     }
+    if (!cookieUrlParts(url).host) {
+      const error = new Error("Invalid URL");
+      if (typeof callback === "function") return callCookieCallback(callback, error);
+      throw error;
+    }
+    if (typeof nameOrCookie === "string" && !nameOrCookie) {
+      const error = new Error("Cookie name is required");
+      if (typeof callback === "function") return callCookieCallback(callback, error);
+      throw error;
+    }
+    if (typeof nameOrCookie !== "string" && (!nameOrCookie || typeof nameOrCookie !== "object")) {
+      const error = new Error("Invalid arguments passed to setCookie");
+      if (typeof callback === "function") return callCookieCallback(callback, error);
+      throw error;
+    }
+    const input = cookieInputFrom(obj, url);
+    if (!input) {
+      const error = new Error("cookieObject.key (name) is required");
+      if (typeof callback === "function") return callCookieCallback(callback, error);
+      throw error;
+    }
+    // tough-cookie silently drops `__Host-` cookies that are not Secure,
+    // not on `/`, or carry an explicit Domain attribute.
+    const explicitDomain = obj && typeof obj === "object" && obj.domain !== undefined && obj.domain !== null && String(obj.domain) !== "";
+    if (input.key.indexOf("__Host-") === 0
+      && (!input.secure || input.path !== "/" || !input.hostOnly || explicitDomain)) {
+      if (typeof callback === "function") callCookieCallback(callback, null);
+      return;
+    }
+    const expiresAt = input.maxAge !== null && input.maxAge !== undefined
+      ? Math.floor(Date.now() / 1000) + input.maxAge
+      : input.expires;
     const index = cookieState.findIndex((entry) =>
       entry.key === input.key && entry.domain.toLowerCase() === input.domain.toLowerCase() && entry.path === input.path);
-    const stored = {
-      key: input.key, value: input.value, domain: input.domain, path: input.path,
-      secure: !!input.secure, httpOnly: !!input.httpOnly, expires: input.expires
-    };
-    if (index >= 0) cookieState[index] = stored;
-    else cookieState.push(stored);
-    out.cookie_changes.push({ op: "set", url: url, cookie: input });
+    if (expiresAt !== null && expiresAt !== undefined && expiresAt * 1000 <= Date.now()) {
+      if (index >= 0) cookieState.splice(index, 1);
+      cookieChangeRemove({ domain: input.domain, path: input.path, key: input.key });
+    } else {
+      const stored = {
+        key: input.key, value: input.value, domain: input.domain, path: input.path,
+        secure: !!input.secure, httpOnly: !!input.httpOnly, expires: expiresAt,
+        hostOnly: !!input.hostOnly, sameSite: input.sameSite
+      };
+      if (index >= 0) cookieState[index] = stored;
+      else cookieState.push(stored);
+      out.cookie_changes.push({ op: "set", url: url, cookie: input });
+    }
     if (typeof callback === "function") callCookieCallback(callback, null);
   };
   const jarDeleteCookie = (rawUrl, name, callback) => {
@@ -1209,19 +1300,39 @@ globalThis.__apicat_body_set = false;
     callCookieCallback(callback, null);
   };
   const cookieListForUrl = (url) => cookiesFor(url).map(cookieClone);
+  const cookieJarListForUrl = (url) => cookiesFor(url).map(cookieJarClone);
   const cookieGetForUrl = (url, name) => {
     const matches = cookiesFor(url).filter((cookie) => cookie.key === String(name));
-    return matches.length ? cookieClone(matches[matches.length - 1]) : undefined;
+    if (!matches.length) return undefined;
+    // tough-cookie orders cookies with the most specific path first.
+    const chosen = matches.slice().sort((a, b) => String(b.path).length - String(a.path).length)[0];
+    return cookieJarClone(chosen);
+  };
+  const jarFailure = (callback, error) => {
+    if (typeof callback === "function") {
+      callCookieCallback(callback, error);
+      return;
+    }
+    throw error;
+  };
+  const jarUrlRequired = (url) => {
+    const target = interpolate(String(url === undefined || url === null ? "" : url));
+    return target ? null : new Error("URL is required");
   };
   const makeCookieJar = () => ({
     getCookie(url, name, callback) {
+      if (!url || !name) {
+        return jarFailure(callback, new Error("URL and cookie name are required"));
+      }
       const result = cookieGetForUrl(url, name);
       const value = result === undefined ? null : result;
       callCookieCallback(callback, null, value);
       return value;
     },
     getCookies(url, callback) {
-      const result = cookieListForUrl(url);
+      const error = jarUrlRequired(url);
+      if (error) return jarFailure(callback, error);
+      const result = cookieJarListForUrl(url);
       callCookieCallback(callback, null, result);
       return result;
     },
@@ -1229,20 +1340,37 @@ globalThis.__apicat_body_set = false;
       return jarSetCookie(url, nameOrCookie, valueOrCallback, maybeCallback);
     },
     setCookies(url, cookies, callback) {
-      if (Array.isArray(cookies)) {
+      const fail = (error) => {
+        if (typeof callback === "function") return callCookieCallback(callback, error);
+        throw error;
+      };
+      const target = interpolate(String(url === undefined || url === null ? "" : url));
+      if (!target) return fail(new Error("URL is required"));
+      if (!Array.isArray(cookies)) return fail(new Error("setCookies expects an array of cookie objects"));
+      try {
         for (const cookie of cookies) jarSetCookie(url, cookie);
+      } catch (error) {
+        return fail(error);
       }
       callCookieCallback(callback, null);
     },
     hasCookie(url, name, callback) {
+      if (!url || !name) {
+        return jarFailure(callback, new Error("URL and cookie name are required"));
+      }
       const result = cookiesFor(url).some((cookie) => cookie.key === String(name));
       callCookieCallback(callback, null, result);
       return result;
     },
     deleteCookie(url, name, callback) {
+      if (!url || !name) {
+        return jarFailure(callback, new Error("URL and cookie name are required"));
+      }
       jarDeleteCookie(url, name, callback);
     },
     deleteCookies(url, callback) {
+      const error = jarUrlRequired(url);
+      if (error) return jarFailure(callback, error);
       jarDeleteCookies(url, callback);
     },
     clear(callback) {
@@ -1272,7 +1400,7 @@ globalThis.__apicat_body_set = false;
       const name = isObject(nameOrItem) ? nameOrItem.key : nameOrItem;
       const matches = cookiesFor(cookieCurrentUrl()).filter((cookie) => cookie.key === String(name));
       if (!matches.length) return false;
-      if (arguments.length > 1) return matches.some((cookie) => cookie.value === value);
+      if (value !== undefined) return matches.some((cookie) => cookie.value === value);
       return true;
     },
     find(fn, context) { return currentCookieList().find((cookie, index) => fn.call(context, cookie, index)); },
@@ -1280,16 +1408,16 @@ globalThis.__apicat_body_set = false;
     indexOf(item) {
       const list = currentCookieList();
       if (typeof item === "string") return list.findIndex((cookie) => cookie.key === item);
-      return list.findIndex((cookie) => deepEqual(cookie, item));
+      if (!item || typeof item !== "object") return -1;
+      return list.findIndex((cookie) => cookie.key === item.key && cookie.value === item.value);
     },
     each(fn, context) { currentCookieList().forEach((cookie, index) => fn.call(context, cookie, index)); },
     map(fn, context) { return currentCookieList().map((cookie, index) => fn.call(context, cookie, index)); },
     reduce(fn, initial, context) {
       const list = currentCookieList();
-      if (arguments.length > 1 && initial !== undefined) {
-        return list.reduce((acc, cookie, index) => fn.call(context, acc, cookie, index), initial);
-      }
-      return list.reduce((acc, cookie, index) => fn.call(context, acc, cookie, index));
+      const callback = (acc, cookie, index) => fn.call(context, acc, cookie, index);
+      if (arguments.length > 1) return list.reduce(callback, initial);
+      return list.reduce(callback);
     },
     toObject() {
       const object = {};
@@ -1301,15 +1429,17 @@ globalThis.__apicat_body_set = false;
     },
     toJSON() { return currentCookieList(); },
     upsert(cookieObj, callback) {
-      const url = cookieCurrentUrl();
-      const input = cookieInputFrom(cookieObj, url);
-      if (!input) {
+      if (!cookieObj || typeof cookieObj !== "object") {
         const error = new Error("cookieObj must be a non-null object");
         if (typeof callback === "function") return callCookieCallback(callback, error);
         throw error;
       }
-      jarSetCookie(url, cookieObj);
-      callCookieCallback(callback, null);
+      const url = cookieCurrentUrl();
+      if (!url) {
+        callCookieCallback(callback, null);
+        return;
+      }
+      jarSetCookie(url, cookieObj, callback);
     },
     add(cookieObj, callback) { return cookieListApi.upsert(cookieObj, callback); },
     append(cookieObj, callback) { return cookieListApi.upsert(cookieObj, callback); },
@@ -1758,6 +1888,8 @@ bru.setVar("token", "abc");
                 secure: false,
                 http_only: false,
                 expires: None,
+                host_only: false,
+                same_site: None,
             }],
             ..ScriptGlobals::default()
         };
@@ -1795,6 +1927,165 @@ test("jar", function () {
             change,
             CookieChange::Remove { name, .. } if name == "x"
         )));
+    }
+
+    #[test]
+    fn cookie_matching_uses_the_host_without_the_port() {
+        let globals = ScriptGlobals {
+            cookies: vec![crate::cookies::CookieSummary {
+                name: "sid".to_string(),
+                value: "abc".to_string(),
+                domain: "localhost".to_string(),
+                path: "/".to_string(),
+                secure: false,
+                http_only: false,
+                expires: None,
+                host_only: true,
+                same_site: None,
+            }],
+            ..ScriptGlobals::default()
+        };
+        let mut req = request();
+        req.url = "http://localhost:8080/api".to_string();
+        let script = r#"
+test("port", function () {
+  expect(bru.cookies.get("sid")).to.equal("abc");
+  expect(bru.cookies.one("sid").expires).to.equal("Infinity");
+});
+"#;
+        let out = run(script, &req, None, &Vars::new(), &globals, ".").unwrap();
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        assert!(out.tests.iter().all(|test| test.passed), "{:?}", out.tests);
+    }
+
+    #[test]
+    fn cookie_secure_flag_expires_and_host_only_match_like_official() {
+        let globals = ScriptGlobals {
+            cookies: vec![
+                crate::cookies::CookieSummary {
+                    name: "secure".to_string(),
+                    value: "s".to_string(),
+                    domain: "api.test".to_string(),
+                    path: "/".to_string(),
+                    secure: true,
+                    http_only: false,
+                    expires: Some(1_900_000_000),
+                    host_only: false,
+                    same_site: None,
+                },
+                crate::cookies::CookieSummary {
+                    name: "host".to_string(),
+                    value: "h".to_string(),
+                    domain: "api.test".to_string(),
+                    path: "/".to_string(),
+                    secure: false,
+                    http_only: false,
+                    expires: None,
+                    host_only: true,
+                    same_site: None,
+                },
+                crate::cookies::CookieSummary {
+                    name: "old".to_string(),
+                    value: "o".to_string(),
+                    domain: "api.test".to_string(),
+                    path: "/".to_string(),
+                    secure: false,
+                    http_only: false,
+                    expires: Some(1),
+                    host_only: false,
+                    same_site: None,
+                },
+                crate::cookies::CookieSummary {
+                    name: "loop".to_string(),
+                    value: "l".to_string(),
+                    domain: "localhost".to_string(),
+                    path: "/".to_string(),
+                    secure: true,
+                    http_only: false,
+                    expires: None,
+                    host_only: true,
+                    same_site: None,
+                },
+            ],
+            ..ScriptGlobals::default()
+        };
+        let mut req = request();
+        req.url = "http://api.test/".to_string();
+        let script = r#"
+const jar = bru.cookies.jar();
+test("http", function () {
+  expect(bru.cookies.get("secure")).to.be.undefined;
+  expect(bru.cookies.get("old")).to.be.undefined;
+  expect(jar.getCookie("http://api.test/", "secure")).to.equal(null);
+  expect(jar.getCookie("https://api.test/", "secure").value).to.equal("s");
+  expect(jar.getCookie("http://sub.api.test/", "host")).to.equal(null);
+  expect(jar.getCookie("http://api.test/", "host").value).to.equal("h");
+  expect(jar.getCookie("https://api.test/", "secure").expires.getTime()).to.equal(1900000000 * 1000);
+});
+test("loopback is trustworthy", function () {
+  expect(jar.getCookie("http://localhost:3000/", "loop").value).to.equal("l");
+  expect(jar.getCookie("http://127.0.0.1/", "loop")).to.equal(null);
+});
+"#;
+        let out = run(script, &req, None, &Vars::new(), &globals, ".").unwrap();
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        assert!(out.tests.iter().all(|test| test.passed), "{:?}", out.tests);
+    }
+
+    #[test]
+    fn cookie_set_cookie_forms_and_errors_follow_official() {
+        let mut req = request();
+        req.url = "http://localhost:8080/app/page".to_string();
+        let script = r#"
+const jar = bru.cookies.jar();
+const results = [];
+jar.setCookie("http://localhost:8080/", "theme", "dark", function (error) {
+  results.push(error === undefined);
+});
+jar.setCookie("http://localhost:8080/", { name: "named", value: "1", maxAge: 60 });
+jar.setCookie("http://localhost:8080/", { key: "__Host-BAD", value: "1" });
+jar.setCookie("http://localhost:8080/", { key: "__Host-OK", value: "1", secure: true, path: "/" });
+test("forms", function () {
+  expect(results).to.deep.equal([true]);
+  expect(jar.getCookie("http://localhost:8080/", "theme").value).to.equal("dark");
+  expect(jar.getCookie("http://localhost:8080/", "named").value).to.equal("1");
+  expect(jar.getCookie("http://localhost:8080/", "__Host-BAD")).to.equal(null);
+  expect(jar.getCookie("https://localhost/", "__Host-OK").value).to.equal("1");
+});
+let upsertError = null;
+bru.cookies.upsert(null, function (error) { upsertError = error; });
+let setError = null;
+jar.setCookie("", "a", "b", function (error) { setError = error; });
+test("errors", function () {
+  expect(upsertError.message).to.equal("cookieObj must be a non-null object");
+  expect(setError.message).to.equal("URL is required");
+});
+"#;
+        let out = run(
+            script,
+            &req,
+            None,
+            &Vars::new(),
+            &ScriptGlobals::default(),
+            ".",
+        )
+        .unwrap();
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        assert!(out.tests.iter().all(|test| test.passed), "{:?}", out.tests);
+        assert!(
+            out.cookie_changes
+                .iter()
+                .any(|change| matches!(change, CookieChange::Set { cookie, .. } if cookie.name == "theme" && cookie.value == "dark")),
+            "{:?}",
+            out.cookie_changes
+        );
+        assert!(
+            out.cookie_changes
+                .iter()
+                .any(|change| matches!(change, CookieChange::Set { cookie, .. } if cookie.name == "__Host-OK" && cookie.host_only == Some(true))),
+            "{:?}",
+            out.cookie_changes
+        );
     }
 
     #[test]

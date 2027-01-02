@@ -5,11 +5,43 @@ use super::*;
 use apicat_core::response_fields::ResponseField;
 
 pub(crate) struct ResponseFieldsState {
+    /// The request tab the fields were read from; writes land there even if
+    /// the active tab changes while the sheet is open.
+    tab: Option<usize>,
     fields: Vec<ResponseField>,
     search: String,
     selected: Option<usize>,
     variable_name: String,
     message: Option<String>,
+}
+
+/// Appends a key/value row before the table's trailing blank placeholder, so
+/// the placeholder never ends up between real rows.
+pub(crate) fn push_before_blank_row(rows: &mut Vec<KeyValue>, row: KeyValue) {
+    let trailing_blank = rows
+        .last()
+        .is_some_and(|last| last.key.is_empty() && last.value.is_empty());
+    if trailing_blank {
+        rows.insert(rows.len() - 1, row);
+    } else {
+        rows.push(row);
+    }
+}
+
+/// Appends an assertion row before the assert table's trailing blank row.
+fn push_assertion_row(rows: &mut Vec<KeyValue>, row: KeyValue) {
+    let trailing_blank = rows.last().is_some_and(|last| {
+        last.key.is_empty()
+            && matches!(
+                apicat_core::assertion::Operator::parse(&last.value),
+                (apicat_core::assertion::Operator::Eq, "")
+            )
+    });
+    if trailing_blank {
+        rows.insert(rows.len() - 1, row);
+    } else {
+        rows.push(row);
+    }
 }
 
 /// Whether a variable name is usable without braces or whitespace.
@@ -46,6 +78,7 @@ pub(crate) fn suggest_variable_name(path: &str) -> String {
 
 impl ApicatApp {
     pub(crate) fn open_response_fields(&mut self, ui: &mut Ui<'_>) {
+        let tab = self.active_tab;
         let built = {
             let Some(editor) = self.active_editor() else {
                 return;
@@ -88,6 +121,7 @@ impl ApicatApp {
             .map(|field| (Some(0), suggest_variable_name(&field.path)))
             .unwrap_or((None, String::new()));
         self.response_fields = Some(ResponseFieldsState {
+            tab,
             fields,
             search: String::new(),
             selected,
@@ -98,6 +132,10 @@ impl ApicatApp {
     }
 
     pub(crate) fn response_fields_sheet(&mut self, ui: &mut Ui<'_>) {
+        if !ui.is_dialog_open("response-fields") {
+            self.response_fields = None;
+            return;
+        }
         let Some(state) = self.response_fields.as_mut() else {
             return;
         };
@@ -106,7 +144,9 @@ impl ApicatApp {
         let mut copy: Option<String> = None;
         let mut add_assertion: Option<(String, String)> = None;
         let mut extract: Option<(String, String)> = None;
+        let target_tab = state.tab;
         let ResponseFieldsState {
+            tab: _,
             fields,
             search,
             selected,
@@ -133,6 +173,7 @@ impl ApicatApp {
                         return;
                     }
                     let query = search.trim().to_lowercase();
+                    let mut first_match: Option<usize> = None;
                     ui.scroll().w_fill().h(380.0).children(|ui| {
                         for (index, field) in fields.iter().enumerate() {
                             if !query.is_empty()
@@ -140,6 +181,9 @@ impl ApicatApp {
                                 && !field.value.to_lowercase().contains(&query)
                             {
                                 continue;
+                            }
+                            if first_match.is_none() {
+                                first_match = Some(index);
                             }
                             let is_selected = *selected == Some(index);
                             let (_, response) = ui
@@ -163,6 +207,17 @@ impl ApicatApp {
                             }
                         }
                     });
+                    // A hidden selection from a previous query must not keep
+                    // acting on a field the user can no longer see.
+                    if selected.is_none_or(|index| {
+                        !fields.get(index).is_some_and(|field| {
+                            query.is_empty()
+                                || field.path.to_lowercase().contains(&query)
+                                || field.value.to_lowercase().contains(&query)
+                        })
+                    }) {
+                        *selected = first_match;
+                    }
                     if let Some(index) = *selected {
                         if let Some(field) = fields.get(index) {
                             ui.separator();
@@ -230,7 +285,7 @@ impl ApicatApp {
             self.set_status(tr("Path copied to clipboard"), false);
         }
         if let Some((expression, value)) = add_assertion {
-            let Some(index) = self.active_tab else {
+            let Some(index) = target_tab else {
                 return;
             };
             let Some(editor) = self.editors.get_mut(index) else {
@@ -245,15 +300,15 @@ impl ApicatApp {
                 row.value = value;
                 row.enabled = true;
             } else {
-                editor
-                    .request
-                    .asserts
-                    .push(KeyValue::new(expression, value));
+                push_assertion_row(
+                    &mut editor.request.asserts,
+                    KeyValue::new(expression, value),
+                );
             }
             self.set_status(tr("Assertion added"), false);
         }
         if let Some((name, value)) = extract {
-            let Some(index) = self.active_tab else {
+            let Some(index) = target_tab else {
                 return;
             };
             let Some(editor) = self.editors.get_mut(index) else {
@@ -268,7 +323,7 @@ impl ApicatApp {
                 row.value = value;
                 row.enabled = true;
             } else {
-                editor.request.vars_post.push(KeyValue::new(name, value));
+                push_before_blank_row(&mut editor.request.vars_post, KeyValue::new(name, value));
             }
             self.set_status(tr("Variable added to post-response vars"), false);
         }
@@ -295,5 +350,20 @@ mod tests {
         assert!(!valid_variable_name(""));
         assert!(!valid_variable_name("bad name"));
         assert!(!valid_variable_name("{{token}}"));
+    }
+
+    #[test]
+    fn rows_are_inserted_before_the_blank_placeholder() {
+        let mut rows = vec![KeyValue::new("old", "eq 1"), KeyValue::new("", "")];
+        push_before_blank_row(&mut rows, KeyValue::new("token", "$res.body.id"));
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[1].key, "token");
+        assert!(rows[2].key.is_empty() && rows[2].value.is_empty());
+
+        let mut assertions = vec![KeyValue::new("res.status", "eq 200"), KeyValue::new("", "")];
+        push_assertion_row(&mut assertions, KeyValue::new("res.body.id", "eq 7"));
+        assert_eq!(assertions.len(), 3);
+        assert_eq!(assertions[1].key, "res.body.id");
+        assert!(assertions[2].key.is_empty());
     }
 }

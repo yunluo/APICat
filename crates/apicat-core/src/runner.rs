@@ -1186,6 +1186,12 @@ fn execute_request(
     run.duration_ms = response.duration_ms;
     run.response_size = response.body.len();
     run.url = response.final_url.clone();
+    // The response's Set-Cookie headers were stored in the collection jar by
+    // the HTTP layer; refresh the script view before the captured variables
+    // and post-response scripts read `bru.cookies`.
+    if options.store_cookies {
+        script_globals.cookies = crate::cookies::list(&collection.root);
+    }
 
     let mut parsed_json = serde_json::from_slice::<serde_json::Value>(&response.body).ok();
     let mut script_response = ScriptResponse {
@@ -1319,10 +1325,11 @@ fn execute_request(
     run.success = run.assertion_failures() == 0
         && run.test_failures() == 0
         && run.error.is_none()
-        && run
-            .logs
-            .iter()
-            .all(|l| !l.starts_with("script error") && !l.starts_with("tests error"));
+        && run.logs.iter().all(|l| {
+            !l.starts_with("script error")
+                && !l.starts_with("tests error")
+                && !l.starts_with("cookie update error")
+        });
     // The variables sidebar shows these until the next run replaces them.
     run.runtime_vars = runtime
         .iter()
@@ -3677,6 +3684,38 @@ mod tests {
         assert!(!passed);
         let (passed, _) = evaluate_check(&actual, Operator::Eq, "anything");
         assert!(!passed);
+    }
+
+    #[test]
+    fn xml_xpath_expressions_resolve_namespaced_documents() {
+        let xml = r#"<feed xmlns="urn:atom" xmlns:dc="urn:dc"><entry><dc:title>One</dc:title></entry></feed>"#;
+        let response = HttpResponse {
+            status: 200,
+            status_text: "OK".to_string(),
+            headers: Vec::new(),
+            body: xml.as_bytes().to_vec(),
+            text: xml.to_string(),
+            duration_ms: 0,
+            final_url: String::new(),
+            events: Vec::new(),
+            truncated: false,
+            timeline: ResponseTimeline {
+                dns_ms: 0,
+                tcp_ms: 0,
+                wait_ms: 0,
+                download_ms: 0,
+            },
+        };
+        let actual =
+            resolve_response_value("res.xpath(/d0:feed/d0:entry/dc:title)", &response, None);
+        assert!(evaluate_check(&actual, Operator::Eq, "One").0);
+        let captured = resolve_value_expression(
+            "$res.xpath(/d0:feed/d0:entry/dc:title)",
+            &response,
+            None,
+            &Vars::new(),
+        );
+        assert_eq!(captured.as_deref(), Some("One"));
     }
 
     #[test]

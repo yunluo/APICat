@@ -36,6 +36,29 @@ fn make_runner_record(
     }
 }
 
+/// The run dialog's environment selection: a saved record restores its
+/// environment (`0` when it saved "No environment" or the name is gone); only
+/// a target with no saved record falls back to the toolbar's current choice.
+fn restored_env_index(
+    environments: &[apicat_core::model::Environment],
+    last: Option<&RunnerConfigRecord>,
+    current: usize,
+) -> usize {
+    match last {
+        Some(record) => record
+            .environment
+            .as_ref()
+            .and_then(|name| {
+                environments
+                    .iter()
+                    .position(|environment| &environment.name == name)
+                    .map(|index| index + 1)
+            })
+            .unwrap_or(0),
+        None => current,
+    }
+}
+
 impl ApicatApp {
     /// Opens the run dialog for a target, as the official runner does before
     /// it starts.
@@ -62,18 +85,12 @@ impl ApicatApp {
             }
             None => (None, Vec::new()),
         };
-        let env_index = last
+        let environments = self
+            .collection
             .as_ref()
-            .and_then(|record| record.environment.as_ref())
-            .and_then(|name| {
-                self.collection
-                    .as_ref()?
-                    .environments
-                    .iter()
-                    .position(|environment| &environment.name == name)
-                    .map(|index| index + 1)
-            })
-            .unwrap_or(self.env_index);
+            .map(|collection| collection.environments.as_slice())
+            .unwrap_or_default();
+        let env_index = restored_env_index(environments, last.as_ref(), self.env_index);
         let iterations = last
             .as_ref()
             .map(|record| record.iterations.max(1).to_string())
@@ -363,13 +380,19 @@ impl ApicatApp {
             .title(tr("Run collection"))
             .children(|ui| {
                 ui.text(state.label.clone()).muted().text_sm();
-                ui.row().gap(8).items_center().children(|ui| {
+                ui.row().w_fill().gap(8).items_center().children(|ui| {
                     ui.text(tr("Presets")).text_sm().muted();
                     let preset_label = state
                         .selected_preset
-                        .clone()
+                        .as_deref()
+                        .map(|name| truncate_chars(name, 18))
                         .unwrap_or_else(|| tr("No preset").to_string());
-                    let trigger = ui.button(preset_label).outline().small().response();
+                    let trigger = ui
+                        .button(preset_label)
+                        .outline()
+                        .small()
+                        .w(150.0)
+                        .response();
                     ui.dropdown_menu(&trigger).children(|ui| {
                         if ui.menu_item(tr("No preset")).clicked() {
                             load_preset = Some(String::new());
@@ -382,7 +405,7 @@ impl ApicatApp {
                     });
                     ui.text_input(&mut state.preset_name)
                         .placeholder(tr("Preset name"))
-                        .w(170.0);
+                        .w_fill();
                     if ui.button(tr("Save preset")).small().outline().clicked() {
                         save_preset = true;
                     }
@@ -574,20 +597,30 @@ impl ApicatApp {
                         exclude_tags,
                     );
                     self.runner_configs.save_preset(record);
-                    let _ = self.runner_configs.save();
-                    let (collection, relative) = RunnerConfigs::target_key(root, &target);
-                    let presets = self
-                        .runner_configs
-                        .presets_for(&collection, &relative)
-                        .into_iter()
-                        .cloned()
-                        .collect();
-                    if let Some(state) = self.run_config.as_mut() {
-                        state.presets = presets;
-                        state.selected_preset = Some(name.clone());
-                        state.preset_name = name.clone();
+                    match self.runner_configs.save() {
+                        Ok(()) => {
+                            let (collection, relative) = RunnerConfigs::target_key(root, &target);
+                            let presets = self
+                                .runner_configs
+                                .presets_for(&collection, &relative)
+                                .into_iter()
+                                .cloned()
+                                .collect();
+                            if let Some(state) = self.run_config.as_mut() {
+                                state.presets = presets;
+                                state.selected_preset = Some(name.clone());
+                                state.preset_name = name.clone();
+                            }
+                            self.set_status(trf("Preset saved: {name}", &[("name", &name)]), false);
+                        }
+                        Err(error) => self.set_status(
+                            trf(
+                                "Could not save runner presets: {error}",
+                                &[("error", &error.to_string())],
+                            ),
+                            true,
+                        ),
                     }
-                    self.set_status(trf("Preset saved: {name}", &[("name", &name)]), false);
                 }
             }
         }
@@ -607,18 +640,28 @@ impl ApicatApp {
                 let (collection, relative) = RunnerConfigs::target_key(root, &target);
                 self.runner_configs
                     .delete_preset(&collection, &relative, &name);
-                let _ = self.runner_configs.save();
-                let presets = self
-                    .runner_configs
-                    .presets_for(&collection, &relative)
-                    .into_iter()
-                    .cloned()
-                    .collect();
-                if let Some(state) = self.run_config.as_mut() {
-                    state.presets = presets;
-                    state.selected_preset = None;
+                match self.runner_configs.save() {
+                    Ok(()) => {
+                        let presets = self
+                            .runner_configs
+                            .presets_for(&collection, &relative)
+                            .into_iter()
+                            .cloned()
+                            .collect();
+                        if let Some(state) = self.run_config.as_mut() {
+                            state.presets = presets;
+                            state.selected_preset = None;
+                        }
+                        self.set_status(trf("Preset deleted: {name}", &[("name", &name)]), false);
+                    }
+                    Err(error) => self.set_status(
+                        trf(
+                            "Could not save runner presets: {error}",
+                            &[("error", &error.to_string())],
+                        ),
+                        true,
+                    ),
                 }
-                self.set_status(trf("Preset deleted: {name}", &[("name", &name)]), false);
             }
         }
         if cancel {
@@ -687,7 +730,15 @@ impl ApicatApp {
                 config.exclude_tags.clone(),
             );
             self.runner_configs.remember_last(record);
-            let _ = self.runner_configs.save();
+            if let Err(error) = self.runner_configs.save() {
+                self.set_status(
+                    trf(
+                        "Could not save runner presets: {error}",
+                        &[("error", &error.to_string())],
+                    ),
+                    true,
+                );
+            }
         }
         let waker = ui.waker();
         self.start_runner(state.target, state.label, config, waker);
@@ -1025,5 +1076,43 @@ impl ApicatApp {
                 true,
             ),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use apicat_core::model::Environment;
+
+    fn env(name: &str) -> Environment {
+        Environment {
+            name: name.to_string(),
+            path: PathBuf::new(),
+            vars: Vec::new(),
+            secrets: Vec::new(),
+            extra_yml: None,
+        }
+    }
+
+    fn record(environment: Option<&str>) -> RunnerConfigRecord {
+        RunnerConfigRecord {
+            environment: environment.map(str::to_string),
+            ..RunnerConfigRecord::default()
+        }
+    }
+
+    #[test]
+    fn saved_no_environment_restores_as_none() {
+        let environments = [env("Dev"), env("Prod")];
+        assert_eq!(restored_env_index(&environments, Some(&record(None)), 2), 0);
+        assert_eq!(
+            restored_env_index(&environments, Some(&record(Some("Prod"))), 0),
+            2
+        );
+        assert_eq!(
+            restored_env_index(&environments, Some(&record(Some("Gone"))), 1),
+            0
+        );
+        assert_eq!(restored_env_index(&environments, None, 2), 2);
     }
 }

@@ -124,10 +124,14 @@ fn object_child(parent: &str, key: &str) -> String {
         } else {
             format!("{parent}.{key}")
         }
+    } else if key.contains([']', '[', '"', '\'', '\\']) {
+        // A key with bracket or quote characters is written as a quoted
+        // bracket segment, which the resolver reads back with escapes.
+        let escaped = key.replace('\\', "\\\\").replace('"', "\\\"");
+        format!("{parent}[\"{escaped}\"]")
     } else {
         // The path resolver splits dots and brackets; wrapping unusual keys
-        // in brackets keeps them as one segment. Quotes are stripped by the
-        // resolver, so they are omitted here.
+        // in brackets keeps them as one segment.
         format!("{parent}[{key}]")
     }
 }
@@ -218,7 +222,7 @@ pub fn xml_fields(xml: &str) -> Vec<ResponseField> {
         if fields.len() >= MAX_FIELDS {
             break;
         }
-        let path = xml_node_path(&node);
+        let path = xml_node_path(doc, &node);
         let text: String = node
             .descendants()
             .filter(|child| child.is_text())
@@ -246,7 +250,7 @@ pub fn xml_fields(xml: &str) -> Vec<ResponseField> {
             if fields.len() >= MAX_FIELDS {
                 break;
             }
-            let attribute_path = format!("{path}/@{}", attribute.name());
+            let attribute_path = format!("{path}/@{}", xml_attribute_name(doc, &attribute));
             let expression = format!("res.xpath({attribute_path})");
             fields.push(ResponseField::new(
                 attribute_path,
@@ -260,32 +264,95 @@ pub fn xml_fields(xml: &str) -> Vec<ResponseField> {
     fields
 }
 
-fn xml_node_path(node: &roxmltree::Node<'_, '_>) -> String {
+/// The name an attribute has in an XPath step: prefixed when it belongs to a
+/// namespace, plain otherwise.
+fn xml_attribute_name(
+    doc: &roxmltree::Document<'_>,
+    attribute: &roxmltree::Attribute<'_, '_>,
+) -> String {
+    let Some(uri) = attribute.namespace() else {
+        return attribute.name().to_string();
+    };
+    let written = doc
+        .input_text()
+        .get(attribute.range_qname())
+        .unwrap_or_default();
+    if let Some((prefix, _)) = written.split_once(':') {
+        return format!("{prefix}:{}", attribute.name());
+    }
+    let prefix = doc
+        .root_element()
+        .lookup_prefix(uri)
+        .filter(|prefix| !prefix.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| crate::filter::default_namespace_prefix(doc, uri));
+    format!("{prefix}:{}", attribute.name())
+}
+
+/// The XPath name of an element: its source prefix when it has one, a
+/// generated prefix for a default namespace, and its local name otherwise.
+fn xml_element_name(doc: &roxmltree::Document<'_>, element: &roxmltree::Node<'_, '_>) -> String {
+    let name = element.tag_name();
+    let Some(uri) = name.namespace().filter(|uri| !uri.is_empty()) else {
+        return name.name().to_string();
+    };
+    let written = doc
+        .input_text()
+        .get(element.range())
+        .unwrap_or_default()
+        .strip_prefix('<')
+        .unwrap_or_default();
+    let written = written
+        .split(|ch: char| ch.is_whitespace() || ch == '>' || ch == '/')
+        .next()
+        .unwrap_or_default();
+    if let Some((prefix, local)) = written.split_once(':') {
+        if local == name.name() && element.lookup_namespace_uri(Some(prefix)) == Some(uri) {
+            return format!("{prefix}:{}", name.name());
+        }
+    }
+    if written == name.name() && element.default_namespace() == Some(uri) {
+        let prefix = crate::filter::default_namespace_prefix(doc, uri);
+        return format!("{prefix}:{}", name.name());
+    }
+    let prefix = element
+        .namespaces()
+        .filter(|declaration| declaration.uri() == uri)
+        .filter_map(|declaration| declaration.name())
+        .next()
+        .map(str::to_string)
+        .unwrap_or_else(|| crate::filter::default_namespace_prefix(doc, uri));
+    format!("{prefix}:{}", name.name())
+}
+
+fn xml_node_path(doc: &roxmltree::Document<'_>, node: &roxmltree::Node<'_, '_>) -> String {
     let mut parts = Vec::new();
     let mut current = Some(*node);
     while let Some(element) = current {
         if element.is_element() {
-            let name = element.tag_name().name();
+            let name = xml_element_name(doc, &element);
+            let local = element.tag_name().name();
+            let namespace = element.tag_name().namespace();
+            let same_name = |child: &roxmltree::Node<'_, '_>| {
+                child.is_element()
+                    && child.tag_name().name() == local
+                    && child.tag_name().namespace() == namespace
+            };
             let siblings = element
                 .parent()
-                .map(|parent| {
-                    parent
-                        .children()
-                        .filter(|child| child.is_element() && child.tag_name().name() == name)
-                        .count()
-                })
+                .map(|parent| parent.children().filter(same_name).count())
                 .unwrap_or(1);
             if siblings > 1 {
                 let index = element
                     .prev_siblings()
                     // The iterator starts at the node itself.
                     .skip(1)
-                    .filter(|sibling| sibling.is_element() && sibling.tag_name().name() == name)
+                    .filter(same_name)
                     .count()
                     + 1;
                 parts.push(format!("{name}[{index}]"));
             } else {
-                parts.push(name.to_string());
+                parts.push(name);
             }
         }
         current = element.parent();
@@ -362,6 +429,74 @@ mod tests {
             .expect("attribute");
         assert_eq!(attribute.assertion, "eq b1");
         assert_eq!(attribute.kind, "attribute");
+    }
+
+    #[test]
+    fn xml_namespace_paths_resolve_with_the_document_bindings() {
+        let xml = r#"<feed xmlns="urn:atom" xmlns:dc="urn:dc"><entry id="e1"><dc:title>One</dc:title></entry></feed>"#;
+        let fields = xml_fields(xml);
+        let title = fields
+            .iter()
+            .find(|field| field.kind == "element" && field.path.ends_with("title"))
+            .expect("title field");
+        assert_eq!(title.path, "/d0:feed/d0:entry/dc:title");
+        assert_eq!(title.expression, "res.xpath(/d0:feed/d0:entry/dc:title)");
+        let expression = title
+            .expression
+            .strip_prefix("res.xpath(")
+            .and_then(|rest| rest.strip_suffix(')'))
+            .expect("xpath expression");
+        let (value, _) = crate::filter::xpath_typed(xml, expression).expect("title resolves");
+        assert_eq!(value, "One");
+        let attribute = fields
+            .iter()
+            .find(|field| field.kind == "attribute")
+            .expect("attribute field");
+        assert_eq!(attribute.path, "/d0:feed/d0:entry/@id");
+        assert!(crate::filter::xpath_typed(xml, "/d0:feed/d0:entry/@id").is_some());
+
+        let prefixed = r#"<root xmlns:x="urn:x" x:id="7"><x:item>v</x:item></root>"#;
+        let fields = xml_fields(prefixed);
+        let attribute = fields
+            .iter()
+            .find(|field| field.kind == "attribute")
+            .expect("prefixed attribute");
+        assert_eq!(attribute.path, "/root/@x:id");
+        assert_eq!(
+            crate::filter::xpath_typed(prefixed, "/root/@x:id"),
+            Some(("7".to_string(), crate::filter::XPathKind::String))
+        );
+        let item = fields
+            .iter()
+            .find(|field| field.path == "/root/x:item")
+            .expect("prefixed element");
+        assert_eq!(item.expression, "res.xpath(/root/x:item)");
+    }
+
+    #[test]
+    fn json_keys_with_brackets_and_quotes_round_trip_through_the_resolver() {
+        let value = json!({
+            "odd]key": 1,
+            "quote\"key": 2,
+            "slash\\key": 3,
+            "dot.key": 4
+        });
+        let fields = json_fields(&value);
+        for field in &fields {
+            let path = field.expression.strip_prefix("res.body.").unwrap_or("body");
+            let segments = crate::vars::split_json_path(path);
+            let refs: Vec<&str> = segments.iter().map(String::as_str).collect();
+            assert!(
+                crate::vars::json_path(&value, &refs).is_some(),
+                "{} did not resolve",
+                field.expression
+            );
+        }
+        let odd = fields
+            .iter()
+            .find(|field| field.path == "[\"odd]key\"]")
+            .expect("bracket key");
+        assert_eq!(odd.assertion, "eq 1");
     }
 
     #[test]

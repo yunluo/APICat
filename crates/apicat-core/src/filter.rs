@@ -22,11 +22,66 @@ pub enum XPathKind {
     Boolean,
 }
 
+/// The namespace bindings declared in an XML document, so prefixed XPath
+/// expressions resolve the way they do in the source. Default namespaces get
+/// synthetic `d0`, `d1`, ... prefixes in document order, matching
+/// [`default_namespace_prefix`].
+pub fn xpath_namespaces(doc: &roxmltree::Document<'_>) -> xpath::Namespaces {
+    let mut namespaces = xpath::Namespaces::new();
+    let mut defaults: Vec<String> = Vec::new();
+    for node in doc.descendants().filter(|node| node.is_element()) {
+        for declaration in node.namespaces() {
+            match declaration.name() {
+                Some(prefix) if prefix != "xml" && prefix != "xmlns" => {
+                    // The outermost declaration wins when a prefix is rebound
+                    // in a nested scope, since one XPath context can only bind
+                    // a prefix once.
+                    if namespaces.get(prefix).is_none() {
+                        namespaces.insert(prefix.to_string(), declaration.uri().to_string());
+                    }
+                }
+                None if !declaration.uri().is_empty()
+                    && !defaults.iter().any(|uri| uri == declaration.uri()) =>
+                {
+                    defaults.push(declaration.uri().to_string());
+                }
+                _ => {}
+            }
+        }
+    }
+    for (index, uri) in defaults.iter().enumerate() {
+        namespaces.insert(format!("d{index}"), uri.clone());
+    }
+    namespaces
+}
+
+/// The prefix generated for the default namespace `uri`: `d0`, `d1`, ... in
+/// the order the default namespace declarations first appear.
+pub fn default_namespace_prefix(doc: &roxmltree::Document<'_>, uri: &str) -> String {
+    let mut defaults: Vec<&str> = Vec::new();
+    for node in doc.descendants().filter(|node| node.is_element()) {
+        for declaration in node.namespaces() {
+            if declaration.name().is_none()
+                && !declaration.uri().is_empty()
+                && !defaults.contains(&declaration.uri())
+            {
+                defaults.push(declaration.uri());
+            }
+        }
+    }
+    defaults
+        .iter()
+        .position(|candidate| *candidate == uri)
+        .map(|index| format!("d{index}"))
+        .unwrap_or_default()
+}
+
 /// Evaluates `expression` over `xml` as the string-value used by
 /// `res.xpath(...)` assertions and captures.
 pub fn xpath_typed(xml: &str, expression: &str) -> Option<(String, XPathKind)> {
     let document = xpath::Document::parse(xml).ok()?;
-    let compiled = xpath::XPath::compile(expression).ok()?;
+    let namespaces = xpath_namespaces(document.as_roxmltree());
+    let compiled = xpath::XPath::compile_with(expression, &namespaces).ok()?;
     let value = compiled.evaluate(&document).ok()?;
     // An empty node-set means the path is missing, like an undefined JSON
     // field, rather than an empty string that `isDefined` would accept.
@@ -51,7 +106,8 @@ pub fn xpath_typed(xml: &str, expression: &str) -> Option<(String, XPathKind)> {
 /// can keep showing the unfiltered response.
 pub fn filter_xml(xml: &str, expression: &str) -> Option<String> {
     let document = xpath::Document::parse(xml).ok()?;
-    let compiled = xpath::XPath::compile(expression).ok()?;
+    let namespaces = xpath_namespaces(document.as_roxmltree());
+    let compiled = xpath::XPath::compile_with(expression, &namespaces).ok()?;
     let value = compiled.evaluate(&document).ok()?;
     let output = match value {
         xpath::Value::Nodes(nodes) => {
@@ -162,6 +218,25 @@ mod tests {
             filter_json(&data, "$..books[?(@.price < 10)].price").as_deref(),
             Some("[\n  8.95\n]")
         );
+    }
+
+    #[test]
+    fn xpath_resolves_namespaces_declared_in_the_document() {
+        let xml = r#"<feed xmlns="urn:atom" xmlns:dc="urn:dc"><entry><dc:title>One</dc:title></entry></feed>"#;
+        assert_eq!(
+            filter_xml(xml, "/d0:feed/d0:entry/dc:title/text()").as_deref(),
+            Some("One")
+        );
+        assert_eq!(
+            filter_xml(xml, "//dc:title").as_deref(),
+            Some("<dc:title>One</dc:title>")
+        );
+        let (value, kind) = xpath_typed(xml, "/d0:feed/d0:entry/dc:title").expect("typed value");
+        assert_eq!(value, "One");
+        assert_eq!(kind, XPathKind::String);
+        // XPath 1.0 unprefixed name tests match the null namespace only.
+        assert_eq!(filter_xml(xml, "/feed/entry"), Some(String::new()));
+        assert_eq!(xpath_typed(xml, "/feed"), None);
     }
 
     #[test]

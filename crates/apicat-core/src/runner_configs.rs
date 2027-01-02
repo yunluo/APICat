@@ -1,8 +1,9 @@
 //! Saved collection-runner configurations and presets.
 //!
-//! Stored in the user data directory like the sidebar UI state, keyed by
-//! collection root and the target's path relative to it, so moving a
-//! collection keeps its run presets usable.
+//! Stored in the user data directory like the sidebar UI state, keyed by the
+//! absolute collection root and the target's path relative to it. Moving or
+//! renaming a collection folder therefore starts with fresh last-used entries
+//! and presets.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -43,7 +44,20 @@ impl RunnerConfigs {
     }
 
     pub fn load() -> Self {
-        Self::load_from(&Self::path()).unwrap_or_default()
+        Self::load_checked().0
+    }
+
+    /// Loads the saved configs and reports a read/parse failure separately,
+    /// so the app can tell the user instead of silently starting empty.
+    pub fn load_checked() -> (Self, Option<String>) {
+        Self::load_checked_from(&Self::path())
+    }
+
+    pub fn load_checked_from(path: &Path) -> (Self, Option<String>) {
+        match Self::load_from(path) {
+            Ok(configs) => (configs, None),
+            Err(error) => (Self::default(), Some(error.to_string())),
+        }
     }
 
     pub fn load_from(path: &Path) -> Result<Self> {
@@ -200,6 +214,16 @@ mod tests {
         let last = configs.last_for(Path::new("D:\\demo"), "").expect("last");
         assert_eq!(last.iterations, 4);
         assert!(last.name.is_empty());
+    }
+
+    #[test]
+    fn load_checked_reports_a_corrupt_file() {
+        let path = temp_file("apicat-runner-configs-corrupt");
+        fs::write(&path, "not = [valid toml").expect("write");
+        let (configs, error) = RunnerConfigs::load_checked_from(&path);
+        assert!(configs == RunnerConfigs::default());
+        assert!(error.is_some());
+        let _ = fs::remove_file(&path);
     }
 
     #[test]

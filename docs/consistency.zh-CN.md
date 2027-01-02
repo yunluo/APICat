@@ -54,7 +54,7 @@
 | 请求设置 / 重定向 / 默认请求头 | maxRedirects 默认 5、followRedirects=false→0、超限返回最后一个 3xx、301/302/303→GET（保留 HEAD/307/308）、跨域移除 `x-amz-*` 与 Authorization（除非 forwardAuthorizationHeader）、默认 UA/Accept/Accept-Encoding/Connection、omitHeaders | 一致；手动重定向循环，默认头在认证签名前加入并受 omitHeaders / 脚本 deleteHeader 抑制；补充 brotli 解码以支持官方 `br` 编码 | ✅ |
 | URL 构建 | WHATWG 显式协议判断、无协议走 http、encodeUrl 路径解码再编码 / 查询内容无关、整段与 OData 路径参数原始值替换、API Key query `URLSearchParams.set` | 一致；查询表不再重复追加，仅在 URL 无查询时回退使用 | ✅ |
 | 认证 | Digest MD5 字段顺序、WSSE 十六进制 nonce + base64(十六进制 SHA1)、EdgeGrid EG1 规范签名、AWS V4 profile ini 回退、OAuth1 HMAC/PLAINTEXT/RSA + `@file` 私钥 + body hash、OAuth2 客户端/密码令牌、附加参数、刷新、credentialsId 缓存、id_token 来源、autoFetch/autoRefresh 回退 | 一致；OAuth2 授权码/隐式交互流程与 PKCE 仅解析/保留/界面具备，未执行；OAuth2 令牌仅进程内缓存 | 🟡 |
-| 插值 / 脚本 | 前置脚本看到未插值原始占位符、环境/全局/运行时优先级、后置脚本前先跑 `$res.*` 变量、断言先于 tests、`res` 可调用 + Buffer/Uint8Array 数据、JSON 模拟值转义、执行模式、runner 控制（含 `setNextRequest(null)`） | 上述已对齐；缺 `bru.cookies`、`bru.sendRequest`、`bru.runRequest`、`getTestResults`/`getAssertionResults`、OAuth2 凭据变量、`req.onFail`、`Buffer`、`require` | 🟡 |
+| 插值 / 脚本 | 前置脚本看到未插值原始占位符、环境/全局/运行时优先级、后置脚本前先跑 `$res.*` 变量、断言先于 tests、`res` 可调用 + Buffer/Uint8Array 数据、JSON 模拟值转义、执行模式、runner 控制（含 `setNextRequest(null)`）、`bru.cookies`（官方 CookieList/jar 接口、host-only/Secure/expires 匹配、`{ name }` 别名、回调形式） | 上述已对齐；缺 `bru.sendRequest`、`bru.runRequest`、`getTestResults`/`getAssertionResults`、OAuth2 凭据变量、`req.onFail`、`Buffer`、`require`；`bru.cookies` 为同步实现（不排空 Promise/job） | 🟡 |
 | WebSocket / SSE | 子协议合并、握手超时继承、保活 ping、官方认证菜单；SSE 支持 BOM/孤立 CR/跨块 CRLF | 已对齐；WebSocket OAuth2 不获取令牌（与官方界面提示一致） | 🟡 |
 | 代码生成 | 查询表为主、URL 查询回退，URL 查询替换而非追加 | 已对齐 | ✅ |
 | YAML 认证往返 | OAuth2 嵌套 credentials/resourceOwner/tokenConfig/settings/additionalParameters、OAuth1 privateKey 映射 | 双向已对齐并有测试 | ✅ |
@@ -107,7 +107,7 @@
 | 开关 | Raw/Preview 切换 | 格式选择器（JSON/XML/HTML/JavaScript/YAML/Raw/Hex/Base64） | ✅ 对应（仅源码视图） |
 | 图片预览 | ResponsePane 支持 image | 按需求取消：image/audio/video/pdf/zip/octet-stream 默认以 Base64 源码显示 | ❌ 按需求不做 |
 | HTML 渲染 | 预览用 iframe | 无 webview，不支持 | ❌ |
-| 响应过滤 | `QueryResultFilter`：JSON 用 `jsonpath-plus` 执行 JSONPath（`Filter with JSONPath`、`$.store.books..author`），匹配值格式化为 JSON 数组；XML/XPath 文案存在（`Filter with XPath`、`/store/books//author`）但当前源码仅对 JSON 启用过滤 | JSON 用 `jsonpath_lib2` 执行 JSONPath（2 空格缩进 JSON 数组，非法路径回退完整正文）；XML 用 `xpath`/`roxmltree` 执行 XPath 1.0（格式化匹配节点、`name="value"` 属性、文本与标量值，非法文档/表达式回退）；右下角悬浮控件对 JSON 与 XML 均启用 | ✅ JSON 对齐；XML XPath 按官方文案启用 |
+| 响应过滤 | `QueryResultFilter`：JSON 用 `jsonpath-plus` 执行 JSONPath（`Filter with JSONPath`、`$.store.books..author`），匹配值格式化为 JSON 数组；XML/XPath 文案存在（`Filter with XPath`、`/store/books//author`）但当前源码仅对 JSON 启用过滤 | JSON 用 `jsonpath_lib2` 执行 JSONPath（2 空格缩进 JSON 数组，非法路径回退完整正文）；XML 用 `xpath`/`roxmltree` 执行 XPath 1.0（格式化匹配节点、`name="value"` 属性、文本与标量值，非法文档/表达式回退）；文档中的命名空间声明绑定为 XPath 前缀，默认命名空间按文档顺序生成 `d0`、`d1`… 前缀用于 XPath 与生成的 `res.xpath(...)` 路径；右下角悬浮控件对 JSON 与 XML 均启用 | ✅ JSON 对齐；XML XPath 按官方文案启用（支持命名空间路径） |
 
 ### 可视化文档编辑器（2027-01-02）
 

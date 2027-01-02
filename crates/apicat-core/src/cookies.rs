@@ -31,6 +31,10 @@ pub struct CookieSummary {
     /// Unix seconds; `None` for a session cookie.
     #[serde(default)]
     pub expires: Option<i64>,
+    #[serde(default, rename = "hostOnly")]
+    pub host_only: bool,
+    #[serde(default, rename = "sameSite")]
+    pub same_site: Option<String>,
 }
 
 /// A cookie to store, as passed to [`upsert`] or written by a script.
@@ -55,6 +59,9 @@ pub struct CookieInput {
     pub max_age: Option<i64>,
     #[serde(rename = "sameSite", default)]
     pub same_site: Option<String>,
+    /// Store without a `Domain` attribute, so only the exact host matches.
+    #[serde(rename = "hostOnly", default)]
+    pub host_only: Option<bool>,
 }
 
 /// One cookie-jar edit produced by a script.
@@ -111,9 +118,16 @@ pub fn list(root: &Path) -> Vec<CookieSummary> {
             path: cookie.path.to_string(),
             secure: cookie.secure().unwrap_or(false),
             http_only: cookie.http_only().unwrap_or(false),
-            expires: cookie
-                .expires_datetime()
-                .map(|datetime| datetime.unix_timestamp()),
+            // `RawCookie::expires_datetime` only knows the `Expires`
+            // attribute, while `cookie_store` also records the absolute time
+            // a `Max-Age` cookie expires at. Read the store's own expiry so
+            // both forms report the same Unix timestamp.
+            expires: match &cookie.expires {
+                cookie_store::CookieExpiration::AtUtc(datetime) => Some(datetime.unix_timestamp()),
+                cookie_store::CookieExpiration::SessionEnd => None,
+            },
+            host_only: matches!(cookie.domain, cookie_store::CookieDomain::HostOnly(_)),
+            same_site: cookie.same_site().map(|site| site.to_string()),
         })
         .collect();
     cookies.sort_by(|left, right| {
@@ -151,13 +165,19 @@ fn insert_input(
         .filter(|path| !path.is_empty())
         .unwrap_or("/");
     raw.push_str(&format!("; Path={path}"));
-    if let Some(domain) = input
-        .domain
-        .as_deref()
-        .map(str::trim)
-        .filter(|domain| !domain.is_empty())
-    {
-        raw.push_str(&format!("; Domain={domain}"));
+    // `__Host-` cookies must stay host-only, and a host-only input must not
+    // carry a Domain attribute at all; `Cookie::parse` then derives the
+    // request host itself.
+    let host_only = input.host_only.unwrap_or(false) || name.starts_with("__Host-");
+    if !host_only {
+        if let Some(domain) = input
+            .domain
+            .as_deref()
+            .map(str::trim)
+            .filter(|domain| !domain.is_empty())
+        {
+            raw.push_str(&format!("; Domain={domain}"));
+        }
     }
     if input.secure.unwrap_or(false) {
         raw.push_str("; Secure");
@@ -166,9 +186,10 @@ fn insert_input(
         raw.push_str("; HttpOnly");
     }
     if let Some(max_age) = input.max_age {
-        if max_age >= 0 {
-            raw.push_str(&format!("; Max-Age={max_age}"));
-        }
+        // Zero or negative Max-Age expires the cookie immediately; parsing it
+        // keeps that meaning instead of silently falling back to a session
+        // cookie.
+        raw.push_str(&format!("; Max-Age={max_age}"));
     } else if let Some(expires) = input.expires {
         if let Some(datetime) = chrono::DateTime::from_timestamp(expires, 0) {
             raw.push_str(&format!(
@@ -187,6 +208,14 @@ fn insert_input(
     }
     let cookie = cookie_store::Cookie::parse(raw, &url)
         .map_err(|error| anyhow!("invalid cookie {name:?}: {error}"))?;
+    if cookie.is_expired() {
+        // An already expired cookie deletes the matching stored cookie (or is
+        // simply not stored when there is none).
+        if let Some(domain) = cookie.domain.as_cow() {
+            store.remove(domain.as_ref(), cookie.path.as_ref(), cookie.name());
+        }
+        return Ok(());
+    }
     store
         .insert(cookie.into_owned(), &url)
         .map_err(|error| anyhow!("storing cookie {name:?}: {error}"))?;
@@ -259,23 +288,39 @@ pub fn clear(root: &Path) -> Result<()> {
 }
 
 /// Applies the edits a script made through `bru.cookies`.
+///
+/// Every valid edit is kept even when another one fails; the errors are
+/// returned together after the store is saved.
 pub fn apply_changes(root: &Path, changes: &[CookieChange]) -> Result<()> {
     if changes.is_empty() {
         return Ok(());
     }
     let mut store = load_store(root).unwrap_or_default();
+    let mut changed = false;
+    let mut errors = Vec::new();
     for change in changes {
         match change {
-            CookieChange::Set { url, cookie } => insert_input(&mut store, url, cookie)?,
+            CookieChange::Set { url, cookie } => match insert_input(&mut store, url, cookie) {
+                Ok(()) => changed = true,
+                Err(error) => errors.push(error.to_string()),
+            },
             CookieChange::Remove { domain, path, name } => {
-                store.remove(domain, path, name);
+                changed |= store.remove(domain, path, name).is_some();
             }
             CookieChange::ClearAll => {
                 store = cookie_store::CookieStore::default();
+                changed = true;
             }
         }
     }
-    save_store(root, &store)
+    if changed {
+        save_store(root, &store)?;
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(anyhow!(errors.join("; ")))
+    }
 }
 
 #[cfg(test)]
@@ -358,6 +403,135 @@ mod tests {
         assert_eq!(list(&root).len(), 1);
         apply_changes(&root, &[CookieChange::ClearAll]).expect("clear");
         assert!(list(&root).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn negative_max_age_removes_an_existing_cookie() {
+        let root = temp_root("expire");
+        let _ = std::fs::remove_dir_all(&root);
+        let input = CookieInput {
+            name: "sid".to_string(),
+            value: "1".to_string(),
+            ..CookieInput::default()
+        };
+        upsert(&root, "https://example.test/", &input).expect("upsert");
+        assert_eq!(list(&root).len(), 1);
+        upsert(
+            &root,
+            "https://example.test/",
+            &CookieInput {
+                max_age: Some(-1),
+                ..input
+            },
+        )
+        .expect("expire");
+        assert!(list(&root).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn keeps_host_only_expiry_and_same_site() {
+        let root = temp_root("attrs");
+        let _ = std::fs::remove_dir_all(&root);
+        upsert(
+            &root,
+            "https://example.test/login",
+            &CookieInput {
+                name: "sid".to_string(),
+                value: "abc".to_string(),
+                host_only: Some(true),
+                path: Some("/".to_string()),
+                expires: Some(1_900_000_000),
+                same_site: Some("Strict".to_string()),
+                ..CookieInput::default()
+            },
+        )
+        .expect("upsert");
+        let cookies = list(&root);
+        assert_eq!(cookies.len(), 1);
+        assert!(cookies[0].host_only);
+        assert_eq!(cookies[0].domain, "example.test");
+        assert_eq!(cookies[0].expires, Some(1_900_000_000));
+        assert_eq!(cookies[0].same_site.as_deref(), Some("Strict"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn max_age_expiry_is_reported_as_a_timestamp() {
+        let root = temp_root("max-age");
+        let _ = std::fs::remove_dir_all(&root);
+        upsert(
+            &root,
+            "https://example.test/",
+            &CookieInput {
+                name: "sid".to_string(),
+                value: "1".to_string(),
+                max_age: Some(3600),
+                ..CookieInput::default()
+            },
+        )
+        .expect("upsert");
+        let expires = list(&root)[0].expires.expect("persistent cookie");
+        let now = chrono::Utc::now().timestamp();
+        assert!((expires - (now + 3600)).abs() <= 5);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn host_prefixed_cookie_is_stored_host_only() {
+        let root = temp_root("host-prefix");
+        let _ = std::fs::remove_dir_all(&root);
+        upsert(
+            &root,
+            "https://example.test/",
+            &CookieInput {
+                name: "__Host-SESSION".to_string(),
+                value: "1".to_string(),
+                domain: Some("example.test".to_string()),
+                secure: Some(true),
+                path: Some("/".to_string()),
+                ..CookieInput::default()
+            },
+        )
+        .expect("upsert");
+        let cookies = list(&root);
+        assert_eq!(cookies.len(), 1);
+        assert!(cookies[0].host_only);
+        assert_eq!(cookies[0].domain, "example.test");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn apply_changes_keeps_valid_edits_when_another_fails() {
+        let root = temp_root("partial");
+        let _ = std::fs::remove_dir_all(&root);
+        let error = apply_changes(
+            &root,
+            &[
+                CookieChange::Set {
+                    url: "https://example.test/".to_string(),
+                    cookie: CookieInput {
+                        name: String::new(),
+                        value: "bad".to_string(),
+                        ..CookieInput::default()
+                    },
+                },
+                CookieChange::Set {
+                    url: "https://example.test/".to_string(),
+                    cookie: CookieInput {
+                        name: "ok".to_string(),
+                        value: "1".to_string(),
+                        ..CookieInput::default()
+                    },
+                },
+            ],
+        )
+        .expect_err("the invalid cookie reports an error");
+        assert!(error.to_string().contains("cookie name is required"));
+        let cookies = list(&root);
+        assert_eq!(cookies.len(), 1);
+        assert_eq!(cookies[0].name, "ok");
         let _ = std::fs::remove_dir_all(&root);
     }
 
